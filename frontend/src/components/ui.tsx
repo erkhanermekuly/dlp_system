@@ -38,6 +38,7 @@ import {
   tokens,
 } from '@fluentui/react-components';
 import { Attach20Regular, ChevronLeft20Regular, ChevronRight20Regular, Copy20Regular, Dismiss24Regular } from '@fluentui/react-icons';
+import qrcode from 'qrcode-generator';
 import { severityLabel, severityTone, type Tone } from '../services/labels';
 
 const useStyles = makeStyles({
@@ -644,6 +645,31 @@ export function FileField({
         </div>
       )}
     </Field>
+  );
+}
+/**
+ * QR code drawn in the browser; the value never leaves the page. Always black on white, whatever the theme:
+ * phone cameras need the contrast.
+ */
+export function QrCode({ value, label, size = 208 }: { value: string; label: string; size?: number }) {
+  const { side, path } = useMemo(() => {
+    const code = qrcode(0, 'M');
+    code.addData(value);
+    code.make();
+    const count = code.getModuleCount();
+    const quiet = 4;
+    let d = '';
+    for (let row = 0; row < count; row++) {
+      for (let column = 0; column < count; column++) {
+        if (code.isDark(row, column)) d += `M${column + quiet} ${row + quiet}h1v1h-1z`;
+      }
+    }
+    return { side: count + quiet * 2, path: d };
+  }, [value]);
+  return (
+    <svg role="img" aria-label={label} viewBox={`0 0 ${side} ${side}`} width={size} height={size} shapeRendering="crispEdges" style={{ backgroundColor: '#ffffff', borderRadius: '4px', flexShrink: 0 }}>
+      <path d={path} fill="#000000" />
+    </svg>
   );
 }
 /** Search field of a list. Its size never depends on focus, so the table below stays where the pointer is. */

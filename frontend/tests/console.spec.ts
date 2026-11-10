@@ -5,8 +5,9 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   const errors = watchErrors(page);
   await signIn(page);
 
-  // Overview
+  // Overview; console and server are the same release, so there is no "server not updated" warning
   await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
+  await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Часто срабатывающие политики' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Последние административные действия' })).toBeVisible();

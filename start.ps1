@@ -1,6 +1,13 @@
 ﻿param([switch]$Demo, [int]$Port=8000)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
+# Сервер, уже работающий на этом порту, продолжал бы отдавать старый код, пока под ним обновляется база.
+# Прежний сервер этой же установки останавливается; чужая программа на порту — причина не запускаться.
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+    Write-Host "Порт $Port уже занят. Проверяю, не прежний ли это сервер DLP..."
+    & (Join-Path $PSScriptRoot 'stop.ps1') -Port $Port
+    if ($LASTEXITCODE -ne 0) { throw "Порт $Port занят, сервер не запущен. Освободите порт или укажите другой: start.cmd -Port 8001" }
+}
 if (!(Test-Path '.venv/Scripts/python.exe')) { python -m venv .venv }
 $python=Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
 $env:PYTHONIOENCODING='utf-8'
@@ -31,6 +38,7 @@ if (!(Test-Path 'frontend/dist/index.html')) {
 }
 if($Demo){ & $python -m app.seed_demo; Write-Host 'DEMO: используются синтетические данные.' }
 Write-Host "University DLP: http://127.0.0.1:$Port"
-Write-Host "Логин: admin. Пароль находится в $credentialPath"
-Write-Host 'После входа настройте MFA в разделе Настройки. Для остановки нажмите Ctrl+C.'
+Write-Host "Логин: admin. Первоначальный пароль находится в $credentialPath (если вы его не меняли)."
+Write-Host 'После первого входа консоль попросит настроить MFA: понадобится приложение-аутентификатор на телефоне.'
+Write-Host 'Для остановки нажмите Ctrl+C в этом окне или запустите stop.cmd.'
 & $python -m uvicorn app.main:app --host 127.0.0.1 --port $Port

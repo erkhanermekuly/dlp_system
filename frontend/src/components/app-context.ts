@@ -3,13 +3,24 @@ import type { Row } from '../services/api';
 
 export type Intent = 'success' | 'error' | 'warning' | 'info';
 
+/** Why the sections are closed for this account: a temporary password, or MFA that is required and not set up yet. */
+export type Lock = '' | 'password' | 'mfa';
+
+export const lockMessage: Record<Exclude<Lock, ''>, string> = {
+  password: 'Разделы консоли откроются после смены временного пароля.',
+  mfa: 'Разделы консоли откроются после настройки двухфакторной аутентификации (MFA).',
+};
+
 export interface AppState {
   /** Signed-in user as returned by /auth/me. */
   me: Row;
   can: (permission: string) => boolean;
   /** Short confirmation or problem shown as a toast. */
   notify: (message: string, intent?: Intent) => void;
+  /** Opens a section. While the account is locked it explains why instead of silently staying on the profile. */
   navigate: (route: string) => void;
+  /** Non-empty until the account is safe to use; only the profile page works, on the server side as well. */
+  locked: Lock;
   /** Counters shown in the header and navigation. */
   counters: { openIncidents: number; unread: number };
   refreshCounters: () => void;

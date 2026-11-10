@@ -30,6 +30,8 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         "compose.yaml",
         "start.cmd",
         "start.ps1",
+        "stop.cmd",
+        "stop.ps1",
     ]:
         archive.write(root / name, Path("university-dlp") / name)
     for directory in allowed_roots:

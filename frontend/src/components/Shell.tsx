@@ -20,9 +20,9 @@ import {
   mergeClasses,
   tokens,
 } from '@fluentui/react-components';
-import { Alert20Regular, Navigation20Regular, Person20Regular, SignOut20Regular, WeatherMoon20Regular, WeatherSunny20Regular } from '@fluentui/react-icons';
+import { Alert20Regular, LockClosed16Regular, Navigation20Regular, Person20Regular, SignOut20Regular, WeatherMoon20Regular, WeatherSunny20Regular } from '@fluentui/react-icons';
 import { roleLabel } from '../services/labels';
-import { useApp } from './app-context';
+import { lockMessage, useApp } from './app-context';
 import { navigation, type NavItem } from './navigation';
 
 const useStyles = makeStyles({
@@ -95,6 +95,7 @@ const useStyles = makeStyles({
       backgroundColor: tokens.colorCompoundBrandBackground,
     },
   },
+  navItemClosed: { color: tokens.colorNeutralForegroundDisabled, ':hover': { color: tokens.colorNeutralForeground3 } },
   navIcon: { display: 'flex', flexShrink: 0, color: 'inherit' },
   navLabel: { flexGrow: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   main: { flexGrow: 1, minWidth: 0, overflowY: 'auto' },
@@ -106,8 +107,10 @@ const useStyles = makeStyles({
 
 function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: boolean; onNavigate: (id: string) => void }) {
   const styles = useStyles();
-  const { can, counters } = useApp();
+  const { can, counters, locked } = useApp();
   const badge = (item: NavItem) => (item.id === 'incidents' ? counters.openIncidents : item.id === 'notifications' ? counters.unread : 0);
+  // A locked account sees its sections with a padlock; a click explains what to do first (see App.open).
+  const closed = locked ? lockMessage[locked] : '';
   return (
     <>
       {navigation.map((group) => {
@@ -123,20 +126,23 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                 <button
                   key={item.id}
                   type="button"
-                  className={mergeClasses(styles.navItem, route === item.id && styles.navItemSelected)}
+                  className={mergeClasses(styles.navItem, route === item.id && styles.navItemSelected, closed && styles.navItemClosed)}
                   aria-current={route === item.id ? 'page' : undefined}
-                  aria-label={item.label}
+                  // Still a working button: the click explains what to do first, so it is not announced as disabled.
+                  aria-label={closed ? `${item.label} — закрыто` : item.label}
+                  title={closed || undefined}
                   onClick={() => onNavigate(item.id)}
                 >
                   <span className={styles.navIcon}>
                     <Icon />
                   </span>
                   {!collapsed && <span className={styles.navLabel}>{item.label}</span>}
-                  {!collapsed && count > 0 && <CounterBadge count={count} size="small" color={item.id === 'incidents' ? 'danger' : 'brand'} />}
+                  {!collapsed && closed && <LockClosed16Regular className={styles.navIcon} />}
+                  {!collapsed && !closed && count > 0 && <CounterBadge count={count} size="small" color={item.id === 'incidents' ? 'danger' : 'brand'} />}
                 </button>
               );
               return collapsed ? (
-                <Tooltip key={item.id} content={item.label} relationship="label" positioning="after">
+                <Tooltip key={item.id} content={closed ? `${item.label} — закрыто` : item.label} relationship="label" positioning="after">
                   {button}
                 </Tooltip>
               ) : (

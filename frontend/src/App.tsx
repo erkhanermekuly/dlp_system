@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, Spinner, Toast, ToastTitle, Toaster, makeStyles, tokens, useId, useToastController } from '@fluentui/react-components';
+import { Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Toast, ToastTitle, Toaster, makeStyles, tokens, useId, useToastController } from '@fluentui/react-components';
 import { api, type Row } from './services/api';
 import { useHashRoute, useStored } from './services/hooks';
 import { themes } from './theme';
-import { AppContext, type AppState, type Intent } from './components/app-context';
+import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
 import { Shell } from './components/Shell';
 import { AccountPage } from './pages/AccountPage';
@@ -75,19 +75,19 @@ export function App() {
       .catch(() => setMe(null))
       .finally(() => setBooting(false));
     api<Row>('/health')
-      .then((health) => setVersion('v' + health.version))
+      .then((health) => setVersion(String(health.version ?? '')))
       .catch(() => setVersion(''));
     const expired = () => setMe(null);
     window.addEventListener('dlp-session-expired', expired);
     return () => window.removeEventListener('dlp-session-expired', expired);
   }, []);
 
-  const can = useCallback((permission: string) => permission === '' || Boolean(me?.permissions.includes(permission)), [me]);
+  const can = useCallback((permission: string) => permission === '' || Boolean(me?.permissions?.includes(permission)), [me]);
   // Until the account is safe to use, only the profile page works on the server side as well.
-  const restricted = Boolean(me && (me.must_change_password || (me.mfa_required && !me.mfa_enabled)));
+  const locked: Lock = !me ? '' : me.must_change_password ? 'password' : me.mfa_required && !me.mfa_enabled ? 'mfa' : '';
 
   const refreshCounters = useCallback(() => {
-    if (!me || restricted || !me.permissions.includes('read')) return;
+    if (!me || locked || !me.permissions?.includes('read')) return;
     Promise.all([api<Row[]>('/incidents'), api<Row[]>('/notifications')])
       .then(([incidents, notifications]) =>
         setCounters({
@@ -96,7 +96,7 @@ export function App() {
         }),
       )
       .catch(() => undefined);
-  }, [me, restricted]);
+  }, [me, locked]);
 
   useEffect(() => {
     refreshCounters();
@@ -104,21 +104,41 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [refreshCounters]);
 
+  const notify = useCallback(
+    (message: string, intent: Intent = 'info') =>
+      dispatchToast(
+        <Toast>
+          <ToastTitle>{message}</ToastTitle>
+        </Toast>,
+        { intent, timeout: intent === 'error' || intent === 'warning' ? 8000 : 4000 },
+      ),
+    [dispatchToast],
+  );
+
+  // A locked account stays on its profile; a click on any other section says why instead of doing nothing.
+  const open = useCallback(
+    (next: string) => {
+      if (locked && next !== 'account') notify(lockMessage[locked], 'warning');
+      else navigate(next);
+    },
+    [locked, navigate, notify],
+  );
+
+  // The address bar follows what is actually shown.
+  useEffect(() => {
+    if (locked && route !== 'account') navigate('account');
+  }, [locked, route, navigate]);
+
   const state = useMemo<AppState | null>(() => {
     if (!me) return null;
     return {
       me,
       can,
-      navigate,
+      navigate: open,
+      locked,
       counters,
       refreshCounters,
-      notify: (message: string, intent: Intent = 'info') =>
-        dispatchToast(
-          <Toast>
-            <ToastTitle>{message}</ToastTitle>
-          </Toast>,
-          { intent, timeout: intent === 'error' ? 8000 : 4000 },
-        ),
+      notify,
       refreshMe: async () => setMe(await api<Row>('/auth/me')),
       signOut: () => {
         api('/auth/logout', 'POST')
@@ -126,12 +146,14 @@ export function App() {
           .finally(() => setMe(null));
       },
     };
-  }, [me, can, navigate, counters, refreshCounters, dispatchToast]);
+  }, [me, can, open, locked, counters, refreshCounters, notify]);
 
   // The section to show: the requested one if this user may open it, otherwise the first permitted one.
   const allowed = allSections.filter((section) => can(section.permission)).map((section) => section.id);
-  const current = restricted ? 'account' : allowed.includes(route) ? route : (allowed.find((id) => id !== 'account') ?? 'account');
+  const current = locked ? 'account' : allowed.includes(route) ? route : (allowed.find((id) => id !== 'account') ?? 'account');
   const CurrentPage = pages[current] ?? AccountPage;
+  // Server and console are released together. A different server version means the server was not restarted after an update.
+  const staleServer = version !== '' && version !== __CONSOLE_VERSION__;
 
   return (
     <FluentProvider theme={themes[theme] ?? themes.light} style={rootStyle}>
@@ -144,15 +166,16 @@ export function App() {
         <LoginPage onSignedIn={setMe} />
       ) : (
         <AppContext.Provider value={state}>
-          <Shell route={current} theme={theme} onTheme={setTheme} version={version}>
-            {restricted && current === 'account' && (
-              <MessageBar intent="warning" className={styles.notice}>
+          <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''}>
+            {staleServer && (
+              <MessageBar intent="error" layout="multiline" className={styles.notice}>
                 <MessageBarBody>
-                  {me.must_change_password ? 'Смените временный пароль, чтобы открыть разделы консоли.' : 'Настройте двухфакторную аутентификацию, чтобы открыть разделы консоли.'}
+                  <MessageBarTitle>Сервер не обновлён.</MessageBarTitle> Консоль версии {__CONSOLE_VERSION__}, а сервер отвечает как версия {version}. Часть разделов не будет работать, пока сервер не
+                  перезапущен: запустите <code>start.cmd</code> — он остановит прежний сервер, обновит базу и запустит новый.
                 </MessageBarBody>
               </MessageBar>
             )}
-            {!restricted && current !== route && route !== 'dashboard' && (
+            {!locked && current !== route && route !== 'dashboard' && (
               <MessageBar intent="info" className={styles.notice}>
                 <MessageBarBody>Раздел недоступен для вашей роли. Показан доступный раздел.</MessageBarBody>
                 <MessageBarActions>

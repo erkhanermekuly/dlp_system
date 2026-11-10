@@ -1,15 +1,24 @@
 import { useState } from 'react';
-import { Button, Field, Input } from '@fluentui/react-components';
+import { Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, makeStyles, tokens } from '@fluentui/react-components';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, useFormStyles } from '../components/ui';
+import { Actions, CopyButton, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, QrCode, Secret, Stack, ToneBadge, useFormStyles } from '../components/ui';
+
+const useStyles = makeStyles({
+  // Stays in view while the page scrolls: it is the one thing a locked account has to do.
+  lock: { position: 'sticky', top: 0, zIndex: 2, boxShadow: tokens.shadow8 },
+  setup: { display: 'flex', gap: tokens.spacingHorizontalXL, alignItems: 'flex-start', flexWrap: 'wrap' },
+  steps: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, flexGrow: 1, flexBasis: '240px', minWidth: 0 },
+  list: { margin: 0, paddingLeft: tokens.spacingHorizontalXL, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
+});
 
 /** Own account: password, two-factor authentication, recovery codes and sessions. */
 export function AccountPage() {
   const form = useFormStyles();
-  const { me, notify, refreshMe, signOut } = useApp();
+  const styles = useStyles();
+  const { me, notify, refreshMe, signOut, locked } = useApp();
   const security = useLoader<Row>(() => api('/auth/security'), []);
   const sessions = useLoader<Row[]>(() => api('/auth/sessions'), []);
   const [mfa, setMfa] = useState<Row | null>(null);
@@ -22,11 +31,31 @@ export function AccountPage() {
       notify((problem as Error).message, 'error');
     }
   };
+  const startMfa = () => guard(async () => setMfa(await api<Row>('/auth/mfa/setup', 'POST')));
 
   return (
     <Page title="Профиль и безопасность" description="Пароль, двухфакторная аутентификация, резервные коды и сессии.">
       <ErrorBar message={security.error || sessions.error} />
-      {security.data?.must_change_password && <Note intent="warning">Смените временный пароль, чтобы продолжить работу.</Note>}
+      {locked === 'mfa' && (
+        <MessageBar intent="warning" layout="multiline" className={styles.lock}>
+          <MessageBarBody>
+            <MessageBarTitle>Остался один шаг: включите двухфакторную аутентификацию.</MessageBarTitle> Для вашей роли она обязательна, поэтому остальные разделы пока закрыты. Нужен телефон с
+            приложением-аутентификатором; настройка занимает около минуты.
+          </MessageBarBody>
+          <MessageBarActions>
+            <Button appearance="primary" onClick={startMfa}>
+              Настроить MFA
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      )}
+      {locked === 'password' && (
+        <MessageBar intent="warning" layout="multiline" className={styles.lock}>
+          <MessageBarBody>
+            <MessageBarTitle>Смените временный пароль.</MessageBarTitle> Пока действует пароль, выданный администратором, остальные разделы закрыты. Форма смены пароля — ниже на этой странице.
+          </MessageBarBody>
+        </MessageBar>
+      )}
       <Panel title="Учётная запись">
         <KeyValues
           items={[
@@ -40,12 +69,17 @@ export function AccountPage() {
 
       <Panel title="Двухфакторная аутентификация" description="Одноразовые коды из приложения-аутентификатора (TOTP)">
         {me.mfa_enabled ? (
-          <ToneBadge tone="success">Включена</ToneBadge>
+          <Stack>
+            <div>
+              <ToneBadge tone="success">Включена</ToneBadge>
+            </div>
+            {security.data && !security.data.recovery_codes_remaining && <Note intent="warning">Резервных кодов нет. Выпустите их ниже и сохраните вне компьютера: без телефона и без кодов войти не получится.</Note>}
+          </Stack>
         ) : (
           <Stack>
-            {me.mfa_required && <Note intent="warning">Для вашей роли двухфакторная аутентификация обязательна: без неё разделы консоли недоступны.</Note>}
+            <Muted>{me.mfa_required ? 'Для вашей роли обязательна: без неё разделы консоли недоступны.' : 'Не включена. При входе запрашивается только пароль.'}</Muted>
             <div>
-              <Button appearance="primary" onClick={() => guard(async () => setMfa(await api<Row>('/auth/mfa/setup', 'POST')))}>
+              <Button appearance={locked === 'mfa' ? 'secondary' : 'primary'} onClick={startMfa}>
                 Настроить MFA
               </Button>
             </div>
@@ -74,7 +108,9 @@ export function AccountPage() {
             </Field>
           </FormGrid>
           <div>
-            <Button type="submit">Сменить пароль и завершить сессии</Button>
+            <Button type="submit" appearance={locked === 'password' ? 'primary' : 'secondary'}>
+              Сменить пароль и завершить сессии
+            </Button>
           </div>
         </form>
       </Panel>
@@ -139,28 +175,43 @@ export function AccountPage() {
 
       {mfa && (
         <Modal
-          title="Настройка MFA"
+          title="Настройка двухфакторной аутентификации"
           onClose={() => setMfa(null)}
           onSubmit={(target) =>
             guard(async () => {
+              const wasLocked = locked === 'mfa';
               await api('/auth/mfa/confirm', 'POST', { otp: formValues(target).otp });
               setMfa(null);
               await refreshMe();
-              notify('Двухфакторная аутентификация включена', 'success');
+              await security.reload();
+              notify(wasLocked ? 'MFA включена. Разделы консоли открыты.' : 'Двухфакторная аутентификация включена', 'success');
             })
           }
           actions={
             <Button appearance="primary" type="submit">
-              Подтвердить
+              Включить MFA
             </Button>
           }
         >
           <Stack>
-            <span>Добавьте ключ в приложение-аутентификатор и введите код из него. Никому не передавайте ключ.</span>
+          <div className={styles.setup}>
+            {mfa.uri && <QrCode value={mfa.uri} label="QR-код для приложения-аутентификатора" />}
+            <div className={styles.steps}>
+              <ol className={styles.list}>
+                <li>Откройте на телефоне приложение-аутентификатор: Microsoft Authenticator, Google Authenticator или другое с поддержкой TOTP.</li>
+                <li>Добавьте учётную запись и отсканируйте QR-код.</li>
+                <li>Введите шестизначный код, который покажет приложение.</li>
+              </ol>
+              <Field label="Код из приложения" required>
+                <Input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="000000" autoFocus required />
+              </Field>
+            </div>
+          </div>
+            <Muted>Не получается отсканировать? Введите этот ключ в приложении вручную. Ключ — секрет: никому его не передавайте.</Muted>
             <Secret>{mfa.secret}</Secret>
-            <Field label="Одноразовый код" required>
-              <Input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required />
-            </Field>
+            <div>
+              <CopyButton value={mfa.secret} label="Копировать ключ" />
+            </div>
           </Stack>
         </Modal>
       )}
