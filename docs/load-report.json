@@ -1,28 +1,37 @@
 {
   "profile": {
+    "server_version": "0.5.0",
     "agents": 500,
     "concurrency": 32,
     "events_per_batch": 10,
     "database": "PostgreSQL 17.11 loopback",
-    "database_name": "dlp_loadtest_122116",
+    "database_name": "dlp_loadtest_171258",
+    "schema": "Alembic migrations",
     "synthetic": true
   },
   "results": {
     "heartbeat": {
       "requests": 500,
-      "duration_seconds": 4.01,
-      "p50_ms": 187.11,
-      "p95_ms": 632.55,
-      "max_ms": 1187.92,
+      "duration_seconds": 3.925,
+      "p50_ms": 215.57,
+      "p95_ms": 387.04,
+      "max_ms": 1094.2,
       "failures": 0
     },
     "events": {
       "requests": 500,
-      "duration_seconds": 14.459,
-      "p50_ms": 907.35,
-      "p95_ms": 1103.82,
-      "max_ms": 1709.22,
+      "duration_seconds": 13.398,
+      "p50_ms": 840.91,
+      "p95_ms": 1058.56,
+      "max_ms": 1464.21,
       "failures": 0
+    },
+    "console_queries": {
+      "dashboard_summary_ms": 172.0,
+      "operational_report_ms": 139.2,
+      "endpoint_registry_ms": 77.1,
+      "event_search_ms": 53.8,
+      "incident_list_ms": 92.1
     }
   },
   "event_intake_p95_under_2s": true

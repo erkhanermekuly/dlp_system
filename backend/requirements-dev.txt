@@ -2,5 +2,10 @@
 # Format before committing:
 #   python -m autopep8 --in-place --recursive --select=E701,E702,E703 backend deployment docs
 #   python -m black backend deployment docs
+# Check the dependencies for known vulnerabilities before a release:
+#   python -m pip_audit -r backend/requirements.txt
+#   npm audit --prefix frontend
+#   dotnet list agent-windows package --vulnerable --include-transitive
 black==26.1.0
 autopep8==2.3.2
+pip-audit==2.10.1

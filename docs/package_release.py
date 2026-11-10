@@ -22,8 +22,10 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
     for name in [
         "README.md",
         ".gitignore",
+        ".gitattributes",
         ".dockerignore",
         ".env.example",
+        "pyproject.toml",
         "alembic.ini",
         "compose.yaml",
         "start.cmd",
