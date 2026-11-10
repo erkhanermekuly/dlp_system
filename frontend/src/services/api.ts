@@ -1,0 +1,79 @@
+/** Thin client for the DLP server API. Session cookies are same-origin; nothing is stored in the browser. */
+
+// The API returns loosely shaped JSON documents; pages read the fields they need.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Row = Record<string, any>;
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** FastAPI reports validation problems as a list; show the first one in plain words. */
+function describe(detail: unknown, status: number): string {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail.length) {
+    const first = detail[0] as Row;
+    const field = Array.isArray(first.loc) ? first.loc.filter((part: unknown) => part !== 'body').join('.') : '';
+    const message = String(first.msg ?? '').replace(/^Value error, /, '');
+    return field && !message.includes(' ') ? `${field}: ${message}` : message || 'Проверьте заполнение полей';
+  }
+  if (status === 403) return 'Недостаточно полномочий';
+  if (status === 404) return 'Запись не найдена';
+  if (status === 413) return 'Файл или запрос слишком большой';
+  return 'Не удалось выполнить запрос';
+}
+
+export async function api<T = Row>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const form = body instanceof FormData;
+  const response = await fetch('/api/v1' + path, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
+    body: form ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (response.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('dlp-session-expired'));
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as Row;
+    throw new ApiError(describe(payload.detail, response.status), response.status);
+  }
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
+}
+
+/** Query string from an object, skipping empty values. */
+export function query(params: Record<string, string | number | undefined | null>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? '?' + text : '';
+}
+
+/** Address of a file download served by the API (CSV exports, evidence, signed reports). */
+export const fileUrl = (path: string) => '/api/v1' + path;
+
+/** Values of a submitted form as a plain object. */
+export function formValues(form: HTMLFormElement): Record<string, string> {
+  const values: Record<string, string> = {};
+  new FormData(form).forEach((value, key) => {
+    if (typeof value === 'string') values[key] = value;
+  });
+  return values;
+}
+
+/** datetime-local input value -> ISO 8601 in UTC, as the API expects. */
+export const localToIso = (value: string) => (value ? new Date(value).toISOString() : '');
+
+/** ISO 8601 -> value for a datetime-local input in the browser's time zone. */
+export function isoToLocal(iso: string): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+}

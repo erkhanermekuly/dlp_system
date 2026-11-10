@@ -1,0 +1,123 @@
+import { useState } from 'react';
+import { Button, Field, Input, Select } from '@fluentui/react-components';
+import { Add20Regular } from '@fluentui/react-icons';
+import { api, formValues, type Row } from '../services/api';
+import { useLoader } from '../services/hooks';
+import { channelLabel, formatDateTime } from '../services/labels';
+import { useApp } from '../components/app-context';
+import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column } from '../components/ui';
+
+/** Log sources for mail, web and print. They observe existing logs and never intercept a transfer. */
+export function IntegrationsPage() {
+  const { notify } = useApp();
+  const list = useLoader<Row[]>(() => api('/integrations'), []);
+  const endpoints = useLoader<Row[]>(() => api('/endpoints'), []);
+  const [create, setCreate] = useState(false);
+  const [token, setToken] = useState('');
+
+  const columns: Column<Row>[] = [
+    { key: 'name', title: 'Источник', render: (i) => <Cell primary={i.name} secondary={formatDateTime(i.created_at)} />, sort: (i) => i.name },
+    { key: 'channel', title: 'Канал', render: (i) => channelLabel[i.channel] ?? i.channel },
+    { key: 'scope', title: 'Устройств в области', render: (i) => i.endpoint_ids.length },
+    { key: 'address', title: 'Адрес приёма событий', render: (i) => <Mono>/api/v1/integrations/{i.id}/events/&#123;endpoint_id&#125;</Mono> },
+    { key: 'state', title: 'Состояние', render: (i) => <ToneBadge tone={i.enabled ? 'success' : 'subtle'}>{i.enabled ? 'Включён' : 'Отключён'}</ToneBadge> },
+    {
+      key: 'actions',
+      title: '',
+      width: '130px',
+      render: (i) => (
+        <Button
+          size="small"
+          onClick={async () => {
+            try {
+              await api('/integrations/' + i.id, 'PATCH', { enabled: !i.enabled });
+              await list.reload();
+            } catch (problem) {
+              notify((problem as Error).message, 'error');
+            }
+          }}
+        >
+          {i.enabled ? 'Отключить' : 'Включить'}
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <Page
+      title="Интеграции"
+      description="Источники событий почты, веба и печати."
+      actions={
+        <Button appearance="primary" icon={<Add20Regular />} onClick={() => setCreate(true)}>
+          Подключить источник
+        </Button>
+      }
+    >
+      <ErrorBar message={list.error} onRetry={list.reload} />
+      <Note>У каждого источника отдельный отзываемый токен, один канал и список устройств. Журнальные интеграции показывают события, но не подтверждают блокировку передачи.</Note>
+      <Panel flush title="Подключённые источники" count={list.data?.length}>
+        <DataTable label="Интеграции" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Источников пока нет" />} />
+      </Panel>
+      {create && !token && (
+        <Modal
+          title="Подключить источник"
+          onClose={() => setCreate(false)}
+          onSubmit={async (target) => {
+            const values = formValues(target);
+            try {
+              const created = await api<Row>('/integrations', 'POST', { name: values.name, channel: values.channel, endpoint_ids: [values.endpoint_id] });
+              setToken(created.token);
+              await list.reload();
+            } catch (problem) {
+              notify((problem as Error).message, 'error');
+            }
+          }}
+          actions={
+            <Button appearance="primary" type="submit">
+              Выдать токен
+            </Button>
+          }
+        >
+          <Stack>
+            <Field label="Название" required>
+              <Input name="name" required minLength={3} />
+            </Field>
+            <Field label="Канал">
+              <Select name="channel">
+                <option value="email">Почта</option>
+                <option value="web">Веб / прокси</option>
+                <option value="print">Печать</option>
+              </Select>
+            </Field>
+            <Field label="Устройство, от имени которого принимаются события" required>
+              <Select name="endpoint_id" required defaultValue="">
+                <option value="">Выберите устройство</option>
+                {(endpoints.data ?? []).map((endpoint) => (
+                  <option key={endpoint.id} value={endpoint.id}>
+                    {endpoint.hostname}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </Stack>
+        </Modal>
+      )}
+      {token && (
+        <Modal
+          title="Токен источника"
+          onClose={() => {
+            setToken('');
+            setCreate(false);
+          }}
+          actions={<CopyButton value={token} label="Копировать токен" />}
+        >
+          <Stack>
+            <Note intent="warning">Сохраните токен сейчас: сервер хранит только его хеш и больше его не покажет.</Note>
+            <Secret>{token}</Secret>
+            <Muted>Настройка сборщика журналов описана в docs/integrations.md.</Muted>
+          </Stack>
+        </Modal>
+      )}
+    </Page>
+  );
+}

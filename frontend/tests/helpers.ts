@@ -1,0 +1,66 @@
+import { expect, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+
+/** Administrator of the throwaway fixture server (backend/tests/run_demo_server.py); synthetic, not a real credential. */
+export const adminPassword = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
+
+const screens = 'test-results/screens';
+
+/**
+ * Screenshot of the window under test-results/screens (ignored by Git).
+ * The application frame scrolls its own regions, so the window is the whole page.
+ */
+export async function capture(page: Page, name: string): Promise<void> {
+  mkdirSync(screens, { recursive: true });
+  await page.screenshot({ path: `${screens}/${name}.png`, animations: 'disabled' });
+}
+
+/**
+ * Tooltips, toasts, dialogs and drawers are drawn over the console, not instead of it:
+ * the element that hosts them must not be an opaque sheet across the window.
+ */
+export async function expectPageNotCovered(page: Page): Promise<void> {
+  const sheets = await page.evaluate(
+    () =>
+      [...document.body.children].filter(
+        (host) => host.id !== 'root' && host.tagName !== 'SCRIPT' && host.getBoundingClientRect().height > 1 && getComputedStyle(host).backgroundColor !== 'rgba(0, 0, 0, 0)',
+      ).length,
+  );
+  expect(sheets).toBe(0);
+}
+
+/** Nothing inside the content area is wider than the area itself, apart from tables that scroll in their own panel. */
+export async function expectContentFits(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => {
+    const main = document.querySelector('main');
+    return main ? main.scrollWidth - main.clientWidth : -1;
+  });
+  expect(overflow).toBe(0);
+}
+
+/** Collects uncaught page errors; assert `toEqual([])` at the end of a scenario. */
+export function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  return errors;
+}
+
+export async function signIn(page: Page, username = 'admin', password = adminPassword): Promise<void> {
+  await page.goto('/');
+  await page.locator('input[name=username]').fill(username);
+  await page.locator('input[name=password]').fill(password);
+  await page.getByRole('button', { name: 'Войти в систему' }).click();
+  // The navigation exists only after the session is established.
+  await expect(page.getByRole('navigation', { name: 'Разделы консоли' })).toBeVisible();
+}
+
+/** Opens a section through the left navigation. */
+export async function open(page: Page, section: string, heading = section): Promise<void> {
+  await page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: section, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
+}
+
+/** The page fits the viewport width: no horizontal scrolling of the document. */
+export async function expectNoHorizontalScroll(page: Page): Promise<void> {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}

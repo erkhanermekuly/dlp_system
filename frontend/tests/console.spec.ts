@@ -1,53 +1,106 @@
-import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
-const password=readFileSync('../data/local-admin.txt','utf8').trim();
-test('console: login, navigation, policy creation, incident action and mobile layout',async({page})=>{
- const failures:string[]=[];
- page.on('pageerror',e=>failures.push(e.message));
- await page.goto('/');
- await page.getByLabel('Логин',{exact:true}).fill('admin');
- await page.getByLabel('Пароль',{exact:true}).fill(password);
- await page.getByRole('button',{name:'Войти в систему'}).click();
- await expect(page.getByRole('heading',{name:'Обзор безопасности',exact:true})).toBeVisible();
- await expect(page.getByText('Динамика событий',{exact:true})).toBeVisible();
- await expect(page.locator('tbody tr').first()).toBeVisible();
- await page.screenshot({path:'../data/dashboard-desktop.png',fullPage:true});
- await page.getByRole('button',{name:'Устройства',exact:true}).click();
- await expect(page.getByText('DEMO-PC-001',{exact:true})).toBeVisible();
- await page.getByLabel('Поиск',{exact:true}).fill('DEMO-PC-001');
- await expect(page.locator('tbody tr')).toHaveCount(1);
- await page.getByText('DEMO-PC-001',{exact:true}).click();
- await expect(page.getByRole('dialog')).toBeVisible();
- await expect(page.getByText('Windows 11 Enterprise (DEMO)',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Закрыть',exact:true}).click();
- await page.getByRole('button',{name:'Политики',exact:true}).click();
- await page.getByRole('button',{name:'Создать политику',exact:true}).click();
- const policyName='UI test '+Date.now();
- await page.getByLabel('Название',{exact:true}).fill(policyName);
- await page.getByRole('button',{name:'Тестировать',exact:true}).click();
- await expect(page.getByText('Правило сработало',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Сохранить черновик',exact:true}).click();
- await expect(page.getByRole('heading',{name:policyName,exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Проверить документ',exact:true}).click();
- await page.getByLabel('Документ',{exact:true}).setInputFiles({name:'unsupported.zip',mimeType:'application/zip',buffer:Buffer.from('synthetic')});
- await page.getByRole('button',{name:'Проверить содержимое',exact:true}).click();
- await expect(page.getByText('Содержимое не проверено',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Закрыть',exact:true}).click();
- await page.getByRole('button',{name:/^Инциденты/}).click();
- await page.locator('tbody tr').first().click();
- await expect(page.getByText('История расследования',{exact:true})).toBeVisible();
- await page.getByLabel('Статус',{exact:true}).last().selectOption('investigating');
- const comment='Проверено в браузерном тесте '+Date.now();await page.getByLabel('Комментарий',{exact:true}).fill(comment);
- await page.getByRole('button',{name:'Сохранить действие',exact:true}).click();
- await expect(page.getByText(comment,{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Закрыть',exact:true}).click();
- await page.getByRole('button',{name:'Аудит',exact:true}).click();
- await expect(page.getByText('incident.action',{exact:true}).first()).toBeVisible();
- await page.getByRole('button',{name:'Обзор',exact:true}).click();
- await expect(page.locator('tbody tr').first()).toBeVisible();
- await page.setViewportSize({width:390,height:844});
- await expect(page.getByRole('heading',{name:'Обзор безопасности',exact:true})).toBeVisible();
- await page.screenshot({path:'../data/dashboard-mobile.png',fullPage:true});
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
- expect(failures).toEqual([]);
+import { expect, test } from '@playwright/test';
+import { capture, expectContentFits, expectNoHorizontalScroll, expectPageNotCovered, open, signIn, watchErrors } from './helpers';
+
+test('console: overview, devices, policy lifecycle, incident action and narrow layout', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+
+  // Overview
+  await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Часто срабатывающие политики' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Последние административные действия' })).toBeVisible();
+  await expect(page.locator('tbody tr').first()).toBeVisible();
+  await capture(page, 'overview');
+
+  // A tooltip appears over the page and leaves the page visible
+  await page.getByRole('button', { name: 'Тёмная тема' }).hover();
+  await expect(page.getByRole('tooltip', { name: 'Тёмная тема' })).toBeVisible();
+  await expectPageNotCovered(page);
+
+  // Devices: search, filters, card with history
+  await open(page, 'Устройства');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill('DEMO-PC-001');
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await page.locator('tbody tr').first().click();
+  const device = page.getByRole('dialog');
+  await expect(device.getByText('Windows 11 Enterprise (DEMO)', { exact: true })).toBeVisible();
+  await expect(device.getByRole('heading', { name: 'История изменений статуса' })).toBeVisible();
+  await expect(device.getByRole('heading', { name: /История событий/ })).toBeVisible();
+  await expectPageNotCovered(page);
+  await capture(page, 'device-card');
+  await device.getByRole('button', { name: 'Закрыть' }).click();
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill('');
+  await page.getByLabel('Группа устройств').selectOption('Пилотная группа');
+  await expect(page.locator('tbody tr')).toHaveCount(6);
+  await page.getByLabel('Подразделение').selectOption('Бухгалтерия');
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  await capture(page, 'devices-filtered');
+
+  // Policies: create, test, save, publish, archive
+  await open(page, 'Политики');
+  await page.getByRole('button', { name: 'Создать политику' }).click();
+  const editor = page.getByRole('dialog');
+  const policyName = 'UI test ' + Date.now();
+  await editor.getByLabel('Название').fill(policyName);
+  await editor.getByLabel('Дата начала действия').waitFor();
+  await editor.getByRole('button', { name: 'Тестировать' }).click();
+  await expect(editor.getByText('Правило сработало', { exact: true })).toBeVisible();
+  await capture(page, 'policy-editor');
+  await editor.getByRole('button', { name: 'Сохранить черновик' }).click();
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(policyName);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr').first()).toContainText('черновик v1');
+  await page.locator('tbody tr').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(page.locator('tbody tr').first()).toContainText('действует v1');
+  await page.locator('tbody tr').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'В архив' }).click();
+  await page.getByRole('button', { name: 'Перенести в архив' }).click();
+  await expect(page.locator('tbody tr').first()).toContainText('В архиве');
+
+  // Manual document check never calls an unsupported format safe
+  await page.getByRole('button', { name: 'Проверить документ' }).click();
+  await page.getByRole('dialog').locator('input[type=file]').setInputFiles({ name: 'unsupported.zip', mimeType: 'application/zip', buffer: Buffer.from('synthetic') });
+  await page.getByRole('button', { name: 'Проверить содержимое' }).click();
+  await expect(page.getByText('Содержимое не проверено', { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
+
+  // Incident: add an investigation step
+  await open(page, 'Инциденты');
+  await page.locator('tbody tr').first().click();
+  const incident = page.getByRole('dialog');
+  await expect(incident.getByRole('heading', { name: 'История расследования' })).toBeVisible();
+  await incident.getByLabel('Статус').selectOption('investigating');
+  const comment = 'Проверено в браузерном сценарии ' + Date.now();
+  await incident.getByLabel('Комментарий').fill(comment);
+  await incident.getByRole('button', { name: 'Сохранить действие' }).click();
+  await expect(incident.getByText(comment, { exact: true })).toBeVisible();
+  await capture(page, 'incident-card');
+  await incident.getByRole('button', { name: 'Закрыть' }).click();
+
+  // The action is in the audit log, in plain words
+  await open(page, 'Журнал аудита');
+  await expect(page.getByText('Действие по инциденту', { exact: true }).first()).toBeVisible();
+
+  // Dark theme and a phone-width viewport
+  await page.getByRole('button', { name: 'Тёмная тема' }).click();
+  await open(page, 'Обзор');
+  await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
+  await capture(page, 'overview-dark');
+  await page.getByRole('button', { name: 'Светлая тема' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectContentFits(page);
+  await capture(page, 'overview-phone');
+  await page.getByRole('button', { name: 'Открыть навигацию' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отчёты', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Отчёты', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Результаты расследований' })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expectContentFits(page);
+  await capture(page, 'reports-phone');
+
+  expect(errors).toEqual([]);
 });

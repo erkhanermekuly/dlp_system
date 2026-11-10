@@ -1,24 +1,91 @@
-import {test,expect} from '@playwright/test';
-import {readFileSync} from 'node:fs';
-const password=readFileSync('../data/local-admin.txt','utf8').trim();
-test('operations: USB trust, scoped integration, audit diagnostics and encrypted evidence',async({page})=>{
- const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('/');await page.getByLabel('Логин',{exact:true}).fill('admin');await page.getByLabel('Пароль',{exact:true}).fill(password);await page.getByRole('button',{name:'Войти в систему'}).click();
- await page.getByRole('button',{name:'Управление защитой',exact:true}).click();
- await expect(page.getByRole('heading',{name:'Центр уведомлений'})).toBeVisible();
- await page.getByRole('button',{name:'Доверенные USB',exact:true}).click();
- const serial='UI-USB-'+Date.now();await page.getByLabel('Серийный номер',{exact:true}).fill(serial);await page.getByLabel('Название носителя',{exact:true}).fill('Браузерный тест USB');
- const future=new Date(Date.now()+86400000);future.setMinutes(future.getMinutes()-future.getTimezoneOffset());
- await page.getByLabel('Разрешён до',{exact:true}).fill(future.toISOString().slice(0,16));await page.getByLabel('Основание',{exact:true}).fill('Синтетическое разрешение браузерного теста');await page.getByRole('button',{name:'Сохранить разрешение'}).click();
- const item=page.locator('.operation-item').filter({hasText:serial});await expect(item).toBeVisible();await item.getByRole('button',{name:'Отозвать',exact:true}).click();await expect(item.getByText('Отозван',{exact:true})).toBeVisible();
- await page.getByRole('button',{name:'Интеграции',exact:true}).click();await page.getByLabel('Название',{exact:true}).fill('UI proxy '+Date.now());await page.getByRole('combobox',{name:'Канал',exact:true}).selectOption('web');await page.getByRole('combobox',{name:'Устройство, от имени которого принимаются события'}).selectOption({index:1});await page.getByRole('button',{name:'Выдать токен'}).click();await expect(page.locator('.secret')).toBeVisible();
- await page.getByRole('button',{name:'Диагностика',exact:true}).click();await expect(page.getByText('Подписи проверены',{exact:true})).toBeVisible();await page.screenshot({path:'../data/operations-desktop.png',fullPage:true});
- await page.getByRole('button',{name:'Хранение данных',exact:true}).click();await expect(page.getByRole('heading',{name:'Кандидаты на удаление'})).toBeVisible();
- await page.getByRole('button',{name:'Испытания Block',exact:true}).click();await expect(page.getByText('Введите PHYSICAL_WRITE_DENIED_AND_ROLLBACK_TESTED')).toBeVisible();
- await page.getByRole('button',{name:'Инциденты',exact:true}).click();await page.locator('tbody tr').first().click();
- await expect(page.getByRole('heading',{name:'Защищённые доказательства',exact:true})).toBeVisible();
- const filename='browser-evidence-'+Date.now()+'.txt';await page.getByLabel('Файл доказательства').setInputFiles({name:filename,mimeType:'text/plain',buffer:Buffer.from('Synthetic evidence only')});await page.getByRole('button',{name:'Добавить до 1 MiB'}).click();await expect(page.getByText(filename,{exact:true})).toBeVisible();await page.locator('.evidence-item').filter({hasText:filename}).getByLabel('Запрет автоудаления').check();
- const download=page.waitForEvent('download');await page.locator('.evidence-item').filter({hasText:filename}).getByRole('link',{name:'Скачать'}).click();expect((await download).suggestedFilename()).toBe(filename);
- await page.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('button',{name:'Настройки',exact:true}).click();await expect(page.getByRole('heading',{name:'Пароль, резервные коды и сессии'})).toBeVisible();
- expect(errors).toEqual([]);
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { capture, open, signIn, watchErrors } from './helpers';
+
+test('operations: alert handling, coverage report, notifications, reports, evidence and registration', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+  const suffix = Date.now().toString();
+  const hostname = 'UI-ERROR-' + suffix;
+
+  // A synthetic agent reports a queue overflow
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic browser monitor' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.2.0' } });
+  expect(enrollment.ok()).toBe(true);
+  const identity = await enrollment.json();
+  const sent = await page.request.post('/api/v1/agents/events:batch', {
+    headers: { Authorization: 'Bearer ' + identity.agent_token },
+    data: { events: [{ event_id: randomUUID(), event_type: 'agent.queue_overflow', occurred_at: new Date().toISOString(), details: { dropped_total: 42, synthetic: true } }] },
+  });
+  expect(sent.ok()).toBe(true);
+
+  // Operational alert: check now, open, acknowledge
+  await open(page, 'Оперативные тревоги');
+  await page.getByLabel('Тип тревоги').selectOption('agent_error');
+  await page.getByRole('button', { name: 'Проверить сейчас' }).click();
+  const alertRow = page.locator('tbody tr').filter({ hasText: hostname });
+  await expect(alertRow).toBeVisible();
+  await alertRow.click();
+  const alert = page.getByRole('dialog');
+  await alert.getByLabel('Комментарий к тревоге').fill('Синтетическая проверка переполнения очереди');
+  await alert.getByRole('button', { name: 'Принять в работу' }).click();
+  await expect(alertRow).toContainText('Принята в работу');
+  await page.getByRole('tab', { name: 'Пороги и сроки' }).click();
+  await expect(page.getByLabel('Нет связи с агентом, секунд')).toHaveValue('180');
+  await page.getByRole('tab', { name: 'Резервные копии' }).click();
+  await expect(page.getByRole('heading', { name: 'Результаты резервирования' })).toBeVisible();
+  await capture(page, 'alerts');
+
+  // Coverage snapshot: download and verify
+  await open(page, 'Покрытие защиты');
+  await expect(page.getByRole('heading', { name: 'Каналы контроля' })).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Скачать проверяемый отчёт' }).click();
+  const report = readFileSync((await (await downloading).path())!);
+  expect(JSON.parse(report.toString()).report.schema).toBe('university-dlp.readiness.v1');
+  await page.getByLabel('Файл отчёта JSON').setInputFiles({ name: 'readiness.json', mimeType: 'application/json', buffer: report });
+  await page.getByRole('button', { name: 'Проверить целостность' }).click();
+  await expect(page.getByText('Целостность отчёта подтверждена. Снимок может быть устаревшим.', { exact: true })).toBeVisible();
+
+  // Reports of the specification
+  await open(page, 'Отчёты');
+  for (const title of ['События по периодам', 'Инциденты по критичности', 'Нарушения по подразделениям', 'Часто срабатывающие политики', 'Устройства без связи', 'Устаревшие версии агентов', 'Применение политик', 'Результаты расследований']) {
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+  }
+  await capture(page, 'reports');
+
+  // Evidence on an incident: upload, hold, download
+  await open(page, 'Инциденты');
+  await page.locator('tbody tr').first().click();
+  const incident = page.getByRole('dialog');
+  await expect(incident.getByRole('heading', { name: 'Защищённые доказательства' })).toBeVisible();
+  const filename = 'browser-evidence-' + suffix + '.txt';
+  await incident.getByLabel('Файл доказательства').setInputFiles({ name: filename, mimeType: 'text/plain', buffer: Buffer.from('Synthetic evidence only') });
+  await incident.getByRole('button', { name: 'Добавить доказательство' }).click();
+  await expect(incident.getByText(filename, { exact: true })).toBeVisible();
+  await incident.getByRole('checkbox', { name: 'Запрет автоудаления' }).last().check();
+  const evidence = page.waitForEvent('download');
+  await incident.getByRole('link', { name: 'Скачать' }).last().click();
+  expect((await evidence).suggestedFilename()).toBe(filename);
+  await incident.getByRole('button', { name: 'Закрыть' }).click();
+
+  // Notifications centre
+  await open(page, 'Уведомления');
+  await expect(page.getByRole('heading', { name: 'Центр уведомлений' })).toBeVisible();
+
+  // Registration of the synthetic computer is revoked from its card
+  await open(page, 'Устройства');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  await page.locator('tbody tr').first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  const revoke = page.getByRole('dialog').filter({ hasText: 'Учётные данные агента' });
+  await revoke.getByLabel('Основание').fill('Браузерный сценарий: синтетический компьютер');
+  await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  await expect(page.locator('tbody tr').first()).toContainText('Не зарегистрирован');
+  const heartbeat = await page.request.post('/api/v1/agents/heartbeat', { headers: { Authorization: 'Bearer ' + identity.agent_token }, data: {} });
+  expect(heartbeat.status()).toBe(401);
+
+  expect(errors).toEqual([]);
 });
