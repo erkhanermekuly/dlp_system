@@ -20,7 +20,10 @@ class PolicyInput(BaseModel):
     create_incident: bool = True
     inspect_content: bool = False
     minimum_matches: int = Field(default=1, ge=1, le=1000)
-    usb_action: Literal['observe', 'deny_write'] = 'observe'
+    # deny_write: removable disks become read-only; deny_all: removable disks are neither readable nor writable.
+    usb_action: Literal['observe', 'deny_write', 'deny_all'] = 'observe'
+    # File channel only: restrict the rule to files written to removable media (optionally untrusted media only).
+    location: Literal['any', 'removable', 'untrusted_removable'] = 'any'
     # «Дата начала действия»: ISO 8601 with a time zone, or empty for immediate effect after publication.
     effective_from: str = Field(default='', max_length=40)
     # Ask the agent to show the workstation user a notice when this policy matches (agent-side opt-in).
@@ -38,6 +41,8 @@ class PolicyInput(BaseModel):
             self.effective_from = moment.astimezone(timezone.utc).isoformat()
         else:
             self.effective_from = ''
+        if self.location != 'any' and self.channel != 'file':
+            raise ValueError('Ограничение «съёмный носитель» применимо только к файловому каналу')
         if self.condition in ('keyword', 'regex', 'extension') and not self.value.strip():
             raise ValueError('Укажите значение условия')
         if self.condition == 'regex':
@@ -59,7 +64,14 @@ def assigned(config, endpoint):
 def matches(config, event_type, details, local_match=False):
     if event_type.split('.')[0] != config['channel']:
         return False
-    haystack = ' '.join(str(details.get(k, '')) for k in ('path', 'filename', 'text', 'domain', 'serial', 'device_type')).lower()
+    location = config.get('location', 'any')
+    if location != 'any':
+        # «Запись на съёмный носитель»: the agent marks such files; trust of the medium is decided by the server.
+        if details.get('removable') is not True:
+            return False
+        if location == 'untrusted_removable' and details.get('trusted') is not False:
+            return False
+    haystack =' '.join(str(details.get(k, '')) for k in ('path', 'filename', 'text', 'domain', 'serial', 'device_type')).lower()
     if any(x.lower() in haystack for x in config.get('exceptions', []) if x):
         return False
     condition, value = config['condition'], config.get('value', '')

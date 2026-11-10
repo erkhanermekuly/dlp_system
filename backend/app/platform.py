@@ -106,11 +106,17 @@ def block_publish_error(db,config):
     if config['mode']=='approval':
         return 'Approval управляет запросами доверия USB, но не перехватывает операцию. Этот режим нельзя публиковать как блокировку.'
     if config['mode']!='block':return None
-    if config['channel']!='usb' or config.get('condition')!='any' or config.get('usb_action')!='deny_write' or config.get('exceptions') or not config.get('endpoint_ids'):
-        return 'Block поддерживает только USB / любое событие / deny_write без исключений, с явно перечисленными испытанными устройствами. Это запрет записи на все съёмные диски.'
+    if config['channel']!='usb' or config.get('condition')!='any' or config.get('usb_action') not in ('deny_write','deny_all') or config.get('exceptions') or not config.get('endpoint_ids'):
+        return 'Block поддерживает только USB / любое событие / deny_write или deny_all без исключений, с явно перечисленными испытанными устройствами. Запрет действует на все съёмные диски.'
+    mechanism=enforcement_mechanism(config)
     for endpoint_id in config['endpoint_ids']:
         endpoint=db.get(Endpoint,endpoint_id)
-        test=db.scalar(select(EnforcementTest).where(EnforcementTest.endpoint_id==endpoint_id,EnforcementTest.expires_at>now()).order_by(EnforcementTest.tested_at.desc()).limit(1))
+        # The protocol must describe this very mechanism: a write-only test does not admit a full read+write ban.
+        test=db.scalar(select(EnforcementTest).where(EnforcementTest.endpoint_id==endpoint_id,EnforcementTest.mechanism==mechanism,EnforcementTest.expires_at>now()).order_by(EnforcementTest.tested_at.desc()).limit(1))
         if not endpoint or not endpoint.enabled or 'usb.policy' not in endpoint.capabilities or not test or test.os!=endpoint.os or test.agent_version!=endpoint.agent_version:
-            return 'Для каждого целевого устройства нужен действующий протокол фактического запрета на этой ОС и версии агента.'
+            return 'Для каждого целевого устройства нужен действующий протокол фактического запрета именно этим механизмом на этой ОС и версии агента.'
     return None
+
+def enforcement_mechanism(config):
+    """Windows Removable Storage Access mechanism requested by a Block policy."""
+    return 'windows.removable_storage.'+('deny_all' if config.get('usb_action')=='deny_all' else 'deny_write')

@@ -6,7 +6,7 @@ from .database import (Role, Permission, RolePermission, UserRole, User, Departm
     EndpointGroupMember, AgentVersion, DeviceInventory, PolicyAssignment, now)
 
 # Version of the agent built from this source tree. Administrators change the target in the console.
-AGENT_TARGET_DEFAULT = '0.2.2'
+AGENT_TARGET_DEFAULT = '0.3.0'
 
 ROLE_NAMES = {'system_admin': 'Системный администратор', 'dlp_admin': 'Администратор DLP', 'analyst': 'Аналитик ИБ',
               'auditor': 'Аудитор', 'manager': 'Руководитель подразделения', 'endpoint_user': 'Пользователь компьютера'}

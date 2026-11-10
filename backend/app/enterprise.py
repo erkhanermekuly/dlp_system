@@ -19,6 +19,7 @@ from .database import (Session, User, LoginSession, UserSecurity, TrustedDevice,
     Evidence, Notification, NotificationRead, Integration, Endpoint, Incident, Event,
     Setting, Enrollment, AgentRelease, EnforcementTest, PolicyReview, PolicyVersion, Policy, AuditSeal, OperationalAlert, BackupRun, IncidentEvent, now)
 from .registry import ensure_department, ensure_group, note_version, target_version
+from .notifier import status as mail_status
 from .classification import CATALOG
 from .watchdog import configuration as monitor_configuration
 from .platform import audit_integrity, evidence_cipher, canonical
@@ -77,6 +78,8 @@ class EnforcementInput(BaseModel):
     expires_at: AwareDatetime
     notes: str = Field(min_length=30,max_length=5000)
     confirmation: Literal['PHYSICAL_WRITE_DENIED_AND_ROLLBACK_TESTED']
+    # Which Windows mechanism the physical test covered; a protocol admits only that mechanism to Block.
+    mechanism: Literal['windows.removable_storage.deny_write','windows.removable_storage.deny_all']='windows.removable_storage.deny_write'
 
 class ReviewInput(BaseModel):
     version: int = Field(ge=1)
@@ -150,8 +153,8 @@ def install(app,m):
         expiry=future(body.expires_at)
         if body.expires_at>datetime.now(timezone.utc)+timedelta(days=30): raise HTTPException(422,'Срок испытания не более 30 дней')
         evidence.legal_hold=True
-        t=EnforcementTest(endpoint_id=endpoint.id,mechanism='windows.removable_storage.deny_write',os=endpoint.os,agent_version=endpoint.agent_version,expires_at=expiry,tester=u.username,evidence_id=evidence.id,notes=body.notes)
-        db.add(t);db.flush();m.audit(db,u.username,'enforcement.test_attested',t.id,{'endpoint_id':endpoint.id,'evidence_id':evidence.id,'confirmation':body.confirmation});db.commit()
+        t=EnforcementTest(endpoint_id=endpoint.id,mechanism=body.mechanism,os=endpoint.os,agent_version=endpoint.agent_version,expires_at=expiry,tester=u.username,evidence_id=evidence.id,notes=body.notes)
+        db.add(t);db.flush();m.audit(db,u.username,'enforcement.test_attested',t.id,{'endpoint_id':endpoint.id,'evidence_id':evidence.id,'mechanism':body.mechanism,'confirmation':body.confirmation});db.commit()
         return {'id':t.id,'note':'Протокол подтверждён ответственным администратором; сервер не выполнял физическое испытание самостоятельно.'}
 
     @app.get('/api/v1/auth/security')
@@ -376,7 +379,7 @@ def install(app,m):
 
     @app.get('/api/v1/operations/status')
     def operations(u=Depends(permission('settings')),db=Depends(dbdep)):
-        return {'version':app.version,'database':db.bind.dialect.name,'mfa_required':m.MFA_REQUIRED,'secure_cookies':m.COOKIE_SECURE,'audit':audit_integrity(db),'unverified_enforcement':True,'agent_target_version':target_version(db),'counts':{name:db.scalar(select(func.count()).select_from(cls)) for name,cls in [('endpoints',Endpoint),('events',Event),('incidents',Incident),('evidence',Evidence)]}}
+        return {'version':app.version,'database':db.bind.dialect.name,'mfa_required':m.MFA_REQUIRED,'secure_cookies':m.COOKIE_SECURE,'audit':audit_integrity(db),'unverified_enforcement':True,'agent_target_version':target_version(db),'mail':mail_status(),'counts':{name:db.scalar(select(func.count()).select_from(cls)) for name,cls in [('endpoints',Endpoint),('events',Event),('incidents',Incident),('evidence',Evidence)]}}
 
     @app.get('/api/v1/metrics/prometheus')
     def service_metrics(request:Request,db=Depends(dbdep)):

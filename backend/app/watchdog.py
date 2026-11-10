@@ -6,7 +6,7 @@ from datetime import datetime,timezone,timedelta
 from sqlalchemy import select, text
 from .database import (Session,OperationalAlert,BackupRun,Endpoint,Publication,Incident,
     EnforcementTest,Event,Setting,Integration,User,now)
-from .platform import signed_audit,effective_publications
+from .platform import signed_audit,effective_publications,enforcement_mechanism
 from .rules import assigned
 
 DEFAULTS={'offline_seconds':180,'delivery_grace_seconds':180,'backup_max_hours':24,'restore_max_days':30,
@@ -36,8 +36,8 @@ def conditions(db,clock=None):
         integration_coverage[source.channel].update(source.endpoint_ids)
     latest_tests={}
     if any(p.config['mode']=='block' for p in publications):
-        for test in db.scalars(select(EnforcementTest).where(EnforcementTest.mechanism=='windows.removable_storage.deny_write').order_by(EnforcementTest.tested_at).execution_options(yield_per=500)):
-            latest_tests[test.endpoint_id]=test
+        for test in db.scalars(select(EnforcementTest).order_by(EnforcementTest.tested_at).execution_options(yield_per=500)):
+            latest_tests[(test.endpoint_id,test.mechanism)]=test
     def add(key,kind,title,severity='high',endpoint_id=None,incident_id=None,details=None):
         found[key]={'kind':kind,'title':title,'severity':severity,'endpoint_id':endpoint_id,'incident_id':incident_id,'details':details or {}}
     for e in endpoints.values():
@@ -49,7 +49,7 @@ def conditions(db,clock=None):
             add('coverage:'+e.id,'policy_missing','Нет назначенных политик: '+e.hostname,endpoint_id=e.id)
         for p in scoped:
             if p.config['mode']=='block':
-                test=latest_tests.get(e.id)
+                test=latest_tests.get((e.id,enforcement_mechanism(p.config)))
                 if not test or timestamp(test.expires_at)<=clock or test.os!=e.os or test.agent_version!=e.agent_version or 'usb.policy' not in e.capabilities:
                     add('enforcement:'+e.id+':'+p.policy_id,'enforcement_review','Требуется повторное испытание USB: '+e.hostname,'critical',e.id,details={'policy_id':p.policy_id,'version':p.version,'effect':'Тревога не отменяет и не подтверждает действующий системный запрет'})
             grace=max(timestamp(e.enrolled_at),in_force_since(p))+timedelta(seconds=config['delivery_grace_seconds'])

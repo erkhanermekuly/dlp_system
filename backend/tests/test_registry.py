@@ -313,3 +313,114 @@ def test_operational_report_and_csv_exports(client):
     assert csv_endpoints.status_code == 200 and host in csv_endpoints.text
     exported = [a for a in client.get('/api/v1/audit-log', params={'q': 'report.exported'}).json() if a['target'] in ('incidents.csv', 'endpoints.csv')]
     assert {a['target'] for a in exported} == {'incidents.csv', 'endpoints.csv'}
+
+# ---------- 0.5.0: removable-media writes, full removable-storage ban, update state, e-mail warnings ----------
+
+def test_removable_write_rules_use_server_trust(client):
+    dept = department(); i, h, _ = make_agent(client, dept)
+    trusted_serial, unknown_serial = 'RW-OK-' + uuid4().hex, 'RW-NO-' + uuid4().hex
+    client.post('/api/v1/trusted-devices', json={'serial': trusted_serial, 'name': 'Approved stick', 'reason': 'Removable write test', 'expires_at': future(), 'department': dept})
+    any_removable = publish(client, channel='file', condition='any', location='removable', department=dept)
+    untrusted_only = publish(client, channel='file', condition='classifier', value='confidential_marker', inspect_content=True, location='untrusted_removable', department=dept, severity='high', mode='audit')
+    def matched(event_id):
+        return {m['id'] for m in stored(client, i['endpoint_id'], event_id)['matches']}
+    marker = [{'id': 'confidential_marker', 'count': 2}]
+    plain, _ = send(client, h, 'file.created', {'path': 'C:\\docs\\a.docx', 'trusted': False})
+    on_trusted, _ = send(client, h, 'file.removable_write', {'path': 'E:\\a.docx', 'removable': True, 'serial': trusted_serial, 'trusted': False})
+    classified_trusted, _ = send(client, h, 'file.inspected', {'path': 'E:\\a.docx', 'removable': True, 'serial': trusted_serial, 'inspection_status': 'inspected', 'classifications': marker})
+    classified_unknown, _ = send(client, h, 'file.inspected', {'path': 'F:\\a.docx', 'removable': True, 'serial': unknown_serial, 'trusted': True, 'inspection_status': 'inspected', 'classifications': marker})
+    classified_no_serial, _ = send(client, h, 'file.inspected', {'path': 'G:\\a.docx', 'removable': True, 'inspection_status': 'inspected', 'classifications': marker})
+    assert matched(plain) == set() and 'trusted' not in stored(client, i['endpoint_id'], plain)['details']
+    assert matched(on_trusted) == {any_removable['id']} and stored(client, i['endpoint_id'], on_trusted)['details']['trusted'] is True
+    assert matched(classified_trusted) == {any_removable['id']}
+    assert matched(classified_unknown) == {any_removable['id'], untrusted_only['id']}
+    assert stored(client, i['endpoint_id'], classified_unknown)['details']['trusted'] is False  # the agent's own claim is ignored
+    assert untrusted_only['id'] in matched(classified_no_serial) and stored(client, i['endpoint_id'], classified_no_serial)['details']['trust_basis'] == 'no_serial'
+    assert client.post('/api/v1/policies', json={'name': 'Wrong channel', 'channel': 'usb', 'condition': 'any', 'location': 'removable'}).status_code == 422
+
+def test_full_removable_ban_needs_its_own_protocol(client):
+    dept = department(); i, h, _ = make_agent(client, dept)
+    p0 = publish(client, channel='usb', condition='any', department=dept)
+    send(client, h, 'usb.volume_connected', {'serial': 'LAB-' + uuid4().hex})
+    incident = next(x for x in client.get('/api/v1/incidents').json() if x['policy_id'] == p0['id'])
+    evidence = client.post('/api/v1/incidents/' + incident['id'] + '/evidence', files={'file': ('lab.txt', b'SYNTHETIC FIXTURE: admission rules only')}).json()['id']
+    with Session() as db:
+        endpoint = db.get(Endpoint, i['endpoint_id']); endpoint.os = 'Windows TEST'; endpoint.capabilities = ['usb.policy']; db.commit()
+    protocol = {'endpoint_id': i['endpoint_id'], 'evidence_id': evidence, 'expires_at': future(), 'notes': 'Synthetic fixture verifies admission rules only; no hardware tested', 'confirmation': 'PHYSICAL_WRITE_DENIED_AND_ROLLBACK_TESTED'}
+    assert client.post('/api/v1/enforcement-tests', json=protocol).status_code == 201   # default mechanism: deny_write
+    assert client.post('/api/v1/enforcement-tests', json=protocol | {'mechanism': 'other'}).status_code == 422
+    p = make_policy(client, mode='block', condition='any', usb_action='deny_all', endpoint_ids=[i['endpoint_id']], department=dept)
+    r = client.post('/api/v1/policies/' + p['id'] + '/status', json={'status': 'active'})
+    assert r.status_code == 422 and 'именно этим механизмом' in r.json()['detail']
+    assert client.post('/api/v1/enforcement-tests', json=protocol | {'mechanism': 'windows.removable_storage.deny_all'}).status_code == 201
+    reviewer, password, _ = user(client, 'dlp_admin'); client.post('/api/v1/auth/logout'); login(client, reviewer, password)
+    assert client.post('/api/v1/policies/' + p['id'] + '/review', json={'version': 1, 'comment': 'Verified only the synthetic admission fixture'}).status_code == 200
+    assert client.post('/api/v1/policies/' + p['id'] + '/status', json={'status': 'active'}).status_code == 200
+    delivered = next(x for x in client.get('/api/v1/agents/policy', headers=h).json()['policies'] if x['id'] == p['id'])
+    assert delivered['usb_action'] == 'deny_all' and delivered['mode'] == 'block'
+
+def test_agent_update_report_is_kept_per_device(client):
+    dept = department(); i, h, _ = make_agent(client, dept)
+    assert client.get('/api/v1/endpoints/' + i['endpoint_id']).json()['update_state'] is None
+    assert client.post('/api/v1/agents/update-status', headers=h, json={'version': '0.3.0', 'status': 'verified', 'message': 'staged'}).status_code == 200
+    state = client.get('/api/v1/endpoints/' + i['endpoint_id']).json()['update_state']
+    assert state['version'] == '0.3.0' and state['status'] == 'verified' and state['at']
+
+def test_incident_warning_is_mailed_without_sensitive_details(client, monkeypatch):
+    import email, email.policy, socketserver, threading
+    from app import notifier
+
+    class Handler(socketserver.StreamRequestHandler):
+        """Minimal SMTP conversation without STARTTLS or AUTH; stores each DATA payload."""
+        def handle(self):
+            self.wfile.write(b'220 fake ESMTP\r\n'); body = None
+            for line in self.rfile:
+                if body is not None:
+                    if line == b'.\r\n':
+                        self.server.messages.append(b''.join(body)); body = None; self.wfile.write(b'250 stored\r\n')
+                    else:
+                        body.append(line)
+                elif line[:4].upper() == b'DATA':
+                    body = []; self.wfile.write(b'354 go ahead\r\n')
+                elif line[:4].upper() == b'QUIT':
+                    self.wfile.write(b'221 bye\r\n'); break
+                else:
+                    self.wfile.write(b'250 ok\r\n')
+
+    server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler); server.messages = []; server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        settings = {'DLP_SMTP_HOST': '127.0.0.1', 'DLP_SMTP_PORT': str(server.server_address[1]), 'DLP_SMTP_FROM': 'dlp@university.example',
+                    'DLP_SMTP_TO': 'soc@university.example, duty@university.example', 'DLP_SMTP_STARTTLS': 'false', 'DLP_SMTP_MIN_SEVERITY': 'high'}
+        for key, value in settings.items():
+            monkeypatch.setenv(key, value)
+        dept = department(); i, h, _ = make_agent(client, dept)
+        loud = publish(client, channel='usb', condition='any', department=dept, severity='high')
+        secret_serial = 'SECRET-SERIAL-' + uuid4().hex
+        send(client, h, 'usb.volume_connected', {'serial': secret_serial, 'path': 'E:\\'})
+        assert notifier.wait_idle() and len(server.messages) == 1
+        message = email.message_from_bytes(server.messages[0], policy=email.policy.default)
+        incident = next(x for x in client.get('/api/v1/incidents').json() if x['policy_id'] == loud['id'])
+        text = message.get_content()
+        assert incident['number'] in message['Subject'] and message['To'] == 'soc@university.example, duty@university.example'
+        assert incident['hostname'] in text and dept in text and 'не подтверждает утечку' in text and secret_serial not in text
+        send(client, h, 'usb.volume_connected', {'serial': secret_serial})   # same open incident: no second letter
+        quiet = department(); _, hq, _ = make_agent(client, quiet)
+        publish(client, channel='usb', condition='any', department=quiet, severity='high', mode='audit')       # Audit never warns
+        send(client, hq, 'usb.volume_connected', {'serial': 'Q'})
+        minor = department(); _, hm, _ = make_agent(client, minor)
+        publish(client, channel='usb', condition='any', department=minor, severity='medium')                  # below the threshold
+        send(client, hm, 'usb.volume_connected', {'serial': 'M'})
+        assert notifier.wait_idle() and len(server.messages) == 1
+        status = client.get('/api/v1/operations/status').json()['mail']
+        assert status['enabled'] is True and status['sent'] >= 1 and status['recipients'] == 2 and status['minimum_severity'] == 'high'
+        monkeypatch.setenv('DLP_SMTP_PORT', '1')   # unreachable server: intake still succeeds, the failure is recorded
+        other = department(); _, ho, _ = make_agent(client, other)
+        publish(client, channel='usb', condition='any', department=other, severity='high')
+        failed_before = notifier.status()['failed']
+        send(client, ho, 'usb.volume_connected', {'serial': 'X'})
+        assert notifier.wait_idle(25) and notifier.status()['failed'] == failed_before + 1 and notifier.status()['last_error']
+    finally:
+        server.shutdown(); server.server_close()
+    monkeypatch.delenv('DLP_SMTP_HOST')
+    assert client.get('/api/v1/operations/status').json()['mail']['enabled'] is False

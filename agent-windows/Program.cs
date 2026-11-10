@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Management;
 using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
+using Microsoft.Win32;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -76,7 +77,46 @@ if (args.Contains("--self-test"))
         try { Environment.SetEnvironmentVariable("DLP_USER_NOTICES_ENABLED", null); if (UserNotice.Show("t", "must stay hidden")) throw new Exception("User notice shown without local opt-in"); }
         finally { Environment.SetEnvironmentVariable("DLP_USER_NOTICES_ENABLED", priorNotices); }
         if (UserNotice.Clip(new string('x', 900), 500).Length != 500) throw new Exception("Notice text is not bounded");
-        Console.WriteLine("PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce and opt-in user notices");
+        // Files written to a removable volume: baseline is silent, a copy is reported once after it settles.
+        string stick = Path.Combine(folder, "stick"); Directory.CreateDirectory(Path.Combine(stick, "docs"));
+        File.WriteAllText(Path.Combine(stick, "already-there.txt"), "old");
+        var scanner = new RemovableVolumeScanner(stick + "\\");
+        if (scanner.Scan().Count != 0) throw new Exception("Baseline scan reported existing files");
+        string copied = Path.Combine(stick, "docs", "copied.txt"); File.WriteAllText(copied, "part");
+        if (scanner.Scan().Count != 0) throw new Exception("Unsettled file was reported");
+        File.WriteAllText(copied, "part and the rest");
+        if (scanner.Scan().Count != 0) throw new Exception("File still being written was reported");
+        var settled = scanner.Scan();
+        if (settled.Count != 1 || settled[0].Operation != "created" || settled[0].Path != copied || settled[0].Size != 17) throw new Exception("Settled copy was not reported exactly once");
+        if (scanner.Scan().Count != 0) throw new Exception("Unchanged file was reported again");
+        File.AppendAllText(Path.Combine(stick, "already-there.txt"), " plus"); scanner.Scan();
+        var edited = scanner.Scan();
+        if (edited.Count != 1 || edited[0].Operation != "modified") throw new Exception("Modification of an existing file was not reported");
+        var limited = new RemovableVolumeScanner(stick + "\\", maxEntries: 1); limited.Scan();
+        File.WriteAllText(Path.Combine(stick, "beyond-limit.txt"), "x"); limited.Scan();
+        if (!limited.Truncated || limited.Scan().Any(c => c.Operation == "created")) throw new Exception("Partial listing invented a created file or hid the limit");
+        Directory.Delete(stick, true);
+        if (scanner.Scan().Count != 0) throw new Exception("Unplugged volume produced events");
+        // Removable-storage policy values, exercised in a per-user sandbox key (never the real policy location).
+        string sandbox = @"Software\UniversityDlpSelfTest\" + Guid.NewGuid();
+        string usbState = Path.Combine(folder, "usb"); Directory.CreateDirectory(usbState);
+        JsonElement[] Rule(string mode, string action) => [JsonSerializer.SerializeToElement(new { channel = "usb", mode, usb_action = action })];
+        int? Value(string name) { using var k = Registry.CurrentUser.OpenSubKey(sandbox); return k?.GetValue(name) as int?; }
+        try
+        {
+            using (var seed = Registry.CurrentUser.CreateSubKey(sandbox)) seed.SetValue("Deny_Write", 0, RegistryValueKind.DWord);   // a value set earlier by an administrator
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("block", "deny_write"), usbState) != "configured_pending_test" || Value("Deny_Write") != 1 || Value("Deny_Read") != null) throw new Exception("deny_write was not configured");
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("block", "deny_all"), usbState) != "configured_pending_test" || Value("Deny_Write") != 1 || Value("Deny_Read") != 1) throw new Exception("deny_all was not configured");
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("block", "deny_write"), usbState) != "configured_pending_test" || Value("Deny_Write") != 1 || Value("Deny_Read") != null) throw new Exception("Narrowing deny_all to deny_write did not restore Deny_Read");
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("audit", "observe"), usbState) != "audit" || Value("Deny_Write") != 0 || File.Exists(Path.Combine(usbState, "usb-policy-original.bin"))) throw new Exception("Rollback did not restore the administrator's original value");
+            UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("block", "deny_all"), usbState);
+            using (var other = Registry.CurrentUser.OpenSubKey(sandbox, true)) other!.SetValue("Deny_Read", 0, RegistryValueKind.DWord);   // another management plane intervenes
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("audit", "observe"), usbState) != "conflict" || Value("Deny_Write") != 1 || Value("Deny_Read") != 0) throw new Exception("Conflicting value was overwritten on rollback");
+            using (var other = Registry.CurrentUser.OpenSubKey(sandbox, true)) other!.SetValue("Deny_Write", "text");
+            if (UsbControl.ApplyTo(Registry.CurrentUser, sandbox, Rule("block", "deny_write"), usbState) != "conflict") throw new Exception("Foreign value type was not treated as a conflict");
+        }
+        finally { Registry.CurrentUser.DeleteSubKeyTree(@"Software\UniversityDlpSelfTest", false); }
+        Console.WriteLine("PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key");
     }
     finally { SqliteConnection.ClearAllPools(); Directory.Delete(folder, true); }
     return;
@@ -192,6 +232,19 @@ sealed class AgentWorker : BackgroundService
         string sessionUser = InteractiveUser();
         queue.UserProvider = () => sessionUser;
         var debouncer = new ChangeDebouncer();
+        // Removable volumes attached right now: a scanner for written files plus what is known about the medium.
+        var removable = new ConcurrentDictionary<string, (RemovableVolumeScanner Scanner, Dictionary<string, object> Device)>(StringComparer.OrdinalIgnoreCase);
+        void TrackVolume(string volume, Dictionary<string, object> device) { string key = volume.TrimEnd('\\') + "\\"; removable[key] = (new RemovableVolumeScanner(key), device); }
+        (RemovableVolumeScanner Scanner, Dictionary<string, object> Device)? VolumeOf(string path)
+        {
+            foreach (var item in removable) if (path.StartsWith(item.Key, StringComparison.OrdinalIgnoreCase)) return item.Value;
+            return null;
+        }
+        static void AddMedium(Dictionary<string, object?> details, Dictionary<string, object> device)
+        {
+            details["removable"] = true;
+            foreach (string name in new[] { "serial", "model", "pnp_device_id", "transport", "lab_volume" }) if (device.TryGetValue(name, out var value)) details[name] = value;
+        }
         AgentIdentity? identity = null;
         if (File.Exists(identityPath))
         {
@@ -217,7 +270,8 @@ sealed class AgentWorker : BackgroundService
                     // Inspect the settled content once: wait (bounded) until the writer has been quiet for a moment.
                     for(int waited=0;waited<20 && debouncer.QuietFor(item.path,Environment.TickCount64)<700;waited++)await Task.Delay(250,stoppingToken);
                     debouncer.EndInspection(item.path);
-                    if(!ApprovedPath(item.path,approvedRoots)){queue.Add("file.inspection_failed",new {path=item.path,inspection_status="not_inspected",reason="outside_scope_or_reparse_point"});continue;}
+                    // Content may be read only inside the directories chosen at installation and on attached removable volumes.
+                    if(!ApprovedPath(item.path,approvedRoots.Concat(removable.Keys).ToArray())){queue.Add("file.inspection_failed",new {path=item.path,inspection_status="not_inspected",reason="outside_scope_or_reparse_point"});continue;}
                     var result=await ContentInspection.InspectIsolated(item.path,stoppingToken);
                     var status=result.GetProperty("status").GetString();
                     var classifications=status=="inspected"?ContentInspection.Classify(result.GetProperty("text").GetString()??""):[];
@@ -237,7 +291,9 @@ sealed class AgentWorker : BackgroundService
                             if(matched)ruleMatches.Add(new {policy_id=policy.GetProperty("id").GetString(),version=policy.GetProperty("version").GetInt32()});
                         }
                     }
-                    queue.Add("file.inspected",new {path=item.path,inspection_status=ruleErrors.Count>0?"not_inspected":status,classifications,local_rule_matches=ruleMatches,rule_errors=ruleErrors,enforcement_status="audit",reason=result.GetProperty("reason").GetString()},classifications.Count>0||ruleMatches.Count>0?2:1);
+                    var inspected=new Dictionary<string,object?>{["path"]=item.path,["inspection_status"]=ruleErrors.Count>0?"not_inspected":status,["classifications"]=classifications,["local_rule_matches"]=ruleMatches,["rule_errors"]=ruleErrors,["enforcement_status"]="audit",["reason"]=result.GetProperty("reason").GetString()};
+                    if(VolumeOf(item.path) is {} medium)AddMedium(inspected,medium.Device);
+                    queue.Add("file.inspected",inspected,classifications.Count>0||ruleMatches.Count>0?2:1);
                 }
                 catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException){debouncer.EndInspection(item.path);queue.Add("file.inspection_failed",new {path=item.path,inspection_status="not_inspected",reason=ex.GetType().Name});}
             }
@@ -271,23 +327,78 @@ sealed class AgentWorker : BackgroundService
         {
             var removableVolumes = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Removable))
+            {
                 removableVolumes.TryAdd(d.Name.TrimEnd('\\'), 0);
+                TrackVolume(d.Name, UsbControl.Inventory(d.Name));
+            }
             usb = new ManagementEventWatcher(new WqlEventQuery("SELECT * FROM Win32_VolumeChangeEvent WHERE EventType = 2 OR EventType = 3"));
             usb.EventArrived += (_, e) =>
             {
-                if (!Observe("usb")) return;
                 string driveName = e.NewEvent["DriveName"]?.ToString() ?? "";
                 bool connected = Convert.ToInt32(e.NewEvent["EventType"]) == 2;
-                if (!connected) { if(removableVolumes.TryRemove(driveName.TrimEnd('\\'),out var removed)) queue.Add("usb.volume_removed",new {path=driveName,enforcement_status="audit",transport="unknown"}); return; }
+                if (!connected)
+                {
+                    removable.TryRemove(driveName.TrimEnd('\\') + "\\", out var detached);
+                    if(removableVolumes.TryRemove(driveName.TrimEnd('\\'),out var removed) && Observe("usb")) queue.Add("usb.volume_removed",new {path=driveName,enforcement_status="audit",transport="unknown"});
+                    return;
+                }
                 var drive = DriveInfo.GetDrives().FirstOrDefault(d => d.Name.TrimEnd('\\') == driveName.TrimEnd('\\'));
                 if (drive?.DriveType != DriveType.Removable) return;
                 removableVolumes.TryAdd(driveName.TrimEnd('\\'), 0);
+                var inventory = UsbControl.Inventory(driveName);
+                // Files written to the volume are watched whether or not a USB rule is assigned; a file rule decides.
+                TrackVolume(driveName, inventory);
                 // Removable volume is an observation; transport/serial/trust are not inferred.
-                queue.Add("usb.volume_connected",UsbControl.Inventory(driveName));
+                if (Observe("usb")) queue.Add("usb.volume_connected",inventory);
             };
             usb.Start();
         }
         catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException) { log.LogWarning("Volume observation unavailable"); usb?.Dispose(); usb=null; queue.Add("agent.capability_error",new {channel="usb"}); }
+        // Laboratory only: listed directories stand in for removable volumes so the pipeline can be exercised
+        // without hardware ("C:\lab\stick=SERIAL;C:\lab\unknown"). Ignored when running as a Windows service;
+        // every event from such a directory carries lab_volume=true.
+        if (!Microsoft.Extensions.Hosting.WindowsServices.WindowsServiceHelpers.IsWindowsService())
+            foreach (var entry in (Environment.GetEnvironmentVariable("DLP_LAB_REMOVABLE_ROOTS") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var parts = entry.Split('=', 2);
+                string directory = Path.GetFullPath(parts[0]);
+                if (!Directory.Exists(directory)) continue;
+                var device = new Dictionary<string, object> { { "path", directory }, { "device_type", "removable_storage" }, { "transport", "lab" }, { "lab_volume", true } };
+                if (parts.Length == 2 && parts[1].Length > 0) device["serial"] = parts[1];
+                TrackVolume(directory, device);
+            }
+        int scanSeconds = int.TryParse(Environment.GetEnvironmentVariable("DLP_REMOVABLE_SCAN_SECONDS"), out var scan) ? Math.Clamp(scan, 2, 60) : 5;
+        var removableTask = Task.Run(async () =>
+        {
+            var limitReported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try { await Task.Delay(TimeSpan.FromSeconds(scanSeconds), stoppingToken); }
+                catch (OperationCanceledException) { break; }
+                if (!Observe("file")) continue;
+                bool inspect = policies.Any(p => p.GetProperty("channel").GetString() == "file" && p.TryGetProperty("inspect_content", out var consent) && consent.GetBoolean());
+                foreach (var volume in removable.Values)
+                {
+                    try
+                    {
+                        foreach (var change in volume.Scanner.Scan().Take(500))
+                        {
+                            var written = new Dictionary<string, object?> { ["path"] = change.Path, ["operation"] = change.Operation, ["size"] = change.Size, ["inspection_status"] = "not_inspected", ["enforcement_status"] = "audit" };
+                            AddMedium(written, volume.Device);
+                            queue.Add("file.removable_write", written, 2);
+                            if (inspect && debouncer.TryBeginInspection(change.Path) && !inspectionQueue.Writer.TryWrite(("file.removable_write", change.Path)))
+                            {
+                                debouncer.EndInspection(change.Path);
+                                queue.Add("agent.inspection_overflow", new { inspection_status = "not_inspected", reason = "inspection_queue_full" });
+                            }
+                        }
+                        if (volume.Scanner.Truncated && limitReported.Add(volume.Scanner.Root))
+                            queue.Add("agent.capability_error", new { channel = "file", reason = "removable_scan_limit", path = volume.Scanner.Root });
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+        }, stoppingToken);
         int backoff=5;
         long reportedDrops=queue.Dropped;
         try
@@ -323,7 +434,7 @@ sealed class AgentWorker : BackgroundService
                     if(usbState is "failed" or "conflict" or "restore_required")queue.Add("agent.enforcement_failed",new {mechanism="windows.removable_storage.deny_write",state=usbState,reason=string.IsNullOrEmpty(usbErrorReason)?usbState:usbErrorReason});
                     AtomicWrite(policyPath,ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(policies),null,DataProtectionScope.LocalMachine));
                     var state=policies.ToDictionary(p=>p.GetProperty("id").GetString()!,p=> new {version=p.GetProperty("version").GetInt32(),status=PolicyFeedback.Status(p,usbState),note="Configuration is not proof of a prevented operation"});
-                    var capabilities=new List<string>(); if(usb!=null)capabilities.Add("usb.audit");if(watchers.Count>0){capabilities.Add("file.audit");capabilities.Add("file.classification");}if(Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED")=="true")capabilities.Add("usb.policy");if(UserNotice.Enabled)capabilities.Add("user.notice");
+                    var capabilities=new List<string>(); if(usb!=null)capabilities.Add("usb.audit");if(watchers.Count>0){capabilities.Add("file.audit");capabilities.Add("file.classification");}if(Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED")=="true")capabilities.Add("usb.policy");if(UserNotice.Enabled)capabilities.Add("user.notice");if(usb!=null||!removable.IsEmpty)capabilities.Add("removable.write.audit");
                     var heartbeat=await client.PostAsJsonAsync("api/v1/agents/heartbeat",new {username=sessionUser,agent_version=agentVersion,policy_state=state,capabilities},stoppingToken); heartbeat.EnsureSuccessStatusCode();
                     string updateStatus=Path.Combine(root,"update-status.json");
                     if(File.Exists(updateStatus))
@@ -361,7 +472,7 @@ sealed class AgentWorker : BackgroundService
                 }
             }
         }
-        finally { inspectionQueue.Writer.TryComplete();foreach(var w in watchers)w.Dispose();usb?.Stop();usb?.Dispose();try{await inspectionTask;}catch(OperationCanceledException){} }
+        finally { inspectionQueue.Writer.TryComplete();foreach(var w in watchers)w.Dispose();usb?.Stop();usb?.Dispose();try{await inspectionTask;}catch(OperationCanceledException){} try{await removableTask;}catch(OperationCanceledException){} }
     }
     static void AtomicWrite(string path,byte[] bytes) { File.WriteAllBytes(path+".tmp",bytes);File.Move(path+".tmp",path,true); }
     static string InteractiveUser()

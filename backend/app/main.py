@@ -25,17 +25,18 @@ from pwdlib import PasswordHash
 from sqlalchemy import select, update, func, text, cast, String, literal_column
 from sqlalchemy.exc import IntegrityError
 from .database import Base, engine, Session, User, LoginSession, Enrollment, Endpoint, Policy, PolicyVersion, Event, Incident, Audit, now, uid
-from .rules import PolicyInput, assigned, evaluate
+from .rules import PolicyInput, assigned, evaluate  # PolicyInput.model_fields supplies defaults for older configs
 from .database import Publication, UserSecurity, Notification, TrustedDevice, PolicyReview, EnrollmentReceipt
 from .database import EndpointGroup, EndpointGroupMember, IncidentEvent, IncidentAction, PolicyAssignment, UserRole
 from .platform import signed_audit, initialize_publications, active_policies, publish, trusted, notify_incident, block_publish_error
 from .classification import minimize_metadata
+from .notifier import notify as mail_notify
 from .operations_api import access_version,bump_access_revision
 from .watchdog import monitor_loop,configuration as monitor_configuration
 from .registry import (sync_rbac, effective, set_roles, ensure_department, ensure_group, set_groups, note_version,
     target_version, ensure_target_version, version_tuple, record_device, replace_assignments)
 
-APP_VERSION = '0.4.0'
+APP_VERSION = '0.5.0'
 # Names written to the audit log by the platform itself; people cannot register them as logins.
 SERVICE_ACTORS = ('system', 'monitor', 'agent', 'backup-service', 'maintenance', 'demo-fixture')
 
@@ -380,7 +381,7 @@ def enroll(body: EnrollInput, request: Request, db=Depends(get_db)):
 def endpoint_json(x,offline_seconds=180):
     seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(x.last_seen)).total_seconds()
     status = 'unregistered' if not x.registered else 'disabled' if not x.enabled else 'offline' if seconds > offline_seconds else 'attention' if any(v.get('status') in ('failed', 'unsupported') for v in x.policy_state.values() if isinstance(v, dict)) else 'active'
-    return {k: getattr(x, k) for k in ('id', 'hostname', 'username', 'ip', 'os', 'agent_version', 'department', 'group', 'enrolled_at', 'last_seen', 'enabled', 'registered', 'policy_state', 'capabilities')} | {'status': status, 'groups': sorted(x.group_names)}
+    return {k: getattr(x, k) for k in ('id', 'hostname', 'username', 'ip', 'os', 'agent_version', 'department', 'group', 'enrolled_at', 'last_seen', 'enabled', 'registered', 'policy_state', 'capabilities', 'update_state')} | {'status': status, 'groups': sorted(x.group_names)}
 
 @app.get('/api/v1/endpoints')
 def endpoints(q: str = '', status: str = '', department: str = '', group: str = '', u=Depends(permitted('read')), db=Depends(get_db)):
@@ -426,7 +427,7 @@ def heartbeat(body: HeartbeatInput, request: Request, x=Depends(agent), db=Depen
     x.agent_version = body.agent_version
     x.policy_state = body.policy_state
     # This release exposes observation only; unverified enforcement claims are not trusted.
-    x.capabilities = [v for v in body.capabilities if v in ('usb.audit', 'file.audit', 'usb.policy', 'file.classification', 'user.notice')]
+    x.capabilities = [v for v in body.capabilities if v in ('usb.audit', 'file.audit', 'usb.policy', 'file.classification', 'user.notice', 'removable.write.audit')]
     x.ip = request.client.host if request.client else ''
     db.add(x)
     note_version(db, body.agent_version)
@@ -495,8 +496,10 @@ def policy_status(policy_id: str, body: PolicyStatusInput, u=Depends(permitted('
         for other in active_policies(db, include_scheduled=True):
             if other.id == p.id:
                 continue
-            keys = ('channel', 'condition', 'value', 'department', 'group', 'endpoint_ids', 'exceptions', 'minimum_matches', 'inspect_content', 'usb_action')
-            if all(p.config.get(k) == other.config.get(k) for k in keys):
+            keys = ('channel', 'condition', 'value', 'department', 'group', 'endpoint_ids', 'exceptions', 'minimum_matches', 'inspect_content', 'usb_action', 'location')
+            # Versions published before a field existed compare by that field's default.
+            fields = PolicyInput.model_fields
+            if all(p.config.get(k, fields[k].default) == other.config.get(k, fields[k].default) for k in keys):
                 raise HTTPException(409, 'Совпадает с активной политикой: ' + other.name)
     if body.status == 'active':
         publish(db, p, u.username)
@@ -550,7 +553,7 @@ class BatchInput(BaseModel):
 def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
     # Serialize per endpoint on PostgreSQL so simultaneous batches cannot create duplicate groups.
     db.scalar(select(Endpoint).where(Endpoint.id == x.id).with_for_update())
-    accepted, duplicates, notices = [], [], []
+    accepted, duplicates, notices, warnings = [], [], [], []
     active = [p for p in active_policies(db) if assigned(p.config, x)]
     for item in body.events:
         event_id = str(item.event_id)
@@ -578,6 +581,17 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
                 details.pop('trusted', None)
             if connected:
                 record_device(db, x, rule_details, rule_details['trusted'])
+        elif item.event_type.startswith('file.') and rule_details.get('removable') is True:
+            # A file written to removable media: the medium's trust comes from the server registry, as for USB events.
+            serial = str(rule_details.get('serial') or '').strip()
+            rule_details['trusted'] = trusted(db, serial, x) if serial else False
+            details['trusted'] = rule_details['trusted']
+            if not serial:
+                details['trust_basis'] = 'no_serial'
+        else:
+            # Trust is meaningful only for media; never keep an agent-supplied value on other events.
+            rule_details.pop('trusted', None)
+            details.pop('trusted', None)
         local_rules = rule_details.get('local_rule_matches')
         local = {(r.get('policy_id'), r.get('version')) for r in local_rules if isinstance(r, dict)} if rule_details.get('inspection_status') == 'inspected' and isinstance(local_rules, list) else set()
         evaluations = []
@@ -617,6 +631,7 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
                 # Audit only registers; a warning for analysts is produced from Alert upward (spec 3.3).
                 if p.config['mode'] != 'audit':
                     notify_incident(db, incident)
+                    warnings.append({'number': incident.number, 'title': incident.title, 'severity': incident.severity, 'hostname': x.hostname, 'department': x.department, 'created_at': opened})
             db.add(IncidentEvent(incident_id=incident.id, event_id=event_id))
         for p in matching:
             if p.config.get('notify_user'):
@@ -624,6 +639,9 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
                 break
         accepted.append(event_id)
     db.commit()
+    # E-mail goes out only after the incident is durably stored; the mail server never delays intake.
+    for warning in warnings:
+        mail_notify(warning)
     return {'accepted': accepted, 'duplicates': duplicates, 'notices': notices[:5]}
 
 class UpdateInput(BaseModel):
@@ -633,6 +651,8 @@ class UpdateInput(BaseModel):
 
 @app.post('/api/v1/agents/update-status')
 def update_status(body: UpdateInput, x=Depends(agent), db=Depends(get_db)):
+    x.update_state = body.model_dump() | {'at': now()}
+    db.add(x)
     audit(db, 'agent:' + x.id, 'agent.update_status', body.version, body.model_dump())
     db.commit()
     return {'ok': True}

@@ -69,6 +69,8 @@ class Endpoint(Base):
     capabilities: Mapped[list] = mapped_column(JSON, default=list)
     # False after an administrator revokes the registration: the agent must enroll again.
     registered: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Last update report of the agent on this device: {version, status, message, at}.
+    update_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     groups = relationship('EndpointGroup', secondary='endpoint_group_members', lazy='selectin', order_by='EndpointGroup.name')
 
     @property
