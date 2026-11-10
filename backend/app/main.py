@@ -828,14 +828,22 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
     db.scalar(select(Endpoint).where(Endpoint.id == x.id).with_for_update())
     accepted, duplicates, notices, warnings = [], [], [], []
     active = [p for p in active_policies(db) if assigned(p.config, x)]
+    # One lookup for the whole batch: which of these identifiers were delivered before, and by whom.
+    owners = {
+        row[0]: row[1]
+        for row in db.execute(
+            select(Event.id, Event.endpoint_id).where(Event.id.in_([str(e.event_id) for e in body.events]))
+        )
+    }
+    open_incidents = {}  # policy id -> incident already opened or found for this batch
     for item in body.events:
         event_id = str(item.event_id)
-        previous = db.get(Event, event_id)
-        if previous:
-            if previous.endpoint_id != x.id:
+        if event_id in owners:
+            if owners[event_id] != x.id:
                 raise HTTPException(409, "Идентификатор события занят")
             duplicates.append(event_id)
             continue
+        owners[event_id] = x.id  # the same identifier repeated inside one batch is a duplicate too
         details = minimize_metadata(item.details)
         rule_details = dict(item.details)
         if item.event_type.startswith("usb."):
@@ -919,7 +927,7 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
             if not p.config.get("create_incident", True):
                 continue
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-            incident = db.scalar(
+            incident = open_incidents.get(p.id) or db.scalar(
                 select(Incident)
                 .where(
                     Incident.endpoint_id == x.id,
@@ -974,6 +982,7 @@ def ingest(body: BatchInput, x=Depends(agent), db=Depends(get_db)):
                             "created_at": opened,
                         }
                     )
+            open_incidents[p.id] = incident
             db.add(IncidentEvent(incident_id=incident.id, event_id=event_id))
         for p in matching:
             if p.config.get("notify_user"):

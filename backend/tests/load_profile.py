@@ -1,49 +1,79 @@
-"""Run a reproducible synthetic load against an isolated PostgreSQL DB and loopback API."""
+"""Reproducible synthetic load against an isolated PostgreSQL database and a loopback API.
 
-import asyncio, hashlib, json, os, secrets, statistics, subprocess, time
+Profile: 500 registered agents, 32 concurrent connections, one heartbeat and one batch of 10 events per
+agent (5000 events, every one matching an Alert policy), then the console queries an analyst would open.
+Requires the project's test cluster on 127.0.0.1 (role dlp_test, password from data/local-admin.txt).
+
+    python backend/tests/load_profile.py            # report in data/load-report.json
+    DLP_LOAD_OUTPUT=<dir> DLP_TEST_PG_PORT=<port> python backend/tests/load_profile.py
+"""
+
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import statistics
+import subprocess
+import sys
+import time
 from pathlib import Path
 from uuid import uuid4
+
 import httpx
 import psycopg
 from sqlalchemy.engine import URL
 
 root = Path(__file__).resolve().parents[2]
+output = Path(os.getenv("DLP_LOAD_OUTPUT", root / "data"))
+output.mkdir(parents=True, exist_ok=True)
 password = (root / "data/local-admin.txt").read_text().strip()
+PG_PORT = int(os.getenv("DLP_TEST_PG_PORT", "55432"))
 database = "dlp_loadtest_" + time.strftime("%H%M%S")
+PORT = 8002
+AGENTS, CONCURRENCY, BATCH = 500, 32, 10
+
 with psycopg.connect(
-    host="127.0.0.1", port=55432, user="dlp_test", password=password, dbname="postgres", autocommit=True
+    host="127.0.0.1", port=PG_PORT, user="dlp_test", password=password, dbname="postgres", autocommit=True
 ) as c:
     c.execute(psycopg.sql.SQL("CREATE DATABASE {}").format(psycopg.sql.Identifier(database)))
 url = URL.create(
-    "postgresql+psycopg", username="dlp_test", password=password, host="127.0.0.1", port=55432, database=database
+    "postgresql+psycopg", username="dlp_test", password=password, host="127.0.0.1", port=PG_PORT, database=database
 ).render_as_string(hide_password=False)
 os.environ.update(
     {
         "DATABASE_URL": url,
-        "PYTHONPATH": "backend",
+        "PYTHONPATH": str(root / "backend"),
         "DLP_ADMIN_PASSWORD": password,
         "REQUIRE_MFA": "false",
-        "DLP_KEY_FILE": str(root / "data/load-mfa.key"),
-        "DLP_AUDIT_KEY_FILE": str(root / "data/load-audit.key"),
-        "DLP_EVIDENCE_KEY_FILE": str(root / "data/load-evidence.key"),
+        "AUTO_CREATE_SCHEMA": "false",
+        "DLP_MONITOR_ENABLED": "false",
+        "DLP_KEY_FILE": str(output / "load-mfa.key"),
+        "DLP_AUDIT_KEY_FILE": str(output / "load-audit.key"),
+        "DLP_EVIDENCE_KEY_FILE": str(output / "load-evidence.key"),
     }
 )
-from app.database import Base, engine, Session, Endpoint, Policy, PolicyVersion, Publication, now
-from app.main import digest
+sys.path.insert(0, str(root / "backend"))
+# The schema comes from the migrations alone, exactly as in a deployment.
+subprocess.run([sys.executable, "-m", "app.migrate"], cwd=root, env=os.environ, check=True)
 
-Base.metadata.create_all(engine)
+from app.database import Session, Endpoint, Policy, PolicyVersion, Publication, now  # noqa: E402
+from app.main import APP_VERSION, digest  # noqa: E402
+from app.registry import AGENT_TARGET_DEFAULT, replace_assignments, set_groups  # noqa: E402
+
 identities = []
 with Session() as db:
-    for n in range(500):
+    for n in range(AGENTS):
         token = secrets.token_urlsafe(48)
         e = Endpoint(
             hostname="LOAD-SYNTHETIC-" + str(n),
             token_hash=digest(token),
             department="Synthetic load",
-            agent_version="0.2.0",
+            agent_version=AGENT_TARGET_DEFAULT,
         )
         db.add(e)
         db.flush()
+        set_groups(db, e, ["Synthetic"])
         identities.append((e.id, token))
     config = {
         "name": "Synthetic load profile " + str(uuid4()),
@@ -61,6 +91,7 @@ with Session() as db:
     db.flush()
     db.add(PolicyVersion(policy_id=p.id, version=1, config=config, author="load-fixture"))
     db.add(Publication(policy_id=p.id, version=1, config=config, author="load-fixture"))
+    replace_assignments(db, p.id, 1, config)
     db.commit()
 
 
@@ -68,17 +99,28 @@ def percentile(samples, p):
     return sorted(samples)[min(len(samples) - 1, int(len(samples) * p))]
 
 
-async def benchmark():
-    limits = httpx.Limits(max_connections=32, max_keepalive_connections=32)
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:8002", timeout=60, limits=limits) as c:
-        sem = asyncio.Semaphore(32)
+def summary(samples, started):
+    return {
+        "requests": len(samples),
+        "duration_seconds": round(time.perf_counter() - started, 3),
+        "p50_ms": round(statistics.median(samples) * 1000, 2),
+        "p95_ms": round(percentile(samples, 0.95) * 1000, 2),
+        "max_ms": round(max(samples) * 1000, 2),
+        "failures": 0,
+    }
 
-        async def run(eid, token, kind):
+
+async def benchmark():
+    limits = httpx.Limits(max_connections=CONCURRENCY, max_keepalive_connections=CONCURRENCY)
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{PORT}", timeout=60, limits=limits) as c:
+        sem = asyncio.Semaphore(CONCURRENCY)
+
+        async def run(token, kind):
             async with sem:
                 header = {"Authorization": "Bearer " + token}
                 if kind == "heartbeat":
                     path = "/api/v1/agents/heartbeat"
-                    payload = {"username": "synthetic", "agent_version": "0.2.0"}
+                    payload = {"username": "synthetic", "agent_version": AGENT_TARGET_DEFAULT}
                 else:
                     path = "/api/v1/agents/events:batch"
                     payload = {
@@ -89,7 +131,7 @@ async def benchmark():
                                 "occurred_at": now(),
                                 "details": {"filename": "synthetic.txt", "synthetic": True},
                             }
-                            for _ in range(10)
+                            for _ in range(BATCH)
                         ]
                     }
                 start = time.perf_counter()
@@ -101,29 +143,43 @@ async def benchmark():
 
         report = {
             "profile": {
-                "agents": 500,
-                "concurrency": 32,
-                "events_per_batch": 10,
+                "server_version": APP_VERSION,
+                "agents": AGENTS,
+                "concurrency": CONCURRENCY,
+                "events_per_batch": BATCH,
                 "database": "PostgreSQL 17.11 loopback",
                 "database_name": database,
+                "schema": "Alembic migrations",
                 "synthetic": True,
             },
             "results": {},
         }
         for kind in ("heartbeat", "events"):
             start = time.perf_counter()
-            samples = await asyncio.gather(*(run(eid, token, kind) for eid, token in identities))
-            report["results"][kind] = {
-                "requests": len(samples),
-                "duration_seconds": round(time.perf_counter() - start, 3),
-                "p50_ms": round(statistics.median(samples) * 1000, 2),
-                "p95_ms": round(percentile(samples, 0.95) * 1000, 2),
-                "max_ms": round(max(samples) * 1000, 2),
-                "failures": 0,
-            }
+            samples = await asyncio.gather(*(run(token, kind) for _, token in identities))
+            report["results"][kind] = summary(samples, start)
         report["event_intake_p95_under_2s"] = report["results"]["events"]["p95_ms"] < 2000
-        (root / "data/load-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+        # What an analyst opens right after: timed one by one with the 5000 events in place.
+        login = await c.post("/api/v1/auth/login", json={"username": "admin", "password": password})
+        assert login.status_code == 200, login.text
+        console = {}
+        for name, path in {
+            "dashboard_summary": "/api/v1/reports/summary?days=7",
+            "operational_report": "/api/v1/reports/operational?days=7",
+            "endpoint_registry": "/api/v1/endpoints",
+            "event_search": "/api/v1/events?limit=100",
+            "incident_list": "/api/v1/incidents",
+        }.items():
+            start = time.perf_counter()
+            r = await c.get(path)
+            assert r.status_code == 200, f"{name}: {r.status_code} {r.text[:200]}"
+            console[name + "_ms"] = round((time.perf_counter() - start) * 1000, 1)
+        report["results"]["console_queries"] = console
+        (output / "load-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report, indent=2))
+
+        # Fixture for the backup/restore check: one encrypted evidence file and a signed audit record.
         from app.database import Incident, Evidence
         from app.platform import evidence_cipher, signed_audit
         from sqlalchemy import select
@@ -146,27 +202,19 @@ async def benchmark():
             db.commit()
 
 
-with (root / "data/load-api.log").open("w", encoding="utf-8") as log:
+with (output / "load-api.log").open("w", encoding="utf-8") as log:
     process = subprocess.Popen(
-        [
-            str(root / ".venv/Scripts/python.exe"),
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8002",
-        ],
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(PORT)],
+        cwd=root,
         env=os.environ,
         stdout=log,
         stderr=log,
-        creationflags=subprocess.CREATE_NO_WINDOW,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     try:
-        for _ in range(50):
+        for _ in range(100):
             try:
-                if httpx.get("http://127.0.0.1:8002/api/v1/health").status_code == 200:
+                if httpx.get(f"http://127.0.0.1:{PORT}/api/v1/health").status_code == 200:
                     break
             except httpx.ConnectError:
                 time.sleep(0.2)
