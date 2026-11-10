@@ -73,9 +73,9 @@ export function CoveragePage() {
           <Panel title="Безопасность доступа">
             <KeyValues
               items={[
-                ['MFA привилегированных пользователей', data.security.mfa_enforced ? 'Обязательна' : 'Не обязательна'],
+                ['Двухфакторная аутентификация', data.security.mfa_mode === 'off' ? 'Выключена на этом сервере' : data.security.mfa_enforced ? 'Обязательна для администраторов' : 'Не обязательна'],
                 ['Привилегированных учётных записей', data.security.enabled_privileged_accounts],
-                ['Из них без настроенной MFA', data.security.privileged_without_mfa],
+                ...(data.security.mfa_mode === 'off' ? [] : ([['Из них без настроенной MFA', data.security.privileged_without_mfa]] as Array<[string, number]>)),
                 ['Защищённые cookie', data.security.secure_cookies ? 'Включены' : 'Выключены (локальный HTTP)'],
                 ['Цепочка аудита', data.audit.valid ? `Подписи проверены: ${data.audit.sealed}` : 'НАРУШЕНИЕ ЦЕЛОСТНОСТИ'],
               ]}

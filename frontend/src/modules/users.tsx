@@ -58,7 +58,7 @@ function Users() {
     }
   };
 
-  const columns: Column<Row>[] = [
+  const allColumns: Column<Row>[] = [
     { key: 'name', title: 'Пользователь', render: (u) => <Cell primary={u.name} secondary={<Mono>{u.username}</Mono>} />, sort: (u) => u.name },
     {
       key: 'roles',
@@ -96,6 +96,8 @@ function Users() {
         ),
     },
   ];
+  // With MFA switched off for the installation the column would only repeat «не настроена».
+  const columns = me.mfa_available === false ? allColumns.filter((column) => column.key !== 'mfa') : allColumns;
 
   return (
     <Stack>

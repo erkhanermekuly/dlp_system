@@ -100,7 +100,23 @@ ROLES = {
 }
 PRIVILEGED = {"system_admin", "dlp_admin"}
 COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
-MFA_REQUIRED = os.getenv("REQUIRE_MFA", "true").lower() == "true"
+# Two-factor authentication for console accounts:
+#   required - privileged roles cannot open any section until they set it up (the default, and the network deployment);
+#   optional - nobody is forced, anyone may turn it on for their own account;
+#   off      - not required and not offered: the setup endpoints refuse and the console shows nothing about it.
+# An account that already has MFA turned on keeps being asked for its code in every mode: switching the
+# installation to "off" never silently weakens an account. DLP_MFA wins; REQUIRE_MFA is the older two-state switch.
+MFA_MODE = (
+    os.getenv("DLP_MFA") or ("required" if os.getenv("REQUIRE_MFA", "true").lower() == "true" else "optional")
+).lower()
+if MFA_MODE not in ("required", "optional", "off"):
+    raise RuntimeError("DLP_MFA must be required, optional or off")
+MFA_REQUIRED = MFA_MODE == "required"
+
+
+def mfa_available():
+    """MFA can be set up on this installation. Read at call time so that tests can switch the mode."""
+    return MFA_MODE != "off"
 
 
 def cipher():
@@ -241,7 +257,7 @@ def permitted(permission):
     def check(u=Depends(current), db=Depends(get_db)):
         roles, permissions = effective(db, u)
         if MFA_REQUIRED and roles & PRIVILEGED and not u.mfa_enabled:
-            raise HTTPException(403, "Сначала настройте MFA в разделе «Настройки»")
+            raise HTTPException(403, "Сначала настройте MFA в разделе «Профиль и безопасность»")
         security = db.get(UserSecurity, u.id)
         if security and security.must_change_password:
             raise HTTPException(403, "Смените временный пароль в настройках")
@@ -286,6 +302,11 @@ def login(body: LoginInput, response: Response, db=Depends(get_db)):
     ok = PASSWORD.verify(body.password, u.password) if u else PASSWORD.verify(body.password, DUMMY_HASH)
     valid_otp = True
     step = epoch // 30
+    if u and u.enabled and ok and u.mfa_enabled and not body.otp.strip():
+        # First step of a two-step sign-in: the password is right, now the console asks for the code.
+        # Not a failed attempt; the form shows the code field only for accounts that need it.
+        db.rollback()
+        return JSONResponse({"detail": "Введите код двухфакторной аутентификации", "mfa_required": True}, 401)
     if u and u.mfa_enabled:
         totp = pyotp.TOTP(cipher().decrypt(u.mfa_secret.encode()).decode())
         valid_otp = totp.verify(body.otp) and step > u.last_totp
@@ -334,6 +355,7 @@ def user_json(u):
         "enabled": u.enabled,
         "mfa_enabled": u.mfa_enabled,
         "mfa_required": MFA_REQUIRED and bool(roles & PRIVILEGED),
+        "mfa_available": mfa_available(),
         "must_change_password": must_change,
         "permissions": sorted(permissions),
         "access_version": access_token,
@@ -358,6 +380,8 @@ def logout(request: Request, response: Response, u=Depends(current), db=Depends(
 
 @app.post("/api/v1/auth/mfa/setup")
 def mfa_setup(u=Depends(current), db=Depends(get_db)):
+    if not mfa_available():
+        raise HTTPException(409, "Двухфакторная аутентификация выключена на этом сервере")
     if u.mfa_enabled:
         raise HTTPException(409, "MFA уже настроена")
     secret = pyotp.random_base32()
@@ -374,6 +398,8 @@ class OTPInput(BaseModel):
 
 @app.post("/api/v1/auth/mfa/confirm")
 def mfa_confirm(body: OTPInput, u=Depends(current), db=Depends(get_db)):
+    if not mfa_available():
+        raise HTTPException(409, "Двухфакторная аутентификация выключена на этом сервере")
     if (
         u.mfa_enabled
         or not u.mfa_secret

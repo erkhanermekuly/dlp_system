@@ -32,9 +32,11 @@ export function AccountPage() {
     }
   };
   const startMfa = () => guard(async () => setMfa(await api<Row>('/auth/mfa/setup', 'POST')));
+  // With MFA switched off for the installation the page says nothing about it - unless this account still has it on.
+  const mfaShown = me.mfa_available !== false || Boolean(me.mfa_enabled);
 
   return (
-    <Page title="Профиль и безопасность" description="Пароль, двухфакторная аутентификация, резервные коды и сессии.">
+    <Page title="Профиль и безопасность" description={mfaShown ? 'Пароль, двухфакторная аутентификация, резервные коды и сессии.' : 'Пароль и активные сессии.'}>
       <ErrorBar message={security.error || sessions.error} />
       {locked === 'mfa' && (
         <MessageBar intent="warning" layout="multiline" className={styles.lock}>
@@ -67,6 +69,7 @@ export function AccountPage() {
         />
       </Panel>
 
+      {mfaShown && (
       <Panel title="Двухфакторная аутентификация" description="Одноразовые коды из приложения-аутентификатора (TOTP)">
         {me.mfa_enabled ? (
           <Stack>
@@ -86,6 +89,7 @@ export function AccountPage() {
           </Stack>
         )}
       </Panel>
+      )}
 
       <Panel title="Смена пароля" description="После смены все ваши сессии завершатся">
         <form
@@ -115,6 +119,7 @@ export function AccountPage() {
         </form>
       </Panel>
 
+      {mfaShown && (
       <Panel
         title="Резервные коды MFA"
         description={`Каждый код заменяет код аутентификатора один раз. Осталось: ${security.data?.recovery_codes_remaining ?? 0}. Перевыпуск отменяет прежние коды.`}
@@ -149,6 +154,7 @@ export function AccountPage() {
           </Stack>
         )}
       </Panel>
+      )}
 
       <Panel title="Активные сессии" description="Сессия завершается через 30 минут без действий и не позже чем через 8 часов">
         <Stack>

@@ -2,14 +2,15 @@
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 New-Item -ItemType Directory -Force data | Out-Null
-# Обязательность двухфакторной аутентификации для ЛОКАЛЬНОГО запуска (сервер слушает только 127.0.0.1).
-# Выбор запоминается в data/local-mfa.txt: "start.cmd -Mfa off" отключает требование, "start.cmd -Mfa on" возвращает.
+# Двухфакторная аутентификация для ЛОКАЛЬНОГО запуска (сервер слушает только 127.0.0.1).
+# Выбор запоминается в data/local-mfa.txt: "start.cmd -Mfa off" выключает её полностью — она не требуется,
+# не предлагается и в консоли не показывается; "start.cmd -Mfa on" возвращает обязательную MFA.
 # Без файла MFA обязательна. Сетевое развёртывание (compose.yaml) этой настройкой не управляется: там MFA обязательна всегда.
 $mfaPath=Join-Path $PSScriptRoot 'data/local-mfa.txt'
 if ($Mfa) { [IO.File]::WriteAllText($mfaPath,$Mfa) }
 $mfaRequired=!((Test-Path $mfaPath) -and ([IO.File]::ReadAllText($mfaPath).Trim().ToLowerInvariant() -eq 'off'))
 if ($mfaRequired) { Write-Host 'MFA: обязательна для администраторов.' }
-else { Write-Host 'MFA: НЕ обязательна (локальная настройка data/local-mfa.txt). Вернуть требование: start.cmd -Mfa on' }
+else { Write-Host 'MFA: ВЫКЛЮЧЕНА (локальная настройка data/local-mfa.txt), вход только по паролю. Вернуть: start.cmd -Mfa on' }
 # Сервер, уже работающий на этом порту, продолжал бы отдавать старый код, пока под ним обновляется база.
 # Прежний сервер этой же установки останавливается; чужая программа на порту — причина не запускаться.
 if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
@@ -34,6 +35,7 @@ if (!(Test-Path $credentialPath)) {
 $env:DLP_ADMIN_PASSWORD=[IO.File]::ReadAllText($credentialPath).Trim()
 $env:DLP_KEY_FILE=Join-Path $PSScriptRoot 'data/mfa.key'
 $env:DATABASE_URL=if($Demo){'sqlite:///./data/demo.db'}else{'sqlite:///./data/local.db'}
+$env:DLP_MFA=if($mfaRequired){'required'}else{'off'}
 $env:REQUIRE_MFA=if($mfaRequired){'true'}else{'false'}
 & $python -m pip install -r backend/requirements.txt --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Python-зависимости' }
@@ -47,7 +49,7 @@ if (!(Test-Path 'frontend/dist/index.html')) {
 if($Demo){ & $python -m app.seed_demo; Write-Host 'DEMO: используются синтетические данные.' }
 Write-Host "University DLP: http://127.0.0.1:$Port"
 Write-Host "Логин: admin. Первоначальный пароль находится в $credentialPath (если вы его не меняли)."
-if ($mfaRequired) { Write-Host 'После первого входа консоль попросит настроить MFA: понадобится приложение-аутентификатор на телефоне. Отключить требование на этом компьютере: start.cmd -Mfa off' }
-else { Write-Host 'Вход только по паролю: MFA не обязательна. Включить её для себя можно в «Профиль и безопасность».' }
+if ($mfaRequired) { Write-Host 'После первого входа консоль попросит настроить MFA: понадобится приложение-аутентификатор на телефоне. Выключить MFA на этом компьютере: start.cmd -Mfa off' }
+else { Write-Host 'Вход только по паролю: двухфакторная аутентификация выключена.' }
 Write-Host 'Для остановки нажмите Ctrl+C в этом окне или запустите stop.cmd.'
 & $python -m uvicorn app.main:app --host 127.0.0.1 --port $Port

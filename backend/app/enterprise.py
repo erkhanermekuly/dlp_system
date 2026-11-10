@@ -313,6 +313,8 @@ def install(app, m):
 
     @app.post("/api/v1/auth/recovery-codes")
     def recovery_codes(body: VerifyPassword, u=Depends(current), db=Depends(dbdep)):
+        if not m.mfa_available() and not u.mfa_enabled:
+            raise HTTPException(409, "Двухфакторная аутентификация выключена на этом сервере")
         if not u.mfa_enabled or not m.PASSWORD.verify(body.current_password, u.password):
             raise HTTPException(403, "Требуется действующий пароль и настроенная MFA")
         codes = [secrets.token_hex(8) for _ in range(8)]
@@ -630,6 +632,7 @@ def install(app, m):
             "version": app.version,
             "database": db.bind.dialect.name,
             "mfa_required": m.MFA_REQUIRED,
+            "mfa_mode": m.MFA_MODE,
             "secure_cookies": m.COOKIE_SECURE,
             "audit": audit_integrity(db),
             "unverified_enforcement": True,

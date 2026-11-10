@@ -29,13 +29,21 @@ export async function expectPageNotCovered(page: Page): Promise<void> {
   expect(sheets).toBe(0);
 }
 
-/** Nothing inside the content area is wider than the area itself, apart from tables that scroll in their own panel. */
+/**
+ * Nothing inside the content area is wider than the area itself, apart from tables that scroll in their own panel.
+ * Polled: right after the window is resized a chart keeps its previous width for a moment before it re-measures.
+ */
 export async function expectContentFits(page: Page): Promise<void> {
-  const overflow = await page.evaluate(() => {
-    const main = document.querySelector('main');
-    return main ? main.scrollWidth - main.clientWidth : -1;
-  });
-  expect(overflow).toBe(0);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const main = document.querySelector('main');
+          return main ? main.scrollWidth - main.clientWidth : -1;
+        }),
+      { timeout: 5000 },
+    )
+    .toBe(0);
 }
 
 /** Collects uncaught page errors; assert `toEqual([])` at the end of a scenario. */

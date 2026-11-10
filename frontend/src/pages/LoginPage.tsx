@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Body1, Button, Caption1, Card, Field, Input, MessageBar, MessageBarBody, Title3, makeStyles, tokens } from '@fluentui/react-components';
-import { api, formValues, type Row } from '../services/api';
+import { ApiError, api, formValues, type Row } from '../services/api';
 
 const useStyles = makeStyles({
   page: {
@@ -18,10 +18,15 @@ const useStyles = makeStyles({
   muted: { color: tokens.colorNeutralForeground3 },
 });
 
+/**
+ * Sign-in. The form asks for the login and the password only; the code field appears as a second step
+ * when the server says that this account has two-factor authentication turned on.
+ */
 export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
   const styles = useStyles();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [needCode, setNeedCode] = useState(false);
   return (
     <div className={styles.page}>
       <Card className={styles.card}>
@@ -51,7 +56,8 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
             try {
               onSignedIn(await api<Row>('/auth/login', 'POST', formValues(event.currentTarget)));
             } catch (problem) {
-              setError((problem as Error).message);
+              if (problem instanceof ApiError && problem.payload.mfa_required && !needCode) setNeedCode(true);
+              else setError((problem as Error).message);
             } finally {
               setBusy(false);
             }
@@ -63,11 +69,13 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
           <Field label="Пароль" required>
             <Input name="password" type="password" autoComplete="current-password" required />
           </Field>
-          <Field label="Код MFA" hint="Код из приложения-аутентификатора или резервный код. Оставьте пустым, если MFA не настроена.">
-            <Input name="otp" autoComplete="one-time-code" maxLength={64} />
-          </Field>
+          {needCode && (
+            <Field label="Код подтверждения" required hint="Для этой учётной записи включена двухфакторная аутентификация: введите код из приложения-аутентификатора или резервный код.">
+              <Input name="otp" autoComplete="one-time-code" maxLength={64} required autoFocus />
+            </Field>
+          )}
           <Button appearance="primary" type="submit" disabled={busy}>
-            {busy ? 'Проверка…' : 'Войти в систему'}
+            {busy ? 'Проверка…' : needCode ? 'Подтвердить и войти' : 'Войти в систему'}
           </Button>
         </form>
         <Caption1 className={styles.muted}>Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.</Caption1>

@@ -6,10 +6,13 @@ export type Row = Record<string, any>;
 
 export class ApiError extends Error {
   status: number;
+  /** The JSON body of the error answer; a sign-in refusal says there whether a code is needed. */
+  payload: Row;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, payload: Row = {}) {
     super(message);
     this.status = status;
+    this.payload = payload;
   }
 }
 
@@ -39,7 +42,7 @@ export async function api<T = Row>(path: string, method = 'GET', body?: unknown)
   if (response.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('dlp-session-expired'));
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Row;
-    throw new ApiError(describe(payload.detail, response.status), response.status);
+    throw new ApiError(describe(payload.detail, response.status), response.status, payload);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }

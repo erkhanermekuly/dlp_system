@@ -68,6 +68,52 @@ test('account: a locked account is told what to do, then password change and MFA
   await expect(page.getByText('Включена', { exact: true })).toBeVisible();
   await expect(page.getByText(/Резервных кодов нет/)).toBeVisible();
 
+  // Sign-in is two steps for this account only: the code field appears after the password is accepted
+  await page.getByRole('button', { name: /^Учётная запись/ }).click();
+  await page.getByRole('menuitem', { name: 'Выйти' }).click();
+  await expect(page.getByRole('button', { name: 'Войти в систему' })).toBeVisible();
+  await expect(page.getByLabel('Код подтверждения')).toHaveCount(0);
+  await page.locator('input[name=username]').fill(username);
+  await page.locator('input[name=password]').fill(chosen);
+  await page.getByRole('button', { name: 'Войти в систему' }).click();
+  await expect(page.getByLabel('Код подтверждения')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await capture(page, 'sign-in-code');
+  await page.getByLabel('Код подтверждения').fill('000000');
+  await page.getByRole('button', { name: 'Подтвердить и войти' }).click();
+  await expect(page.getByRole('alert')).toContainText('Неверные данные входа или код MFA');
+
+  expect(errors).toEqual([]);
+});
+
+test('account: with MFA switched off the console does not mention it', async ({ page }) => {
+  const errors = watchErrors(page);
+  // The fixture server keeps MFA optional; the installation-wide "off" answer is what /auth/me and sign-in return then.
+  for (const path of ['**/api/v1/auth/me', '**/api/v1/auth/login']) {
+    await page.route(path, async (route) => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      await route.fulfill({ response, json: { ...(await response.json()), mfa_available: false, mfa_required: false } });
+    });
+  }
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'Войти в систему' })).toBeVisible();
+  await expect(page.getByText(/MFA|двухфакторн/i)).toHaveCount(0);
+  await capture(page, 'sign-in');
+  await signIn(page);
+
+  await page.getByRole('button', { name: /^Учётная запись/ }).click();
+  await page.getByRole('menuitem', { name: 'Профиль и безопасность' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Профиль и безопасность', exact: true })).toBeVisible();
+  await expect(page.getByText('Пароль и активные сессии.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Смена пароля' })).toBeVisible();
+  await expect(page.getByText(/MFA|двухфакторн/i)).toHaveCount(0);
+  await capture(page, 'account-without-mfa');
+
+  await open(page, 'Пользователи и роли');
+  await expect(page.locator('tbody tr').first()).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'MFA' })).toHaveCount(0);
+
   expect(errors).toEqual([]);
 });
 

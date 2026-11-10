@@ -37,7 +37,7 @@ export function DiagnosticsPage() {
                 ['Версия сервера', data.version],
                 ['Целевая версия агента', data.agent_target_version],
                 ['База данных', data.database],
-                ['MFA администраторов', data.mfa_required ? 'Обязательна' : 'Не обязательна'],
+                ['Двухфакторная аутентификация', data.mfa_mode === 'off' ? 'Выключена на этом сервере' : data.mfa_required ? 'Обязательна для администраторов' : 'Не обязательна'],
                 ['Защищённые cookie', data.secure_cookies ? 'Включены' : 'Выключены (локальный HTTP)'],
                 ['Устройств', formatNumber(data.counts.endpoints)],
                 ['Событий', formatNumber(data.counts.events)],

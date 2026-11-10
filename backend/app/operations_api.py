@@ -193,6 +193,7 @@ def readiness(db, m):
         },
         "security": {
             "mfa_enforced": m.MFA_REQUIRED,
+            "mfa_mode": m.MFA_MODE,
             "enabled_privileged_accounts": len(admins),
             "privileged_without_mfa": sum(not a.mfa_enabled for a in admins),
             "secure_cookies": m.COOKIE_SECURE,
