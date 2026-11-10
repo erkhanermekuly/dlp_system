@@ -1,0 +1,16 @@
+.git
+.env
+.venv
+data
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+**/bin
+**/obj
+**/publish
+**/test-results
+**/playwright-report
+*.zip
+*.png
+!frontend/public/brand/*.png
+deployment/tls

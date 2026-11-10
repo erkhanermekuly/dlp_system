@@ -1,0 +1,27 @@
+{
+  "restored": true,
+  "counts": {
+    "dlp_loadtest_122116": {
+      "endpoints": 500,
+      "dlp_events": 5000,
+      "incidents": 500,
+      "notifications": 500,
+      "policy_publications": 1,
+      "audit_log": 2,
+      "audit_seals": 2,
+      "evidence": 1
+    },
+    "dlp_restore_122140": {
+      "endpoints": 500,
+      "dlp_events": 5000,
+      "incidents": 500,
+      "notifications": 500,
+      "policy_publications": 1,
+      "audit_log": 2,
+      "audit_seals": 2,
+      "evidence": 1
+    }
+  },
+  "dump_sha256": "c3ae361b8cd76174712d310a5e4d339aa6423333eb35c97f0ee1304fad1f3929",
+  "scope": "Synthetic PostgreSQL database; external keys backed up separately"
+}

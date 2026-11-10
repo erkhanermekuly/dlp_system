@@ -1,0 +1,29 @@
+{
+  "profile": {
+    "agents": 500,
+    "concurrency": 32,
+    "events_per_batch": 10,
+    "database": "PostgreSQL 17.11 loopback",
+    "database_name": "dlp_loadtest_122116",
+    "synthetic": true
+  },
+  "results": {
+    "heartbeat": {
+      "requests": 500,
+      "duration_seconds": 4.01,
+      "p50_ms": 187.11,
+      "p95_ms": 632.55,
+      "max_ms": 1187.92,
+      "failures": 0
+    },
+    "events": {
+      "requests": 500,
+      "duration_seconds": 14.459,
+      "p50_ms": 907.35,
+      "p95_ms": 1103.82,
+      "max_ms": 1709.22,
+      "failures": 0
+    }
+  },
+  "event_intake_p95_under_2s": true
+}

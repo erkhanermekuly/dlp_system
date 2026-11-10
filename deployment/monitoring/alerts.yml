@@ -1,0 +1,27 @@
+groups:
+  - name: university-dlp
+    rules:
+      - alert: DlpApiUnavailable
+        expr: up{job="university-dlp"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: University DLP API is unavailable
+      - alert: DlpAgentsOffline
+        expr: dlp_endpoints_offline > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Registered DLP agents have missed heartbeat
+      - alert: DlpCriticalOperationalAlert
+        expr: sum(dlp_operational_alerts{severity="critical",status!="resolved"}) > 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: University DLP has unresolved critical operational conditions
+      - alert: DlpMonitorNotUpdating
+        expr: time() - dlp_monitor_last_success_timestamp_seconds > 180
+        for: 3m
+        labels: {severity: warning}
+        annotations:
+          summary: DLP operational checks are not updating (adjust for configured monitor interval)

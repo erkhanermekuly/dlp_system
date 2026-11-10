@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "actual_dotnet_process": true,
+  "isolated_content_classification": true,
+  "no_raw_text_transmitted": true,
+  "network_outage_buffered": true,
+  "process_restart_persisted": true,
+  "single_enrollment": true,
+  "queue_drained": true
+}

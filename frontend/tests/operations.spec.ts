@@ -1,0 +1,24 @@
+import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+const password=readFileSync('../data/local-admin.txt','utf8').trim();
+test('operations: USB trust, scoped integration, audit diagnostics and encrypted evidence',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto('/');await page.getByLabel('Логин',{exact:true}).fill('admin');await page.getByLabel('Пароль',{exact:true}).fill(password);await page.getByRole('button',{name:'Войти в систему'}).click();
+ await page.getByRole('button',{name:'Управление защитой',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Центр уведомлений'})).toBeVisible();
+ await page.getByRole('button',{name:'Доверенные USB',exact:true}).click();
+ const serial='UI-USB-'+Date.now();await page.getByLabel('Серийный номер',{exact:true}).fill(serial);await page.getByLabel('Название носителя',{exact:true}).fill('Браузерный тест USB');
+ const future=new Date(Date.now()+86400000);future.setMinutes(future.getMinutes()-future.getTimezoneOffset());
+ await page.getByLabel('Разрешён до',{exact:true}).fill(future.toISOString().slice(0,16));await page.getByLabel('Основание',{exact:true}).fill('Синтетическое разрешение браузерного теста');await page.getByRole('button',{name:'Сохранить разрешение'}).click();
+ const item=page.locator('.operation-item').filter({hasText:serial});await expect(item).toBeVisible();await item.getByRole('button',{name:'Отозвать',exact:true}).click();await expect(item.getByText('Отозван',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Интеграции',exact:true}).click();await page.getByLabel('Название',{exact:true}).fill('UI proxy '+Date.now());await page.getByRole('combobox',{name:'Канал',exact:true}).selectOption('web');await page.getByRole('combobox',{name:'Устройство, от имени которого принимаются события'}).selectOption({index:1});await page.getByRole('button',{name:'Выдать токен'}).click();await expect(page.locator('.secret')).toBeVisible();
+ await page.getByRole('button',{name:'Диагностика',exact:true}).click();await expect(page.getByText('Подписи проверены',{exact:true})).toBeVisible();await page.screenshot({path:'../data/operations-desktop.png',fullPage:true});
+ await page.getByRole('button',{name:'Хранение данных',exact:true}).click();await expect(page.getByRole('heading',{name:'Кандидаты на удаление'})).toBeVisible();
+ await page.getByRole('button',{name:'Испытания Block',exact:true}).click();await expect(page.getByText('Введите PHYSICAL_WRITE_DENIED_AND_ROLLBACK_TESTED')).toBeVisible();
+ await page.getByRole('button',{name:'Инциденты',exact:true}).click();await page.locator('tbody tr').first().click();
+ await expect(page.getByRole('heading',{name:'Защищённые доказательства',exact:true})).toBeVisible();
+ const filename='browser-evidence-'+Date.now()+'.txt';await page.getByLabel('Файл доказательства').setInputFiles({name:filename,mimeType:'text/plain',buffer:Buffer.from('Synthetic evidence only')});await page.getByRole('button',{name:'Добавить до 1 MiB'}).click();await expect(page.getByText(filename,{exact:true})).toBeVisible();await page.locator('.evidence-item').filter({hasText:filename}).getByLabel('Запрет автоудаления').check();
+ const download=page.waitForEvent('download');await page.locator('.evidence-item').filter({hasText:filename}).getByRole('link',{name:'Скачать'}).click();expect((await download).suggestedFilename()).toBe(filename);
+ await page.getByRole('button',{name:'Закрыть',exact:true}).click();await page.getByRole('button',{name:'Настройки',exact:true}).click();await expect(page.getByRole('heading',{name:'Пароль, резервные коды и сессии'})).toBeVisible();
+ expect(errors).toEqual([]);
+});

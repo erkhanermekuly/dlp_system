@@ -1,0 +1,9 @@
+[Unit]
+Description=University DLP daily retention maintenance (enable after institutional approval)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=University DLP PostgreSQL backup
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/university-dlp
+ExecStart=/bin/sh deployment/backup.sh /secure-backups/university-dlp
+User=root
+UMask=0077

@@ -1,0 +1,6 @@
+* text=auto
+*.ttf binary
+*.png binary
+*.exe binary
+*.pdb binary
+*.zip binary

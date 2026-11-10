@@ -1,0 +1,72 @@
+name: university-dlp
+services:
+  db:
+    image: postgres:17.11-bookworm
+    environment:
+      POSTGRES_DB: university_dlp
+      POSTGRES_USER: dlp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dlp -d university_dlp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+  migrate:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://dlp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/university_dlp
+      DLP_DB_PASSWORD: ${DLP_DB_PASSWORD:?Set a separate URL-safe runtime database password}
+    command: ["sh", "-c", "python -m app.migrate && python -m app.grants"]
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [database]
+  app:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://dlp_runtime:${DLP_DB_PASSWORD:?Set DLP_DB_PASSWORD}@db:5432/university_dlp
+      DLP_ADMIN_PASSWORD: ${DLP_ADMIN_PASSWORD:?Set a strong administrator password}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Generate a Fernet key}
+      DLP_EVIDENCE_KEY: ${DLP_EVIDENCE_KEY:?Generate a separate evidence Fernet key}
+      DLP_AUDIT_KEY: ${DLP_AUDIT_KEY:?Generate a separate random audit key}
+      DLP_METRICS_TOKEN: ${DLP_METRICS_TOKEN:?Generate a metrics service token}
+      DLP_BACKUP_REPORT_TOKEN: ${DLP_BACKUP_REPORT_TOKEN:-}
+      DLP_MONITOR_ENABLED: ${DLP_MONITOR_ENABLED:-true}
+      DLP_MONITOR_INTERVAL_SECONDS: ${DLP_MONITOR_INTERVAL_SECONDS:-60}
+      DLP_RELEASE_PUBLIC_KEY: ${DLP_RELEASE_PUBLIC_KEY:-}
+      REQUIRE_MFA: "true"
+      COOKIE_SECURE: "true"
+      AUTO_CREATE_SCHEMA: "false"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    networks: [database, application]
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+  gateway:
+    image: nginx:1.28-alpine
+    ports: ["443:443"]
+    volumes:
+      - ./deployment/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deployment/tls:/etc/nginx/tls:ro
+    depends_on: [app]
+    networks: [application]
+    restart: unless-stopped
+volumes:
+  postgres:
+networks:
+  database: {internal: true}
+  application:

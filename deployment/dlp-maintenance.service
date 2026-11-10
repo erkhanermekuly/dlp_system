@@ -1,0 +1,9 @@
+[Unit]
+Description=University DLP approved retention maintenance
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/university-dlp
+ExecStart=/usr/bin/docker compose exec -T app python -m app.maintenance --apply
+User=root

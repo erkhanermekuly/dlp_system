@@ -1,0 +1,6 @@
+{
+  "passed": true,
+  "audit_update_denied": true,
+  "schema_drop_denied": true,
+  "runtime_api_login_passed": true
+}
