@@ -11,7 +11,10 @@ sealed class ChangeDebouncer
     readonly ConcurrentDictionary<string, byte> pending = new(StringComparer.OrdinalIgnoreCase);
     readonly long window;
 
-    public ChangeDebouncer(long windowMilliseconds = 2000) { window = windowMilliseconds; }
+    public ChangeDebouncer(long windowMilliseconds = 2000)
+    {
+        window = windowMilliseconds;
+    }
 
     /// <summary>False for a "file.modified" notification that continues a burst on the same path.</summary>
     public bool ShouldReport(string type, string path, long now)

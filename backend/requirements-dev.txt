@@ -1,0 +1,6 @@
+# Development tools. Install after requirements.txt:  pip install -r backend/requirements-dev.txt
+# Format before committing:
+#   python -m autopep8 --in-place --recursive --select=E701,E702,E703 backend deployment docs
+#   python -m black backend deployment docs
+black==26.1.0
+autopep8==2.3.2

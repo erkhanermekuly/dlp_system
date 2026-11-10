@@ -1,4 +1,6 @@
-* text=auto
+# Keep LF in the working tree on every platform: shell scripts and files copied into Linux containers break with CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
 *.ttf binary
 *.png binary
 *.exe binary
