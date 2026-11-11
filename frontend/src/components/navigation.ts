@@ -1,30 +1,33 @@
-import type { FluentIcon } from '@fluentui/react-icons';
+import type { ComponentType } from 'react';
+import { watchPermissions } from '../services/labels';
 import {
-  Alert20Regular,
-  Bot20Regular,
-  ClipboardTaskListLtr20Regular,
-  Database20Regular,
-  DataTrending20Regular,
-  Desktop20Regular,
-  History20Regular,
-  Home20Regular,
-  Organization20Regular,
-  People20Regular,
-  PlugConnected20Regular,
-  Pulse20Regular,
-  Shield20Regular,
-  ShieldCheckmark20Regular,
-  ShieldError20Regular,
-  Stethoscope20Regular,
-  UsbStick20Regular,
-  Warning20Regular,
-} from '@fluentui/react-icons';
+  AlertOutlined,
+  ApartmentOutlined,
+  ApiOutlined,
+  CloudServerOutlined,
+  BellOutlined,
+  DashboardOutlined,
+  DatabaseOutlined,
+  DesktopOutlined,
+  EyeOutlined,
+  HistoryOutlined,
+  LineChartOutlined,
+  MedicineBoxOutlined,
+  RadarChartOutlined,
+  RobotOutlined,
+  SafetyCertificateOutlined,
+  TeamOutlined,
+  ThunderboltOutlined,
+  UsbOutlined,
+  UserOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
 
 export interface NavItem {
   id: string;
   label: string;
-  icon: FluentIcon;
-  /** Permission that makes the section visible. */
+  icon: ComponentType;
+  /** Permission that makes the section visible; several separated by "|" mean "any of them". */
   permission: string;
   description: string;
 }
@@ -38,42 +41,56 @@ export interface NavGroup {
 export const navigation: NavGroup[] = [
   {
     title: '',
-    items: [{ id: 'dashboard', label: 'Обзор', icon: Home20Regular, permission: 'reports', description: 'Состояние защиты и события безопасности за выбранный период.' }],
+    items: [{ id: 'dashboard', label: 'Обзор', icon: DashboardOutlined, permission: 'reports', description: 'Состояние защиты и события безопасности за выбранный период.' }],
   },
   {
     title: 'Расследование',
     items: [
-      { id: 'incidents', label: 'Инциденты', icon: ShieldError20Regular, permission: 'read', description: 'Срабатывания правил, требующие проверки, и ход расследований.' },
-      { id: 'events', label: 'События', icon: Pulse20Regular, permission: 'read', description: 'Наблюдаемые действия и результаты проверки политик.' },
-      { id: 'notifications', label: 'Уведомления', icon: Alert20Regular, permission: 'read', description: 'Предупреждения о новых инцидентах.' },
+      { id: 'incidents', label: 'Инциденты', icon: AlertOutlined, permission: 'read', description: 'Срабатывания правил, требующие проверки, и ход расследований.' },
+      { id: 'events', label: 'События', icon: ThunderboltOutlined, permission: 'read', description: 'Наблюдаемые действия и результаты проверки политик.' },
+      { id: 'notifications', label: 'Уведомления', icon: BellOutlined, permission: 'read', description: 'Предупреждения о новых инцидентах.' },
+      {
+        id: 'watch',
+        label: 'Особый контроль',
+        icon: EyeOutlined,
+        permission: watchPermissions,
+        description: 'Временное усиленное наблюдение по решению двух сотрудников ИБ: постановки, записи экрана, правила.',
+      },
+      {
+        id: 'servers',
+        label: 'Сеансы на серверах',
+        icon: CloudServerOutlined,
+        permission: watchPermissions,
+        description: 'Входы администраторов на защищаемые серверы по RDP и SSH, их записи и правила записи.',
+      },
     ],
   },
   {
     title: 'Защита',
     items: [
-      { id: 'policies', label: 'Политики', icon: Shield20Regular, permission: 'read', description: 'Правила обнаружения, область их действия и публикация.' },
-      { id: 'endpoints', label: 'Устройства', icon: Desktop20Regular, permission: 'read', description: 'Защищаемые компьютеры и состояние агентов.' },
-      { id: 'media', label: 'Съёмные носители', icon: UsbStick20Regular, permission: 'read', description: 'Доверенные носители, обнаруженные подключения и согласования.' },
+      { id: 'policies', label: 'Политики', icon: SafetyCertificateOutlined, permission: 'read', description: 'Правила обнаружения, область их действия и публикация.' },
+      { id: 'endpoints', label: 'Устройства', icon: DesktopOutlined, permission: 'read', description: 'Защищаемые компьютеры и состояние агентов.' },
+      { id: 'media', label: 'Съёмные носители', icon: UsbOutlined, permission: 'read', description: 'Доверенные носители, обнаруженные подключения и согласования.' },
     ],
   },
   {
     title: 'Контроль',
     items: [
-      { id: 'alerts', label: 'Оперативные тревоги', icon: Warning20Regular, permission: 'read', description: 'Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.' },
-      { id: 'coverage', label: 'Покрытие защиты', icon: ShieldCheckmark20Regular, permission: 'audit', description: 'Проверяемый снимок: что назначено и что наблюдается по каждому каналу.' },
-      { id: 'reports', label: 'Отчёты', icon: DataTrending20Regular, permission: 'reports', description: 'Показатели за период и выгрузки.' },
+      { id: 'alerts', label: 'Оперативные тревоги', icon: WarningOutlined, permission: 'read', description: 'Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.' },
+      { id: 'coverage', label: 'Покрытие защиты', icon: RadarChartOutlined, permission: 'audit', description: 'Проверяемый снимок: что назначено и что наблюдается по каждому каналу.' },
+      { id: 'reports', label: 'Отчёты', icon: LineChartOutlined, permission: 'reports', description: 'Показатели за период и выгрузки.' },
     ],
   },
   {
     title: 'Администрирование',
     items: [
-      { id: 'users', label: 'Пользователи и роли', icon: People20Regular, permission: 'users', description: 'Учётные записи, роли и область доступа.' },
-      { id: 'directories', label: 'Подразделения и группы', icon: Organization20Regular, permission: 'read', description: 'Справочники для области политик, отчётов и доступа.' },
-      { id: 'agent', label: 'Агент', icon: Bot20Regular, permission: 'read', description: 'Версии, подписанные релизы и протоколы испытаний запрета.' },
-      { id: 'integrations', label: 'Интеграции', icon: PlugConnected20Regular, permission: 'integrations', description: 'Источники событий почты, веба и печати.' },
-      { id: 'retention', label: 'Хранение данных', icon: Database20Regular, permission: 'settings', description: 'Сроки хранения и контролируемая очистка.' },
-      { id: 'diagnostics', label: 'Диагностика', icon: Stethoscope20Regular, permission: 'settings', description: 'Состояние платформы и целостность журнала аудита.' },
-      { id: 'audit', label: 'Журнал аудита', icon: History20Regular, permission: 'audit', description: 'Действия администраторов и пользователей системы.' },
+      { id: 'users', label: 'Пользователи и роли', icon: TeamOutlined, permission: 'users', description: 'Учётные записи, роли и область доступа.' },
+      { id: 'directories', label: 'Подразделения и группы', icon: ApartmentOutlined, permission: 'read', description: 'Справочники для области политик, отчётов и доступа.' },
+      { id: 'agent', label: 'Агент', icon: RobotOutlined, permission: 'read', description: 'Версии, подписанные релизы и протоколы испытаний запрета.' },
+      { id: 'integrations', label: 'Интеграции', icon: ApiOutlined, permission: 'integrations', description: 'Источники событий почты, веба и печати.' },
+      { id: 'retention', label: 'Хранение данных', icon: DatabaseOutlined, permission: 'settings', description: 'Сроки хранения и контролируемая очистка.' },
+      { id: 'diagnostics', label: 'Диагностика', icon: MedicineBoxOutlined, permission: 'settings', description: 'Состояние платформы и целостность журнала аудита.' },
+      { id: 'audit', label: 'Журнал аудита', icon: HistoryOutlined, permission: 'audit', description: 'Действия администраторов и пользователей системы.' },
     ],
   },
 ];
@@ -82,9 +99,14 @@ export const navigation: NavGroup[] = [
 export const accountSection: NavItem = {
   id: 'account',
   label: 'Профиль и безопасность',
-  icon: ClipboardTaskListLtr20Regular,
+  icon: UserOutlined,
   permission: '',
   description: 'Пароль, двухфакторная аутентификация, резервные коды и сессии.',
 };
 
 export const allSections = [...navigation.flatMap((group) => group.items), accountSection];
+
+/** Group title of a section, for the path shown in the top bar. */
+export function groupOf(id: string): string {
+  return navigation.find((group) => group.items.some((item) => item.id === id))?.title ?? '';
+}

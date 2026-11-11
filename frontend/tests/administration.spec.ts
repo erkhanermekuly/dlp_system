@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, open, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
 
 test('administration: users with several roles, directories, media, integrations, agent, retention, diagnostics', async ({ page, request }) => {
   const errors = watchErrors(page);
@@ -15,7 +15,7 @@ test('administration: users with several roles, directories, media, integrations
   await create.getByLabel('Имя').fill('Сотрудник ' + suffix);
   await create.getByLabel('Логин').fill(username);
   await create.getByLabel('Пароль').fill(staffPassword);
-  await create.getByLabel('Основная роль').selectOption('analyst');
+  await choose(create.getByLabel('Основная роль'), 'Аналитик ИБ');
   await create.getByRole('checkbox', { name: 'Аудитор' }).check();
   await create.getByRole('button', { name: 'Создать пользователя' }).click();
   const row = page.locator('tbody tr').filter({ hasText: username });
@@ -25,7 +25,7 @@ test('administration: users with several roles, directories, media, integrations
 
   await row.getByRole('button', { name: 'Изменить доступ' }).click();
   const access = page.getByRole('dialog');
-  await access.getByLabel('Основная роль').selectOption('manager');
+  await choose(access.getByLabel('Основная роль'), 'Руководитель подразделения');
   await access.getByLabel('Подразделение').fill('Бухгалтерия');
   await access.getByRole('checkbox', { name: 'Аудитор' }).uncheck();
   await access.getByLabel('Основание изменения').fill('Проверка изменения ответственности в браузере');
@@ -74,8 +74,8 @@ test('administration: users with several roles, directories, media, integrations
   await page.getByRole('button', { name: 'Подключить источник' }).click();
   const source = page.getByRole('dialog');
   await source.getByLabel('Название').fill('UI proxy ' + suffix);
-  await source.getByLabel('Канал').selectOption('web');
-  await source.getByLabel('Устройство, от имени которого принимаются события').selectOption({ index: 1 });
+  await choose(source.getByLabel('Канал'), 'Веб / прокси');
+  await chooseNth(source.getByLabel('Устройство, от имени которого принимаются события'), 1);
   await source.getByRole('button', { name: 'Выдать токен' }).click();
   await expect(page.getByRole('dialog').locator('code')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();

@@ -1,16 +1,10 @@
-import { Button, Field, Input, makeStyles, tokens } from '@fluentui/react-components';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { useApp } from '../components/app-context';
-import { Cell, DataTable, EmptyState, ErrorBar, Page, Panel, useFormStyles } from '../components/ui';
-
-const useStyles = makeStyles({
-  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: tokens.spacingHorizontalL },
-});
+import { Cell, DataTable, EmptyState, ErrorBar, Page, Panel, useFormStyles, Button, Field, Input } from '../components/ui';
 
 /** Reference lists used by policy scope, reports and access of department heads. */
 export function DirectoriesPage() {
-  const styles = useStyles();
   const form = useFormStyles();
   const { can, notify } = useApp();
   const departments = useLoader<Row[]>(() => api('/departments'), []);
@@ -32,7 +26,7 @@ export function DirectoriesPage() {
   return (
     <Page title="Подразделения и группы" description="Справочники для области политик, отчётов и доступа. Записи также появляются сами при выпуске токена регистрации.">
       <ErrorBar message={departments.error || groups.error} />
-      <div className={styles.grid}>
+      <div className="dlp-grid-cards">
         <Panel flush title="Подразделения университета" count={departments.data?.length}>
           <DataTable
             label="Подразделения"
@@ -64,7 +58,7 @@ export function DirectoriesPage() {
         </Panel>
       </div>
       {can('devices') && (
-        <div className={styles.grid}>
+        <div className="dlp-grid-cards">
           <Panel title="Добавить подразделение">
             <form className={form} onSubmit={add('/departments', departments.reload, 'Подразделение добавлено')}>
               <Field label="Новое подразделение" required>

@@ -1,23 +1,13 @@
 import { useState } from 'react';
-import { Button, Field, Input, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, makeStyles, tokens } from '@fluentui/react-components';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, CopyButton, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, QrCode, Secret, Stack, ToneBadge, useFormStyles } from '../components/ui';
-
-const useStyles = makeStyles({
-  // Stays in view while the page scrolls: it is the one thing a locked account has to do.
-  lock: { position: 'sticky', top: 0, zIndex: 2, boxShadow: tokens.shadow8 },
-  setup: { display: 'flex', gap: tokens.spacingHorizontalXL, alignItems: 'flex-start', flexWrap: 'wrap' },
-  steps: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, flexGrow: 1, flexBasis: '240px', minWidth: 0 },
-  list: { margin: 0, paddingLeft: tokens.spacingHorizontalXL, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
-});
+import { Actions, CopyButton, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, QrCode, Secret, Stack, ToneBadge, useFormStyles, Button, Field, Input } from '../components/ui';
 
 /** Own account: password, two-factor authentication, recovery codes and sessions. */
 export function AccountPage() {
   const form = useFormStyles();
-  const styles = useStyles();
   const { me, notify, refreshMe, signOut, locked } = useApp();
   const security = useLoader<Row>(() => api('/auth/security'), []);
   const sessions = useLoader<Row[]>(() => api('/auth/sessions'), []);
@@ -39,24 +29,27 @@ export function AccountPage() {
     <Page title="Профиль и безопасность" description={mfaShown ? 'Пароль, двухфакторная аутентификация, резервные коды и сессии.' : 'Пароль и активные сессии.'}>
       <ErrorBar message={security.error || sessions.error} />
       {locked === 'mfa' && (
-        <MessageBar intent="warning" layout="multiline" className={styles.lock}>
-          <MessageBarBody>
-            <MessageBarTitle>Остался один шаг: включите двухфакторную аутентификацию.</MessageBarTitle> Для вашей роли она обязательна, поэтому остальные разделы пока закрыты. Нужен телефон с
-            приложением-аутентификатором; настройка занимает около минуты.
-          </MessageBarBody>
-          <MessageBarActions>
-            <Button appearance="primary" onClick={startMfa}>
-              Настроить MFA
-            </Button>
-          </MessageBarActions>
-        </MessageBar>
+        // Stays in view while the page scrolls: it is the one thing a locked account has to do.
+        <div className="dlp-sticky-note">
+          <Note
+            intent="warning"
+            title="Остался один шаг: включите двухфакторную аутентификацию."
+            actions={
+              <Button appearance="primary" onClick={startMfa}>
+                Настроить MFA
+              </Button>
+            }
+          >
+            Для вашей роли она обязательна, поэтому остальные разделы пока закрыты. Нужен телефон с приложением-аутентификатором; настройка занимает около минуты.
+          </Note>
+        </div>
       )}
       {locked === 'password' && (
-        <MessageBar intent="warning" layout="multiline" className={styles.lock}>
-          <MessageBarBody>
-            <MessageBarTitle>Смените временный пароль.</MessageBarTitle> Пока действует пароль, выданный администратором, остальные разделы закрыты. Форма смены пароля — ниже на этой странице.
-          </MessageBarBody>
-        </MessageBar>
+        <div className="dlp-sticky-note">
+          <Note intent="warning" title="Смените временный пароль.">
+            Пока действует пароль, выданный администратором, остальные разделы закрыты. Форма смены пароля — ниже на этой странице.
+          </Note>
+        </div>
       )}
       <Panel title="Учётная запись">
         <KeyValues
@@ -200,10 +193,10 @@ export function AccountPage() {
           }
         >
           <Stack>
-          <div className={styles.setup}>
+          <div className="dlp-setup">
             {mfa.uri && <QrCode value={mfa.uri} label="QR-код для приложения-аутентификатора" />}
-            <div className={styles.steps}>
-              <ol className={styles.list}>
+            <div className="dlp-setup-steps">
+              <ol className="dlp-list">
                 <li>Откройте на телефоне приложение-аутентификатор: Microsoft Authenticator, Google Authenticator или другое с поддержкой TOTP.</li>
                 <li>Добавьте учётную запись и отсканируйте QR-код.</li>
                 <li>Введите шестизначный код, который покажет приложение.</li>

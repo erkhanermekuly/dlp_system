@@ -5,7 +5,7 @@
 Адаптер запускается явно с утверждённым журналом. Токен — только в защищённом окружении DLP_INTEGRATION_TOKEN, не в аргументах/репозитории:
 
 ```sh
-python -m app.collectors --server https://dlp.university.example --integration-id ID --endpoint-id UUID --file /var/log/squid/access.log --checkpoint /var/lib/dlp/squid-checkpoint.json --format squid --follow
+dlp-collector --server https://dlp.university.example --integration-id ID --endpoint-id UUID --file /var/log/squid/access.log --checkpoint /var/lib/dlp/squid-checkpoint.json --format squid --follow
 ```
 
 Форматы: squid — native access.log; postfix-json — JSONL с timestamp (ISO UTC/offset) и message (строка Postfix); jsonl — event_type, occurred_at, username и details для утверждённого печатного/иного коллектора. HTTP допускается только loopback.

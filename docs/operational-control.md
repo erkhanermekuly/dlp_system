@@ -19,7 +19,7 @@
 Выдайте службе отдельный DLP_BACKUP_REPORT_TOKEN (или файл DLP_BACKUP_REPORT_TOKEN_FILE). Этот токен позволяет только отправлять метаданные и не открывает административные API. На сервере и службе задаётся один и тот же секрет; не помещайте его в аргументы или Git.
 
 ```sh
-PYTHONPATH=backend python -m app.backup_report --server https://dlp.university.example --archive /secure-backups/dlp.dump --kind backup --status succeeded --receipt /secure-backups/dlp.backup-report.json
+dlp-backup-report --server https://dlp.university.example --archive /secure-backups/dlp.dump --kind backup --status succeeded --receipt /secure-backups/dlp.backup-report.json
 ```
 
 После реального теста восстановления используйте --kind restore и --verification с описанием проверки БД/API/доказательств. Для ошибки — --status failed. Служба отправляет UUID задания, время, имя архива без пути, SHA-256 и размер; содержимое архива не передаётся. Receipts сохраняются локально до запроса, поэтому повтор после потери ответа не создаёт вторую запись. Для нового задания нужен новый путь receipt. Изменённый отчёт с прежним UUID отвергается.

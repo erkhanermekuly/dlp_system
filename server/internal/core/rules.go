@@ -1,0 +1,494 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// PolicyConfig is the content of a policy version, as edited in the console and delivered to agents.
+type PolicyConfig struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Channel     string   `json:"channel"`   // usb | file | web | email | print
+	Category    string   `json:"category"`  // data category label
+	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier
+	Value       string   `json:"value"`
+	Department  string   `json:"department"`
+	Group       string   `json:"group"`
+	EndpointIDs []string `json:"endpoint_ids"`
+	Exceptions  []string `json:"exceptions"`
+	Severity    string   `json:"severity"` // low | medium | high | critical
+	Mode        string   `json:"mode"`     // audit | alert | block | approval
+	// CreateIncident: a match opens (or joins) an incident.
+	CreateIncident bool `json:"create_incident"`
+	// InspectContent allows the agent to look inside documents for this rule.
+	InspectContent bool `json:"inspect_content"`
+	MinimumMatches int  `json:"minimum_matches"`
+	// USBAction: deny_write makes removable disks read-only; deny_all forbids reading as well.
+	USBAction string `json:"usb_action"` // observe | deny_write | deny_all
+	// Location limits a file rule to files written to removable media (optionally untrusted media only).
+	Location string `json:"location"` // any | removable | untrusted_removable
+	// EffectiveFrom: ISO 8601 with a time zone, or empty for immediate effect after publication.
+	EffectiveFrom string `json:"effective_from"`
+	// NotifyUser asks the agent to show the workstation user a notice when the rule matches.
+	NotifyUser bool `json:"notify_user"`
+}
+
+// DefaultPolicy holds the values of fields a request or an older stored version does not carry.
+func DefaultPolicy() PolicyConfig {
+	return PolicyConfig{Channel: "usb", Category: "confidential", Condition: "untrusted", EndpointIDs: []string{}, Exceptions: []string{}, Severity: "high", Mode: "alert", CreateIncident: true, MinimumMatches: 1, USBAction: "observe", Location: "any"}
+}
+
+// ParsePolicy reads a stored configuration; missing fields take their defaults.
+func ParsePolicy(raw JSON) PolicyConfig {
+	config := DefaultPolicy()
+	_ = raw.Decode(&config)
+	if config.EndpointIDs == nil {
+		config.EndpointIDs = []string{}
+	}
+	if config.Exceptions == nil {
+		config.Exceptions = []string{}
+	}
+	return config
+}
+
+// BindPolicy decodes and validates a policy sent by the console.
+func BindPolicy(data []byte) (PolicyConfig, error) {
+	config := DefaultPolicy()
+	if err := json.Unmarshal(data, &config); err != nil {
+		return config, Invalid("", "Политика передана в неверном формате")
+	}
+	return config, config.Validate()
+}
+
+// Validate checks the fields and normalises the start date to UTC.
+func (p *PolicyConfig) Validate() error {
+	if p.EndpointIDs == nil {
+		p.EndpointIDs = []string{}
+	}
+	if p.Exceptions == nil {
+		p.Exceptions = []string{}
+	}
+	var v Check
+	v.Len("name", p.Name, 3, 200)
+	v.Len("description", p.Description, 0, 2000)
+	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print")
+	v.Len("category", p.Category, 0, 100)
+	v.OneOf("condition", p.Condition, "any", "untrusted", "keyword", "regex", "extension", "classifier")
+	v.Len("value", p.Value, 0, 500)
+	v.Len("department", p.Department, 0, 200)
+	v.Len("group", p.Group, 0, 200)
+	v.Max("endpoint_ids", len(p.EndpointIDs), 500)
+	v.Max("exceptions", len(p.Exceptions), 100)
+	v.OneOf("severity", p.Severity, "low", "medium", "high", "critical")
+	v.OneOf("mode", p.Mode, "audit", "alert", "block", "approval")
+	v.Range("minimum_matches", p.MinimumMatches, 1, 1000)
+	v.OneOf("usb_action", p.USBAction, "observe", "deny_write", "deny_all")
+	v.OneOf("location", p.Location, "any", "removable", "untrusted_removable")
+	v.Len("effective_from", p.EffectiveFrom, 0, 40)
+	if err := v.Err(); err != nil {
+		return err
+	}
+	if start := strings.TrimSpace(p.EffectiveFrom); start != "" {
+		moment, err := ParseTime(start)
+		if err != nil {
+			if _, naive := time.Parse("2006-01-02T15:04:05", start); naive == nil {
+				return Invalid("", "Укажите часовой пояс даты начала действия")
+			}
+			return Invalid("", "Дата начала действия должна быть в формате ISO 8601")
+		}
+		p.EffectiveFrom = Stamp(moment)
+	} else {
+		p.EffectiveFrom = ""
+	}
+	switch {
+	case p.Location != "any" && p.Channel != "file":
+		return Invalid("", "Ограничение «съёмный носитель» применимо только к файловому каналу")
+	case (p.Condition == "keyword" || p.Condition == "regex" || p.Condition == "extension") && strings.TrimSpace(p.Value) == "":
+		return Invalid("", "Укажите значение условия")
+	case p.Condition == "classifier" && !KnownClassifier(p.Value):
+		return Invalid("", "Неизвестный классификатор")
+	case p.Condition == "classifier" && !p.InspectContent:
+		return Invalid("", "Включите разрешённую проверку содержимого")
+	}
+	if p.Condition == "regex" {
+		// RE2 syntax: matching time is linear in the text, so a rule cannot stall event intake.
+		if _, err := regexp.Compile("(?i)" + p.Value); err != nil {
+			return Invalid("", "Некорректное регулярное выражение")
+		}
+	}
+	return nil
+}
+
+// SameRule reports whether two configurations detect the same thing in the same scope.
+func (p *PolicyConfig) SameRule(other *PolicyConfig) bool {
+	same := func(a, b []string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+	return p.Channel == other.Channel && p.Condition == other.Condition && p.Value == other.Value && p.Department == other.Department &&
+		p.Group == other.Group && same(p.EndpointIDs, other.EndpointIDs) && same(p.Exceptions, other.Exceptions) &&
+		p.MinimumMatches == other.MinimumMatches && p.InspectContent == other.InspectContent && p.USBAction == other.USBAction && p.Location == other.Location
+}
+
+// Assigned reports whether the policy applies to the device: department, group and explicit list all have to agree.
+func Assigned(config *PolicyConfig, endpoint *Endpoint) bool {
+	if config.Department != "" && config.Department != endpoint.Department {
+		return false
+	}
+	if config.Group != "" && !endpoint.InGroup(config.Group) {
+		return false
+	}
+	if len(config.EndpointIDs) > 0 {
+		for _, id := range config.EndpointIDs {
+			if id == endpoint.ID {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// text renders a metadata value the way it takes part in keyword matching.
+func text(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case bool:
+		if v {
+			return "True"
+		}
+		return "False"
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1e15 {
+			return strconv.FormatInt(int64(v), 10)
+		}
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func wholeNumber(value any) (int, bool) {
+	number, ok := value.(float64)
+	if !ok || number != math.Trunc(number) {
+		return 0, false
+	}
+	return int(number), true
+}
+
+type ruleError struct{ reason string }
+
+func (e *ruleError) Error() string { return e.reason }
+
+// matches decides whether an event satisfies the rule. localMatch: the agent already matched this
+// keyword or regex rule against content that never leaves the workstation.
+func matches(config *PolicyConfig, eventType string, details M, localMatch bool) (bool, error) {
+	if strings.SplitN(eventType, ".", 2)[0] != config.Channel {
+		return false, nil
+	}
+	if config.Location != "any" && config.Location != "" {
+		// The agent marks files written to removable media; whether the medium is trusted is decided by the server.
+		if removable, _ := details["removable"].(bool); !removable {
+			return false, nil
+		}
+		if trusted, isBool := details["trusted"].(bool); config.Location == "untrusted_removable" && (!isBool || trusted) {
+			return false, nil
+		}
+	}
+	parts := make([]string, 0, 6)
+	for _, key := range []string{"path", "filename", "text", "domain", "serial", "device_type"} {
+		parts = append(parts, text(details[key]))
+	}
+	haystack := strings.ToLower(strings.Join(parts, " "))
+	for _, exception := range config.Exceptions {
+		if exception != "" && strings.Contains(haystack, strings.ToLower(exception)) {
+			return false, nil
+		}
+	}
+	switch config.Condition {
+	case "any":
+		return true, nil
+	case "untrusted":
+		trusted, isBool := details["trusted"].(bool)
+		return isBool && !trusted, nil
+	case "classifier":
+		var found []any
+		if content, present := details["text"]; present {
+			for _, item := range Classify(text(content)) {
+				found = append(found, item)
+			}
+		} else {
+			found, _ = details["classifications"].([]any)
+		}
+		for _, item := range found {
+			entry, _ := item.(M)
+			count, whole := wholeNumber(entry["count"])
+			if entry != nil && entry["id"] == config.Value && whole && count >= max(config.MinimumMatches, 1) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	// Channel and exceptions above still apply to a result computed on the agent.
+	if localMatch && (config.Condition == "keyword" || config.Condition == "regex") {
+		return true, nil
+	}
+	switch config.Condition {
+	case "keyword":
+		for _, word := range strings.Split(config.Value, ",") {
+			if word = strings.ToLower(strings.TrimSpace(word)); word != "" && strings.Contains(haystack, word) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case "extension":
+		name, present := details["path"]
+		if !present {
+			name = details["filename"]
+		}
+		lower := strings.ToLower(text(name))
+		for _, extension := range strings.Split(config.Value, ",") {
+			if extension = strings.TrimLeft(strings.ToLower(strings.TrimSpace(extension)), "."); strings.TrimSpace(extension) != "" && strings.HasSuffix(lower, "."+extension) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	expression, err := regexp.Compile("(?i)" + config.Value)
+	if err != nil {
+		// A rule stored by an earlier release may use syntax this engine does not accept.
+		return false, &ruleError{"unsupported expression"}
+	}
+	return expression.MatchString(Truncate(haystack, 100000)), nil
+}
+
+// Evaluate applies a rule to an event and says what the rule asks for. It never blocks anything itself.
+func Evaluate(config *PolicyConfig, eventType string, details M, localMatch bool) M {
+	matched, err := matches(config, eventType, details, localMatch)
+	if err != nil {
+		return M{"matched": false, "evaluation_status": "timeout", "requested_action": "review", "enforcement_status": "failed", "note": "Лимит времени правила. Проверка не завершена."}
+	}
+	requested, enforcement := "none", "allowed"
+	if matched {
+		requested = config.Mode
+		switch config.Mode {
+		case "block", "approval":
+			enforcement = "unsupported"
+		case "audit":
+			enforcement = "audit"
+		default:
+			enforcement = "alert"
+		}
+	}
+	return M{"matched": matched, "evaluation_status": "complete", "requested_action": requested, "enforcement_status": enforcement, "note": "Обнаружение не является подтверждением утечки. Проверка правила не выполняет блокировку."}
+}
+
+// ---- classification: counts and classifier identifiers, never the matched text ----
+
+// Classifier describes a built-in content detector.
+type Classifier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+var Catalog = []Classifier{
+	{"kz_iin", "ИИН/12-значный идентификатор РК", "12 цифр с двухцикловой проверкой контрольного разряда; без проверки реестра и даты рождения"},
+	{"iban_kz", "Банковский счёт KZ IBAN", "20 символов и контроль MOD97"},
+	{"credentials", "Учётные данные и приватные ключи", "Маркеры приватного ключа и присваивания паролей/API-ключей"},
+	{"student_records", "Учебные ведомости", "Контекст студенческих списков и ведомостей, требует проверки аналитиком"},
+	{"confidential_marker", "Конфиденциальные материалы", "Явные маркеры классификации на русском, казахском и английском"},
+}
+
+// KnownClassifier reports whether id names a built-in detector.
+func KnownClassifier(id string) bool {
+	for _, item := range Catalog {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidIIN checks the control digit of a Kazakhstan individual identification number.
+func ValidIIN(value string) bool {
+	if len(value) != 12 {
+		return false
+	}
+	digits := make([]int, 12)
+	same := true
+	for i, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+		digits[i] = int(r - '0')
+		same = same && digits[i] == digits[0]
+	}
+	if same {
+		return false
+	}
+	check := 0
+	for i := 0; i < 11; i++ {
+		check += digits[i] * (i + 1)
+	}
+	check %= 11
+	if check == 10 {
+		check = 0
+		for i, weight := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2} {
+			check += digits[i] * weight
+		}
+		check %= 11
+	}
+	return check != 10 && check == digits[11]
+}
+
+var ibanShape = regexp.MustCompile(`^KZ[0-9]{2}[A-Z0-9]{16}$`)
+
+// ValidIBAN checks a Kazakhstan IBAN: shape and MOD 97.
+func ValidIBAN(value string) bool {
+	value = strings.ToUpper(strings.Join(strings.Fields(value), ""))
+	if !ibanShape.MatchString(value) {
+		return false
+	}
+	remainder := 0
+	for _, r := range value[4:] + value[:4] {
+		if r >= 'A' && r <= 'Z' {
+			remainder = (remainder*100 + int(r-'A') + 10) % 97
+		} else {
+			remainder = (remainder*10 + int(r-'0')) % 97
+		}
+	}
+	return remainder == 1
+}
+
+var (
+	ibanCandidate = regexp.MustCompile(`(?i)KZ[0-9]{2}[A-Z0-9]{16}`)
+	privateKey    = regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`)
+	secretAssign  = regexp.MustCompile(`(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}`)
+)
+
+func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// Classify counts what the built-in detectors find in a text (at most the first 100 000 characters).
+func Classify(content string) []M {
+	runes := []rune(Truncate(content, 100000))
+	content = string(runes)
+	lower := strings.ToLower(content)
+	counts := map[string]int{}
+
+	// Runs of exactly 12 digits, each distinct value once.
+	seen := map[string]bool{}
+	for i := 0; i < len(runes); {
+		if runes[i] < '0' || runes[i] > '9' {
+			i++
+			continue
+		}
+		start := i
+		for i < len(runes) && runes[i] >= '0' && runes[i] <= '9' {
+			i++
+		}
+		if candidate := string(runes[start:i]); i-start == 12 && !seen[candidate] {
+			seen[candidate] = true
+			if ValidIIN(candidate) {
+				counts["kz_iin"]++
+			}
+		}
+	}
+
+	seen = map[string]bool{}
+	for _, span := range ibanCandidate.FindAllStringIndex(content, -1) {
+		before, _ := lastRune(content[:span[0]])
+		after, _ := firstRune(content[span[1]:])
+		candidate := content[span[0]:span[1]]
+		if wordRune(before) || wordRune(after) || seen[candidate] {
+			continue
+		}
+		seen[candidate] = true
+		if ValidIBAN(candidate) {
+			counts["iban_kz"]++
+		}
+	}
+
+	counts["credentials"] = len(privateKey.FindAllStringIndex(content, -1))
+	for _, span := range secretAssign.FindAllStringIndex(content, -1) {
+		if before, _ := lastRune(content[:span[0]]); !wordRune(before) {
+			counts["credentials"]++
+		}
+	}
+	for _, marker := range []string{"список студентов", "экзаменационная ведомость", "студенттер тізімі", "student roster", "транскрипт"} {
+		counts["student_records"] += strings.Count(lower, marker)
+	}
+	for _, marker := range []string{"конфиденциально", "құпия", "confidential", "коммерческая тайна", "для служебного пользования"} {
+		counts["confidential_marker"] += strings.Count(lower, marker)
+	}
+	out := []M{}
+	for _, item := range Catalog {
+		if counts[item.ID] > 0 {
+			out = append(out, M{"id": item.ID, "count": float64(counts[item.ID])})
+		}
+	}
+	return out
+}
+
+func lastRune(s string) (rune, bool) {
+	if s == "" {
+		return 0, false
+	}
+	runes := []rune(s[max(0, len(s)-4):])
+	return runes[len(runes)-1], true
+}
+
+func firstRune(s string) (rune, bool) {
+	for _, r := range s {
+		return r, true
+	}
+	return 0, false
+}
+
+var withheld = map[string]bool{"text": true, "content": true, "password": true, "secret": true, "token": true, "body": true, "raw": true, "authorization": true}
+
+// MinimizeMetadata drops fields that could carry document content or secrets and bounds the rest.
+func MinimizeMetadata(value any, depth int) any {
+	if depth > 8 {
+		return "[depth_limit]"
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		out := M{}
+		for key, item := range v {
+			if !withheld[strings.ToLower(key)] {
+				out[Truncate(key, 100)] = MinimizeMetadata(item, depth+1)
+			}
+		}
+		return out
+	case []any:
+		if len(v) > 100 {
+			v = v[:100]
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = MinimizeMetadata(item, depth+1)
+		}
+		return out
+	case string:
+		return Truncate(v, 2000)
+	}
+	return value
+}

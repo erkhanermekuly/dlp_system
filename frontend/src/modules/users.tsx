@@ -1,32 +1,26 @@
-import { useState } from 'react';
-import { Button, Caption1, Checkbox, Field, Input, Label, Select, Tab, TabList, Textarea, makeStyles, tokens, useId } from '@fluentui/react-components';
-import { PersonAdd20Regular } from '@fluentui/react-icons';
+import { useId, useState } from 'react';
+import { UserAddOutlined } from '@ant-design/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column } from '../components/ui';
-
-const useStyles = makeStyles({
-  group: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS },
-  roles: { display: 'flex', flexWrap: 'wrap', gap: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}` },
-  hint: { color: tokens.colorNeutralForeground3 },
-});
+import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column, Button, Caption1, Checkbox, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 
 /** Extra roles as checkboxes; the primary role is excluded when the form is read. */
 function ExtraRoles({ selected = [], primary = '' }: { selected?: string[]; primary?: string }) {
-  const styles = useStyles();
-  const labelId = useId('extra-roles');
+  const labelId = useId();
   // A plain group, not a Field: a Field gives its single control one id, which would tie every label to the first box.
   return (
-    <div role="group" aria-labelledby={labelId} className={styles.group}>
-      <Label id={labelId}>Дополнительные роли</Label>
-      <div className={styles.roles}>
+    <div role="group" aria-labelledby={labelId} className="dlp-field">
+      <span id={labelId} className="dlp-field-label">
+        Дополнительные роли
+      </span>
+      <div className="dlp-check-row">
         {Object.entries(roleLabel).map(([role, label]) => (
           <Checkbox key={role} name="extra_roles" value={role} label={label} defaultChecked={selected.includes(role) && role !== primary} />
         ))}
       </div>
-      <Caption1 className={styles.hint}>Права суммируются: пользователь получает всё, что разрешает любая из его ролей.</Caption1>
+      <Caption1>Права суммируются: пользователь получает всё, что разрешает любая из его ролей.</Caption1>
     </div>
   );
 }
@@ -107,7 +101,7 @@ function Users() {
         title="Учётные записи"
         count={list.data?.length}
         actions={
-          <Button appearance="primary" icon={<PersonAdd20Regular />} onClick={() => setDialog({ kind: 'create' })}>
+          <Button appearance="primary" icon={<UserAddOutlined />} onClick={() => setDialog({ kind: 'create' })}>
             Добавить пользователя
           </Button>
         }

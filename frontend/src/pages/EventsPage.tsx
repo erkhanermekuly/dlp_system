@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
-import { Button, Select } from '@fluentui/react-components';
-import { ArrowDownload20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { useEffect, useRef, useState } from 'react';
+import { DownloadOutlined } from '@ant-design/icons';
 import { api, fileUrl, query, type Row } from '../services/api';
-import { useDebounced, useLoader } from '../services/hooks';
-import { channelLabel, eventSubject, eventTypeName, formatDateTime, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { eventSubject, eventTypeName, formatDateTime, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Cell,
@@ -17,28 +16,41 @@ import {
   Muted,
   Page,
   Panel,
+  QuickFilters,
   Search,
   SectionTitle,
   SeverityBadge,
   SideSheet,
   Stack,
   StatusBadge,
+  rowStep,
   type Column,
+  type SheetStepper,
+  FilterSelect,
+  RefreshButton,
+  Button,
 } from '../components/ui';
 
 const PAGE = 50;
+const channelFilters = [
+  { value: 'usb', label: 'USB' },
+  { value: 'file', label: 'Файлы' },
+  { value: 'web', label: 'Веб' },
+  { value: 'email', label: 'Почта' },
+  { value: 'print', label: 'Печать' },
+];
 
 const columns: Column<Row>[] = [
   { key: 'time', title: 'Время', render: (e) => formatDateTime(e.occurred_at, true), width: '130px' },
   { key: 'event', title: 'Событие', render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details)} /> },
-  { key: 'device', title: 'Устройство', render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} /> },
+  { key: 'device', title: 'Устройство', render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} />, width: '190px' },
   { key: 'severity', title: 'Критичность', render: (e) => <SeverityBadge value={e.severity} />, width: '130px' },
   { key: 'outcome', title: 'Результат', render: (e) => <StatusBadge value={e.outcome} labels={outcomeLabel} tones={outcomeTone} />, width: '230px' },
 ];
 
-function EventSheet({ event, onClose }: { event: Row; onClose: () => void }) {
+function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
   return (
-    <SideSheet title={eventTypeName(event.event_type)} onClose={onClose}>
+    <SideSheet title={eventTypeName(event.event_type)} onClose={onClose} step={step}>
       <Stack>
         <div>
           <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
@@ -71,10 +83,12 @@ function EventSheet({ event, onClose }: { event: Row; onClose: () => void }) {
 export function EventsPage() {
   const { can } = useApp();
   const [search, setSearch] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [channel, setChannel] = useState('');
+  const [params] = useState(routeParams);
+  const [severity, setSeverity] = useState(params.get('severity') ?? '');
+  const [channel, setChannel] = useState(params.get('channel') ?? '');
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<Row | null>(null);
+  const order = useRef<Row[]>([]);
   const q = useDebounced(search);
   useEffect(() => setOffset(0), [q, severity, channel]);
   const list = useLoader<Row>(() => api('/events' + query({ q, severity, channel, offset, limit: PAGE })), [q, severity, channel, offset], 60);
@@ -85,40 +99,29 @@ export function EventsPage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.csv' + query({ q, severity, channel }))} icon={<ArrowDownload20Regular />}>
+            <Button as="a" href={fileUrl('/reports/events.csv' + query({ q, severity, channel }))} icon={<DownloadOutlined />}>
               Экспорт CSV
             </Button>
           )}
-          <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-            Обновить
-          </Button>
+          <RefreshButton onClick={list.reload} />
         </>
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
-        title="Журнал событий"
-        count={list.data?.total}
+        lead={<QuickFilters label="Канал" value={channel} onChange={setChannel} options={[{ value: '', label: 'Все', count: channel ? undefined : list.data?.total }, ...channelFilters]} />}
         actions={
           <Filters>
             <Search placeholder="Компьютер, пользователь или тип" value={search} onChange={setSearch} />
-            <Select aria-label="Критичность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
+            <FilterSelect aria-label="Критичность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
               <option value="">Любая критичность</option>
               {Object.entries(severityLabel).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </Select>
-            <Select aria-label="Канал" value={channel} onChange={(_, data) => setChannel(data.value)}>
-              <option value="">Все каналы</option>
-              {Object.entries(channelLabel).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
+            </FilterSelect>
           </Filters>
         }
       >
@@ -128,6 +131,8 @@ export function EventsPage() {
           rows={list.data?.items ?? []}
           rowKey={(row) => row.id}
           onOpen={setOpen}
+          activeKey={open?.id}
+          orderRef={order}
           loading={list.loading}
           pageSize={PAGE}
           total={list.data?.total}
@@ -136,7 +141,7 @@ export function EventsPage() {
           empty={<EmptyState title="Событий нет" hint="События появятся после подключения агентов и публикации политик." />}
         />
       </Panel>
-      {open && <EventSheet event={open} onClose={() => setOpen(null)} />}
+      {open && <EventSheet event={open} onClose={() => setOpen(null)} step={() => rowStep(order.current, (row) => row.id === open.id, setOpen)} />}
     </Page>
   );
 }

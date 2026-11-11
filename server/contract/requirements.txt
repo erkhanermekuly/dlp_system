@@ -1,0 +1,7 @@
+# Tools of the contract tests only; the server itself has no Python in it.
+cryptography
+httpx
+psycopg[binary]
+pyotp
+pytest
+SQLAlchemy

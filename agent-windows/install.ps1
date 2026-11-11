@@ -28,7 +28,7 @@ New-Item -ItemType Directory -Force $agentData | Out-Null
 & icacls.exe $agentData /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if($LASTEXITCODE -ne 0){throw 'Failed to restrict agent data ACL'}
 $binary=Join-Path $destination 'UniversityDlp.Agent.exe'
-New-Service -Name UniversityDlpAgent -DisplayName 'University DLP Agent' -BinaryPathName "`"$binary`"" -StartupType Automatic -Description 'University DLP: documented USB and file observation'
+New-Service -Name UniversityDlpAgent -DisplayName 'University DLP Agent' -BinaryPathName "`"$binary`"" -StartupType Automatic -Description 'University DLP: documented USB and file observation; screen recording only under an approved special-control order'
 $serviceKey='HKLM:\SYSTEM\CurrentControlSet\Services\UniversityDlpAgent'
 $serviceEnvironment=@("DLP_SERVER_URL=$ServerUrl","DLP_ENROLLMENT_TOKEN=$EnrollmentToken","DLP_WATCH_DIRECTORIES=$WatchDirectories")
 if($UpdatePublicKeyFile){

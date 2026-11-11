@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
 /** Administrator of the throwaway fixture server (backend/tests/run_demo_server.py); synthetic, not a real credential. */
@@ -71,4 +71,29 @@ export async function open(page: Page, section: string, heading = section): Prom
 /** The page fits the viewport width: no horizontal scrolling of the document. */
 export async function expectNoHorizontalScroll(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+/** The visible list of a choice field (the list is drawn outside the field, at the end of the page). */
+function openList(field: Locator): Locator {
+  return field.page().locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').last();
+}
+
+/**
+ * Chooses an option of a choice field by the text the user sees.
+ * `field` is the control itself, found by its label: page.getByLabel('Статус').
+ */
+export async function choose(field: Locator, option: string): Promise<void> {
+  await field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]').click();
+  await openList(field).getByText(option, { exact: true }).click();
+}
+
+/** Chooses the option at a position (0 is the first) when its text is not known in advance. */
+export async function chooseNth(field: Locator, index: number): Promise<void> {
+  await field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]').click();
+  await openList(field).locator('.ant-select-item-option').nth(index).click();
+}
+
+/** The option a choice field shows as chosen. */
+export async function expectChosen(field: Locator, option: string): Promise<void> {
+  await expect(field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')).toContainText(option);
 }

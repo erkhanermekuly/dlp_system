@@ -1,10 +1,8 @@
 import { useState } from 'react';
-import { Button } from '@fluentui/react-components';
-import { ArrowSync20Regular } from '@fluentui/react-icons';
 import { api, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, type Column } from '../components/ui';
+import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, type Column, RefreshButton, Button } from '../components/ui';
 
 const columns: Column<Row>[] = [
   { key: 'time', title: 'Время', render: (a) => formatDateTime(a.created_at), sort: (a) => a.created_at, width: '170px' },
@@ -23,9 +21,7 @@ export function AuditPage() {
       title="Журнал аудита"
       description="Действия администраторов и пользователей системы. Записи подписаны цепочкой и не редактируются."
       actions={
-        <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-          Обновить
-        </Button>
+        <RefreshButton onClick={list.reload} />
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />

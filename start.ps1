@@ -18,12 +18,25 @@ if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyCon
     & (Join-Path $PSScriptRoot 'stop.ps1') -Port $Port
     if ($LASTEXITCODE -ne 0) { throw "Порт $Port занят, сервер не запущен. Освободите порт или укажите другой: start.cmd -Port 8001" }
 }
-if (!(Test-Path '.venv/Scripts/python.exe')) { python -m venv .venv }
-$python=Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
-$env:PYTHONIOENCODING='utf-8'
-$env:PYTHONPATH=Join-Path $PSScriptRoot 'backend'
 & icacls.exe (Join-Path $PSScriptRoot 'data') /inheritance:r /grant:r "$($env:USERDOMAIN)\$($env:USERNAME):(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 if($LASTEXITCODE -ne 0){throw 'Failed to restrict local data directory ACL'}
+
+# Сервер — одна программа на Go: data/bin/dlp-server.exe. Она собирается из папки server, когда на компьютере
+# есть Go (в data/go или в PATH); готовая программа запускается и без него.
+$server=Join-Path $PSScriptRoot 'data/bin/dlp-server.exe'
+$go=Join-Path $PSScriptRoot 'data/go/bin/go.exe'
+if (!(Test-Path $go)) { $found=Get-Command go.exe -ErrorAction SilentlyContinue; $go=if($found){$found.Source}else{$null} }
+if ($go) {
+    New-Item -ItemType Directory -Force (Split-Path $server) | Out-Null
+    if ($go -like (Join-Path $PSScriptRoot 'data\*')) { $env:GOROOT=Join-Path $PSScriptRoot 'data/go' }
+    $env:GOPATH=Join-Path $PSScriptRoot 'data/gopath'; $env:GOCACHE=Join-Path $PSScriptRoot 'data/gocache'
+    $env:GOFLAGS='-mod=mod'; $env:GOTOOLCHAIN='local'; $env:CGO_ENABLED='0'
+    Push-Location server
+    try { & $go build -trimpath -o (Split-Path $server) ./cmd/...; if($LASTEXITCODE -ne 0){throw 'Не удалось собрать сервер (go build)'} } finally { Pop-Location }
+} elseif (!(Test-Path $server)) {
+    throw 'Нет ни готового сервера (data/bin/dlp-server.exe), ни Go для его сборки. Установите Go с https://go.dev/dl/ или распакуйте его в data/go.'
+}
+
 $credentialPath=Join-Path $PSScriptRoot 'data/local-admin.txt'
 if (!(Test-Path $credentialPath)) {
     $bytes=New-Object byte[] 24
@@ -34,22 +47,26 @@ if (!(Test-Path $credentialPath)) {
 }
 $env:DLP_ADMIN_PASSWORD=[IO.File]::ReadAllText($credentialPath).Trim()
 $env:DLP_KEY_FILE=Join-Path $PSScriptRoot 'data/mfa.key'
+$env:DLP_AUDIT_KEY_FILE=Join-Path $PSScriptRoot 'data/audit.key'
+$env:DLP_EVIDENCE_KEY_FILE=Join-Path $PSScriptRoot 'data/evidence.key'
+# Записи экрана особого контроля: ключ отдельно от папки с записями; у демонстрационной базы своя папка.
+$env:DLP_RECORDING_KEY_FILE=Join-Path $PSScriptRoot 'data/recordings.key'
+$env:DLP_RECORDINGS_DIR=Join-Path $PSScriptRoot $(if($Demo){'data/demo-recordings'}else{'data/recordings'})
 $env:DATABASE_URL=if($Demo){'sqlite:///./data/demo.db'}else{'sqlite:///./data/local.db'}
 $env:DLP_MFA=if($mfaRequired){'required'}else{'off'}
-$env:REQUIRE_MFA=if($mfaRequired){'true'}else{'false'}
-& $python -m pip install -r backend/requirements.txt --quiet
-if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Python-зависимости' }
-& $python -m app.migrate
+$env:DLP_LISTEN="127.0.0.1:$Port"
+$env:DLP_STATIC_DIR=Join-Path $PSScriptRoot 'frontend/dist'
+# База приводится к версии сервера до запуска; перед изменением структуры её копия остаётся в data/backups.
+& $server migrate
 if($LASTEXITCODE -ne 0){throw 'Database migration failed; server was not started'}
-$env:AUTO_CREATE_SCHEMA='false'
 if (!(Test-Path 'frontend/dist/index.html')) {
     Push-Location frontend
     try { npm.cmd ci; if($LASTEXITCODE -ne 0){throw 'npm ci failed'}; npm.cmd run build; if($LASTEXITCODE -ne 0){throw 'Frontend build failed'} } finally { Pop-Location }
 }
-if($Demo){ & $python -m app.seed_demo; Write-Host 'DEMO: используются синтетические данные.' }
+if($Demo){ & $server seed-demo; if($LASTEXITCODE -ne 0){throw 'Не удалось создать демонстрационные данные'}; Write-Host 'DEMO: используются синтетические данные.' }
 Write-Host "University DLP: http://127.0.0.1:$Port"
 Write-Host "Логин: admin. Первоначальный пароль находится в $credentialPath (если вы его не меняли)."
 if ($mfaRequired) { Write-Host 'После первого входа консоль попросит настроить MFA: понадобится приложение-аутентификатор на телефоне. Выключить MFA на этом компьютере: start.cmd -Mfa off' }
 else { Write-Host 'Вход только по паролю: двухфакторная аутентификация выключена.' }
 Write-Host 'Для остановки нажмите Ctrl+C в этом окне или запустите stop.cmd.'
-& $python -m uvicorn app.main:app --host 127.0.0.1 --port $Port
+& $server

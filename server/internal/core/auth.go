@@ -1,0 +1,349 @@
+package core
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Roles is the built-in access model: permissions per role. A user may hold several roles; rights add up.
+var Roles = map[string][]string{
+	"system_admin":  {"read", "devices", "users", "audit", "export", "reports", "policies", "publish", "investigate", "evidence", "settings", "integrations", "updates"},
+	"dlp_admin":     {"read", "devices", "policies", "publish", "audit", "reports", "export", "integrations", "watch", "watch_approve"},
+	"analyst":       {"read", "investigate", "reports", "export", "evidence", "watch", "watch_approve", "recordings"},
+	"auditor":       {"read", "audit", "reports", "watch_audit"},
+	"manager":       {"reports"},
+	"endpoint_user": {},
+}
+
+// RoleOrder lists the role identifiers in the order they are offered.
+var RoleOrder = []string{"system_admin", "dlp_admin", "analyst", "auditor", "manager", "endpoint_user"}
+
+var RoleNames = map[string]string{
+	"system_admin":  "Системный администратор",
+	"dlp_admin":     "Администратор DLP",
+	"analyst":       "Аналитик ИБ",
+	"auditor":       "Аудитор",
+	"manager":       "Руководитель подразделения",
+	"endpoint_user": "Пользователь компьютера",
+}
+
+var PermissionNames = map[string]string{
+	"read":         "Просмотр устройств, событий, инцидентов и политик",
+	"devices":      "Управление устройствами, группами и носителями",
+	"users":        "Управление пользователями и ролями",
+	"audit":        "Чтение журнала аудита",
+	"export":       "Экспорт данных",
+	"reports":      "Просмотр отчётов",
+	"policies":     "Изменение политик",
+	"publish":      "Утверждение и публикация политик",
+	"investigate":  "Расследование инцидентов",
+	"evidence":     "Доступ к доказательствам",
+	"settings":     "Параметры платформы",
+	"integrations": "Управление интеграциями",
+	"updates":      "Управление версиями агента",
+	// Special control (specification 7.18). The system administrator holds none of these: who is under
+	// special control and what was recorded is the business of information security and of the auditor.
+	"watch":         "Особый контроль: постановка и снятие",
+	"watch_approve": "Особый контроль: утверждение постановок и правила",
+	"recordings":    "Особый контроль: просмотр записей экрана",
+	"watch_audit":   "Особый контроль: чтение реестра и журнала просмотров",
+}
+
+// Privileged roles must protect the account with MFA when the installation requires it.
+var Privileged = map[string]bool{"system_admin": true, "dlp_admin": true}
+
+// ServiceActors are names the platform itself writes to the audit log; people cannot register them as logins.
+var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "maintenance", "demo-fixture"}
+
+const (
+	SessionCookie   = "dlp_session"
+	sessionIdle     = 1800  // seconds without a request
+	sessionLifetime = 28800 // seconds since sign-in
+)
+
+// IsRole reports whether name is a built-in role.
+func IsRole(name string) bool {
+	_, ok := Roles[name]
+	return ok
+}
+
+// SyncRBAC keeps the role and permission catalogue equal to the built-in model and gives every user a row for the primary role.
+func SyncRBAC(t *Tx) error {
+	known, err := Column[string](t, "SELECT id FROM permissions")
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, id := range known {
+		have[id] = true
+	}
+	for id, name := range PermissionNames {
+		if !have[id] {
+			if _, err := t.Exec("INSERT INTO permissions (id, name) VALUES (?, ?)", id, name); err != nil {
+				return err
+			}
+		}
+	}
+	if known, err = Column[string](t, "SELECT id FROM roles"); err != nil {
+		return err
+	}
+	have = map[string]bool{}
+	for _, id := range known {
+		have[id] = true
+	}
+	for _, role := range RoleOrder {
+		if !have[role] {
+			if _, err := t.Exec("INSERT INTO roles (id, name) VALUES (?, ?)", role, RoleNames[role]); err != nil {
+				return err
+			}
+		}
+		current, err := Column[string](t, "SELECT permission_id FROM role_permissions WHERE role_id=?", role)
+		if err != nil {
+			return err
+		}
+		wanted := map[string]bool{}
+		for _, permission := range Roles[role] {
+			wanted[permission] = true
+		}
+		for _, permission := range current {
+			if !wanted[permission] {
+				if _, err := t.Exec("DELETE FROM role_permissions WHERE role_id=? AND permission_id=?", role, permission); err != nil {
+					return err
+				}
+			}
+			delete(wanted, permission)
+		}
+		for permission := range wanted {
+			if _, err := t.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", role, permission); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = t.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, u.role FROM users u
+		WHERE u.role IN (SELECT id FROM roles) AND NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id=u.id AND r.role_id=u.role)`)
+	return err
+}
+
+// Effective returns the roles and the permissions of a user: the primary role plus the additional ones.
+func Effective(t *Tx, user *User) (roles map[string]bool, permissions map[string]bool, err error) {
+	roles = map[string]bool{user.Role: true}
+	extra, err := Column[string](t, "SELECT role_id FROM user_roles WHERE user_id=?", user.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, role := range extra {
+		roles[role] = true
+	}
+	list, args := In(Keys(roles))
+	granted, err := Column[string](t, "SELECT permission_id FROM role_permissions WHERE role_id IN ("+list+")", args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	permissions = map[string]bool{}
+	for _, permission := range granted {
+		permissions[permission] = true
+	}
+	return roles, permissions, nil
+}
+
+// Can reports whether the user holds a permission.
+func Can(t *Tx, user *User, permission string) (bool, error) {
+	_, permissions, err := Effective(t, user)
+	return permissions[permission], err
+}
+
+// Keys returns the keys of a set, sorted.
+func Keys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for key, present := range set {
+		if present {
+			out = append(out, key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SetRoles makes the user hold exactly the primary role plus extra; returns the resulting list.
+func SetRoles(t *Tx, user *User, extra []string) ([]string, error) {
+	wanted := map[string]bool{user.Role: true}
+	for _, role := range extra {
+		wanted[role] = true
+	}
+	current, err := Column[string](t, "SELECT role_id FROM user_roles WHERE user_id=?", user.ID)
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, role := range current {
+		have[role] = true
+		if !wanted[role] {
+			if _, err := t.Exec("DELETE FROM user_roles WHERE user_id=? AND role_id=?", user.ID, role); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for role := range wanted {
+		if !have[role] {
+			if _, err := t.Exec("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", user.ID, role); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return Keys(wanted), nil
+}
+
+// CurrentUser resolves the session cookie. The session ends after 30 idle minutes or 8 hours.
+func CurrentUser(c *Ctx) (*User, error) {
+	token := ""
+	if cookie, err := c.R.Cookie(SessionCookie); err == nil {
+		token = cookie.Value
+	}
+	session, err := Get[LoginSession](c.Tx, "SELECT * FROM sessions WHERE token_hash=?", Digest(token))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Unix()
+	if session == nil || now-session.LastSeen > sessionIdle || now-session.Created > sessionLifetime {
+		return nil, Fail(http.StatusUnauthorized, "Сессия завершена. Войдите снова.")
+	}
+	user, err := Get[User](c.Tx, "SELECT * FROM users WHERE id=?", session.UserID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil || !user.Enabled {
+		return nil, Fail(http.StatusUnauthorized, "Учётная запись отключена")
+	}
+	if _, err := c.Tx.Exec("UPDATE sessions SET last_seen=? WHERE token_hash=?", now, session.TokenHash); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// Authorize checks that the account is safe to use and holds the permission.
+func Authorize(c *Ctx, user *User, permission string) error {
+	roles, permissions, err := Effective(c.Tx, user)
+	if err != nil {
+		return err
+	}
+	if c.App.MFARequired() && !user.MFAEnabled {
+		for role := range roles {
+			if Privileged[role] {
+				return Fail(http.StatusForbidden, "Сначала настройте MFA в разделе «Профиль и безопасность»")
+			}
+		}
+	}
+	must, err := Scalar[bool](c.Tx, "SELECT must_change_password FROM user_security WHERE user_id=?", user.ID)
+	if err != nil {
+		return err
+	}
+	if must {
+		return Fail(http.StatusForbidden, "Смените временный пароль в настройках")
+	}
+	if !permissions[permission] {
+		return Fail(http.StatusForbidden, "Недостаточно полномочий")
+	}
+	return nil
+}
+
+// Require checks one more permission inside a handler.
+func (c *Ctx) Require(permission string) error { return Authorize(c, c.User, permission) }
+
+// CurrentAgent resolves the bearer token of an agent whose registration is in force.
+func CurrentAgent(c *Ctx) (*Endpoint, error) {
+	header := c.R.Header.Get("Authorization")
+	if !strings.HasPrefix(header, "Bearer ") {
+		return nil, Fail(http.StatusUnauthorized, "Требуется токен агента")
+	}
+	endpoint, err := FindEndpoint(c.Tx, "token_hash=? AND enabled=? AND registered=?", Digest(header[7:]), true, true)
+	if err != nil {
+		return nil, err
+	}
+	if endpoint == nil {
+		return nil, Fail(http.StatusUnauthorized, "Регистрация агента отозвана")
+	}
+	return endpoint, nil
+}
+
+// DepartmentScope is the department a user is limited to: roles without the general "read" permission
+// (a department head) see only their own. Empty when there is no limit; limited tells the two apart.
+func DepartmentScope(t *Tx, user *User) (department string, limited bool, err error) {
+	can, err := Can(t, user, "read")
+	if err != nil || can {
+		return "", false, err
+	}
+	return user.Department, true, nil
+}
+
+// AccessVersion changes whenever the identity, the roles or the access of a user change; a console
+// that sees a new value knows its picture of the rights is stale.
+func AccessVersion(t *Tx, user *User) (string, error) {
+	revision, err := Scalar[int](t, "SELECT revision FROM user_access_state WHERE user_id=?", user.ID)
+	if err != nil {
+		return "", err
+	}
+	roles, _, err := Effective(t, user)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department, "enabled": user.Enabled, "revision": revision, "roles": Keys(roles)}))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// BumpAccessRevision marks the access of a user as changed.
+func BumpAccessRevision(t *Tx, userID string) error {
+	changed, err := t.Exec("UPDATE user_access_state SET revision=revision+1 WHERE user_id=?", userID)
+	if err != nil || changed > 0 {
+		return err
+	}
+	_, err = t.Exec("INSERT INTO user_access_state (user_id, revision) VALUES (?, 1)", userID)
+	return err
+}
+
+// UserJSON is the public form of an account.
+func UserJSON(c *Ctx, user *User) (M, error) {
+	must, err := Scalar[bool](c.Tx, "SELECT must_change_password FROM user_security WHERE user_id=?", user.ID)
+	if err != nil {
+		return nil, err
+	}
+	version, err := AccessVersion(c.Tx, user)
+	if err != nil {
+		return nil, err
+	}
+	roles, permissions, err := Effective(c.Tx, user)
+	if err != nil {
+		return nil, err
+	}
+	privileged := false
+	for role := range roles {
+		privileged = privileged || Privileged[role]
+	}
+	return M{
+		"id":                   user.ID,
+		"username":             user.Username,
+		"name":                 user.Name,
+		"role":                 user.Role,
+		"roles":                Keys(roles),
+		"department":           user.Department,
+		"enabled":              user.Enabled,
+		"mfa_enabled":          user.MFAEnabled,
+		"mfa_required":         c.App.MFARequired() && privileged,
+		"mfa_available":        c.App.MFAAvailable(),
+		"must_change_password": must,
+		"permissions":          Keys(permissions),
+		"access_version":       version,
+	}, nil
+}
+
+// SetSessionCookie starts the browser session; ClearSessionCookie ends it.
+func (c *Ctx) SetSessionCookie(token string) {
+	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: c.App.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: sessionLifetime})
+}
+
+func (c *Ctx) ClearSessionCookie() {
+	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: c.App.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+}

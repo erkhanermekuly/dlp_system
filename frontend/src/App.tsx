@@ -1,101 +1,116 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Toast, ToastTitle, Toaster, makeStyles, tokens, useId, useToastController } from '@fluentui/react-components';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
+import { Alert, App as AntApp, Button, ConfigProvider, Spin, theme as antdTheme } from 'antd';
+import ruRU from 'antd/locale/ru_RU';
 import { api, type Row } from './services/api';
-import { useHashRoute, useStored } from './services/hooks';
-import { themes } from './theme';
+import { clearRouteParams, useHashRoute, useStored } from './services/hooks';
+import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
 import { Shell } from './components/Shell';
-import { AccountPage } from './pages/AccountPage';
-import { AuditPage } from './pages/AuditPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { EndpointsPage } from './pages/EndpointsPage';
-import { EventsPage } from './pages/EventsPage';
-import { IncidentsPage } from './pages/IncidentsPage';
 import { LoginPage } from './pages/LoginPage';
-import { PoliciesPage } from './pages/PoliciesPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { AgentPage } from './modules/agent';
-import { AlertsPage } from './modules/alerts';
-import { CoveragePage } from './modules/coverage';
-import { DiagnosticsPage } from './modules/diagnostics';
-import { DirectoriesPage } from './modules/directories';
-import { IntegrationsPage } from './modules/integrations';
-import { MediaPage } from './modules/media';
-import { NotificationsPage } from './modules/notifications';
-import { RetentionPage } from './modules/retention';
-import { UsersPage } from './modules/users';
 
-const pages: Record<string, ComponentType> = {
-  dashboard: DashboardPage,
-  incidents: IncidentsPage,
-  events: EventsPage,
-  notifications: NotificationsPage,
-  policies: PoliciesPage,
-  endpoints: EndpointsPage,
-  media: MediaPage,
-  alerts: AlertsPage,
-  coverage: CoveragePage,
-  reports: ReportsPage,
-  users: UsersPage,
-  directories: DirectoriesPage,
-  agent: AgentPage,
-  integrations: IntegrationsPage,
-  retention: RetentionPage,
-  diagnostics: DiagnosticsPage,
-  audit: AuditPage,
-  account: AccountPage,
+/** Every section is loaded when it is first opened: the sign-in page stays small. */
+function section<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K): LazyExoticComponent<ComponentType> {
+  return lazy(async () => ({ default: (await load())[name] }));
+}
+
+const pages: Record<string, LazyExoticComponent<ComponentType>> = {
+  dashboard: section(async () => ({ DashboardPage: (await import('./pages/DashboardPage')).DashboardPage }), 'DashboardPage'),
+  incidents: section(async () => ({ IncidentsPage: (await import('./pages/IncidentsPage')).IncidentsPage }), 'IncidentsPage'),
+  events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
+  notifications: section(async () => ({ NotificationsPage: (await import('./modules/notifications')).NotificationsPage }), 'NotificationsPage'),
+  watch: section(async () => ({ WatchPage: (await import('./modules/watch')).WatchPage }), 'WatchPage'),
+  servers: section(async () => ({ SessionsPage: (await import('./modules/sessions')).SessionsPage }), 'SessionsPage'),
+  policies: section(async () => ({ PoliciesPage: (await import('./pages/PoliciesPage')).PoliciesPage }), 'PoliciesPage'),
+  endpoints: section(async () => ({ EndpointsPage: (await import('./pages/EndpointsPage')).EndpointsPage }), 'EndpointsPage'),
+  media: section(async () => ({ MediaPage: (await import('./modules/media')).MediaPage }), 'MediaPage'),
+  alerts: section(async () => ({ AlertsPage: (await import('./modules/alerts')).AlertsPage }), 'AlertsPage'),
+  coverage: section(async () => ({ CoveragePage: (await import('./modules/coverage')).CoveragePage }), 'CoveragePage'),
+  reports: section(async () => ({ ReportsPage: (await import('./pages/ReportsPage')).ReportsPage }), 'ReportsPage'),
+  users: section(async () => ({ UsersPage: (await import('./modules/users')).UsersPage }), 'UsersPage'),
+  directories: section(async () => ({ DirectoriesPage: (await import('./modules/directories')).DirectoriesPage }), 'DirectoriesPage'),
+  agent: section(async () => ({ AgentPage: (await import('./modules/agent')).AgentPage }), 'AgentPage'),
+  integrations: section(async () => ({ IntegrationsPage: (await import('./modules/integrations')).IntegrationsPage }), 'IntegrationsPage'),
+  retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
+  diagnostics: section(async () => ({ DiagnosticsPage: (await import('./modules/diagnostics')).DiagnosticsPage }), 'DiagnosticsPage'),
+  audit: section(async () => ({ AuditPage: (await import('./pages/AuditPage')).AuditPage }), 'AuditPage'),
+  account: section(async () => ({ AccountPage: (await import('./pages/AccountPage')).AccountPage }), 'AccountPage'),
 };
 
-/*
- * Layout of the provider element goes in `style`, never in `className`: Fluent copies the provider's classes onto every
- * portal (tooltip, toast, dialog, drawer), and a full-height class there would lay an opaque sheet over the whole console.
- */
-const rootStyle = { height: '100%', overflowY: 'auto' } as const;
+const centered = { minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center' } as const;
 
-const useStyles = makeStyles({
-  boot: { minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: tokens.colorNeutralBackground3 },
-  notice: { marginBottom: tokens.spacingVerticalL },
-});
+/** Publishes the colours of the active theme for plain CSS (see theme.ts). */
+function ThemeVariables({ name }: { name: string }) {
+  const { token } = antdTheme.useToken();
+  useEffect(() => publishVariables(name, token), [name, token]);
+  return null;
+}
 
-export function App() {
-  const styles = useStyles();
-  const [theme, setTheme] = useStored('dlp-theme', 'light');
+function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string) => void }) {
+  const { notification } = AntApp.useApp();
   const [me, setMe] = useState<Row | null>(null);
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
-  const [route, navigate] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0 });
-  const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const [route, navigate, visit] = useHashRoute('dashboard');
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0 });
 
   useEffect(() => {
     api<Row>('/auth/me')
       .then(setMe)
       .catch(() => setMe(null))
       .finally(() => setBooting(false));
-    api<Row>('/health')
-      .then((health) => setVersion(String(health.version ?? '')))
-      .catch(() => setVersion(''));
+    // The server version is asked again every minute and when the window comes back into view: the warning
+    // about a server that was not restarted disappears by itself once it is restarted, without reloading the page.
+    // An unanswered check keeps the last known version rather than raising or hiding the warning.
+    const checkVersion = () => {
+      api<Row>('/health')
+        .then((health) => setVersion(String(health.version ?? '')))
+        .catch(() => undefined);
+    };
+    checkVersion();
+    const timer = window.setInterval(checkVersion, 60000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkVersion();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', checkVersion);
     const expired = () => setMe(null);
     window.addEventListener('dlp-session-expired', expired);
-    return () => window.removeEventListener('dlp-session-expired', expired);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', checkVersion);
+      window.removeEventListener('dlp-session-expired', expired);
+    };
   }, []);
 
-  const can = useCallback((permission: string) => permission === '' || Boolean(me?.permissions?.includes(permission)), [me]);
+  const can = useCallback((permission: string) => permission === '' || permission.split('|').some((one) => Boolean(me?.permissions?.includes(one))), [me]);
   // Until the account is safe to use, only the profile page works on the server side as well.
   const locked: Lock = !me ? '' : me.must_change_password ? 'password' : me.mfa_required && !me.mfa_enabled ? 'mfa' : '';
 
   const refreshCounters = useCallback(() => {
-    if (!me || locked || !me.permissions?.includes('read')) return;
-    Promise.all([api<Row[]>('/incidents'), api<Row[]>('/notifications')])
-      .then(([incidents, notifications]) =>
-        setCounters({
-          openIncidents: incidents.filter((incident) => !['closed', 'false_positive'].includes(incident.status)).length,
-          unread: notifications.filter((notification) => !notification.read).length,
-        }),
-      )
-      .catch(() => undefined);
+    if (!me || locked) return;
+    const holds = (permission: string) => Boolean(me.permissions?.includes(permission));
+    if (holds('read'))
+      Promise.all([api<Row[]>('/incidents'), api<Row[]>('/notifications')])
+        .then(([incidents, notifications]) =>
+          setCounters((now) => ({
+            ...now,
+            openIncidents: incidents.filter((incident) => !['closed', 'false_positive'].includes(incident.status)).length,
+            unread: notifications.filter((notification) => !notification.read).length,
+          })),
+        )
+        .catch(() => undefined);
+    // Special control: orders of a colleague that wait for this officer's decision, and own orders about to end.
+    if (holds('watch') || holds('watch_approve'))
+      api<Row>('/watch/attention')
+        .then((attention) => setCounters((now) => ({ ...now, watch: Number(attention.pending_approval ?? 0) + Number(attention.expiring ?? 0) })))
+        .catch(() => undefined);
+    // Sessions on protected servers: how many administrators are logged on right now.
+    if (['watch', 'watch_approve', 'recordings', 'watch_audit'].some(holds))
+      api<Row>('/server-sessions/attention')
+        .then((attention) => setCounters((now) => ({ ...now, sessions: Number(attention.open ?? 0) })))
+        .catch(() => undefined);
   }, [me, locked]);
 
   useEffect(() => {
@@ -104,15 +119,10 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [refreshCounters]);
 
+  // Shown in the corner, where it covers neither the page heading nor an open card.
   const notify = useCallback(
-    (message: string, intent: Intent = 'info') =>
-      dispatchToast(
-        <Toast>
-          <ToastTitle>{message}</ToastTitle>
-        </Toast>,
-        { intent, timeout: intent === 'error' || intent === 'warning' ? 8000 : 4000 },
-      ),
-    [dispatchToast],
+    (text: string, intent: Intent = 'info') => notification.open({ type: intent, title: text, placement: 'bottomRight', duration: intent === 'error' || intent === 'warning' ? 8 : 4 }),
+    [notification],
   );
 
   // A locked account stays on its profile; a click on any other section says why instead of doing nothing.
@@ -128,6 +138,11 @@ export function App() {
   useEffect(() => {
     if (locked && route !== 'account') navigate('account');
   }, [locked, route, navigate]);
+
+  // By now the page has read the starting state from its link; a reload should not apply it again.
+  useEffect(() => {
+    if (me && !locked) clearRouteParams();
+  }, [me, locked, route, visit]);
 
   const state = useMemo<AppState | null>(() => {
     if (!me) return null;
@@ -148,47 +163,78 @@ export function App() {
     };
   }, [me, can, open, locked, counters, refreshCounters, notify]);
 
+  if (booting) {
+    return (
+      <div style={{ ...centered, minHeight: '100vh' }}>
+        <Spin size="large" />
+      </div>
+    );
+  }
+  if (!me || !state) return <LoginPage onSignedIn={setMe} />;
+
   // The section to show: the requested one if this user may open it, otherwise the first permitted one.
-  const allowed = allSections.filter((section) => can(section.permission)).map((section) => section.id);
+  const allowed = allSections.filter((item) => can(item.permission)).map((item) => item.id);
   const current = locked ? 'account' : allowed.includes(route) ? route : (allowed.find((id) => id !== 'account') ?? 'account');
-  const CurrentPage = pages[current] ?? AccountPage;
+  const CurrentPage = pages[current] ?? pages.account;
   // Server and console are released together. A different server version means the server was not restarted after an update.
   const staleServer = version !== '' && version !== __CONSOLE_VERSION__;
+  const notice = (node: ReactNode) => <div style={{ marginBottom: 16 }}>{node}</div>;
 
   return (
-    <FluentProvider theme={themes[theme] ?? themes.light} style={rootStyle}>
-      <Toaster toasterId={toasterId} position="bottom-end" />
-      {booting ? (
-        <div className={styles.boot}>
-          <Spinner label="Загрузка КазУТБ DLP…" />
-        </div>
-      ) : !me || !state ? (
-        <LoginPage onSignedIn={setMe} />
-      ) : (
-        <AppContext.Provider value={state}>
-          <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''}>
-            {staleServer && (
-              <MessageBar intent="error" layout="multiline" className={styles.notice}>
-                <MessageBarBody>
-                  <MessageBarTitle>Сервер не обновлён.</MessageBarTitle> Консоль версии {__CONSOLE_VERSION__}, а сервер отвечает как версия {version}. Часть разделов не будет работать, пока сервер не
-                  перезапущен: запустите <code>start.cmd</code> — он остановит прежний сервер, обновит базу и запустит новый.
-                </MessageBarBody>
-              </MessageBar>
-            )}
-            {!locked && current !== route && route !== 'dashboard' && (
-              <MessageBar intent="info" className={styles.notice}>
-                <MessageBarBody>Раздел недоступен для вашей роли. Показан доступный раздел.</MessageBarBody>
-                <MessageBarActions>
-                  <Button size="small" onClick={() => navigate(current)}>
-                    Понятно
-                  </Button>
-                </MessageBarActions>
-              </MessageBar>
-            )}
-            <CurrentPage key={current} />
-          </Shell>
-        </AppContext.Provider>
-      )}
-    </FluentProvider>
+    <AppContext.Provider value={state}>
+      <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''}>
+        {staleServer &&
+          notice(
+            <Alert
+              type="error"
+              showIcon
+              title="Сервер не обновлён."
+              description={
+                <>
+                  Консоль версии {__CONSOLE_VERSION__}, а сервер отвечает как версия {version}. Часть разделов не будет работать, пока сервер не перезапущен: запустите <code>start.cmd</code> — он остановит
+                  прежний сервер, обновит базу и запустит новый.
+                </>
+              }
+            />,
+          )}
+        {!locked &&
+          current !== route &&
+          route !== 'dashboard' &&
+          notice(
+            <Alert
+              type="info"
+              showIcon
+              title="Раздел недоступен для вашей роли. Показан доступный раздел."
+              action={
+                <Button size="small" onClick={() => navigate(current)}>
+                  Понятно
+                </Button>
+              }
+            />,
+          )}
+        <Suspense
+          fallback={
+            <div style={centered}>
+              <Spin />
+            </div>
+          }
+        >
+          <CurrentPage key={`${current}:${visit}`} />
+        </Suspense>
+      </Shell>
+    </AppContext.Provider>
+  );
+}
+
+export function App() {
+  const [stored, setTheme] = useStored('dlp-theme', 'dark');
+  const theme = stored === 'light' ? 'light' : 'dark';
+  return (
+    <ConfigProvider theme={themes[theme]} locale={ruRU}>
+      <ThemeVariables name={theme} />
+      <AntApp notification={{ maxCount: 3 }} style={{ height: '100%' }}>
+        <Console theme={theme} setTheme={setTheme} />
+      </AntApp>
+    </ConfigProvider>
   );
 }

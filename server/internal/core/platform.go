@@ -1,0 +1,568 @@
+package core
+
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+// AgentTargetDefault is the agent version built from this source tree. Administrators change the target in the console.
+const AgentTargetDefault = "0.5.0"
+
+// ---- endpoints ----
+
+func fillGroups(t *Tx, endpoints []Endpoint) error {
+	if len(endpoints) == 0 {
+		return nil
+	}
+	query := "SELECT m.endpoint_id, g.name FROM endpoint_group_members m JOIN endpoint_groups g ON g.id = m.group_id"
+	var args []any
+	if len(endpoints) <= 50 {
+		ids := make([]string, len(endpoints))
+		for i := range endpoints {
+			ids[i] = endpoints[i].ID
+		}
+		list, values := In(ids)
+		query, args = query+" WHERE m.endpoint_id IN ("+list+")", values
+	}
+	rows, err := t.Query(query+" ORDER BY g.name", args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	groups := map[string][]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		groups[id] = append(groups[id], name)
+	}
+	for i := range endpoints {
+		endpoints[i].Groups = groups[endpoints[i].ID]
+	}
+	return rows.Err()
+}
+
+// LoadEndpoints returns devices with their group memberships. tail is what follows "FROM endpoints":
+// "", "WHERE department=?", "ORDER BY last_seen DESC LIMIT 1000" and so on.
+func LoadEndpoints(t *Tx, tail string, args ...any) ([]Endpoint, error) {
+	endpoints, err := Select[Endpoint](t, "SELECT * FROM endpoints "+tail, args...)
+	if err != nil {
+		return nil, err
+	}
+	return endpoints, fillGroups(t, endpoints)
+}
+
+// FindEndpoint returns the first device matching a condition, or nil.
+func FindEndpoint(t *Tx, where string, args ...any) (*Endpoint, error) {
+	endpoints, err := LoadEndpoints(t, "WHERE "+where+" LIMIT 1", args...)
+	if err != nil || len(endpoints) == 0 {
+		return nil, err
+	}
+	return &endpoints[0], nil
+}
+
+// EndpointByID returns a device, or nil.
+func EndpointByID(t *Tx, id string) (*Endpoint, error) { return FindEndpoint(t, "id=?", id) }
+
+// EndpointStatus is the state shown in the registry.
+func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
+	switch {
+	case !endpoint.Registered:
+		return "unregistered"
+	case !endpoint.Enabled:
+		return "disabled"
+	}
+	if seen, err := ParseTime(endpoint.LastSeen); err != nil || time.Since(seen).Seconds() > float64(offlineSeconds) {
+		return "offline"
+	}
+	for _, state := range endpoint.PolicyState.Map() {
+		if entry, ok := state.(M); ok && (entry["status"] == "failed" || entry["status"] == "unsupported") {
+			return "attention"
+		}
+	}
+	return "active"
+}
+
+// EndpointJSON is the public form of a device.
+func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
+	return M{
+		"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "ip": endpoint.IP, "os": endpoint.OS,
+		"agent_version": endpoint.AgentVersion, "department": endpoint.Department, "group": endpoint.Group,
+		"enrolled_at": endpoint.EnrolledAt, "last_seen": endpoint.LastSeen, "enabled": endpoint.Enabled, "registered": endpoint.Registered,
+		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "update_state": endpoint.UpdateState,
+		"status": EndpointStatus(endpoint, offlineSeconds), "groups": endpoint.GroupNames(),
+	}
+}
+
+// EventJSON is the public form of an event with the device it came from.
+func EventJSON(event *Event, hostname, department string) M {
+	return M{
+		"id": event.ID, "endpoint_id": event.EndpointID, "event_type": event.EventType, "occurred_at": event.OccurredAt,
+		"received_at": event.ReceivedAt, "username": event.Username, "severity": event.Severity, "outcome": event.Outcome,
+		"details": event.Details.Map(), "matches": event.Matches.List(), "hostname": hostname, "department": department,
+	}
+}
+
+// IncidentJSON is the public form of an incident with the device it concerns.
+func IncidentJSON(incident *Incident, hostname, department string) M {
+	return M{
+		"id": incident.ID, "number": incident.Number, "title": incident.Title, "endpoint_id": incident.EndpointID,
+		"policy_id": incident.PolicyID, "severity": incident.Severity, "status": incident.Status, "assignee": incident.Assignee,
+		"created_at": incident.CreatedAt, "updated_at": incident.UpdatedAt, "resolution": incident.Resolution,
+		"event_ids": incident.EventIDs.List(), "history": incident.History.List(), "hostname": hostname, "department": department,
+	}
+}
+
+// PolicyJSON is a policy as the console and the agents read it: the configuration plus identity and state.
+func PolicyJSON(id, name, status string, version int, config JSON, updatedAt string) M {
+	out := config.Map()
+	out["id"], out["name"], out["status"], out["version"], out["updated_at"] = id, name, status, version, updatedAt
+	return out
+}
+
+// ---- settings ----
+
+// GetSetting returns the stored value of a setting; found is false when it was never saved.
+func GetSetting(t *Tx, key string) (value JSON, found bool, err error) {
+	row, err := Get[Setting](t, "SELECT * FROM settings WHERE "+quote("key")+"=?", key)
+	if err != nil || row == nil {
+		return nil, false, err
+	}
+	return row.Value, true, nil
+}
+
+// PutSetting saves a setting.
+func PutSetting(t *Tx, key string, value any) error {
+	changed, err := t.Exec("UPDATE settings SET value=? WHERE "+quote("key")+"=?", ToJSON(value), key)
+	if err != nil || changed > 0 {
+		return err
+	}
+	_, err = t.Exec("INSERT INTO settings ("+quote("key")+", value) VALUES (?, ?)", key, ToJSON(value))
+	return err
+}
+
+// MonitorDefaults are the thresholds of the operational monitor until an administrator changes them.
+var MonitorDefaults = map[string]int{
+	"offline_seconds":        180,
+	"delivery_grace_seconds": 180,
+	"backup_max_hours":       24,
+	"restore_max_days":       30,
+	"critical_minutes":       240,
+	"high_minutes":           1440,
+	"medium_minutes":         4320,
+	"low_minutes":            10080,
+}
+
+// MonitorConfiguration returns the thresholds in force (setting "operational_monitor" over the defaults).
+func MonitorConfiguration(t *Tx) (map[string]int, error) {
+	out := map[string]int{}
+	for key, value := range MonitorDefaults {
+		out[key] = value
+	}
+	stored, _, err := GetSetting(t, "operational_monitor")
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range stored.Map() {
+		if number, ok := value.(float64); ok {
+			out[key] = int(number)
+		}
+	}
+	return out, nil
+}
+
+// OfflineSeconds is how long an agent may stay silent before the device counts as offline.
+func OfflineSeconds(t *Tx) (int, error) {
+	config, err := MonitorConfiguration(t)
+	return config["offline_seconds"], err
+}
+
+// ---- published policies ----
+
+// ActivePolicy is the published version of a policy: what agents enforce and what events are judged by.
+type ActivePolicy struct {
+	ID        string
+	Name      string
+	Version   int
+	Raw       JSON
+	Config    PolicyConfig
+	UpdatedAt string
+	Author    string
+}
+
+// JSON is the policy as delivered to agents.
+func (p *ActivePolicy) JSON() M {
+	return PolicyJSON(p.ID, p.Name, "active", p.Version, p.Raw, p.UpdatedAt)
+}
+
+// InEffect is false while a published policy still waits for its start date.
+func InEffect(config *PolicyConfig, clock time.Time) bool {
+	if config.EffectiveFrom == "" {
+		return true
+	}
+	start, err := ParseTime(config.EffectiveFrom)
+	return err != nil || !start.After(clock)
+}
+
+// ActivePolicies returns the enabled publications. includeScheduled also returns those whose start date is still ahead.
+func ActivePolicies(t *Tx, includeScheduled bool) ([]ActivePolicy, error) {
+	rows, err := Select[Publication](t, "SELECT * FROM policy_publications WHERE enabled=?", true)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	out := []ActivePolicy{}
+	for _, row := range rows {
+		config := ParsePolicy(row.Config)
+		if includeScheduled || InEffect(&config, now) {
+			out = append(out, ActivePolicy{ID: row.PolicyID, Name: config.Name, Version: row.Version, Raw: row.Config, Config: config, UpdatedAt: row.PublishedAt, Author: row.Author})
+		}
+	}
+	return out, nil
+}
+
+// AssignedPolicies returns the active policies that apply to a device.
+func AssignedPolicies(t *Tx, endpoint *Endpoint) ([]ActivePolicy, error) {
+	all, err := ActivePolicies(t, false)
+	if err != nil {
+		return nil, err
+	}
+	out := []ActivePolicy{}
+	for _, policy := range all {
+		if Assigned(&policy.Config, endpoint) {
+			out = append(out, policy)
+		}
+	}
+	return out, nil
+}
+
+// Publish makes the current version of a policy the published one.
+func Publish(t *Tx, policy *Policy, author string) error {
+	changed, err := t.Exec("UPDATE policy_publications SET version=?, config=?, author=?, enabled=?, published_at=? WHERE policy_id=?",
+		policy.Version, policy.Config, author, true, Now(), policy.ID)
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		if err := Insert(t, "policy_publications", &Publication{PolicyID: policy.ID, Version: policy.Version, Config: policy.Config, Enabled: true, PublishedAt: Now(), Author: author}); err != nil {
+			return err
+		}
+	}
+	config := ParsePolicy(policy.Config)
+	return ReplaceAssignments(t, policy.ID, policy.Version, &config)
+}
+
+// InitializePublications gives every active policy a publication (installations that predate publications).
+func InitializePublications(t *Tx) error {
+	policies, err := Select[Policy](t, "SELECT * FROM policies WHERE status='active' AND id NOT IN (SELECT policy_id FROM policy_publications)")
+	if err != nil {
+		return err
+	}
+	for i := range policies {
+		if err := Insert(t, "policy_publications", &Publication{PolicyID: policies[i].ID, Version: policies[i].Version, Config: policies[i].Config, Enabled: true, PublishedAt: Now(), Author: "migration-0.2.0"}); err != nil {
+			return err
+		}
+		config := ParsePolicy(policies[i].Config)
+		if err := ReplaceAssignments(t, policies[i].ID, policies[i].Version, &config); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReplaceAssignments rewrites the scope rows of a policy; a nil config only removes them.
+// Rows of one policy are combined with AND, exactly as rule evaluation does.
+func ReplaceAssignments(t *Tx, policyID string, version int, config *PolicyConfig) error {
+	if _, err := t.Exec("DELETE FROM policy_assignments WHERE policy_id=?", policyID); err != nil {
+		return err
+	}
+	if config == nil {
+		return nil
+	}
+	type target struct{ kind, value string }
+	var targets []target
+	if config.Department != "" {
+		targets = append(targets, target{"department", config.Department})
+	}
+	if config.Group != "" {
+		targets = append(targets, target{"group", config.Group})
+	}
+	for _, id := range config.EndpointIDs {
+		targets = append(targets, target{"endpoint", id})
+	}
+	if len(targets) == 0 {
+		targets = []target{{"all", ""}}
+	}
+	for _, item := range targets {
+		if err := Insert(t, "policy_assignments", &PolicyAssignment{ID: UID(), PolicyID: policyID, Version: version, TargetType: item.kind, Target: Truncate(item.value, 200), CreatedAt: Now()}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnforcementMechanism is the Windows Removable Storage Access mechanism a Block policy asks for.
+func EnforcementMechanism(config *PolicyConfig) string {
+	if config.USBAction == "deny_all" {
+		return "windows.removable_storage.deny_all"
+	}
+	return "windows.removable_storage.deny_write"
+}
+
+// BlockPublishError explains why a policy may not be published as blocking, or returns "".
+// Block is admitted only where the actual prohibition was tested on that very device, OS and agent version.
+func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
+	if config.Mode == "approval" {
+		return "Approval управляет запросами доверия USB, но не перехватывает операцию. Этот режим нельзя публиковать как блокировку.", nil
+	}
+	if config.Mode != "block" {
+		return "", nil
+	}
+	if config.Channel != "usb" || config.Condition != "any" || (config.USBAction != "deny_write" && config.USBAction != "deny_all") || len(config.Exceptions) > 0 || len(config.EndpointIDs) == 0 {
+		return "Block поддерживает только USB / любое событие / deny_write или deny_all без исключений, с явно перечисленными испытанными устройствами. Запрет действует на все съёмные диски.", nil
+	}
+	mechanism := EnforcementMechanism(config)
+	for _, id := range config.EndpointIDs {
+		endpoint, err := EndpointByID(t, id)
+		if err != nil {
+			return "", err
+		}
+		test, err := Get[EnforcementTest](t, "SELECT * FROM enforcement_tests WHERE endpoint_id=? AND mechanism=? AND expires_at>? ORDER BY tested_at DESC LIMIT 1", id, mechanism, Now())
+		if err != nil {
+			return "", err
+		}
+		capable := false
+		if endpoint != nil {
+			for _, capability := range endpoint.Capabilities.Strings() {
+				capable = capable || capability == "usb.policy"
+			}
+		}
+		if endpoint == nil || !endpoint.Enabled || !capable || test == nil || test.OS != endpoint.OS || test.AgentVersion != endpoint.AgentVersion {
+			return "Для каждого целевого устройства нужен действующий протокол фактического запрета именно этим механизмом на этой ОС и версии агента.", nil
+		}
+	}
+	return "", nil
+}
+
+// Trusted reports whether a medium is on the trusted list for this device: inside the department and
+// group scope of the permission and before its expiry.
+func Trusted(t *Tx, serial string, endpoint *Endpoint) (bool, error) {
+	device, err := Get[TrustedDevice](t, "SELECT * FROM trusted_devices WHERE serial=? AND enabled=?", serial, true)
+	if err != nil || device == nil {
+		return false, err
+	}
+	return (device.Department == "" || device.Department == endpoint.Department) &&
+		(device.Group == "" || endpoint.InGroup(device.Group)) && device.ExpiresAt > Now(), nil
+}
+
+// NotifyIncident adds the incident to the notification centre of the console.
+func NotifyIncident(t *Tx, incident *Incident) error {
+	return Insert(t, "notifications", &Notification{ID: UID(), IncidentID: incident.ID, Title: incident.Title, Severity: incident.Severity, CreatedAt: Now()})
+}
+
+// ---- directories ----
+
+func getOrCreate(t *Tx, table, name string, insert func(id string) error) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", nil
+	}
+	id, err := Scalar[string](t, "SELECT id FROM "+table+" WHERE name=?", name)
+	if err != nil || id != "" {
+		return id, err
+	}
+	id = UID()
+	if err := t.Savepoint(func() error { return insert(id) }); err != nil {
+		if !IsUnique(err) {
+			return "", err
+		}
+		return Scalar[string](t, "SELECT id FROM "+table+" WHERE name=?", name) // created concurrently
+	}
+	return id, nil
+}
+
+// EnsureDepartment makes sure the department is in the directory; returns its identifier ("" for an empty name).
+func EnsureDepartment(t *Tx, name string) (string, error) {
+	return getOrCreate(t, "departments", name, func(id string) error {
+		return Insert(t, "departments", &Department{ID: id, Name: strings.TrimSpace(name), CreatedAt: Now()})
+	})
+}
+
+// EnsureGroup makes sure the device group exists; returns its identifier ("" for an empty name).
+func EnsureGroup(t *Tx, name string) (string, error) {
+	return getOrCreate(t, "endpoint_groups", name, func(id string) error {
+		return Insert(t, "endpoint_groups", &EndpointGroup{ID: id, Name: strings.TrimSpace(name), CreatedAt: Now()})
+	})
+}
+
+// SetGroups replaces the group memberships of a device. The first name becomes the primary label.
+func SetGroups(t *Tx, endpoint *Endpoint, names []string) ([]string, error) {
+	clean := []string{}
+	seen := map[string]bool{}
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" && !seen[name] {
+			seen[name] = true
+			clean = append(clean, name)
+		}
+	}
+	if _, err := t.Exec("DELETE FROM endpoint_group_members WHERE endpoint_id=?", endpoint.ID); err != nil {
+		return nil, err
+	}
+	for _, name := range clean {
+		id, err := EnsureGroup(t, name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := t.Exec("INSERT INTO endpoint_group_members (group_id, endpoint_id) VALUES (?, ?)", id, endpoint.ID); err != nil {
+			return nil, err
+		}
+	}
+	endpoint.Group = ""
+	if len(clean) > 0 {
+		endpoint.Group = clean[0]
+	}
+	if _, err := t.Exec("UPDATE endpoints SET "+quote("group")+"=? WHERE id=?", endpoint.Group, endpoint.ID); err != nil {
+		return nil, err
+	}
+	sorted := append([]string{}, clean...)
+	sortStrings(sorted)
+	endpoint.Groups = sorted
+	return clean, nil
+}
+
+func sortStrings(items []string) {
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j] < items[j-1]; j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+}
+
+// ---- agent versions ----
+
+// CompareVersions orders dotted numeric versions; a version that is not numeric counts as 0.
+func CompareVersions(a, b string) int {
+	parse := func(value string) []int {
+		var out []int
+		for _, part := range strings.Split(value, ".") {
+			number, err := strconv.Atoi(part)
+			if err != nil {
+				return []int{0}
+			}
+			out = append(out, number)
+		}
+		return out
+	}
+	left, right := parse(a), parse(b)
+	for i := 0; i < len(left) && i < len(right); i++ {
+		if left[i] != right[i] {
+			if left[i] < right[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	switch {
+	case len(left) < len(right):
+		return -1
+	case len(left) > len(right):
+		return 1
+	}
+	return 0
+}
+
+// NoteVersion records an agent version the first time it is seen.
+func NoteVersion(t *Tx, version string) error {
+	version = Truncate(strings.TrimSpace(version), 50)
+	if version == "" {
+		return nil
+	}
+	known, err := Scalar[string](t, "SELECT version FROM agent_versions WHERE version=?", version)
+	if err != nil || known != "" {
+		return err
+	}
+	err = t.Savepoint(func() error {
+		return Insert(t, "agent_versions", &AgentVersion{Version: version, Status: "observed", FirstSeen: Now()})
+	})
+	if IsUnique(err) {
+		return nil
+	}
+	return err
+}
+
+// TargetVersion is the agent version devices are expected to run; older ones count as outdated.
+func TargetVersion(t *Tx) (string, error) {
+	version, err := Scalar[string](t, "SELECT version FROM agent_versions WHERE status='target'")
+	if version == "" {
+		version = AgentTargetDefault
+	}
+	return version, err
+}
+
+// SetTargetVersion makes version the only target.
+func SetTargetVersion(t *Tx, version string) error {
+	if _, err := t.Exec("UPDATE agent_versions SET status='observed' WHERE status='target'"); err != nil {
+		return err
+	}
+	changed, err := t.Exec("UPDATE agent_versions SET status='target' WHERE version=?", version)
+	if err != nil || changed > 0 {
+		return err
+	}
+	return Insert(t, "agent_versions", &AgentVersion{Version: version, Status: "target", FirstSeen: Now()})
+}
+
+// EnsureTargetVersion sets the default target on a fresh installation.
+func EnsureTargetVersion(t *Tx) error {
+	version, err := Scalar[string](t, "SELECT version FROM agent_versions WHERE status='target'")
+	if err != nil || version != "" {
+		return err
+	}
+	return SetTargetVersion(t, AgentTargetDefault)
+}
+
+// RecordDevice keeps the inventory of removable devices seen on a computer. A device with no identifier is not inventoried.
+func RecordDevice(t *Tx, endpoint *Endpoint, details M, trusted bool) error {
+	field := func(key string, limit int) string {
+		value, _ := details[key]
+		if value == nil {
+			return ""
+		}
+		return Truncate(strings.TrimSpace(text(value)), limit)
+	}
+	serial, pnp := field("serial", 200), field("pnp_device_id", 300)
+	identity := serial
+	if identity == "" {
+		identity = pnp
+	}
+	if identity == "" {
+		return nil
+	}
+	row, err := Get[DeviceInventory](t, "SELECT * FROM device_inventory WHERE endpoint_id=? AND identity=?", endpoint.ID, identity)
+	if err != nil {
+		return err
+	}
+	fresh := row == nil
+	if fresh {
+		row = &DeviceInventory{ID: UID(), EndpointID: endpoint.ID, Identity: identity, Serial: serial, FirstSeen: Now()}
+	}
+	keep := func(current *string, key string, limit int) {
+		if value := field(key, limit); value != "" {
+			*current = value
+		}
+	}
+	if pnp != "" {
+		row.PnpDeviceID = pnp
+	}
+	keep(&row.Model, "model", 200)
+	keep(&row.Vendor, "vendor", 200)
+	keep(&row.DeviceType, "device_type", 60)
+	row.LastSeen = Now()
+	row.Connections++
+	row.Trusted = trusted
+	if fresh {
+		return Insert(t, "device_inventory", row)
+	}
+	return Update(t, "device_inventory", row)
+}

@@ -12,6 +12,7 @@ env = os.environ | {
         "MFA_ENCRYPTION_KEY",
         "DLP_EVIDENCE_KEY",
         "DLP_AUDIT_KEY",
+        "DLP_RECORDING_KEY",
         "DLP_METRICS_TOKEN",
     ]
 }

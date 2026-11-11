@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Button, Field, Input, Select, Tab, TabList, Textarea } from '@fluentui/react-components';
 import { api, formValues, localToIso, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatBytes, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Cell, DataTable, EmptyState, ErrorBar, FileField, FormGrid, Mono, Note, Page, Panel, Stack, ToneBadge, useFormStyles, type Column } from '../components/ui';
+import { Cell, DataTable, EmptyState, ErrorBar, FileField, FormGrid, Mono, Note, Page, Panel, Stack, ToneBadge, useFormStyles, type Column, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 
 const mechanismLabel: Record<string, string> = {
   'windows.removable_storage.deny_write': 'Запрет записи на съёмные диски',

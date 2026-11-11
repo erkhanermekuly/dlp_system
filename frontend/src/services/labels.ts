@@ -209,6 +209,79 @@ export const auditActionLabel: Record<string, string> = {
   'department.created': 'Создано подразделение',
   'group.created': 'Создана группа устройств',
   'system.initialized': 'Система инициализирована',
+  'watch.procedure_updated': 'Особый контроль: изменены правила',
+  'watch.requested': 'Особый контроль: подана постановка',
+  'watch.approved': 'Особый контроль: постановка утверждена',
+  'watch.rejected': 'Особый контроль: постановка отклонена',
+  'watch.cancelled': 'Особый контроль: постановка отозвана',
+  'watch.ended': 'Особый контроль: снят досрочно',
+  'watch.expired': 'Особый контроль: срок истёк',
+  'watch.expiry_reminder': 'Особый контроль: напоминание о сроке',
+  'watch.incident_attached': 'Особый контроль: привязан инцидент',
+  'watch.recordings_opened': 'Особый контроль: открыты записи экрана',
+  'watch.recordings_purged': 'Особый контроль: записи удалены по сроку',
+  'watch.sessions_settings_updated': 'Сеансы на серверах: изменены правила',
+  'watch.server_added': 'Сеансы на серверах: сервер взят под запись',
+  'watch.server_removed': 'Сеансы на серверах: сервер снят с записи',
+  'watch.account_added': 'Сеансы на серверах: учётная запись внесена в перечень',
+  'watch.account_removed': 'Сеансы на серверах: учётная запись исключена из перечня',
+  'watch.session_started': 'Вход на защищаемый сервер',
+  'watch.session_resumed': 'Запись сеанса возобновлена',
+  'watch.session_lost': 'Запись сеанса прервана',
+  'watch.session_recording_opened': 'Открыта запись сеанса на сервере',
+  'watch.session_incident_attached': 'К сеансу привязан инцидент',
+  'watch.session_recording_purged': 'Запись сеанса удалена по сроку',
+};
+
+/* Special control (specification 7.18). */
+export const watchPermissions = 'watch|watch_approve|recordings|watch_audit';
+export const watchStatusLabel: Record<string, string> = {
+  pending: 'Ждёт утверждения',
+  active: 'Действует',
+  rejected: 'Отклонена',
+  cancelled: 'Отозвана',
+  ended: 'Снята досрочно',
+  expired: 'Срок истёк',
+};
+export const watchStatusTone: Record<string, Tone> = { pending: 'warning', active: 'brand', rejected: 'subtle', cancelled: 'subtle', ended: 'success', expired: 'success' };
+export const watchBasisLabel: Record<string, string> = { internal_review: 'Служебная проверка', open_incident: 'Открытый инцидент', dismissal: 'Предстоящее увольнение' };
+export const watchTriggerLabel: Record<string, string> = {
+  interval: 'по интервалу',
+  window: 'смена окна',
+  policy: 'срабатывание политики',
+  media: 'подключение носителя',
+  print: 'печать',
+};
+export const watchActivityLabel: Record<string, string> = {
+  started: 'Запись начата',
+  stopped: 'Запись остановлена',
+  app: 'Программа',
+  window: 'Окно',
+  paused: 'Пауза: программа из списка исключений',
+  resumed: 'Запись продолжена',
+  throttled: 'Интервал увеличен из-за нагрузки',
+};
+/* Sessions on protected servers (specification 7.17). */
+export const sessionStatusLabel: Record<string, string> = { open: 'Идёт сейчас', closed: 'Завершён', lost: 'Запись прервана' };
+export const sessionStatusTone: Record<string, Tone> = { open: 'brand', closed: 'success', lost: 'danger' };
+export const sessionProtocolLabel: Record<string, string> = { rdp: 'RDP', console: 'Консоль', ssh: 'SSH' };
+export const sessionEndLabel: Record<string, string> = {
+  logoff: 'выход из системы',
+  disconnect: 'отключение',
+  agent_stop: 'остановка агента',
+  policy_off: 'запись выключена',
+  no_contact: 'нет связи с сервером',
+};
+
+export const watchHistoryLabel: Record<string, string> = {
+  requested: 'Постановка подана',
+  approved: 'Утверждена',
+  rejected: 'Отклонена',
+  cancelled: 'Отозвана',
+  ended: 'Снята досрочно',
+  expired: 'Срок истёк',
+  incident_attached: 'Привязан инцидент',
+  recordings_purged: 'Записи удалены',
 };
 
 export const alertKindLabel: Record<string, string> = {

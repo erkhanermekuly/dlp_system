@@ -1,0 +1,318 @@
+package core
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// EventInput is one observation sent by an agent or a log collector.
+type EventInput struct {
+	EventID    string `json:"event_id"`
+	EventType  string `json:"event_type"`
+	OccurredAt string `json:"occurred_at"`
+	Username   string `json:"username"`
+	Details    M      `json:"details"`
+}
+
+// BatchInput is the body of an event delivery: 1 to 100 events.
+type BatchInput struct {
+	Events []EventInput `json:"events"`
+}
+
+var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent)\.[a-z_]+$`)
+
+// isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
+func isoMoment(moment time.Time) string {
+	moment = moment.UTC()
+	if moment.Nanosecond()/1000 == 0 {
+		return moment.Format("2006-01-02T15:04:05+00:00")
+	}
+	return moment.Format(timeLayout)
+}
+
+// Validate checks the batch and normalises identifiers and times.
+func (b *BatchInput) Validate() error {
+	var v Check
+	v.That(len(b.Events) >= 1 && len(b.Events) <= 100, "events", "В пакете должно быть от 1 до 100 событий")
+	for i := range b.Events {
+		event := &b.Events[i]
+		id := strings.ToLower(strings.TrimSpace(event.EventID))
+		if len(id) == 32 && !strings.Contains(id, "-") {
+			id = id[0:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
+		}
+		v.That(IsUUID(id), "event_id", "Идентификатор события должен быть UUID")
+		event.EventID = id
+		v.Len("event_type", event.EventType, 1, 100)
+		v.Pattern("event_type", event.EventType, eventTypeShape)
+		v.Len("username", event.Username, 0, 200)
+		moment, err := ParseTime(event.OccurredAt)
+		v.That(err == nil, "occurred_at", "Время события должно быть в формате ISO 8601 с часовым поясом")
+		if err == nil {
+			event.OccurredAt = isoMoment(moment)
+		}
+		if event.Details == nil {
+			event.Details = M{}
+		}
+	}
+	return v.Err()
+}
+
+var severityRank = map[string]int{"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+// SeverityRank orders severities: low 0 ... critical 3.
+func SeverityRank(severity string) int { return severityRank[severity] }
+
+// Ingest stores a batch of events of one device, judges each by the published policies and opens or
+// extends incidents. Delivery is idempotent: an identifier seen before is reported as a duplicate, and
+// the event, its incident and their links are committed together.
+func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
+	t := c.Tx
+	// One batch per device at a time, so simultaneous deliveries cannot open two incidents for one cause.
+	if _, err := Scalar[string](t, "SELECT id FROM endpoints WHERE id=?"+t.ForUpdate(), endpoint.ID); err != nil {
+		return nil, err
+	}
+	active, err := AssignedPolicies(t, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(batch.Events))
+	for i, event := range batch.Events {
+		ids[i] = event.EventID
+	}
+	list, args := In(ids)
+	rows, err := t.Query("SELECT id, endpoint_id FROM dlp_events WHERE id IN ("+list+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	owners := map[string]string{}
+	for rows.Next() {
+		var id, owner string
+		if err := rows.Scan(&id, &owner); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		owners[id] = owner
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	accepted, duplicates, notices := []string{}, []string{}, []M{}
+	var warnings []M
+	// Special control: for a watched user every rule counts from the first match, and any match is an
+	// incident of at least high severity that is reported at once.
+	watched := map[string]*WatchOrder{}
+	watchOf := func(username string) (*WatchOrder, error) {
+		if order, known := watched[username]; known {
+			return order, nil
+		}
+		order, err := WatchFor(t, endpoint, username)
+		if err == nil {
+			watched[username] = order
+		}
+		return order, err
+	}
+	open := map[string]*Incident{} // policy -> incident opened or found for this batch
+	for _, item := range batch.Events {
+		if owner, known := owners[item.EventID]; known {
+			if owner != endpoint.ID {
+				return nil, Fail(http.StatusConflict, "Идентификатор события занят")
+			}
+			duplicates = append(duplicates, item.EventID)
+			continue
+		}
+		owners[item.EventID] = endpoint.ID // the same identifier repeated inside one batch is a duplicate too
+		details, _ := MinimizeMetadata(item.Details, 0).(M)
+		rule := M{}
+		for key, value := range item.Details {
+			rule[key] = value
+		}
+		serial := ""
+		if value := rule["serial"]; value != nil {
+			serial = strings.TrimSpace(text(value))
+		}
+		removable, _ := rule["removable"].(bool)
+		switch {
+		case strings.HasPrefix(item.EventType, "usb."):
+			connected := item.EventType == "usb.volume_connected" || item.EventType == "usb.device_connected"
+			isTrusted := false
+			switch {
+			case serial != "":
+				if isTrusted, err = Trusted(t, serial, endpoint); err != nil {
+					return nil, err
+				}
+				rule["trusted"], details["trusted"] = isTrusted, isTrusted
+			case connected:
+				// A storage device that cannot be identified is not on the trusted list.
+				rule["trusted"], details["trusted"], details["trust_basis"] = false, false, "no_serial"
+			default:
+				// Never accept the agent's own trust claim for other USB observations.
+				delete(rule, "trusted")
+				delete(details, "trusted")
+			}
+			if connected {
+				if err := RecordDevice(t, endpoint, rule, isTrusted); err != nil {
+					return nil, err
+				}
+			}
+		case strings.HasPrefix(item.EventType, "file.") && removable:
+			// A file written to removable media: the trust of the medium comes from the server registry, as for USB events.
+			isTrusted := false
+			if serial != "" {
+				if isTrusted, err = Trusted(t, serial, endpoint); err != nil {
+					return nil, err
+				}
+			} else {
+				details["trust_basis"] = "no_serial"
+			}
+			rule["trusted"], details["trusted"] = isTrusted, isTrusted
+		default:
+			// Trust is meaningful only for media; never keep an agent-supplied value on other events.
+			delete(rule, "trusted")
+			delete(details, "trusted")
+		}
+
+		type localKey struct {
+			policy  string
+			version int
+		}
+		local := map[localKey]bool{}
+		if found, isList := rule["local_rule_matches"].([]any); isList && rule["inspection_status"] == "inspected" {
+			for _, entry := range found {
+				if match, ok := entry.(M); ok {
+					policy, _ := match["policy_id"].(string)
+					version, _ := wholeNumber(match["version"])
+					local[localKey{policy, version}] = true
+				}
+			}
+		}
+		order, err := watchOf(item.Username)
+		if err != nil {
+			return nil, err
+		}
+		if order != nil {
+			details["special_control"] = order.Number
+		}
+		var matching []*ActivePolicy
+		timedOut := false
+		for i := range active {
+			policy := &active[i]
+			config := policy.Config
+			if order != nil {
+				config.MinimumMatches = 1
+			}
+			// Content matched locally on the agent still passes the channel and exception checks of the rule.
+			result := Evaluate(&config, item.EventType, rule, policy.Config.InspectContent && local[localKey{policy.ID, policy.Version}])
+			if result["matched"] == true {
+				matching = append(matching, policy)
+			}
+			timedOut = timedOut || result["evaluation_status"] == "timeout"
+		}
+		if timedOut {
+			details["rule_errors"] = []string{"timeout"}
+			details["inspection_status"] = "not_inspected"
+		}
+		severity := "low"
+		matched := []M{}
+		for _, policy := range matching {
+			if severityRank[policy.Config.Severity] > severityRank[severity] {
+				severity = policy.Config.Severity
+			}
+			matched = append(matched, M{"id": policy.ID, "name": policy.Name, "version": policy.Version, "mode": policy.Config.Mode})
+		}
+		if order != nil && len(matching) > 0 && severityRank[severity] < severityRank["high"] {
+			severity = "high"
+		}
+		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it.
+		outcome := "audit"
+		switch requested, _ := item.Details["enforcement_status"].(string); {
+		case requested == "blocked":
+			outcome = "unverified"
+		case requested == "failed" || timedOut:
+			outcome = "failed"
+		}
+		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
+			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
+		if err := Insert(t, "dlp_events", &event); err != nil {
+			if IsUnique(err) {
+				return nil, Fail(http.StatusConflict, "Конкурирующая доставка. Повторите весь пакет.")
+			}
+			return nil, err
+		}
+		for _, policy := range matching {
+			if !policy.Config.CreateIncident && order == nil {
+				continue
+			}
+			incidentSeverity, comment := policy.Config.Severity, "Совпадение с правилом; требует проверки"
+			if order != nil {
+				comment = "Совпадение с правилом у пользователя под особым контролем (" + order.Number + "); требует проверки"
+				if severityRank[incidentSeverity] < severityRank["high"] {
+					incidentSeverity = "high"
+				}
+			}
+			incident := open[policy.ID]
+			if incident == nil {
+				cutoff := Stamp(time.Now().Add(-time.Hour))
+				incident, err = Get[Incident](t, "SELECT * FROM incidents WHERE endpoint_id=? AND policy_id=? AND status IN ('new','assigned','investigating','waiting') AND created_at>=?"+t.ForUpdate(),
+					endpoint.ID, policy.ID, cutoff)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if incident != nil {
+				incident.EventIDs = ToJSON(append(incident.EventIDs.List(), item.EventID))
+				incident.UpdatedAt = Now()
+				if severityRank[incident.Severity] < severityRank[incidentSeverity] {
+					incident.Severity = incidentSeverity
+				}
+				if _, err := t.Exec("UPDATE incidents SET event_ids=?, updated_at=?, severity=? WHERE id=?", incident.EventIDs, incident.UpdatedAt, incident.Severity, incident.ID); err != nil {
+					return nil, err
+				}
+			} else {
+				opened := Now()
+				incident = &Incident{ID: UID(), Number: "INC-" + strings.ToUpper(UID()[:8]), Title: policy.Name, EndpointID: endpoint.ID, PolicyID: policy.ID,
+					Severity: incidentSeverity, Status: "new", CreatedAt: opened, UpdatedAt: opened, EventIDs: ToJSON([]string{item.EventID}),
+					History: ToJSON([]M{{"at": opened, "actor": "system", "status": "new", "comment": comment}})}
+				if err := Insert(t, "incidents", incident); err != nil {
+					return nil, err
+				}
+				if err := Insert(t, "incident_actions", &IncidentAction{ID: UID(), IncidentID: incident.ID, At: opened, Actor: "system", Status: "new", Comment: comment}); err != nil {
+					return nil, err
+				}
+				// Audit only registers; a warning for analysts is produced from Alert upward.
+				if policy.Config.Mode != "audit" || order != nil {
+					if err := NotifyIncident(t, incident); err != nil {
+						return nil, err
+					}
+					warnings = append(warnings, M{"number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+						"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": opened})
+				}
+			}
+			open[policy.ID] = incident
+			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, item.EventID); err != nil {
+				return nil, err
+			}
+		}
+		for _, policy := range matching {
+			if policy.Config.NotifyUser {
+				notices = append(notices, M{"event_id": item.EventID, "title": "University DLP",
+					"text": "Действие зафиксировано политикой безопасности «" + Truncate(policy.Name, 120) + "». При вопросах обратитесь в службу информационной безопасности."})
+				break
+			}
+		}
+		accepted = append(accepted, item.EventID)
+	}
+	// E-mail goes out only after the incident is durably stored; the mail server never delays intake.
+	c.AfterCommit(func() {
+		for _, warning := range warnings {
+			MailNotify(warning)
+		}
+	})
+	if len(notices) > 5 {
+		notices = notices[:5]
+	}
+	return M{"accepted": accepted, "duplicates": duplicates, "notices": notices}, nil
+}

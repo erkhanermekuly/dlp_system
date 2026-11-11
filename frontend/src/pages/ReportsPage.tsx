@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Button, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { ArrowDownload20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { DownloadOutlined } from '@ant-design/icons';
 import { api, fileUrl, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime, formatNumber, incidentStatusLabel, incidentStatusTone, outcomeLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, Busy, Cell, DataTable, EmptyState, ErrorBar, Mono, Note, Page, Panel, SeverityBadge, StatusBadge, ToneBadge } from '../components/ui';
-import { PeriodSelect, SeverityChart, TopPolicies, TrendChart, useChartStyles } from './DashboardPage';
+import { Actions, Busy, Cell, DataTable, EmptyState, ErrorBar, Mono, Note, Page, Panel, RefreshButton, SeverityBadge, StatusBadge, ToneBadge, MenuButton } from '../components/ui';
+import { PeriodSelect, SeverityChart, TopPolicies, TrendChart, useChartStyles } from '../components/charts';
 
 /** Reports of specification 8.5. A department head sees only the own department. */
 export function ReportsPage() {
@@ -25,28 +24,17 @@ export function ReportsPage() {
         <>
           <PeriodSelect days={days} onChange={setDays} />
           {can('export') && (
-            <Menu>
-              <MenuTrigger disableButtonEnhancement>
-                <Button icon={<ArrowDownload20Regular />}>Экспорт CSV</Button>
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuItem onClick={() => window.location.assign(fileUrl('/reports/events.csv'))}>События</MenuItem>
-                  <MenuItem onClick={() => window.location.assign(fileUrl('/reports/incidents.csv'))}>Инциденты</MenuItem>
-                  <MenuItem onClick={() => window.location.assign(fileUrl('/reports/endpoints.csv'))}>Устройства</MenuItem>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
+            <MenuButton
+              label="Экспорт CSV"
+              icon={<DownloadOutlined />}
+              items={[
+                { key: 'events', label: 'События', onClick: () => window.location.assign(fileUrl('/reports/events.csv')) },
+                { key: 'incidents', label: 'Инциденты', onClick: () => window.location.assign(fileUrl('/reports/incidents.csv')) },
+                { key: 'endpoints', label: 'Устройства', onClick: () => window.location.assign(fileUrl('/reports/endpoints.csv')) },
+              ]}
+            />
           )}
-          <Button
-            icon={<ArrowSync20Regular />}
-            onClick={() => {
-              void summary.reload();
-              void report.reload();
-            }}
-          >
-            Обновить
-          </Button>
+          <RefreshButton onClick={() => Promise.all([summary.reload(), report.reload()])} />
         </>
       }
     >

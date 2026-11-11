@@ -1,11 +1,9 @@
 import { useState } from 'react';
-import { Button } from '@fluentui/react-components';
-import { ArrowSync20Regular } from '@fluentui/react-icons';
 import { api, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, Cell, DataTable, EmptyState, ErrorBar, Page, Panel, SeverityBadge, ToneBadge, type Column } from '../components/ui';
+import { Actions, Cell, DataTable, EmptyState, ErrorBar, Page, Panel, SeverityBadge, ToneBadge, type Column, RefreshButton, Button } from '../components/ui';
 import { IncidentSheet } from '../pages/IncidentsPage';
 
 /** Warnings about new incidents. Policies in Audit mode do not produce them. */
@@ -52,9 +50,7 @@ export function NotificationsPage() {
       title="Уведомления"
       description="Предупреждения о новых инцидентах. Политики в режиме Audit предупреждений не создают."
       actions={
-        <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-          Обновить
-        </Button>
+        <RefreshButton onClick={list.reload} />
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />

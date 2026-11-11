@@ -1,9 +1,8 @@
-import { Button } from '@fluentui/react-components';
-import { ArrowDownload20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { DownloadOutlined } from '@ant-design/icons';
 import { api, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, formatNumber, severityLabel } from '../services/labels';
-import { Busy, ErrorBar, KeyValues, Muted, Note, Page, Panel, Stack, ToneBadge } from '../components/ui';
+import { Busy, ErrorBar, KeyValues, Muted, Note, Page, Panel, Stack, ToneBadge, RefreshButton, Button } from '../components/ui';
 
 /** Platform state: version, database, access settings, audit chain and outgoing mail. */
 export function DiagnosticsPage() {
@@ -22,9 +21,7 @@ export function DiagnosticsPage() {
       title="Диагностика"
       description="Состояние платформы и целостность журнала аудита."
       actions={
-        <Button icon={<ArrowSync20Regular />} onClick={status.reload}>
-          Обновить
-        </Button>
+        <RefreshButton onClick={status.reload} />
       }
     >
       <ErrorBar message={status.error} onRetry={status.reload} />
@@ -50,7 +47,7 @@ export function DiagnosticsPage() {
             title="Журнал аудита"
             description="Каждая запись подписана и связана с предыдущей"
             actions={
-              <Button icon={<ArrowDownload20Regular />} onClick={downloadCheckpoint}>
+              <Button icon={<DownloadOutlined />} onClick={downloadCheckpoint}>
                 Скачать контрольную точку
               </Button>
             }

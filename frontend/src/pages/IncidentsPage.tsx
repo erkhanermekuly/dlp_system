@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import { Button, Caption1, Checkbox, Field, Input, Link, Select, Text, Textarea } from '@fluentui/react-components';
-import { ArrowDownload20Regular, ArrowSync20Regular, ArrowUpload20Regular } from '@fluentui/react-icons';
+import { useMemo, useRef, useState } from 'react';
+import { DownloadOutlined, UploadOutlined, UserSwitchOutlined } from '@ant-design/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
-import { useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
   eventSubject,
   eventTypeName,
@@ -16,6 +15,7 @@ import {
   severityOrder,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
+import { PlaceWatchDialog } from '../modules/watch-place';
 import {
   Actions,
   Busy,
@@ -32,6 +32,7 @@ import {
   Note,
   Page,
   Panel,
+  QuickFilters,
   Search,
   SectionTitle,
   SeverityBadge,
@@ -39,11 +40,26 @@ import {
   Stack,
   StatusBadge,
   Timeline,
+  rowStep,
   useFormStyles,
   type Column,
+  type SheetStepper,
+  FilterSelect,
+  RefreshButton,
+  Button,
+  Caption1,
+  Checkbox,
+  Field,
+  Input,
+  Link,
+  Select,
+  Text,
+  Textarea,
+  Tooltip,
 } from '../components/ui';
 
 const statuses = ['new', 'assigned', 'investigating', 'waiting', 'confirmed', 'false_positive', 'closed'];
+const isActive = (incident: Row) => !['closed', 'false_positive'].includes(incident.status);
 
 export const incidentColumns: Column<Row>[] = [
   { key: 'title', title: 'Инцидент', render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
@@ -125,7 +141,7 @@ function Evidence({ incidentId }: { incidentId: string }) {
       >
         <FileField label="Файл доказательства" name="file" required hint="До 1 МиБ. Загрузка и каждое скачивание записываются в аудит." />
         <div>
-          <Button type="submit" icon={<ArrowUpload20Regular />}>
+          <Button type="submit" icon={<UploadOutlined />}>
             Добавить доказательство
           </Button>
         </div>
@@ -134,134 +150,187 @@ function Evidence({ incidentId }: { incidentId: string }) {
   );
 }
 
-/** Incident card: context, related events, evidence, history and the next action. */
-export function IncidentSheet({ incidentId, onClose, onChanged }: { incidentId: string; onClose: () => void; onChanged?: () => void }) {
+/** Incident card: what happened on the left, the next action and the evidence on the right. */
+export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incidentId: string; onClose: () => void; onChanged?: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
   const { can, me, notify, refreshCounters } = useApp();
   const incident = useLoader<Row>(() => api('/incidents/' + incidentId), [incidentId]);
   const [busy, setBusy] = useState(false);
-  const data = incident.data;
+  const [watch, setWatch] = useState(false);
+  // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
+  const data = incident.data?.id === incidentId ? incident.data : undefined;
+
+  const act = async (payload: Row, done: string) => {
+    setBusy(true);
+    try {
+      await api('/incidents/' + incidentId + '/actions', 'POST', payload);
+      await incident.reload();
+      onChanged?.();
+      refreshCounters();
+      notify(done, 'success');
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <SideSheet title={data ? `${data.number} · ${data.title}` : 'Инцидент'} size="large" onClose={onClose}>
+    <SideSheet title={data ? `${data.number} · ${data.title}` : 'Инцидент'} size="large" onClose={onClose} step={step}>
       <ErrorBar message={incident.error} onRetry={incident.reload} />
       {!data && !incident.error && <Busy />}
       {data && (
         <Stack>
-          <Actions>
-            <SeverityBadge value={data.severity} />
-            <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
-          </Actions>
-          <Note>Срабатывание правила требует проверки и не подтверждает утечку.</Note>
-          <KeyValues
-            items={[
-              ['Устройство', data.hostname],
-              ['Подразделение', data.department],
-              ['Обнаружен', formatDateTime(data.created_at)],
-              ['Обновлён', formatDateTime(data.updated_at)],
-              ['Ответственный', data.assignee || 'Не назначен'],
-              ['Итог расследования', data.resolution],
-            ]}
-          />
-          <SectionTitle>Связанные события ({data.events.length})</SectionTitle>
-          <Timeline
-            items={data.events.map((event: Row) => ({
-              key: event.id,
-              title: eventTypeName(event.event_type),
-              meta: `${formatDateTime(event.occurred_at)} · ${event.username || 'пользователь не определён'}`,
-              body: (
-                <Actions>
-                  <Caption1>{eventSubject(event.details)}</Caption1>
-                  <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
-                </Actions>
-              ),
-            }))}
-          />
-          {can('evidence') && (
-            <>
-              <SectionTitle>Защищённые доказательства</SectionTitle>
-              <Evidence incidentId={data.id} />
-            </>
-          )}
-          <SectionTitle>История расследования</SectionTitle>
-          <Timeline
-            items={data.history.map((step: Row, index: number) => ({
-              key: String(index),
-              title: incidentStatusLabel[step.status] ?? step.status,
-              meta: `${formatDateTime(step.at)} · ${step.actor}${step.assignee ? ' · ответственный: ' + step.assignee : ''}`,
-              body: (
-                <>
-                  <Caption1>{step.comment}</Caption1>
-                  {step.resolution && <Caption1>Итог: {step.resolution}</Caption1>}
-                </>
-              ),
-            }))}
-          />
-          {can('investigate') && (
-            <>
-              <SectionTitle>Добавить действие</SectionTitle>
-              <form
-                className={form}
-                key={data.updated_at}
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  setBusy(true);
-                  try {
-                    await api('/incidents/' + data.id + '/actions', 'POST', formValues(event.currentTarget));
-                    await incident.reload();
-                    onChanged?.();
-                    refreshCounters();
-                    notify('Действие записано', 'success');
-                  } catch (problem) {
-                    notify((problem as Error).message, 'error');
-                  } finally {
-                    setBusy(false);
+          <div className="dlp-sheet-head">
+            <Actions>
+              <SeverityBadge value={data.severity} />
+              <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
+            </Actions>
+            <Actions>
+              {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>Особый контроль…</Button>}
+              {can('investigate') && isActive(data) && data.assignee !== me.name && (
+                <Button
+                  appearance="primary"
+                  icon={<UserSwitchOutlined />}
+                  disabled={busy}
+                  onClick={() =>
+                    void act({ status: data.status === 'new' ? 'assigned' : data.status, assignee: me.name, comment: 'Взято в работу', resolution: data.resolution }, 'Инцидент назначен на вас')
                   }
-                }}
-              >
-                <FormGrid>
-                  <Field label="Статус">
-                    <Select name="status" defaultValue={data.status === 'new' ? 'assigned' : data.status}>
-                      {statuses
-                        .filter((status) => status !== 'new')
-                        .map((status) => (
-                          <option key={status} value={status}>
-                            {incidentStatusLabel[status]}
-                          </option>
-                        ))}
-                    </Select>
-                  </Field>
-                  <Field label="Ответственный">
-                    <Input name="assignee" defaultValue={data.assignee || me.name} />
-                  </Field>
-                </FormGrid>
-                <Field label="Комментарий" required>
-                  <Textarea name="comment" required resize="vertical" placeholder="Что проверено и какие меры приняты" />
-                </Field>
-                <Field label="Итог расследования" hint="Обязателен для закрытия инцидента.">
-                  <Input name="resolution" defaultValue={data.resolution} />
-                </Field>
-                <div>
-                  <Button appearance="primary" type="submit" disabled={busy}>
-                    Сохранить действие
-                  </Button>
-                </div>
-              </form>
-            </>
-          )}
+                >
+                  Взять в работу
+                </Button>
+              )}
+            </Actions>
+          </div>
+          <Note>Срабатывание правила требует проверки и не подтверждает утечку.</Note>
+          <div className="dlp-sheet-columns">
+            <Stack>
+              <KeyValues
+                items={[
+                  ['Устройство', data.hostname],
+                  ['Подразделение', data.department],
+                  ['Обнаружен', formatDateTime(data.created_at)],
+                  ['Обновлён', formatDateTime(data.updated_at)],
+                  ['Ответственный', data.assignee || 'Не назначен'],
+                  ['Итог расследования', data.resolution],
+                ]}
+              />
+              <SectionTitle>Связанные события ({data.events.length})</SectionTitle>
+              <Timeline
+                items={data.events.map((event: Row) => ({
+                  key: event.id,
+                  title: eventTypeName(event.event_type),
+                  meta: `${formatDateTime(event.occurred_at)} · ${event.username || 'пользователь не определён'}`,
+                  body: (
+                    <Actions>
+                      <Caption1>{eventSubject(event.details)}</Caption1>
+                      <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
+                    </Actions>
+                  ),
+                }))}
+              />
+              <SectionTitle>История расследования</SectionTitle>
+              <Timeline
+                items={data.history.map((entry: Row, index: number) => ({
+                  key: String(index),
+                  title: incidentStatusLabel[entry.status] ?? entry.status,
+                  meta: `${formatDateTime(entry.at)} · ${entry.actor}${entry.assignee ? ' · ответственный: ' + entry.assignee : ''}`,
+                  body: (
+                    <>
+                      <Caption1>{entry.comment}</Caption1>
+                      {entry.resolution && <Caption1>Итог: {entry.resolution}</Caption1>}
+                    </>
+                  ),
+                }))}
+              />
+            </Stack>
+            <div className="dlp-stack">
+              {can('investigate') && (
+                <>
+                  <SectionTitle>Добавить действие</SectionTitle>
+                  <form
+                    className={form}
+                    key={data.updated_at}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void act(formValues(event.currentTarget), 'Действие записано');
+                    }}
+                  >
+                    <Field label="Статус">
+                      <Select name="status" defaultValue={data.status === 'new' ? 'assigned' : data.status}>
+                        {statuses
+                          .filter((status) => status !== 'new')
+                          .map((status) => (
+                            <option key={status} value={status}>
+                              {incidentStatusLabel[status]}
+                            </option>
+                          ))}
+                      </Select>
+                    </Field>
+                    <Field label="Ответственный">
+                      <Input name="assignee" defaultValue={data.assignee || me.name} />
+                    </Field>
+                    <Field label="Комментарий" required>
+                      <Textarea name="comment" required resize="vertical" placeholder="Что проверено и какие меры приняты" />
+                    </Field>
+                    <Field label="Итог расследования" hint="Обязателен для закрытия инцидента.">
+                      <Input name="resolution" defaultValue={data.resolution} />
+                    </Field>
+                    <div>
+                      <Button appearance="primary" type="submit" disabled={busy}>
+                        Сохранить действие
+                      </Button>
+                    </div>
+                  </form>
+                </>
+              )}
+              {can('evidence') && (
+                <>
+                  <SectionTitle>Защищённые доказательства</SectionTitle>
+                  <Evidence incidentId={data.id} />
+                </>
+              )}
+            </div>
+          </div>
         </Stack>
+      )}
+      {data && watch && (
+        <PlaceWatchDialog
+          preset={{
+            incidentId: data.id,
+            endpointId: data.endpoint_id,
+            username: String((data.events as Row[]).find((event) => event.username)?.username ?? '').replace(/^.*\\/, ''),
+          }}
+          onClose={() => setWatch(false)}
+        />
       )}
     </SideSheet>
   );
 }
 
 export function IncidentsPage() {
-  const { can } = useApp();
+  const { can, me } = useApp();
+  // A link from the overview, the search or a notification may say what to show first.
+  const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
-  const [severity, setSeverity] = useState('');
-  const [status, setStatus] = useState('');
-  const [open, setOpen] = useState('');
+  const [severity, setSeverity] = useState(params.get('severity') ?? '');
+  const [status, setStatus] = useState(params.get('status') ?? '');
+  const [view, setView] = useState(params.get('view') ?? (params.get('open') ? 'all' : 'open'));
+  const [open, setOpen] = useState(params.get('open') ?? '');
+  const order = useRef<Row[]>([]);
   const q = useDebounced(search);
   const list = useLoader<Row[]>(() => api('/incidents' + query({ q, severity, status })), [q, severity, status], 60);
+  const views = useMemo(() => {
+    const all = list.data ?? [];
+    const active = all.filter(isActive);
+    return {
+      open: active,
+      unassigned: active.filter((incident) => !incident.assignee),
+      mine: active.filter((incident) => incident.assignee === me.name),
+      all,
+    } as Record<string, Row[]>;
+  }, [list.data, me.name]);
+  const rows = views[view] ?? views.all;
   return (
     <Page
       title="Инциденты"
@@ -269,54 +338,83 @@ export function IncidentsPage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<ArrowDownload20Regular />}>
-              Экспорт CSV
-            </Button>
+            <Tooltip content="Все инциденты с учётом фильтров критичности и статуса" relationship="description">
+              <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<DownloadOutlined />}>
+                Экспорт CSV
+              </Button>
+            </Tooltip>
           )}
-          <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-            Обновить
-          </Button>
+          <RefreshButton onClick={list.reload} />
         </>
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
+        lead={
+          <QuickFilters
+            label="Вид списка"
+            value={view}
+            onChange={(next) => {
+              setView(next);
+              setStatus('');
+            }}
+            options={[
+              { value: 'open', label: 'Открытые', count: views.open.length },
+              { value: 'unassigned', label: 'Без ответственного', count: views.unassigned.length },
+              { value: 'mine', label: 'Мои', count: views.mine.length },
+              { value: 'all', label: 'Все', count: views.all.length },
+            ]}
+          />
+        }
         actions={
           <Filters>
             <Search placeholder="Номер или название" value={search} onChange={setSearch} />
-            <Select aria-label="Критичность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
+            <FilterSelect aria-label="Критичность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
               <option value="">Любая критичность</option>
               {Object.entries(severityLabel).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </Select>
-            <Select aria-label="Статус" value={status} onChange={(_, data) => setStatus(data.value)}>
+            </FilterSelect>
+            <FilterSelect aria-label="Статус" value={status}
+              onChange={(_, data) => {
+                setStatus(data.value);
+                // A chosen status may be a closed one: the view must not hide it.
+                if (data.value) setView('all');
+              }}
+            >
               <option value="">Все статусы</option>
               {statuses.map((value) => (
                 <option key={value} value={value}>
                   {incidentStatusLabel[value]}
                 </option>
               ))}
-            </Select>
+            </FilterSelect>
           </Filters>
         }
-        title="Все инциденты"
-        count={list.data?.length}
       >
         <DataTable
           label="Инциденты"
           columns={incidentColumns}
-          rows={list.data ?? []}
+          rows={rows}
           rowKey={(row) => row.id}
           onOpen={(row) => setOpen(row.id)}
+          activeKey={open}
+          orderRef={order}
           loading={list.loading}
-          empty={<EmptyState title="Инцидентов нет" hint="Они появятся, когда событие совпадёт с опубликованной политикой." />}
+          empty={<EmptyState title={list.data?.length ? 'В этом виде инцидентов нет' : 'Инцидентов нет'} hint={list.data?.length ? 'Выберите другой вид или измените фильтры.' : 'Они появятся, когда событие совпадёт с опубликованной политикой.'} />}
         />
       </Panel>
-      {open && <IncidentSheet incidentId={open} onClose={() => setOpen('')} onChanged={list.reload} />}
+      {open && (
+        <IncidentSheet
+          incidentId={open}
+          onClose={() => setOpen('')}
+          onChanged={list.reload}
+          step={() => rowStep(order.current, (row) => row.id === open, (row) => setOpen(row.id))}
+        />
+      )}
     </Page>
   );
 }

@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import { Button, Field, Input, Select } from '@fluentui/react-components';
-import { Add20Regular, ArrowDownload20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { useMemo, useRef, useState } from 'react';
+import { DownloadOutlined, PlusOutlined } from '@ant-design/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
-import { useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
   endpointStatusLabel,
   endpointStatusTone,
@@ -12,8 +11,10 @@ import {
   outcomeLabel,
   outcomeTone,
   relativeTime,
+  watchPermissions,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
+import { PlaceWatchDialog } from '../modules/watch-place';
 import {
   Actions,
   Busy,
@@ -31,6 +32,7 @@ import {
   Note,
   Page,
   Panel,
+  QuickFilters,
   Search,
   Secret,
   SectionTitle,
@@ -38,8 +40,16 @@ import {
   Stack,
   StatusBadge,
   Timeline,
+  rowStep,
   useFormStyles,
   type Column,
+  type SheetStepper,
+  FilterSelect,
+  RefreshButton,
+  Button,
+  Field,
+  Input,
+  Link,
 } from '../components/ui';
 
 const updateStatusLabel: Record<string, string> = {
@@ -51,7 +61,7 @@ const updateStatusLabel: Record<string, string> = {
 };
 
 /** Device card: registry fields, groups, policies, history and the administrative operations. */
-export function EndpointSheet({ endpointId, onClose, onChanged }: { endpointId: string; onClose: () => void; onChanged?: () => void }) {
+export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpointId: string; onClose: () => void; onChanged?: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
   const { can, notify } = useApp();
   const detail = useLoader<Row>(
@@ -63,8 +73,12 @@ export function EndpointSheet({ endpointId, onClose, onChanged }: { endpointId: 
   );
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   const [confirm, setConfirm] = useState<'' | 'access' | 'unregister'>('');
+  const [watch, setWatch] = useState(false);
+  // Orders of special control placed on this computer, for those who may know about them.
+  const orders = useLoader<Row[]>(() => (can(watchPermissions) ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId]);
   const [busy, setBusy] = useState(false);
-  const data = detail.data;
+  // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
+  const data = detail.data?.id === endpointId ? detail.data : undefined;
 
   const act = async (work: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -82,14 +96,22 @@ export function EndpointSheet({ endpointId, onClose, onChanged }: { endpointId: 
   };
 
   return (
-    <SideSheet title={data?.hostname ?? 'Устройство'} size="large" onClose={onClose}>
+    <SideSheet title={data?.hostname ?? 'Устройство'} size="large" onClose={onClose} step={step}>
       <ErrorBar message={detail.error} onRetry={detail.reload} />
       {!data && !detail.error && <Busy />}
       {data && (
         <Stack>
-          <Actions>
-            <StatusBadge value={data.status} labels={endpointStatusLabel} tones={endpointStatusTone} />
-          </Actions>
+          <div className="dlp-sheet-head">
+            <Actions>
+              <StatusBadge value={data.status} labels={endpointStatusLabel} tones={endpointStatusTone} />
+              {(orders.data ?? []).map((order) => (
+                <Link key={order.id} href={'#/watch?open=' + order.id}>
+                  Особый контроль до {formatDateTime(order.expires_at, true)}
+                </Link>
+              ))}
+            </Actions>
+            {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>Особый контроль…</Button>}
+          </div>
           <KeyValues
             items={[
               ['ID устройства', <Mono key="id">{data.id}</Mono>],
@@ -239,6 +261,13 @@ export function EndpointSheet({ endpointId, onClose, onChanged }: { endpointId: 
           </Stack>
         </Modal>
       )}
+      {data && watch && (
+        <PlaceWatchDialog
+          preset={{ endpointId: data.id, username: String(data.username ?? '').replace(/^.*\\/, '') }}
+          onClose={() => setWatch(false)}
+          onSaved={() => void orders.reload()}
+        />
+      )}
     </SideSheet>
   );
 }
@@ -304,13 +333,21 @@ const columns: Column<Row>[] = [
 export function EndpointsPage() {
   const { can } = useApp();
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [params] = useState(routeParams);
+  const [status, setStatus] = useState(params.get('status') ?? '');
   const [department, setDepartment] = useState('');
   const [group, setGroup] = useState('');
-  const [open, setOpen] = useState('');
-  const [enroll, setEnroll] = useState(false);
+  const [open, setOpen] = useState(params.get('open') ?? '');
+  const [enroll, setEnroll] = useState(params.has('enroll'));
+  const order = useRef<Row[]>([]);
   const q = useDebounced(search);
-  const list = useLoader<Row[]>(() => api('/endpoints' + query({ q, status, department, group })), [q, status, department, group], 60);
+  // The status is applied here rather than on the server, so that every quick filter can show its count.
+  const list = useLoader<Row[]>(() => api('/endpoints' + query({ q, department, group })), [q, department, group], 60);
+  const all = list.data ?? [];
+  const rows = useMemo(() => (list.data ?? []).filter((endpoint) => !status || endpoint.status === status), [list.data, status]);
+  const statusFilters = Object.entries(endpointStatusLabel)
+    .map(([value, label]) => ({ value, label, count: all.filter((endpoint) => endpoint.status === value).length }))
+    .filter((option) => option.count > 0 || option.value === status);
   const departments = useLoader<Row[]>(() => api('/departments'), []);
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   return (
@@ -320,15 +357,13 @@ export function EndpointsPage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<ArrowDownload20Regular />}>
+            <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<DownloadOutlined />}>
               Экспорт CSV
             </Button>
           )}
-          <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-            Обновить
-          </Button>
+          <RefreshButton onClick={list.reload} />
           {can('devices') && (
-            <Button appearance="primary" icon={<Add20Regular />} onClick={() => setEnroll(true)}>
+            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setEnroll(true)}>
               Подключить устройство
             </Button>
           )}
@@ -338,49 +373,49 @@ export function EndpointsPage() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
-        title="Реестр устройств"
-        count={list.data?.length}
+        lead={<QuickFilters label="Статус устройства" value={status} onChange={setStatus} options={[{ value: '', label: 'Все', count: all.length }, ...statusFilters]} />}
         actions={
           <Filters>
             <Search placeholder="Имя компьютера" value={search} onChange={setSearch} />
-            <Select aria-label="Статус" value={status} onChange={(_, data) => setStatus(data.value)}>
-              <option value="">Все статусы</option>
-              {Object.entries(endpointStatusLabel).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-            <Select aria-label="Подразделение" value={department} onChange={(_, data) => setDepartment(data.value)}>
+            <FilterSelect aria-label="Подразделение" value={department} onChange={(_, data) => setDepartment(data.value)}>
               <option value="">Все подразделения</option>
               {(departments.data ?? []).map((item) => (
                 <option key={item.id} value={item.name}>
                   {item.name}
                 </option>
               ))}
-            </Select>
-            <Select aria-label="Группа устройств" value={group} onChange={(_, data) => setGroup(data.value)}>
+            </FilterSelect>
+            <FilterSelect aria-label="Группа устройств" value={group} onChange={(_, data) => setGroup(data.value)}>
               <option value="">Все группы</option>
               {(groups.data ?? []).map((item) => (
                 <option key={item.id} value={item.name}>
                   {item.name}
                 </option>
               ))}
-            </Select>
+            </FilterSelect>
           </Filters>
         }
       >
         <DataTable
           label="Устройства"
           columns={columns}
-          rows={list.data ?? []}
+          rows={rows}
           rowKey={(row) => row.id}
           onOpen={(row) => setOpen(row.id)}
+          activeKey={open}
+          orderRef={order}
           loading={list.loading}
           empty={<EmptyState title="Устройств не найдено" hint="Подключите компьютер или измените фильтры." />}
         />
       </Panel>
-      {open && <EndpointSheet endpointId={open} onClose={() => setOpen('')} onChanged={list.reload} />}
+      {open && (
+        <EndpointSheet
+          endpointId={open}
+          onClose={() => setOpen('')}
+          onChanged={list.reload}
+          step={() => rowStep(order.current, (row) => row.id === open, (row) => setOpen(row.id))}
+        />
+      )}
       {enroll && <EnrollDialog onClose={() => setEnroll(false)} />}
     </Page>
   );

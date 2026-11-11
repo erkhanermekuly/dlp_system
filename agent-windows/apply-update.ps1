@@ -19,9 +19,18 @@ if($version -ne $ExpectedVersion){throw 'Executable version differs from the sig
 $destination=Join-Path $env:ProgramFiles 'UniversityDlp/UniversityDlp.Agent.exe'
 $backup=$destination+'.previous'
 $log=Join-Path $env:ProgramData 'UniversityDlp/update-status.json'
+# Capture helpers of special control (agent 0.4.0+) run from the same executable inside user sessions. The service
+# ends them when it stops; the file can be replaced only when none is left, so one that lingers is ended here.
+function Wait-CaptureHelpers {
+ $installed=[IO.Path]::GetFullPath($destination)
+ $deadline=(Get-Date).AddSeconds(15)
+ while((Get-Process -Name 'UniversityDlp.Agent' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $installed}) -and (Get-Date) -lt $deadline){Start-Sleep -Milliseconds 500}
+ Get-Process -Name 'UniversityDlp.Agent' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $installed} | Stop-Process -Force -ErrorAction SilentlyContinue
+}
 try {
  Stop-Service UniversityDlpAgent
  (Get-Service UniversityDlpAgent).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(30))
+ Wait-CaptureHelpers
  Copy-Item -LiteralPath $destination -Destination $backup -Force
  Copy-Item -LiteralPath $candidate -Destination $destination -Force
  Start-Service UniversityDlpAgent
@@ -32,6 +41,7 @@ try {
 } catch {
  if(Test-Path -LiteralPath $backup){
    Stop-Service UniversityDlpAgent -ErrorAction SilentlyContinue
+   Wait-CaptureHelpers
    Copy-Item -LiteralPath $backup -Destination $destination -Force
    Start-Service UniversityDlpAgent
  }

@@ -1,8 +1,7 @@
-import { useState } from 'react';
-import { Button, Caption1, Checkbox, Field, Input, Select, Text, Textarea } from '@fluentui/react-components';
-import { Add20Regular, Archive20Regular, ArrowSync20Regular, DocumentSearch20Regular, Pause20Regular, Play20Regular } from '@fluentui/react-icons';
+import { useEffect, useRef, useState } from 'react';
+import { CaretRightOutlined, FileSearchOutlined, InboxOutlined, PauseOutlined, PlusOutlined } from '@ant-design/icons';
 import { api, isoToLocal, localToIso, type Row } from '../services/api';
-import { useLoader } from '../services/hooks';
+import { routeParams, useLoader } from '../services/hooks';
 import {
   channelLabel,
   classifierLabel,
@@ -32,6 +31,7 @@ import {
   Note,
   Page,
   Panel,
+  QuickFilters,
   Search,
   SectionTitle,
   SeverityBadge,
@@ -41,6 +41,16 @@ import {
   ToneBadge,
   useFormStyles,
   type Column,
+  FilterSelect,
+  RefreshButton,
+  Button,
+  Caption1,
+  Checkbox,
+  Field,
+  Input,
+  Select,
+  Text,
+  Textarea,
 } from '../components/ui';
 
 const blank: Row = {
@@ -136,22 +146,22 @@ function PolicySheet({ selected, onClose, onChanged }: { selected: Row | null; o
             <StatusBadge value={selected.status} labels={policyStatusLabel} tones={policyStatusTone} />
             <Caption1>{state(selected)}</Caption1>
             {can('publish') && selected.status !== 'archived' && selected.published_version !== selected.version && (
-              <Button appearance="primary" icon={<Play20Regular />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована')}>
+              <Button appearance="primary" icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована')}>
                 {selected.published_version ? `Опубликовать v${selected.version}` : 'Опубликовать'}
               </Button>
             )}
             {can('publish') && selected.published_version && (
-              <Button icon={<Pause20Regular />} disabled={busy} onClick={() => setStatus('paused', 'Политика приостановлена')}>
+              <Button icon={<PauseOutlined />} disabled={busy} onClick={() => setStatus('paused', 'Политика приостановлена')}>
                 Приостановить
               </Button>
             )}
             {can('publish') && selected.status !== 'archived' && (
-              <Button icon={<Archive20Regular />} disabled={busy} onClick={() => setArchive(true)}>
+              <Button icon={<InboxOutlined />} disabled={busy} onClick={() => setArchive(true)}>
                 В архив
               </Button>
             )}
             {can('publish') && selected.status === 'archived' && (
-              <Button icon={<Play20Regular />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована снова')}>
+              <Button icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована снова')}>
                 Опубликовать снова
               </Button>
             )}
@@ -431,7 +441,7 @@ function InspectDialog({ onClose }: { onClose: () => void }) {
 }
 
 const columns: Column<Row>[] = [
-  { key: 'name', title: 'Политика', render: (p) => <Cell primary={p.name} secondary={p.description} />, sort: (p) => p.name },
+  { key: 'name', title: 'Политика', render: (p) => <Cell primary={p.name} secondary={p.description} truncate />, sort: (p) => p.name },
   { key: 'channel', title: 'Канал', render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '170px' },
   { key: 'scope', title: 'Область', render: scope },
   { key: 'severity', title: 'Критичность', render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '130px' },
@@ -450,28 +460,38 @@ export function PoliciesPage() {
   const [search, setSearch] = useState('');
   const [channel, setChannel] = useState('');
   const [status, setStatus] = useState('');
-  const [open, setOpen] = useState<Row | null | 'new'>(null);
+  const [params] = useState(routeParams);
+  const [open, setOpen] = useState<Row | null | 'new'>(params.has('new') ? 'new' : null);
   const [inspect, setInspect] = useState(false);
   const list = useLoader<Row[]>(() => api('/policies'), [], 60);
-  const rows = (list.data ?? []).filter(
-    (policy) => (!search || policy.name.toLowerCase().includes(search.toLowerCase())) && (!channel || policy.channel === channel) && (!status || policy.status === status),
-  );
+  // A link from the search names a policy; its card opens as soon as the list has arrived.
+  const wanted = useRef(params.get('open'));
+  useEffect(() => {
+    const found = wanted.current && list.data?.find((policy) => policy.id === wanted.current);
+    if (found) {
+      wanted.current = null;
+      setOpen(found);
+    }
+  }, [list.data]);
+  const matching = (list.data ?? []).filter((policy) => (!search || policy.name.toLowerCase().includes(search.toLowerCase())) && (!channel || policy.channel === channel));
+  const rows = matching.filter((policy) => !status || policy.status === status);
+  const statusFilters = Object.entries(policyStatusLabel)
+    .map(([value, label]) => ({ value, label, count: matching.filter((policy) => policy.status === value).length }))
+    .filter((option) => option.count > 0 || option.value === status);
   return (
     <Page
       title="Политики"
       description="Правила обнаружения, область их действия и публикация."
       actions={
         <>
-          <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-            Обновить
-          </Button>
+          <RefreshButton onClick={list.reload} />
           {can('policies') && (
-            <Button icon={<DocumentSearch20Regular />} onClick={() => setInspect(true)}>
+            <Button icon={<FileSearchOutlined />} onClick={() => setInspect(true)}>
               Проверить документ
             </Button>
           )}
           {can('policies') && (
-            <Button appearance="primary" icon={<Add20Regular />} onClick={() => setOpen('new')}>
+            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setOpen('new')}>
               Создать политику
             </Button>
           )}
@@ -481,19 +501,14 @@ export function PoliciesPage() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
-        title="Все политики"
-        count={rows.length}
+        lead={<QuickFilters label="Состояние политики" value={status} onChange={setStatus} options={[{ value: '', label: 'Все', count: matching.length }, ...statusFilters]} />}
         actions={
           <Filters>
             <Search placeholder="Название" value={search} onChange={setSearch} />
-            <Select aria-label="Канал" value={channel} onChange={(_, data) => setChannel(data.value)}>
+            <FilterSelect aria-label="Канал" value={channel} onChange={(_, data) => setChannel(data.value)}>
               <option value="">Все каналы</option>
               {options({ usb: channelLabel.usb, file: channelLabel.file, web: channelLabel.web, email: channelLabel.email, print: channelLabel.print })}
-            </Select>
-            <Select aria-label="Состояние" value={status} onChange={(_, data) => setStatus(data.value)}>
-              <option value="">Любое состояние</option>
-              {options(policyStatusLabel)}
-            </Select>
+            </FilterSelect>
           </Filters>
         }
       >
@@ -503,6 +518,7 @@ export function PoliciesPage() {
           rows={rows}
           rowKey={(row) => row.id}
           onOpen={setOpen}
+          activeKey={open && open !== 'new' ? open.id : undefined}
           loading={list.loading}
           empty={<EmptyState title="Политик нет" hint="Создайте первую политику: начните с режима Audit." />}
         />

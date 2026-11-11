@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Button, Field, Input, Select, Tab, TabList, Textarea } from '@fluentui/react-components';
-import { Add20Regular } from '@fluentui/react-icons';
+import { PlusOutlined } from '@ant-design/icons';
 import { api, formValues, localToIso, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column } from '../components/ui';
+import { Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column, FilterSelect, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 
 /** Form shared by "add a trusted medium" and "trust a medium seen by an agent". */
 function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: string; name?: string; onClose: () => void; onSaved: () => void }) {
@@ -108,7 +107,7 @@ function Trusted() {
         count={list.data?.length}
         actions={
           can('devices') && (
-            <Button appearance="primary" icon={<Add20Regular />} onClick={() => setAdd(true)}>
+            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
               Добавить разрешение
             </Button>
           )
@@ -160,11 +159,11 @@ function Inventory() {
         actions={
           <Filters>
             <Search placeholder="Серийный номер, модель, компьютер" value={search} onChange={setSearch} />
-            <Select aria-label="Доверие" value={trusted} onChange={(_, data) => setTrusted(data.value)}>
+            <FilterSelect aria-label="Доверие" value={trusted} onChange={(_, data) => setTrusted(data.value)}>
               <option value="">Все носители</option>
               <option value="false">Не в списке доверенных</option>
               <option value="true">Доверенные</option>
-            </Select>
+            </FilterSelect>
           </Filters>
         }
       >
@@ -238,7 +237,7 @@ function Approvals() {
         title="Запросы временного разрешения"
         count={list.data?.length}
         actions={
-          <Button appearance="primary" icon={<Add20Regular />} onClick={() => setRequest(true)}>
+          <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setRequest(true)}>
             Новый запрос
           </Button>
         }

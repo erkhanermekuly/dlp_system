@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { Button, Field, Input, Select } from '@fluentui/react-components';
-import { Add20Regular } from '@fluentui/react-icons';
+import { PlusOutlined } from '@ant-design/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column } from '../components/ui';
+import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column, Button, Field, Input, Select } from '../components/ui';
 
 /** Log sources for mail, web and print. They observe existing logs and never intercept a transfer. */
 export function IntegrationsPage() {
@@ -48,7 +47,7 @@ export function IntegrationsPage() {
       title="Интеграции"
       description="Источники событий почты, веба и печати."
       actions={
-        <Button appearance="primary" icon={<Add20Regular />} onClick={() => setCreate(true)}>
+        <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setCreate(true)}>
           Подключить источник
         </Button>
       }

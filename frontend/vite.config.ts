@@ -2,20 +2,23 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import manifest from './package.json';
 
+declare const process: { env: Record<string, string | undefined> };
+
 export default defineConfig({
   plugins: [react()],
   // The console knows its own version and warns when the server it talks to is a different release.
   define: { __CONSOLE_VERSION__: JSON.stringify(manifest.version) },
-  server: { proxy: { '/api': 'http://127.0.0.1:8000' } },
+  // DLP_API_URL points the dev server at a throwaway backend instead of the local installation.
+  // The Host header stays as the browser sent it: the backend compares it with Origin on every write.
+  server: { proxy: { '/api': { target: process.env.DLP_API_URL ?? 'http://127.0.0.1:8000', changeOrigin: false } } },
   build: {
     // Vendor code changes rarely: separate files keep it cached across console updates.
-    chunkSizeWarningLimit: 700,
+    chunkSizeWarningLimit: 900,
     rollupOptions: {
       output: {
         manualChunks: {
           charts: ['recharts'],
-          fluent: ['@fluentui/react-components'],
-          icons: ['@fluentui/react-icons'],
+          antd: ['antd', '@ant-design/icons'],
         },
       },
     },

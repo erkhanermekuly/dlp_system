@@ -18,6 +18,13 @@ if (args.Length == 2 && args[0] == "--inspect-file")
     return;
 }
 
+// Screen recording under an order of special control: the agent starts this mode of itself inside a user session.
+if (args.Length == 2 && args[0] == "--capture-session" && int.TryParse(args[1], out int agentProcess))
+{
+    Environment.ExitCode = CaptureSession.Run(agentProcess);
+    return;
+}
+
 // Visible, ordinarily administered Windows service. Observation only; never claims blocking.
 if (args.Contains("--self-test"))
 {
@@ -223,8 +230,10 @@ if (args.Contains("--self-test"))
         {
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\UniversityDlpSelfTest", false);
         }
+        string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key"
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+                + screenCapture
         );
     }
     finally
@@ -468,6 +477,21 @@ sealed class AgentWorker : BackgroundService
                 queue.Add("agent.policy_error", new { reason = "cache_integrity" });
             }
         }
+        // Special control (WT-08): the orders are cached like the policies, so they survive a restart and loss of
+        // connection, and an order past its term is dropped here without any word from the server.
+        var watchState = new WatchState(root, DateTimeOffset.UtcNow);
+        // Server logon sessions (7.17): the session policy and the session ids are cached the same way, so
+        // recording of an administrator's session continues across a restart and a loss of connection.
+        var sessionState = new SessionState(root, DateTimeOffset.UtcNow);
+        var watchSpool = new WatchSpool(root);
+        bool canWatch = WatchSupervisor.Available;
+        // WT-03 / PV: an extra frame at the moment the agent itself sees a policy match or a removable medium,
+        // for whichever recording is in force (a special-control order or a server session).
+        void WatchFrame(string trigger)
+        {
+            if (watchState.Orders.Length > 0 || sessionState.Policy != null)
+                watchSpool.Signal(trigger);
+        }
         bool Observe(string channel) => policies.Any(p => p.GetProperty("channel").GetString() == channel);
         var inspectionQueue = Channel.CreateBounded<(string type, string path)>(
             new BoundedChannelOptions(200)
@@ -582,6 +606,8 @@ sealed class AgentWorker : BackgroundService
                         if (VolumeOf(item.path) is { } medium)
                             AddMedium(inspected, medium.Device);
                         queue.Add("file.inspected", inspected, classifications.Count > 0 || ruleMatches.Count > 0 ? 2 : 1);
+                        if (ruleMatches.Count > 0)
+                            WatchFrame("policy");
                     }
                     catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
                     {
@@ -697,6 +723,8 @@ sealed class AgentWorker : BackgroundService
                 var inventory = UsbControl.Inventory(driveName);
                 // Files written to the volume are watched whether or not a USB rule is assigned; a file rule decides.
                 TrackVolume(driveName, inventory);
+                // Under special control the connection is a moment to record even when no USB rule reports it.
+                WatchFrame("media");
                 // Removable volume is an observation; transport/serial/trust are not inferred.
                 if (Observe("usb"))
                     queue.Add("usb.volume_connected", inventory);
@@ -806,6 +834,20 @@ sealed class AgentWorker : BackgroundService
             },
             stoppingToken
         );
+        // Recording runs beside the event delivery: uploads have their own connection, helpers their own supervision.
+        using var watchClient = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(30) };
+        using var sessionClient = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(30) };
+        var router = new SpoolRouter(watchState, sessionState);
+        var sessionHeartbeat = TimeSpan.FromSeconds(pollSeconds);
+        Task[] watchTasks = canWatch
+            ?
+            [
+                Task.Run(() => new WatchUploader(watchClient, watchSpool, router, () => identity?.agent_token, queue, log).Run(stoppingToken)),
+                Task.Run(() => new WatchSupervisor(root, watchState, sessionState, watchSpool, queue, log).Run(stoppingToken)),
+                // The login of an administrator reaches the server on its own connection, before any frame of that session.
+                Task.Run(() => new SessionReporter(sessionClient, sessionState, watchSpool, () => identity?.agent_token, log).Run(sessionHeartbeat, stoppingToken)),
+            ]
+            : [];
         int backoff = 5;
         long reportedDrops = queue.Dropped;
         try
@@ -903,6 +945,18 @@ sealed class AgentWorker : BackgroundService
                         policyPath,
                         ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(policies), null, DataProtectionScope.LocalMachine)
                     );
+                    // An order that is no longer in the reply stops being recorded; a server without special control sends no list.
+                    watchState.Replace(
+                        policyDoc.RootElement.TryGetProperty("watch", out var watchOrders) ? WatchOrders.Parse(watchOrders) : [],
+                        DateTimeOffset.UtcNow
+                    );
+                    // The server-session policy is cached too; null (not a protected server, or recording off) ends any session recording.
+                    sessionState.SetPolicy(
+                        policyDoc.RootElement.TryGetProperty("sessions", out var sessionsPolicy)
+                            ? SessionPolicy.Parse(sessionsPolicy)
+                            : null,
+                        DateTimeOffset.UtcNow
+                    );
                     var state = policies.ToDictionary(
                         p => p.GetProperty("id").GetString()!,
                         p => new
@@ -926,6 +980,11 @@ sealed class AgentWorker : BackgroundService
                         capabilities.Add("user.notice");
                     if (usb != null || !removable.IsEmpty)
                         capabilities.Add("removable.write.audit");
+                    if (canWatch)
+                    {
+                        capabilities.Add("watch.screen");
+                        capabilities.Add("session.screen");
+                    }
                     var heartbeat = await client.PostAsJsonAsync(
                         "api/v1/agents/heartbeat",
                         new
@@ -1021,6 +1080,8 @@ sealed class AgentWorker : BackgroundService
                 await removableTask;
             }
             catch (OperationCanceledException) { }
+            // The supervisor ends the capture helpers before the agent process goes away.
+            await Task.WhenAll(watchTasks);
         }
     }
 

@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { adminPassword, capture, open, signIn, watchErrors } from './helpers';
 
 /** A toast with this text. The same text is repeated in a live region for screen readers, hence the class. */
-const toast = (page: Page, text: string): Locator => page.locator('.fui-ToastTitle').filter({ hasText: text });
+const toast = (page: Page, text: string): Locator => page.locator('.ant-notification-notice').filter({ hasText: text });
 
 /** RFC 6238 code for a base32 key, the way an authenticator app computes it. */
 function totp(secret: string, at = Date.now()): string {
@@ -117,9 +117,14 @@ test('account: with MFA switched off the console does not mention it', async ({ 
   expect(errors).toEqual([]);
 });
 
-test('account: the console says so when the server is an older release', async ({ page }) => {
-  await page.route('**/api/v1/health', (route) => route.fulfill({ json: { status: 'ok', version: '0.3.0' } }));
+test('account: the console says so when the server is an older release, and stops once it is restarted', async ({ page }) => {
+  let restarted = false;
+  await page.route('**/api/v1/health', (route) => (restarted ? route.continue() : route.fulfill({ json: { status: 'ok', version: '0.3.0' } })));
   await signIn(page);
   await expect(page.getByText('Сервер не обновлён.', { exact: true })).toBeVisible();
   await expect(page.getByText(/сервер отвечает как версия 0\.3\.0/)).toBeVisible();
+  // The server is restarted with the new release: coming back to the window is enough, no reload.
+  restarted = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
 });

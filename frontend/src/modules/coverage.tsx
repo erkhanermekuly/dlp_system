@@ -1,15 +1,10 @@
 import { useState } from 'react';
-import { Button, makeStyles, tokens } from '@fluentui/react-components';
-import { ArrowDownload20Regular, ArrowSync20Regular } from '@fluentui/react-icons';
+import { DownloadOutlined } from '@ant-design/icons';
 import { api, fileUrl, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Busy, DataTable, ErrorBar, FileField, KeyValues, Note, Page, Panel, SeverityBadge, Stack, StatCard, useFormStyles } from '../components/ui';
-
-const useStyles = makeStyles({
-  stats: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: tokens.spacingHorizontalL },
-});
+import { Busy, DataTable, ErrorBar, FileField, KeyValues, Note, Page, Panel, PlainList, SeverityBadge, StatCard, useFormStyles, RefreshButton, Button } from '../components/ui';
 
 const stateLabel: Record<string, string> = {
   unknown: 'Устройств пока нет: состояние защиты не установлено',
@@ -19,7 +14,6 @@ const stateLabel: Record<string, string> = {
 
 /** Verifiable snapshot of what is assigned and what is actually observed, per channel. */
 export function CoveragePage() {
-  const styles = useStyles();
   const form = useFormStyles();
   const { can, notify } = useApp();
   const snapshot = useLoader<Row>(() => api('/operations/readiness'), [], 60);
@@ -32,13 +26,11 @@ export function CoveragePage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/operations/readiness/download')} icon={<ArrowDownload20Regular />}>
+            <Button as="a" href={fileUrl('/operations/readiness/download')} icon={<DownloadOutlined />}>
               Скачать проверяемый отчёт
             </Button>
           )}
-          <Button icon={<ArrowSync20Regular />} onClick={snapshot.reload}>
-            Обновить
-          </Button>
+          <RefreshButton onClick={snapshot.reload} />
         </>
       }
     >
@@ -49,7 +41,7 @@ export function CoveragePage() {
           <Note intent={data.state === 'requires_attention' ? 'warning' : 'info'}>
             {stateLabel[data.state] ?? data.state}. Наличие политики и запись события не доказывают предотвращение передачи.
           </Note>
-          <div className={styles.stats}>
+          <div className="dlp-stats">
             <StatCard title="Включённых агентов" value={data.fleet.enabled} hint={`зарегистрировано: ${data.fleet.registered}`} />
             <StatCard title="На связи" value={data.fleet.online} />
             <StatCard title="Без связи" value={data.fleet.offline} />
@@ -94,11 +86,7 @@ export function CoveragePage() {
             />
           </Panel>
           <Panel title="Внешние испытания, которые ещё не проводились">
-            <Stack>
-              {(data.external_acceptance_pending as string[]).map((item) => (
-                <span key={item}>• {item}</span>
-              ))}
-            </Stack>
+            <PlainList items={data.external_acceptance_pending as string[]} />
           </Panel>
           <Panel title="Проверить ранее выгруженный отчёт" description="Подпись подтверждает, что файл не менялся; она не говорит, что снимок актуален">
             <form

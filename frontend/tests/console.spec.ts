@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, expectContentFits, expectNoHorizontalScroll, expectPageNotCovered, open, signIn, watchErrors } from './helpers';
+import { capture, choose, expectContentFits, expectNoHorizontalScroll, expectPageNotCovered, open, signIn, watchErrors } from './helpers';
 
 test('console: overview, devices, policy lifecycle, incident action and narrow layout', async ({ page }) => {
   const errors = watchErrors(page);
@@ -15,8 +15,8 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await capture(page, 'overview');
 
   // A tooltip appears over the page and leaves the page visible
-  await page.getByRole('button', { name: 'Тёмная тема' }).hover();
-  await expect(page.getByRole('tooltip', { name: 'Тёмная тема' })).toBeVisible();
+  await page.getByRole('button', { name: 'Светлая тема' }).hover();
+  await expect(page.getByRole('tooltip', { name: 'Светлая тема' })).toBeVisible();
   await expectPageNotCovered(page);
 
   // Devices: search, filters, card with history
@@ -32,9 +32,9 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await capture(page, 'device-card');
   await device.getByRole('button', { name: 'Закрыть' }).click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill('');
-  await page.getByLabel('Группа устройств').selectOption('Пилотная группа');
+  await choose(page.getByLabel('Группа устройств'), 'Пилотная группа');
   await expect(page.locator('tbody tr')).toHaveCount(6);
-  await page.getByLabel('Подразделение').selectOption('Бухгалтерия');
+  await choose(page.getByLabel('Подразделение'), 'Бухгалтерия');
   await expect(page.locator('tbody tr')).toHaveCount(2);
   await capture(page, 'devices-filtered');
 
@@ -72,7 +72,7 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await page.locator('tbody tr').first().click();
   const incident = page.getByRole('dialog');
   await expect(incident.getByRole('heading', { name: 'История расследования' })).toBeVisible();
-  await incident.getByLabel('Статус').selectOption('investigating');
+  await choose(incident.getByLabel('Статус'), 'В расследовании');
   const comment = 'Проверено в браузерном сценарии ' + Date.now();
   await incident.getByLabel('Комментарий').fill(comment);
   await incident.getByRole('button', { name: 'Сохранить действие' }).click();
@@ -84,12 +84,12 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await open(page, 'Журнал аудита');
   await expect(page.getByText('Действие по инциденту', { exact: true }).first()).toBeVisible();
 
-  // Dark theme and a phone-width viewport
-  await page.getByRole('button', { name: 'Тёмная тема' }).click();
+  // The console starts dark; the light theme and a phone-width viewport
+  await page.getByRole('button', { name: 'Светлая тема' }).click();
   await open(page, 'Обзор');
   await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
-  await capture(page, 'overview-dark');
-  await page.getByRole('button', { name: 'Светлая тема' }).click();
+  await capture(page, 'overview-light');
+  await page.getByRole('button', { name: 'Тёмная тема' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);

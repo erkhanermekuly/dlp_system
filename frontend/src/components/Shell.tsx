@@ -1,160 +1,104 @@
-/** Application frame in the manner of the Microsoft 365 admin centres: brand bar, grouped navigation, content. */
-import { useState, type ReactNode } from 'react';
-import {
-  Avatar,
-  Badge,
-  Button,
-  Caption1,
-  CounterBadge,
-  DrawerBody,
-  Menu,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  OverlayDrawer,
-  Text,
-  Tooltip,
-  makeStyles,
-  mergeClasses,
-  tokens,
-} from '@fluentui/react-components';
-import { Alert20Regular, LockClosed16Regular, Navigation20Regular, Person20Regular, SignOut20Regular, WeatherMoon20Regular, WeatherSunny20Regular } from '@fluentui/react-icons';
+/** Application frame: a dark navigation column, a thin top bar with search and commands, the page. */
+import { useEffect, useState, type ReactNode } from 'react';
+import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
+import { DownOutlined, LockOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, MoonOutlined, RightOutlined, SearchOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
+import { useMediaQuery, useStored } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { lockMessage, useApp } from './app-context';
-import { navigation, type NavItem } from './navigation';
-
-const useStyles = makeStyles({
-  // minmax(0, 1fr): the frame is exactly as wide as the window; wide content scrolls inside its own region instead of stretching the frame.
-  frame: { display: 'grid', gridTemplateRows: '48px minmax(0, 1fr)', gridTemplateColumns: 'minmax(0, 1fr)', height: '100vh', backgroundColor: tokens.colorNeutralBackground3 },
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-    padding: `0 ${tokens.spacingHorizontalM}`,
-    backgroundColor: tokens.colorBrandBackground,
-    color: tokens.colorNeutralForegroundOnBrand,
-    minWidth: 0,
-  },
-  headerButton: {
-    color: tokens.colorNeutralForegroundOnBrand,
-    ':hover': { color: tokens.colorNeutralForegroundOnBrand, backgroundColor: tokens.colorBrandBackgroundHover },
-    ':hover:active': { color: tokens.colorNeutralForegroundOnBrand, backgroundColor: tokens.colorBrandBackgroundPressed },
-  },
-  brand: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, minWidth: 0 },
-  logo: { width: '28px', height: '28px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorNeutralBackground1 },
-  brandName: { color: tokens.colorNeutralForegroundOnBrand, whiteSpace: 'nowrap' },
-  brandNote: { color: tokens.colorNeutralForegroundOnBrand, opacity: 0.8, whiteSpace: 'nowrap', '@media (max-width: 700px)': { display: 'none' } },
-  spacer: { flexGrow: 1 },
-  bell: { position: 'relative' },
-  bellCount: { position: 'absolute', top: '2px', right: '2px' },
-  body: { display: 'flex', minHeight: 0, minWidth: 0 },
-  nav: {
-    width: '264px',
-    flexShrink: 0,
-    overflowY: 'auto',
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderRight: `1px solid ${tokens.colorNeutralStroke2}`,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalS}`,
-    '@media (max-width: 900px)': { display: 'none' },
-  },
-  navCollapsed: { width: '52px' },
-  navGroupTitle: { display: 'block', padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM} ${tokens.spacingVerticalXS}`, color: tokens.colorNeutralForeground3 },
-  navItem: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalM,
-    width: '100%',
-    minHeight: '36px',
-    padding: `0 ${tokens.spacingHorizontalM}`,
-    border: 'none',
-    borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: 'transparent',
-    color: tokens.colorNeutralForeground2,
-    fontFamily: tokens.fontFamilyBase,
-    fontSize: tokens.fontSizeBase300,
-    textAlign: 'left',
-    cursor: 'pointer',
-    position: 'relative',
-    ':hover': { backgroundColor: tokens.colorNeutralBackground1Hover, color: tokens.colorNeutralForeground1 },
-    ':focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
-  },
-  navItemSelected: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
-    color: tokens.colorNeutralForeground1,
-    fontWeight: tokens.fontWeightSemibold,
-    '::before': {
-      content: '""',
-      position: 'absolute',
-      left: 0,
-      top: '8px',
-      bottom: '8px',
-      width: '3px',
-      borderRadius: tokens.borderRadiusCircular,
-      backgroundColor: tokens.colorCompoundBrandBackground,
-    },
-  },
-  navItemClosed: { color: tokens.colorNeutralForegroundDisabled, ':hover': { color: tokens.colorNeutralForeground3 } },
-  navIcon: { display: 'flex', flexShrink: 0, color: 'inherit' },
-  navLabel: { flexGrow: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  main: { flexGrow: 1, minWidth: 0, overflowY: 'auto' },
-  content: { maxWidth: '1600px', margin: '0 auto', padding: tokens.spacingHorizontalXXL, '@media (max-width: 700px)': { padding: tokens.spacingHorizontalM } },
-  footer: { display: 'flex', justifyContent: 'space-between', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', marginTop: tokens.spacingVerticalXXL, color: tokens.colorNeutralForeground3 },
-  onlyNarrow: { display: 'none', '@media (max-width: 900px)': { display: 'inline-flex' } },
-  onlyWide: { '@media (max-width: 900px)': { display: 'none' } },
-});
+import { CommandPalette } from './CommandPalette';
+import { allSections, groupOf, navigation, type NavItem } from './navigation';
+import { NotificationBell } from './NotificationBell';
 
 function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: boolean; onNavigate: (id: string) => void }) {
-  const styles = useStyles();
   const { can, counters, locked } = useApp();
-  const badge = (item: NavItem) => (item.id === 'incidents' ? counters.openIncidents : item.id === 'notifications' ? counters.unread : 0);
+  const [closedGroups, setClosedGroups] = useStored('dlp-nav-groups', '');
+  const folded = closedGroups.split('|').filter(Boolean);
+  const badge = (item: NavItem) => (item.id === 'incidents' ? counters.openIncidents : item.id === 'notifications' ? counters.unread : item.id === 'watch' ? counters.watch : item.id === 'servers' ? counters.sessions : 0);
   // A locked account sees its sections with a padlock; a click explains what to do first (see App.open).
   const closed = locked ? lockMessage[locked] : '';
   return (
     <>
-      {navigation.map((group) => {
+      {navigation.map((group, groupIndex) => {
         const items = group.items.filter((item) => can(item.permission));
         if (!items.length) return null;
+        // The open section is never hidden inside a folded group.
+        const isFolded = !collapsed && folded.includes(group.title) && !items.some((item) => item.id === route);
         return (
-          <div key={group.title || 'home'} role="group" aria-label={group.title || 'Главная'}>
-            {group.title && !collapsed && <Caption1 className={styles.navGroupTitle}>{group.title}</Caption1>}
-            {items.map((item) => {
-              const Icon = item.icon;
-              const count = badge(item);
-              const button = (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={mergeClasses(styles.navItem, route === item.id && styles.navItemSelected, closed && styles.navItemClosed)}
-                  aria-current={route === item.id ? 'page' : undefined}
-                  // Still a working button: the click explains what to do first, so it is not announced as disabled.
-                  aria-label={closed ? `${item.label} — закрыто` : item.label}
-                  title={closed || undefined}
-                  onClick={() => onNavigate(item.id)}
-                >
-                  <span className={styles.navIcon}>
-                    <Icon />
-                  </span>
-                  {!collapsed && <span className={styles.navLabel}>{item.label}</span>}
-                  {!collapsed && closed && <LockClosed16Regular className={styles.navIcon} />}
-                  {!collapsed && !closed && count > 0 && <CounterBadge count={count} size="small" color={item.id === 'incidents' ? 'danger' : 'brand'} />}
-                </button>
-              );
-              return collapsed ? (
-                <Tooltip key={item.id} content={closed ? `${item.label} — закрыто` : item.label} relationship="label" positioning="after">
-                  {button}
-                </Tooltip>
-              ) : (
-                button
-              );
-            })}
+          <div key={group.title || 'home'} role="group" aria-label={group.title || 'Главная'} className="dlp-nav-group">
+            {collapsed && groupIndex > 0 && <div className="dlp-nav-divider" />}
+            {group.title && !collapsed && (
+              <button
+                type="button"
+                className="dlp-nav-title"
+                aria-expanded={!isFolded}
+                onClick={() => setClosedGroups((isFolded ? folded.filter((title) => title !== group.title) : [...folded, group.title]).join('|'))}
+              >
+                {group.title}
+                {isFolded ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+              </button>
+            )}
+            {!isFolded &&
+              items.map((item) => {
+                const Icon = item.icon;
+                const count = badge(item);
+                const selected = route === item.id;
+                const button = (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={['dlp-nav-item', selected && 'is-current', closed && 'is-closed'].filter(Boolean).join(' ')}
+                    aria-current={selected ? 'page' : undefined}
+                    // Still a working button: the click explains what to do first, so it is not announced as disabled.
+                    aria-label={closed ? `${item.label} — закрыто` : item.label}
+                    title={closed || undefined}
+                    onClick={() => onNavigate(item.id)}
+                  >
+                    <span className="dlp-nav-icon">
+                      <Icon />
+                    </span>
+                    {collapsed && !closed && count > 0 && <span className="dlp-nav-dot" />}
+                    {!collapsed && <span className="dlp-nav-label">{item.label}</span>}
+                    {!collapsed && closed && <LockOutlined />}
+                    {!collapsed && !closed && count > 0 && <span className={'dlp-nav-count' + (item.id === 'incidents' ? ' is-danger' : '')}>{count}</span>}
+                  </button>
+                );
+                return collapsed ? (
+                  <Tooltip key={item.id} placement="right" title={closed ? `${item.label} — закрыто` : count ? `${item.label}: ${count}` : item.label}>
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                );
+              })}
           </div>
         );
       })}
     </>
   );
 }
+
+function Brand({ collapsed }: { collapsed: boolean }) {
+  return (
+    <div className="dlp-brand">
+      <img src="/brand/kaztbu-logo.png" alt="" />
+      {!collapsed && <span>DLP система</span>}
+    </div>
+  );
+}
+
+function SideFoot({ version }: { version: string }) {
+  return (
+    <div className="dlp-side-foot">
+      <div>
+        <span className="dlp-live" />
+        Сервер на связи {version && '· ' + version}
+      </div>
+      <div>Пилот · данные внутри университета</div>
+    </div>
+  );
+}
+
+const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 export function Shell({
   route,
@@ -169,106 +113,123 @@ export function Shell({
   children: ReactNode;
   version: string;
 }) {
-  const styles = useStyles();
-  const { me, navigate, counters, signOut, can } = useApp();
-  const [collapsed, setCollapsed] = useState(false);
+  const { me, navigate, signOut, can } = useApp();
+  // Until the user chooses, a laptop-width window gives the room to the tables and keeps the navigation as icons.
+  const [rail, setRail] = useStored('dlp-nav', 'auto');
+  const tight = useMediaQuery('(max-width: 1200px)');
+  const collapsed = rail === 'rail' || (rail === 'auto' && tight);
   const [drawer, setDrawer] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const dark = theme !== 'light';
+  const section = allSections.find((item) => item.id === route);
   const go = (id: string) => {
     setDrawer(false);
     navigate(id);
   };
+
+  // Ctrl+K opens the search from anywhere; "/" jumps to the search field of the list on the page.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.code === 'KeyK') {
+        event.preventDefault();
+        setPalette(true);
+      } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !isTyping(event.target)) {
+        const field = document.querySelector<HTMLInputElement>('main input[type="search"]');
+        if (field) {
+          event.preventDefault();
+          field.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
-    <div className={styles.frame}>
-      <header className={styles.header}>
-        <Tooltip content="Навигация" relationship="label">
-          <Button
-            appearance="transparent"
-            className={mergeClasses(styles.headerButton, styles.onlyWide)}
-            icon={<Navigation20Regular />}
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}
-          />
-        </Tooltip>
-        <Button
-          appearance="transparent"
-          className={mergeClasses(styles.headerButton, styles.onlyNarrow)}
-          icon={<Navigation20Regular />}
-          aria-label="Открыть навигацию"
-          onClick={() => setDrawer(true)}
-        />
-        <div className={styles.brand}>
-          <img className={styles.logo} src="/brand/kaztbu-logo.png" alt="" />
-          <Text weight="semibold" size={400} className={styles.brandName}>
-            КазУТБ DLP
-          </Text>
-          <Caption1 className={styles.brandNote}>Центр защиты данных</Caption1>
-        </div>
-        <div className={styles.spacer} />
-        <Badge appearance="outline" color="subtle" className={mergeClasses(styles.headerButton, styles.onlyWide)}>
-          Пилот · данные внутри университета
-        </Badge>
-        {can('read') && (
-          <span className={styles.bell}>
-            <Tooltip content={counters.unread ? `Непрочитанные уведомления: ${counters.unread}` : 'Уведомления'} relationship="label">
-              <Button appearance="transparent" className={styles.headerButton} icon={<Alert20Regular />} onClick={() => navigate('notifications')} />
-            </Tooltip>
-            {counters.unread > 0 && <CounterBadge className={styles.bellCount} count={counters.unread} size="small" color="danger" />}
-          </span>
-        )}
-        <Tooltip content={theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'} relationship="label">
-          <Button
-            appearance="transparent"
-            className={styles.headerButton}
-            icon={theme === 'dark' ? <WeatherSunny20Regular /> : <WeatherMoon20Regular />}
-            onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}
-          />
-        </Tooltip>
-        <Menu>
-          <MenuTrigger disableButtonEnhancement>
-            <Button appearance="transparent" className={styles.headerButton} aria-label={`Учётная запись: ${me.name}`}>
-              <Avatar name={me.name} size={28} color="colorful" />
-            </Button>
-          </MenuTrigger>
-          <MenuPopover>
-            <MenuList>
-              <MenuItem disabled>
-                <Text weight="semibold">{me.name}</Text>
-                <div>
-                  <Caption1>{(me.roles ?? [me.role]).map((role: string) => roleLabel[role] ?? role).join(', ')}</Caption1>
-                </div>
-              </MenuItem>
-              <MenuDivider />
-              <MenuItem icon={<Person20Regular />} onClick={() => navigate('account')}>
-                Профиль и безопасность
-              </MenuItem>
-              <MenuItem icon={<SignOut20Regular />} onClick={signOut}>
-                Выйти
-              </MenuItem>
-            </MenuList>
-          </MenuPopover>
-        </Menu>
-      </header>
-      <div className={styles.body}>
-        <nav className={mergeClasses(styles.nav, collapsed && styles.navCollapsed)} aria-label="Разделы консоли">
+    <div className="dlp-frame">
+      <aside className={'dlp-side' + (collapsed ? ' is-rail' : '')}>
+        <Brand collapsed={collapsed} />
+        <nav className="dlp-nav" aria-label="Разделы консоли">
           <NavList route={route} collapsed={collapsed} onNavigate={go} />
         </nav>
-        <OverlayDrawer open={drawer} position="start" onOpenChange={(_, data) => setDrawer(data.open)}>
-          <DrawerBody>
-            <nav aria-label="Разделы консоли">
-              <NavList route={route} collapsed={false} onNavigate={go} />
-            </nav>
-          </DrawerBody>
-        </OverlayDrawer>
-        <main className={styles.main}>
-          <div className={styles.content}>
-            {children}
-            <footer className={styles.footer}>
-              <Caption1>КазУТБ DLP {version}</Caption1>
-              <Caption1>Локальная платформа защиты данных · пилотный релиз</Caption1>
-            </footer>
+        {!collapsed && <SideFoot version={version} />}
+      </aside>
+      <Drawer open={drawer} placement="left" size={280} closable={false} onClose={() => setDrawer(false)} styles={{ body: { padding: 0, background: 'var(--dlp-sidebar)' } }}>
+        <div className="dlp-side" style={{ width: '100%', height: '100%', border: 0 }}>
+          <Brand collapsed={false} />
+          <nav className="dlp-nav" aria-label="Разделы консоли">
+            <NavList route={route} collapsed={false} onNavigate={go} />
+          </nav>
+          <SideFoot version={version} />
+        </div>
+      </Drawer>
+      <div className="dlp-body">
+        <header className="dlp-top">
+          <div className="dlp-top-side">
+            <Tooltip title={collapsed ? 'Развернуть навигацию' : 'Свернуть навигацию'}>
+              <Button
+                type="text"
+                className="dlp-only-wide"
+                aria-label={collapsed ? 'Развернуть навигацию' : 'Свернуть навигацию'}
+                aria-expanded={!collapsed}
+                icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                onClick={() => setRail(collapsed ? 'open' : 'rail')}
+              />
+            </Tooltip>
+            <Button type="text" className="dlp-only-narrow" aria-label="Открыть навигацию" icon={<MenuOutlined />} onClick={() => setDrawer(true)} />
+            <span className="dlp-crumb">
+              {groupOf(route) && groupOf(route) + ' / '}
+              <b>{section?.label}</b>
+            </span>
           </div>
+          <button type="button" className="dlp-search-button" aria-keyshortcuts="Control+K" onClick={() => setPalette(true)}>
+            <SearchOutlined aria-hidden />
+            <span>Поиск и команды</span>
+            <kbd className="dlp-kbd">Ctrl K</kbd>
+          </button>
+          <div className="dlp-top-side is-end">
+            <Tooltip title="Поиск и команды">
+              <Button type="text" className="dlp-only-phone" aria-label="Поиск и команды" icon={<SearchOutlined />} onClick={() => setPalette(true)} />
+            </Tooltip>
+            {can('read') && <NotificationBell />}
+            <Tooltip title={dark ? 'Светлая тема' : 'Тёмная тема'}>
+              <Button type="text" aria-label={dark ? 'Светлая тема' : 'Тёмная тема'} icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={() => onTheme(dark ? 'light' : 'dark')} />
+            </Tooltip>
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: [
+                  {
+                    key: 'who',
+                    disabled: true,
+                    label: (
+                      <span>
+                        <b>{me.name}</b>
+                        <br />
+                        <small>{(me.roles ?? [me.role]).map((role: string) => roleLabel[role] ?? role).join(', ')}</small>
+                      </span>
+                    ),
+                  },
+                  { type: 'divider' },
+                  { key: 'account', icon: <UserOutlined aria-hidden />, label: 'Профиль и безопасность', onClick: () => navigate('account') },
+                  { key: 'out', icon: <LogoutOutlined aria-hidden />, label: 'Выйти', onClick: signOut },
+                ],
+              }}
+            >
+              <Button type="text" shape="circle" aria-label={`Учётная запись: ${me.name}`} style={{ padding: 0 }}>
+                <Avatar size={28} style={{ background: 'var(--dlp-primary)' }}>
+                  {String(me.name ?? '?').slice(0, 1).toUpperCase()}
+                </Avatar>
+              </Button>
+            </Dropdown>
+          </div>
+        </header>
+        <main className="dlp-main">
+          <div className="dlp-content">{children}</div>
         </main>
       </div>
+      {palette && <CommandPalette theme={theme} onTheme={onTheme} onClose={() => setPalette(false)} />}
     </div>
   );
 }

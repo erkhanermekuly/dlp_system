@@ -49,21 +49,45 @@ export function useLoader<T>(fetcher: () => Promise<T>, deps: unknown[], interva
   return { data, error, loading, reload, loadedAt };
 }
 
-/** Address-bar routing without a router library: "#/incidents" <-> "incidents". */
-export function useHashRoute(fallback: string): [string, (route: string) => void] {
+/**
+ * Address-bar routing without a router library: "#/incidents" <-> "incidents".
+ * A link may carry the starting state of the page ("incidents?severity=critical"); `visit` grows with every such link,
+ * so that following one on the page already open starts that page over.
+ */
+export function useHashRoute(fallback: string): [string, (route: string) => void, number] {
   const read = () => window.location.hash.replace(/^#\/?/, '').split('?')[0] || fallback;
-  const [route, setRoute] = useState(read);
+  const [state, setState] = useState(() => ({ route: read(), visit: 0 }));
   useEffect(() => {
-    const onChange = () => setRoute(read());
+    const onChange = () => {
+      carried = paramsOfAddress();
+      setState((now) => ({ route: read(), visit: now.visit + (window.location.hash.includes('?') ? 1 : 0) }));
+    };
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const navigate = useCallback((next: string) => {
     if (window.location.hash !== '#/' + next) window.location.hash = '/' + next;
-    else setRoute(next);
+    else setState((now) => ({ ...now, route: next.split('?')[0] }));
   }, []);
-  return [route, navigate];
+  return [state.route, navigate, state.visit];
+}
+
+const paramsOfAddress = () => new URLSearchParams(window.location.hash.split('?')[1] ?? '');
+
+// Kept apart from the address bar: a section is loaded on first use, and by the time its code arrives
+// the address has already been cleaned (clearRouteParams).
+let carried = paramsOfAddress();
+
+/** Starting state carried by the link that opened the page. Read it in a useState initialiser. */
+export function routeParams(): URLSearchParams {
+  return carried;
+}
+
+/** Removes the starting state from the address bar once the page has taken it, without a navigation. */
+export function clearRouteParams(): void {
+  const [path, params] = window.location.hash.split('?');
+  if (params !== undefined) window.history.replaceState(null, '', path);
 }
 
 /** Text that settles after the user stops typing, for search boxes that query the server. */
@@ -74,6 +98,19 @@ export function useDebounced<T>(value: T, delay = 250): T {
     return () => window.clearTimeout(timer);
   }, [value, delay]);
   return settled;
+}
+
+/** Whether a CSS media query currently matches. */
+export function useMediaQuery(media: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(media).matches);
+  useEffect(() => {
+    const list = window.matchMedia(media);
+    const onChange = () => setMatches(list.matches);
+    onChange();
+    list.addEventListener('change', onChange);
+    return () => list.removeEventListener('change', onChange);
+  }, [media]);
+  return matches;
 }
 
 /** Remembered preference in localStorage (theme, collapsed navigation). */

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { capture, open, signIn, watchErrors } from './helpers';
+import { capture, choose, open, signIn, watchErrors } from './helpers';
 
 test('operations: alert handling, coverage report, notifications, reports, evidence and registration', async ({ page }) => {
   const errors = watchErrors(page);
@@ -23,7 +23,7 @@ test('operations: alert handling, coverage report, notifications, reports, evide
 
   // Operational alert: check now, open, acknowledge
   await open(page, 'Оперативные тревоги');
-  await page.getByLabel('Тип тревоги').selectOption('agent_error');
+  await choose(page.getByLabel('Тип тревоги'), 'Ошибка агента');
   await page.getByRole('button', { name: 'Проверить сейчас' }).click();
   const alertRow = page.locator('tbody tr').filter({ hasText: hostname });
   await expect(alertRow).toBeVisible();

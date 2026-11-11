@@ -5,15 +5,11 @@ $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
 $archive=Join-Path $Destination "dlp-$stamp.dump"
 function Send-BackupReport([string]$Status) {
     if(!$env:DLP_BACKUP_REPORT_SERVER){return}
-    $projectRoot=Split-Path $PSScriptRoot -Parent
-    $reportPython=Join-Path $projectRoot '.venv/Scripts/python.exe'
-    if($env:DLP_REPORT_PYTHON){$reportPython=$env:DLP_REPORT_PYTHON}
-    $previousPythonPath=$env:PYTHONPATH
-    try {
-        $env:PYTHONPATH=Join-Path $projectRoot 'backend'
-        & $reportPython -m app.backup_report --server $env:DLP_BACKUP_REPORT_SERVER --archive $archive --kind backup --status $Status --receipt "$archive.$Status.report.json"
-        if($LASTEXITCODE -ne 0){throw 'Backup metadata was not acknowledged; retry the saved receipt'}
-    } finally { $env:PYTHONPATH=$previousPythonPath }
+    # dlp-backup-report собирается из server/cmd/dlp-backup-report; по умолчанию берётся из data/bin этой установки.
+    $reportTool=Join-Path (Split-Path $PSScriptRoot -Parent) 'data/bin/dlp-backup-report.exe'
+    if($env:DLP_REPORT_TOOL){$reportTool=$env:DLP_REPORT_TOOL}
+    & $reportTool --server $env:DLP_BACKUP_REPORT_SERVER --archive $archive --kind backup --status $Status --receipt "$archive.$Status.report.json"
+    if($LASTEXITCODE -ne 0){throw 'Backup metadata was not acknowledged; retry the saved receipt'}
 }
 $container=(docker compose ps -q db).Trim()
 if(!$container){throw 'Database container not found'}
@@ -24,3 +20,4 @@ if($LASTEXITCODE -ne 0){Send-BackupReport failed; throw 'Backup copy failed'}
 docker exec $container rm /tmp/dlp-backup.dump
 Send-BackupReport succeeded
 Write-Host 'Backup copied. Store encrypted configuration and MFA key separately. Verify restoration before relying on this backup.'
+Write-Host 'Screen recordings of special control (volume "recordings") are not in this archive: they are kept 30 days by design.'

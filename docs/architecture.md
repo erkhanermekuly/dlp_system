@@ -2,10 +2,10 @@
 
 ```mermaid
 flowchart LR
-  UI[React + Fluent UI: КазУТБ DLP] -->|HTTPS + session| TLS[Nginx]
+  UI[React + Ant Design: КазУТБ DLP] -->|HTTPS + session| TLS[Nginx]
   A[Windows .NET agent] -->|HTTPS + agent token| TLS
   C[Scoped log collectors] -->|HTTPS + integration token| TLS
-  TLS --> API[FastAPI]
+  TLS --> API[dlp-server на Go]
   API --> P[Published policy snapshots]
   API --> I[Events / incidents / notifications]
   API --> DB[(PostgreSQL)]
@@ -39,7 +39,7 @@ OpenAPI: /openapi.json и /docs. Снимок: docs/openapi.json. Ошибки 4
 
 Агент 0.3.0. `RemovableVolumeScanner.cs` сравнивает списки файлов подключённых съёмных томов через заданный интервал и сообщает о записанных файлах событием `file.removable_write`; между проверками том не удерживается. `UsbControl.cs` управляет двумя параметрами политики Windows Removable Storage Access (`Deny_Write`, `Deny_Read`), хранит исходные значения и возвращает только то, что задал сам.
 
-Консоль. Полностью переписана на Fluent UI React v9 (дизайн-система Microsoft Fluent 2):
+Консоль. С выпуска 0.6.0 построена на Ant Design 6 (до этого — на Fluent UI React v9):
 
 | Каталог `frontend/src` | Содержимое |
 |---|---|
@@ -52,3 +52,23 @@ OpenAPI: /openapi.json и /docs. Снимок: docs/openapi.json. Ошибки 4
 Раздел показывается, только если у пользователя есть нужное право; сервер проверяет права независимо от консоли. Графики — recharts. Браузерные сценарии (`frontend/tests`, Playwright) запускаются командой `npm run test:ui` на временном сервере с синтетическими данными.
 
 Исходный код ведётся в Git; Python форматируется black (`pyproject.toml`), C# — CSharpier (`agent-windows/.csharpierrc.json`).
+
+## Сервер 0.6.0: модульный монолит на Go
+
+Сервер — одна программа `dlp-server` (папка `server/`), собранная без cgo. Состав:
+
+| Пакет | Назначение |
+|---|---|
+| `internal/core` | Ядро: база данных (PostgreSQL и SQLite одним кодом), HTTP-маршруты с транзакцией на запрос, вход и роли, подписанный аудит, правила политик и классификаторы, приём событий, почтовые оповещения |
+| `internal/console` | Вход, учётные записи, реестр устройств, политики, события, инциденты, сводка |
+| `internal/enterprise` | Безопасность учётной записи, доверенные носители, доказательства, интеграции, хранение данных, релизы агента, команды `grants`, `maintenance`, `break-glass` |
+| `internal/operations` | Оперативный монитор и тревоги, пороги, отчёты о резервных копиях, проверяемый отчёт о покрытии |
+| `internal/registry`, `internal/reports` | Справочники, инвентарь носителей, версии агента; отчёты и выгрузки CSV |
+| `internal/inspect` | Извлечение текста из документов; выполняется в отдельном кратко живущем процессе |
+| `internal/demo` | Синтетические данные для демонстрации (`dlp-server seed-demo`) |
+
+Модуль подключается одним файлом `cmd/dlp-server/mod_<имя>.go` и регистрирует свои маршруты, фоновую работу и команды
+(`core.RegisterModule`). Правила написания модулей — `server/PORTING.md`.
+
+Структуру базы ведут встроенные миграции (`internal/core/migrations`). Базу выпуска 0.5.0 сервер принимает как исходную
+версию без преобразований: пароли (Argon2id), ключи MFA и доказательства (Fernet) и цепочка аудита (HMAC-SHA256) читаются в прежних форматах.

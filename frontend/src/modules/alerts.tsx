@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Field, Input, Select, Tab, TabList } from '@fluentui/react-components';
-import { ArrowSync20Regular, Play20Regular } from '@fluentui/react-icons';
+import { CaretRightOutlined } from '@ant-design/icons';
 import { api, formValues, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { alertKindLabel, alertStatusLabel, alertStatusTone, formatBytes, formatDateTime, severityLabel } from '../services/labels';
@@ -29,6 +28,13 @@ import {
   ToneBadge,
   useFormStyles,
   type Column,
+  FilterSelect,
+  RefreshButton,
+  Button,
+  Field,
+  Input,
+  Tab,
+  TabList,
 } from '../components/ui';
 import { IncidentSheet } from '../pages/IncidentsPage';
 
@@ -131,36 +137,34 @@ function AlertList() {
         description={`Последняя проверка условий: ${list.data?.last_check ? formatDateTime(list.data.last_check) : 'ещё не выполнялась'}`}
         actions={
           <Filters>
-            <Select aria-label="Состояние тревоги" value={status} onChange={(_, data) => setStatus(data.value)}>
+            <FilterSelect aria-label="Состояние тревоги" value={status} onChange={(_, data) => setStatus(data.value)}>
               <option value="active">Все действующие</option>
               <option value="open">Новые</option>
               <option value="acknowledged">Принятые в работу</option>
               <option value="resolved">Условие исчезло</option>
               <option value="">Вся история</option>
-            </Select>
-            <Select aria-label="Тип тревоги" value={kind} onChange={(_, data) => setKind(data.value)}>
+            </FilterSelect>
+            <FilterSelect aria-label="Тип тревоги" value={kind} onChange={(_, data) => setKind(data.value)}>
               <option value="">Все причины</option>
               {Object.entries(alertKindLabel).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </Select>
-            <Select aria-label="Важность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
+            </FilterSelect>
+            <FilterSelect aria-label="Важность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
               <option value="">Любая важность</option>
               {Object.entries(severityLabel).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
-            </Select>
-            <Button icon={<ArrowSync20Regular />} onClick={list.reload}>
-              Обновить
-            </Button>
+            </FilterSelect>
+            <RefreshButton onClick={list.reload} />
             {can('settings') && (
               <Button
                 appearance="primary"
-                icon={<Play20Regular />}
+                icon={<CaretRightOutlined />}
                 onClick={async () => {
                   try {
                     await api('/operations/check', 'POST');

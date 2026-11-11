@@ -21,7 +21,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://dlp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/university_dlp
       DLP_DB_PASSWORD: ${DLP_DB_PASSWORD:?Set a separate URL-safe runtime database password}
-    command: ["sh", "-c", "python -m app.migrate && python -m app.grants"]
+      DLP_ADMIN_PASSWORD: ${DLP_ADMIN_PASSWORD:?Set a strong administrator password}
+      DLP_AUDIT_KEY: ${DLP_AUDIT_KEY:?Generate a separate random audit key}
+    # Brings the schema up to date as the owner account, then gives the runtime account its limited rights.
+    command: ["grants"]
     depends_on:
       db: {condition: service_healthy}
     networks: [database]
@@ -35,6 +38,8 @@ services:
       MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Generate a Fernet key}
       DLP_EVIDENCE_KEY: ${DLP_EVIDENCE_KEY:?Generate a separate evidence Fernet key}
       DLP_AUDIT_KEY: ${DLP_AUDIT_KEY:?Generate a separate random audit key}
+      # Seals the screen recordings of special control; kept apart from the volume that holds them.
+      DLP_RECORDING_KEY: ${DLP_RECORDING_KEY:?Generate a separate random recording key}
       DLP_METRICS_TOKEN: ${DLP_METRICS_TOKEN:?Generate a metrics service token}
       DLP_BACKUP_REPORT_TOKEN: ${DLP_BACKUP_REPORT_TOKEN:-}
       DLP_MONITOR_ENABLED: ${DLP_MONITOR_ENABLED:-true}
@@ -50,18 +55,18 @@ services:
       DLP_SMTP_TO: ${DLP_SMTP_TO:-}
       DLP_SMTP_MIN_SEVERITY: ${DLP_SMTP_MIN_SEVERITY:-high}
       DLP_PUBLIC_URL: ${DLP_PUBLIC_URL:-}
-      REQUIRE_MFA: "true"
+      DLP_MFA: required
       COOKIE_SECURE: "true"
-      AUTO_CREATE_SCHEMA: "false"
     depends_on:
       migrate: {condition: service_completed_successfully}
     networks: [database, application]
+    volumes: ["recordings:/var/lib/dlp/recordings"]
     read_only: true
     tmpfs: ["/tmp:size=64m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      test: ["CMD", "/app/dlp-server", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -77,6 +82,7 @@ services:
     restart: unless-stopped
 volumes:
   postgres:
+  recordings:
 networks:
   database: {internal: true}
   application:

@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Button, Field, Input } from '@fluentui/react-components';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatNumber } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Busy, ErrorBar, FormGrid, KeyValues, Modal, Note, Page, Panel, Stack, useFormStyles } from '../components/ui';
+import { Busy, ErrorBar, FormGrid, KeyValues, Modal, Note, Page, Panel, Stack, useFormStyles, Button, Field, Input } from '../components/ui';
 
 const fields: Array<[string, string]> = [
   ['events_days', 'События, дней'],

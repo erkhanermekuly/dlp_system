@@ -5,5 +5,5 @@ After=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/university-dlp
-ExecStart=/usr/bin/docker compose exec -T app python -m app.maintenance --apply
+ExecStart=/usr/bin/docker compose exec -T app /app/dlp-server maintenance --apply
 User=root
