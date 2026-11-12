@@ -9,6 +9,9 @@ static class PolicyFeedback
         // A failed restoration remains a failure even if the new policy is Audit.
         if (channel == "usb" && usbState is "failed" or "conflict" or "restore_required")
             return "failed";
+        // Media that are not allowed on this computer are ejected by the agent itself (MediaLock).
+        if (MediaLock.Denies(policy))
+            return "eject";
         if (channel == "usb" && mode == "block")
             return usbState;
         // A file rule that blocks on removable media is carried out by the agent itself (RemovableBlock).

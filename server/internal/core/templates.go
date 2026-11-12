@@ -15,17 +15,34 @@ type PolicyTemplate struct {
 	Key    string       `json:"key"`
 	Why    string       `json:"why"` // what it protects against, in one line for the administrator
 	Config PolicyConfig `json:"policy"`
+	// Revision grows when the delivery changes the policy. An installation whose policy is still the one the
+	// delivery made (never edited, in force) is brought to the new revision; an edited one is left alone.
+	Revision int `json:"revision"`
+	// Was lists the names the policy had in earlier revisions: how a policy made by the delivery is recognised.
+	Was []string `json:"-"`
 }
 
-const templatesKey = "policy_templates" // key of the template → id of the policy made from it (or covering it)
+const (
+	templatesKey         = "policy_templates"          // key of the template → id of the policy made from it (or covering it)
+	templateRevisionsKey = "policy_template_revisions" // key of the template → revision the installation has
+)
 
 func template(key, name, why string, change func(*PolicyConfig)) PolicyTemplate {
 	config := DefaultPolicy()
 	config.Name, config.Description = name, why
 	config.Channel, config.Condition, config.Mode, config.Severity = "file", "classifier", "block", "high"
-	config.Location, config.InspectContent, config.CreateIncident, config.NotifyUser = "untrusted_removable", true, true, true
+	// Every removable medium, the allowed ones too: an opened medium is still not a way out for personal data.
+	config.Location, config.InspectContent, config.CreateIncident, config.NotifyUser = "removable", true, true, true
 	change(&config)
-	return PolicyTemplate{Key: key, Why: why, Config: config}
+	return PolicyTemplate{Key: key, Why: why, Config: config, Revision: 1}
+}
+
+// onMedia makes a ready-made policy that takes files with a classifier off removable media. Revision 2: the rule
+// applies to every removable medium (revision 1 spared the trusted ones).
+func onMedia(key, name, classifier, why string) PolicyTemplate {
+	item := template(key, name, why, func(p *PolicyConfig) { p.Value = classifier })
+	item.Revision = 2
+	return item
 }
 
 // browser makes a ready-made policy that refuses files with a classifier on their way to a site.
@@ -35,34 +52,33 @@ func browser(key, name, classifier, why string) PolicyTemplate {
 
 // PolicyTemplates lists the ready-made policies. The classifiers are the ones the Windows agent recognises itself.
 func PolicyTemplates() []PolicyTemplate {
+	closed := template("usb_untrusted_alert", "Съёмные носители без разрешения: блокировка",
+		"Съёмный носитель, не разрешённый на этом компьютере, сразу извлекается. Доступ открывает специалист ИБ: для этого носителя, на этом компьютере, на срок — обычно по запросу, который человек отправляет с компьютера.",
+		func(p *PolicyConfig) {
+			p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "usb", "untrusted", "", "block", "any", "medium"
+			p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, true
+		})
+	closed.Revision, closed.Was = 2, []string{"Недоверенный USB-носитель: предупреждение"}
 	return []PolicyTemplate{
-		template("removable_iin_block", "ИИН на съёмном носителе: блокировка",
-			"Файл с ИИН, записанный на недоверенный съёмный носитель, убирается с носителя в карантин на компьютере.",
-			func(p *PolicyConfig) { p.Value = "kz_iin" }),
-		template("removable_iban_block", "Банковские счета на съёмном носителе: блокировка",
-			"Файл с банковским счётом KZ IBAN, записанный на недоверенный съёмный носитель, убирается в карантин.",
-			func(p *PolicyConfig) { p.Value = "iban_kz" }),
-		template("removable_card_block", "Номера платёжных карт на съёмном носителе: блокировка",
-			"Файл с номером платёжной карты, записанный на недоверенный съёмный носитель, убирается в карантин.",
-			func(p *PolicyConfig) { p.Value = "payment_card" }),
-		template("removable_credentials_block", "Пароли и ключи на съёмном носителе: блокировка",
-			"Файл с паролями, ключами API или приватными ключами, записанный на недоверенный съёмный носитель, убирается в карантин.",
-			func(p *PolicyConfig) { p.Value = "credentials" }),
-		template("removable_eds_key_block", "Ключи ЭЦП на съёмном носителе: блокировка",
-			"Ключ ЭЦП (.p12, .pfx НУЦ РК), хранилище ключей или закрытый ключ, записанный на недоверенный съёмный носитель, убирается в карантин. Файл узнаётся по содержимому, переименование не помогает.",
-			func(p *PolicyConfig) { p.Value = EDSKeyClassifier }),
-		template("removable_confidential_block", "Документы с грифом на съёмном носителе: блокировка",
-			"Файл с грифом конфиденциальности («Конфиденциально», «Для служебного пользования», «Құпия»), записанный на недоверенный съёмный носитель, убирается в карантин.",
-			func(p *PolicyConfig) { p.Value = "confidential_marker" }),
+		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
+			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
+		onMedia("removable_iban_block", "Банковские счета на съёмном носителе: блокировка", "iban_kz",
+			"Файл с банковским счётом KZ IBAN, записанный на съёмный носитель, убирается в карантин."),
+		onMedia("removable_card_block", "Номера платёжных карт на съёмном носителе: блокировка", "payment_card",
+			"Файл с номером платёжной карты, записанный на съёмный носитель, убирается в карантин."),
+		onMedia("removable_credentials_block", "Пароли и ключи на съёмном носителе: блокировка", "credentials",
+			"Файл с паролями, ключами API или приватными ключами, записанный на съёмный носитель, убирается в карантин."),
+		onMedia("removable_eds_key_block", "Ключи ЭЦП на съёмном носителе: блокировка", EDSKeyClassifier,
+			"Ключ ЭЦП (.p12, .pfx НУЦ РК), хранилище ключей или закрытый ключ, записанный на съёмный носитель, убирается в карантин. Файл узнаётся по содержимому, переименование не помогает."),
+		onMedia("removable_confidential_block", "Документы с грифом на съёмном носителе: блокировка", "confidential_marker",
+			"Файл с грифом конфиденциальности («Конфиденциально», «Для служебного пользования», «Құпия»), записанный на съёмный носитель, убирается в карантин."),
 		template("removable_student_records_alert", "Учебные ведомости на съёмном носителе: предупреждение",
 			"Ведомости и списки студентов на съёмном носителе: инцидент для проверки, без блокировки.",
-			func(p *PolicyConfig) {
-				p.Value, p.Mode, p.Location, p.Severity, p.NotifyUser = "student_records", "alert", "removable", "medium", false
-			}),
+			func(p *PolicyConfig) { p.Value, p.Mode, p.Severity, p.NotifyUser = "student_records", "alert", "medium", false }),
 		template("removable_write_audit", "Запись на съёмный носитель: учёт",
 			"Каждый файл, записанный на съёмный носитель, попадает в журнал событий: кто, что, на какой носитель.",
 			func(p *PolicyConfig) {
-				p.Condition, p.Value, p.Mode, p.Location, p.Severity = "any", "", "audit", "removable", "low"
+				p.Condition, p.Value, p.Mode, p.Severity = "any", "", "audit", "low"
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
 		browser("web_iin_block", "ИИН при отправке через браузер: блокировка", "kz_iin",
@@ -83,12 +99,7 @@ func PolicyTemplates() []PolicyTemplate {
 				p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "web", "any", "", "audit", "any", "low"
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
-		template("usb_untrusted_alert", "Недоверенный USB-носитель: предупреждение",
-			"Подключение съёмного носителя, которого нет в списке доверенных, отмечается в журнале.",
-			func(p *PolicyConfig) {
-				p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "usb", "untrusted", "", "alert", "any", "medium"
-				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
-			}),
+		closed,
 	}
 }
 
@@ -99,18 +110,18 @@ type TemplateState struct {
 	State    string `json:"state"`     // absent | active | draft | paused | archived | removed
 }
 
-func appliedTemplates(t *Tx) (map[string]string, error) {
-	applied := map[string]string{}
-	raw, found, err := GetSetting(t, templatesKey)
+func storedMap[T any](t *Tx, key string) (map[string]T, error) {
+	out := map[string]T{}
+	raw, found, err := GetSetting(t, key)
 	if err != nil || !found {
-		return applied, err
+		return out, err
 	}
-	return applied, json.Unmarshal(raw, &applied)
+	return out, json.Unmarshal(raw, &out)
 }
 
 // PolicyTemplateStates lists the ready-made policies with their state here.
 func PolicyTemplateStates(t *Tx) ([]TemplateState, error) {
-	applied, err := appliedTemplates(t)
+	applied, err := storedMap[string](t, templatesKey)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +143,40 @@ func PolicyTemplateStates(t *Tx) ([]TemplateState, error) {
 	return out, nil
 }
 
+// publishTemplate stores the configuration as the current version of the policy, confirms it where a blocking or
+// critical rule needs that, and publishes it.
+func publishTemplate(t *Tx, policy *Policy, config *PolicyConfig, actor, key, action string) error {
+	if err := Insert(t, "policy_versions", &PolicyVersion{ID: UID(), PolicyID: policy.ID, Version: policy.Version, Config: policy.Config, Author: actor, CreatedAt: Now()}); err != nil {
+		return err
+	}
+	if err := SignedAudit(t, actor, action, policy.ID, M{"template": key, "version": policy.Version}); err != nil {
+		return err
+	}
+	if config.Mode == "block" || config.Severity == "critical" {
+		review := PolicyReview{ID: UID(), PolicyID: policy.ID, Version: policy.Version, Reviewer: actor, Comment: "Готовая политика поставки: условие и область действия заданы разработчиком", ReviewedAt: Now()}
+		if err := Insert(t, "policy_reviews", &review); err != nil {
+			return err
+		}
+		if err := SignedAudit(t, actor, "policy.reviewed", policy.ID, M{"version": policy.Version, "comment": review.Comment}); err != nil {
+			return err
+		}
+	}
+	if err := Publish(t, policy, actor); err != nil {
+		return err
+	}
+	return SignedAudit(t, actor, "policy.active", policy.ID, M{"template": key, "version": policy.Version})
+}
+
 // ApplyPolicyTemplates creates, confirms and publishes the ready-made policies that were never applied here (all of
-// them, or the given keys). A template whose rule an active policy already carries is counted as covered by it.
-// It returns the names of the policies it published.
+// them, or the given keys), and brings the ones the delivery made, and nobody edited, to their current revision.
+// A template whose rule an active policy already carries is counted as covered by it. It returns the names of the
+// policies it published.
 func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) {
-	applied, err := appliedTemplates(t)
+	applied, err := storedMap[string](t, templatesKey)
+	if err != nil {
+		return nil, err
+	}
+	revisions, err := storedMap[int](t, templateRevisionsKey)
 	if err != nil {
 		return nil, err
 	}
@@ -147,12 +187,41 @@ func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) 
 	published := []string{}
 	changed := false
 	for _, item := range PolicyTemplates() {
-		if applied[item.Key] != "" || (len(keys) > 0 && !slices.Contains(keys, item.Key)) {
+		if len(keys) > 0 && !slices.Contains(keys, item.Key) {
 			continue
 		}
 		config := item.Config
 		if err := config.Validate(); err != nil {
 			return nil, errors.New("ready-made policy " + item.Key + " is not valid")
+		}
+		if reason, err := BlockPublishError(t, &config); err != nil {
+			return nil, err
+		} else if reason != "" {
+			return nil, errors.New("ready-made policy " + item.Key + " cannot be published: " + reason)
+		}
+		if id := applied[item.Key]; id != "" {
+			// Applied before. A newer revision replaces the policy only while it is still the delivery's own.
+			if revisions[item.Key] >= item.Revision {
+				continue
+			}
+			revisions[item.Key], changed = item.Revision, true
+			policy, err := Get[Policy](t, "SELECT * FROM policies WHERE id=?"+t.ForUpdate(), id)
+			if err != nil {
+				return nil, err
+			}
+			untouched := policy != nil && policy.Version == 1 && policy.Status == "active" && (policy.Name == config.Name || slices.Contains(item.Was, policy.Name))
+			if !untouched || item.Revision == 1 {
+				continue
+			}
+			policy.Version, policy.Name, policy.Config, policy.UpdatedAt = 2, config.Name, ToJSON(config), Now()
+			if err := Update(t, "policies", policy); err != nil {
+				return nil, err
+			}
+			if err := publishTemplate(t, policy, &config, actor, item.Key, "policy.template_updated"); err != nil {
+				return nil, err
+			}
+			published = append(published, config.Name)
+			continue
 		}
 		covered := ""
 		for i := range active {
@@ -165,43 +234,23 @@ func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) 
 			applied[item.Key] = covered
 			continue
 		}
-		if reason, err := BlockPublishError(t, &config); err != nil {
-			return nil, err
-		} else if reason != "" {
-			return nil, errors.New("ready-made policy " + item.Key + " cannot be published: " + reason)
-		}
 		policy := Policy{ID: UID(), Name: config.Name, Status: "active", Version: 1, Config: ToJSON(config), UpdatedAt: Now()}
 		if err := Insert(t, "policies", &policy); err != nil {
 			return nil, err
 		}
-		if err := Insert(t, "policy_versions", &PolicyVersion{ID: UID(), PolicyID: policy.ID, Version: 1, Config: policy.Config, Author: actor, CreatedAt: Now()}); err != nil {
+		if err := publishTemplate(t, &policy, &config, actor, item.Key, "policy.created"); err != nil {
 			return nil, err
 		}
-		if err := SignedAudit(t, actor, "policy.created", policy.ID, M{"template": item.Key}); err != nil {
-			return nil, err
-		}
-		if config.Mode == "block" || config.Severity == "critical" {
-			review := PolicyReview{ID: UID(), PolicyID: policy.ID, Version: 1, Reviewer: actor, Comment: "Готовая политика поставки: условие и область действия заданы разработчиком", ReviewedAt: Now()}
-			if err := Insert(t, "policy_reviews", &review); err != nil {
-				return nil, err
-			}
-			if err := SignedAudit(t, actor, "policy.reviewed", policy.ID, M{"version": 1, "comment": review.Comment}); err != nil {
-				return nil, err
-			}
-		}
-		if err := Publish(t, &policy, actor); err != nil {
-			return nil, err
-		}
-		if err := SignedAudit(t, actor, "policy.active", policy.ID, M{"template": item.Key}); err != nil {
-			return nil, err
-		}
-		applied[item.Key] = policy.ID
+		applied[item.Key], revisions[item.Key] = policy.ID, item.Revision
 		published = append(published, config.Name)
 	}
 	if !changed {
 		return published, nil
 	}
 	if err := PutSetting(t, templatesKey, applied); err != nil {
+		return nil, err
+	}
+	if err := PutSetting(t, templateRevisionsKey, revisions); err != nil {
 		return nil, err
 	}
 	return published, SignedAudit(t, actor, "policy.templates_applied", "", M{"published": published})

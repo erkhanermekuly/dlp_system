@@ -328,6 +328,9 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksInBrowser() {
 		return BrowserMechanism
 	}
+	if config.DeniesUntrustedMedia() {
+		return EjectMechanism
+	}
 	if config.USBAction == "deny_all" {
 		return "windows.removable_storage.deny_all"
 	}
@@ -365,8 +368,12 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		}
 		return "", nil
 	}
+	if config.DeniesUntrustedMedia() {
+		// Carried out by the agent itself: it ejects a medium that is not allowed and reports each one.
+		return "", nil
+	}
 	if config.Channel != "usb" || config.Condition != "any" || (config.USBAction != "deny_write" && config.USBAction != "deny_all") || len(config.Exceptions) > 0 || len(config.EndpointIDs) == 0 {
-		return "Block поддерживает только USB / любое событие / deny_write или deny_all без исключений, с явно перечисленными испытанными устройствами. Запрет действует на все съёмные диски.", nil
+		return "Block для USB: либо условие «носитель не в списке доверенных» — агент извлекает носители, не разрешённые на компьютере; либо любое событие с deny_write или deny_all без исключений и с явно перечисленными испытанными устройствами — запрет Windows на все съёмные диски.", nil
 	}
 	mechanism := EnforcementMechanism(config)
 	for _, id := range config.EndpointIDs {
@@ -394,15 +401,13 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 // TrustedSerials lists the media trusted for this device now. The agent needs the list to decide a blocking rule
 // that spares trusted media: it acts before the server sees the event.
 func TrustedSerials(t *Tx, endpoint *Endpoint) ([]string, error) {
-	devices, err := Select[TrustedDevice](t, "SELECT * FROM trusted_devices WHERE enabled=? AND expires_at>? ORDER BY serial", true, Now())
+	allowed, err := AllowedMedia(t, endpoint)
 	if err != nil {
 		return nil, err
 	}
 	serials := []string{}
-	for _, device := range devices {
-		if (device.Department == "" || device.Department == endpoint.Department) && (device.Group == "" || endpoint.InGroup(device.Group)) {
-			serials = append(serials, device.Serial)
-		}
+	for _, medium := range allowed {
+		serials = append(serials, medium.Serial)
 	}
 	return serials, nil
 }
@@ -411,11 +416,15 @@ func TrustedSerials(t *Tx, endpoint *Endpoint) ([]string, error) {
 // group scope of the permission and before its expiry.
 func Trusted(t *Tx, serial string, endpoint *Endpoint) (bool, error) {
 	device, err := Get[TrustedDevice](t, "SELECT * FROM trusted_devices WHERE serial=? AND enabled=?", serial, true)
-	if err != nil || device == nil {
+	if err != nil {
 		return false, err
 	}
-	return (device.Department == "" || device.Department == endpoint.Department) &&
-		(device.Group == "" || endpoint.InGroup(device.Group)) && device.ExpiresAt > Now(), nil
+	if device != nil && (device.Department == "" || device.Department == endpoint.Department) &&
+		(device.Group == "" || endpoint.InGroup(device.Group)) && device.ExpiresAt > Now() {
+		return true, nil
+	}
+	// Or the security officer has opened this very medium on this very computer for a time.
+	return granted(t, serial, endpoint)
 }
 
 // NotifyIncident adds the incident to the notification centre of the console.

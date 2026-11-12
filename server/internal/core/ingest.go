@@ -138,6 +138,8 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		switch {
 		case strings.HasPrefix(item.EventType, "usb."):
 			connected := item.EventType == "usb.volume_connected" || item.EventType == "usb.device_connected"
+			// A medium the agent has just taken away, or one a person asks to have opened.
+			refused := item.EventType == "usb.media_blocked" || item.EventType == "usb.access_requested"
 			isTrusted := false
 			switch {
 			case serial != "":
@@ -145,7 +147,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					return nil, err
 				}
 				rule["trusted"], details["trusted"] = isTrusted, isTrusted
-			case connected:
+			case connected || refused:
 				// A storage device that cannot be identified is not on the trusted list.
 				rule["trusted"], details["trusted"], details["trust_basis"] = false, false, "no_serial"
 			default:
@@ -237,6 +239,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case requested == "ejected":
+			// A medium taken away is a block when a published rule of this device keeps such media away.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.DeniesUntrustedMedia() {
+					outcome = "blocked"
+				}
+			}
 		case requested == "blocked" && item.Details["enforcement_mechanism"] == BrowserMechanism:
 			// A file refused in the browser is a block when a published rule for the browser asked for it.
 			outcome = "unverified"
@@ -257,6 +267,12 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				return nil, Fail(http.StatusConflict, "Конкурирующая доставка. Повторите весь пакет.")
 			}
 			return nil, err
+		}
+		if item.EventType == "usb.access_requested" {
+			// The person at the computer asks the security officer to open the medium there.
+			if _, _, err := RequestMediaAccess(t, endpoint, serial, text(rule["model"]), item.Username); err != nil {
+				return nil, err
+			}
 		}
 		for _, policy := range matching {
 			if !policy.Config.CreateIncident && order == nil {

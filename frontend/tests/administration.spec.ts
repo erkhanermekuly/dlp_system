@@ -44,8 +44,24 @@ test('administration: users with the one role, directories, media, integrations,
   await page.getByRole('button', { name: 'Добавить группу' }).click();
   await expect(page.getByRole('cell', { name: groupName })).toBeVisible();
 
-  // Removable media: trust, revoke, the other tabs open
+  // Removable media. Access on one computer comes first: a medium is opened without a request and closed again
   await open(page, 'Съёмные носители');
+  await expect(page.getByRole('heading', { name: 'Запросы с компьютеров' })).toBeVisible();
+  await page.getByRole('button', { name: 'Открыть без запроса' }).click();
+  const grant = page.getByRole('dialog', { name: 'Открыть носитель на компьютере' });
+  const opened = 'UI-STICK-' + suffix;
+  await grant.getByLabel('Серийный номер носителя').fill(opened);
+  await chooseNth(grant.getByLabel('Компьютер'), 0);
+  await grant.getByLabel('Для чего открывается').fill('Синтетический доступ браузерного сценария');
+  await grant.getByRole('button', { name: 'Открыть доступ' }).click();
+  const openedRow = page.locator('tbody tr').filter({ hasText: opened });
+  await expect(openedRow).toContainText('Открыт');
+  await capture(page, 'media-access');
+  await openedRow.getByRole('button', { name: 'Закрыть доступ' }).click();
+  await expect(openedRow).toContainText('Закрыт досрочно');
+
+  // The trusted list: trust, revoke, the other tabs open
+  await page.getByRole('tab', { name: 'Доверенные' }).click();
   await page.getByRole('button', { name: 'Добавить разрешение' }).click();
   const trust = page.getByRole('dialog');
   const serial = 'UI-USB-' + suffix;

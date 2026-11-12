@@ -28,7 +28,7 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
 def test_the_set_is_applied_once_and_stays_the_administrators(client):
     before = {t["key"]: t for t in client.get("/api/v1/policy-templates").json()}
     assert list(before) == KEYS and all(t["state"] == "absent" and t["policy_id"] == "" for t in before.values())
-    assert before["removable_iin_block"]["policy"]["mode"] == "block" and before["removable_iin_block"]["policy"]["location"] == "untrusted_removable"
+    assert before["removable_iin_block"]["policy"]["mode"] == "block" and before["removable_iin_block"]["policy"]["location"] == "removable"
     made = []
     try:
         r = client.post("/api/v1/policy-templates/apply", json={"keys": ["removable_iin_block"]})
@@ -53,7 +53,9 @@ def test_the_set_is_applied_once_and_stays_the_administrators(client):
         assert audited("policy.reviewed", iin) == 1 and audited("policy.active", iin) == 1 and audited("policy.templates_applied", "") >= 2
         identity, headers, _ = make_agent(client, department="Кафедра " + uuid4().hex[:6])
         mine = {p["id"]: p for p in client.get("/api/v1/agents/policy", headers=headers).json()["policies"]}
-        assert mine[iin]["mode"] == "block" and "trusted_serials" in mine[iin]
+        assert mine[iin]["mode"] == "block" and mine[iin]["location"] == "removable"
+        closed = next(p for p in mine.values() if p["channel"] == "usb" and p["mode"] == "block")
+        assert closed["condition"] == "untrusted" and isinstance(closed["trusted_media"], list)  # media are closed; the list says which are open here
         taken = inspected("STICK-" + uuid4().hex[:8], "quarantined", [{"id": "kz_iin", "count": 1}], quarantine_id=uuid4().hex, sha256="0" * 64)
         assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [taken]}).status_code == 200
         row = stored(client, identity, taken["event_id"])

@@ -34,6 +34,9 @@ func register(app *core.App) {
 	app.Route("GET /api/v1/approvals", core.Permission("read"), approvals)
 	app.Route("POST /api/v1/approvals", core.Permission("read"), requestApproval)
 	app.Route("POST /api/v1/approvals/{approval_id}/decision", core.Permission("devices"), decideApproval)
+	app.Route("GET /api/v1/media-grants", core.Permission("read"), mediaGrants)
+	app.Route("POST /api/v1/media-grants", core.Permission("devices"), openMedia)
+	app.Route("POST /api/v1/media-grants/{grant_id}/revoke", core.Permission("devices"), closeMedia)
 	app.Route("GET /api/v1/notifications", core.Permission("read"), notifications)
 	app.Route("POST /api/v1/notifications/{notification_id}/read", core.Permission("read"), markRead)
 

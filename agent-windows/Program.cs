@@ -306,6 +306,43 @@ if (args.Contains("--self-test"))
                 throw new Exception("Browser gate kept a file after the inspection");
             gateStop.Cancel();
         }
+        // Removable media closed by default: who is refused, and until when an allowed medium stays allowed.
+        {
+            var mediaNow = DateTimeOffset.UtcNow;
+            var openUntil = mediaNow.AddHours(2);
+            var closedRule = JsonSerializer.SerializeToElement(
+                new
+                {
+                    channel = "usb",
+                    mode = "block",
+                    condition = "untrusted",
+                    exceptions = new[] { "LAB-EXEMPT" },
+                    trusted_media = new object[]
+                    {
+                        new { serial = "ALLOWED-1", expires_at = openUntil.ToString("o") },
+                        new { serial = "EXPIRED-1", expires_at = mediaNow.AddMinutes(-1).ToString("o") },
+                    },
+                }
+            );
+            var alertRule = JsonSerializer.SerializeToElement(new { channel = "usb", mode = "alert", condition = "untrusted" });
+            if (
+                !MediaLock.Denies(closedRule)
+                || MediaLock.Denies(alertRule)
+                || MediaLock.Denies(blockUsb)
+                || !MediaLock.Refused([closedRule], "STRANGER", @"E:\", mediaNow, out _)
+                || !MediaLock.Refused([closedRule], "", @"E:\", mediaNow, out _)
+                || !MediaLock.Refused([closedRule], "EXPIRED-1", @"E:\", mediaNow, out _)
+                || MediaLock.Refused([closedRule], "ALLOWED-1", @"E:\", mediaNow, out var allowedTill)
+                || allowedTill == null
+                || Math.Abs((allowedTill.Value - openUntil).TotalSeconds) > 1
+                || MediaLock.Refused([closedRule], "LAB-EXEMPT-7", @"E:\", mediaNow, out _)
+                || MediaLock.Refused([alertRule], "STRANGER", @"E:\", mediaNow, out _)
+                || !MediaLock.Refused([closedRule], "ALLOWED-1", @"E:\", openUntil.AddMinutes(1), out _)
+                || PolicyFeedback.Status(closedRule, "unsupported") != "eject"
+                || MediaLock.Eject(@"USBSTOR\DISK&VEN_NONE&PROD_NONE&REV_0\000000000000&0") != "unknown_device"
+            )
+                throw new Exception("Media lock: a medium was refused or allowed wrongly");
+        }
         string? priorEnforcement = Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED");
         try
         {
@@ -472,7 +509,7 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate; removable media closed by default: unknown, expired and nameless media refused, an allowed one kept until its time; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
         );
     }
@@ -732,6 +769,7 @@ sealed class AgentWorker : BackgroundService
             if (watchState.Orders.Length > 0 || sessionState.Policy != null)
                 watchSpool.Signal(trigger);
         }
+        Action? enforceMedia = null; // set once the rules are known; the volume watcher calls it for a new medium
         bool Observe(string channel) => policies.Any(p => p.GetProperty("channel").GetString() == channel);
         // Files a browser is about to send to a site: the extension asks this gate on the loopback address.
         BrowserGate? browser = null;
@@ -1037,6 +1075,8 @@ sealed class AgentWorker : BackgroundService
                 // Removable volume is an observation; transport/serial/trust are not inferred.
                 if (Observe("usb"))
                     queue.Add("usb.volume_connected", inventory);
+                // A medium that is not allowed on this computer is taken away at once.
+                enforceMedia?.Invoke();
             };
             usb.Start();
         }
@@ -1073,10 +1113,108 @@ sealed class AgentWorker : BackgroundService
                     device["serial"] = parts[1];
                 TrackVolume(directory, device);
             }
+        // Removable media closed by default: a medium that is not allowed here is taken away, and the person is asked
+        // whether to request access from the security officer.
+        var mediaAsked = new ConcurrentDictionary<string, DateTimeOffset>(); // serial -> when the person was asked last
+        var mediaRequested = new ConcurrentDictionary<string, byte>(); // serials a request was sent for
+        var mediaBusy = new ConcurrentDictionary<string, byte>(); // volumes being taken away right now
+        // A laboratory folder cannot be ejected: taken away, it is simply not watched until it is allowed again.
+        var takenLab = new ConcurrentDictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+        bool askNobody = Environment.GetEnvironmentVariable("DLP_MEDIA_REQUEST") == "auto"; // tests: request without a dialog
+        void TakeAway(string volume, Dictionary<string, object> device)
+        {
+            string serial = Serial(device);
+            string model = device.TryGetValue("model", out var named) ? named?.ToString() ?? "" : "";
+            bool lab = device.TryGetValue("transport", out var transport) && transport as string == "lab";
+            string failure = lab ? "" : MediaLock.Eject(device.TryGetValue("pnp_device_id", out var id) ? id?.ToString() ?? "" : "");
+            var details = new Dictionary<string, object?>
+            {
+                ["path"] = volume,
+                ["device_type"] = "removable_storage",
+                ["enforcement_status"] = failure.Length == 0 ? "ejected" : "failed",
+                ["enforcement_mechanism"] = "agent.removable.eject",
+            };
+            AddMedium(details, device);
+            if (failure.Length > 0)
+                details["enforcement_reason"] = failure;
+            else
+            {
+                removable.TryRemove(volume, out _);
+                if (lab)
+                    takenLab[volume] = device;
+            }
+            queue.Add("usb.media_blocked", details, 2);
+            WatchFrame("media");
+            var now = DateTimeOffset.UtcNow;
+            if (mediaAsked.TryGetValue(serial, out var last) && now - last < TimeSpan.FromMinutes(5))
+                return;
+            mediaAsked[serial] = now;
+            string what = model.Length > 0 ? $"«{model}»" : "";
+            if (serial.Length == 0)
+            {
+                if (!askNobody)
+                    UserNotice.Tell("University DLP", $"Съёмный носитель {what} заблокирован политикой защиты данных. У носителя нет серийного номера, поэтому доступ к нему открыть нельзя. Обратитесь в службу информационной безопасности.");
+                return;
+            }
+            bool? wants = askNobody
+                ? true
+                : UserNotice.Ask(
+                    "University DLP: носитель заблокирован",
+                    $"Съёмный носитель {what} заблокирован политикой защиты данных"
+                        + (failure.Length == 0 ? " и извлечён." : ".")
+                        + "\n\nЗапросить у службы информационной безопасности доступ к этому носителю на этом компьютере?"
+                );
+            if (wants != true)
+                return;
+            var request = new Dictionary<string, object?> { ["path"] = volume, ["device_type"] = "removable_storage", ["enforcement_status"] = "audit" };
+            AddMedium(request, device);
+            queue.Add("usb.access_requested", request, 2);
+            mediaRequested[serial] = 0;
+            if (!askNobody)
+                UserNotice.Tell("University DLP", "Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.");
+        }
+        void EnforceMedia()
+        {
+            var now = DateTimeOffset.UtcNow;
+            // A laboratory folder that is allowed again (or no rule closes media any more) is watched again.
+            foreach (var taken in takenLab.ToArray())
+                if (!MediaLock.Refused(policies, Serial(taken.Value), taken.Key, now, out _) && takenLab.TryRemove(taken.Key, out var back))
+                    TrackVolume(taken.Key, back);
+            // Access was opened for a medium the person asked about: tell them, with the time it stays open.
+            foreach (string serial in mediaRequested.Keys.ToArray())
+            {
+                var until = policies.Where(MediaLock.Denies).Select(p => MediaLock.AllowedUntil(p, serial, now)).FirstOrDefault(u => u != null);
+                if (until == null || !mediaRequested.TryRemove(serial, out _))
+                    continue;
+                mediaAsked.TryRemove(serial, out _);
+                if (!askNobody)
+                    UserNotice.Tell("University DLP", $"Доступ к съёмному носителю открыт до {until.Value.ToLocalTime():dd.MM HH:mm}. Вставьте носитель заново. Файлы, которые на него записывают, по-прежнему проверяются.");
+            }
+            foreach (var item in removable.ToArray())
+            {
+                if (!MediaLock.Refused(policies, Serial(item.Value.Device), item.Key, now, out _) || !mediaBusy.TryAdd(item.Key, 0))
+                    continue;
+                string volume = item.Key;
+                var device = item.Value.Device;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        TakeAway(volume, device);
+                    }
+                    finally
+                    {
+                        mediaBusy.TryRemove(volume, out _);
+                    }
+                });
+            }
+        }
         int quarantineDays = int.TryParse(Environment.GetEnvironmentVariable("DLP_QUARANTINE_DAYS"), out var keepDays)
             ? Math.Clamp(keepDays, 1, 365)
             : 30;
         var lastPurge = DateTimeOffset.MinValue;
+        enforceMedia = EnforceMedia;
+        EnforceMedia(); // the rules kept from the last exchange already apply, with or without the server
         int scanSeconds = int.TryParse(Environment.GetEnvironmentVariable("DLP_REMOVABLE_SCAN_SECONDS"), out var scan)
             ? Math.Clamp(scan, 2, 60)
             : 5;
@@ -1271,6 +1409,8 @@ sealed class AgentWorker : BackgroundService
                         policyPath,
                         ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(policies), null, DataProtectionScope.LocalMachine)
                     );
+                    // Access opened or run out, a rule published or withdrawn: the media connected now are looked at again.
+                    EnforceMedia();
                     // An order that is no longer in the reply stops being recorded; a server without special control sends no list.
                     watchState.Replace(
                         policyDoc.RootElement.TryGetProperty("watch", out var watchOrders) ? WatchOrders.Parse(watchOrders) : [],
@@ -1309,6 +1449,8 @@ sealed class AgentWorker : BackgroundService
                         capabilities.Add("removable.write.audit");
                         capabilities.Add("file.quarantine");
                     }
+                    if (usb != null || !removable.IsEmpty || !takenLab.IsEmpty)
+                        capabilities.Add("media.eject");
                     if (browser?.ExtensionPresent ?? false)
                     {
                         capabilities.Add("web.upload");

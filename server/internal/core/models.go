@@ -185,6 +185,8 @@ type Approval struct {
 	CreatedAt  string `db:"created_at"`
 	ExpiresAt  string `db:"expires_at"`
 	Decision   JSON   `db:"decision"`
+	EndpointID string `db:"endpoint_id"` // the computer the request came from; "" for a request made in the console
+	Details    JSON   `db:"details"`     // what is known of the medium: model, host name
 }
 
 type Evidence struct {

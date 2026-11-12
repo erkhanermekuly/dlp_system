@@ -72,6 +72,7 @@ export const outcomeLabel: Record<string, string> = {
   blocked: 'Заблокировано',
   quarantine: 'Действует: карантин на съёмных носителях',
   browser: 'Действует: расширение браузера',
+  eject: 'Действует: носители без разрешения извлекаются',
   no_browser_extension: 'Не действует: в браузере нет расширения',
 };
 export const outcomeTone: Record<string, Tone> = {
@@ -84,6 +85,7 @@ export const outcomeTone: Record<string, Tone> = {
   blocked: 'success',
   quarantine: 'success',
   browser: 'success',
+  eject: 'success',
   no_browser_extension: 'danger',
 };
 
@@ -142,6 +144,8 @@ export const eventTypeLabel: Record<string, string> = {
   'file.removable_write': 'Запись на съёмный носитель',
   'web.request_observed': 'Веб-запрос (журнал прокси)',
   'web.upload': 'Отправка файла через браузер',
+  'usb.media_blocked': 'Съёмный носитель заблокирован',
+  'usb.access_requested': 'Запрошен доступ к носителю',
   'email.delivery_observed': 'Отправка почты (журнал сервера)',
   'agent.queue_overflow': 'Переполнение очереди агента',
   'agent.inspection_overflow': 'Переполнение очереди проверки',
@@ -242,6 +246,10 @@ export const auditActionLabel: Record<string, string> = {
   'outbound.deleted': 'Удалён получатель',
   'outbound.tested': 'Проверка связи с получателем',
   'policy.templates_applied': 'Включены готовые политики',
+  'policy.template_updated': 'Готовая политика обновлена поставкой',
+  'media.access_requested': 'Запрошен доступ к съёмному носителю',
+  'media.access_granted': 'Открыт доступ к съёмному носителю',
+  'media.access_revoked': 'Доступ к съёмному носителю закрыт досрочно',
   'directory.settings_updated': 'Изменены настройки каталога',
   'directory.tested': 'Проверка подключения к каталогу',
   'directory.synced': 'Сверка с каталогом',

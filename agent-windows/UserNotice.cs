@@ -30,6 +30,42 @@ static class UserNotice
         bool wait
     );
 
+    const uint YesNoQuestion = 0x4 | 0x30 | 0x1000 | 0x40000; // MB_YESNO | MB_ICONWARNING | MB_SYSTEMMODAL | MB_TOPMOST
+
+    /// <summary>
+    /// Asks the person at the console a yes/no question and waits for the answer: true, false, or null when nobody
+    /// answered in time or there is no console session. Not behind the opt-in of notices: it is used only where the
+    /// agent has just taken something away and the person must learn why and what to do.
+    /// </summary>
+    public static bool? Ask(string title, string text, int timeoutSeconds = 120)
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        uint session = WTSGetActiveConsoleSessionId();
+        if (session == NoConsoleSession)
+            return null;
+        string caption = Clip(string.IsNullOrWhiteSpace(title) ? "University DLP" : title, 80),
+            body = Clip(text, 800);
+        if (!WTSSendMessage(IntPtr.Zero, session, caption, caption.Length * 2, body, body.Length * 2, YesNoQuestion, timeoutSeconds, out int response, true))
+            return null;
+        return response == 6 ? true
+            : response == 7 ? false
+            : null; // IDYES, IDNO; anything else is a timeout
+    }
+
+    /// <summary>Tells the person something they need to act on (as <see cref="Ask"/>: not behind the opt-in); does not wait.</summary>
+    public static void Tell(string title, string text, int timeoutSeconds = 60)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        uint session = WTSGetActiveConsoleSessionId();
+        if (session == NoConsoleSession)
+            return;
+        string caption = Clip(string.IsNullOrWhiteSpace(title) ? "University DLP" : title, 80),
+            body = Clip(text, 800);
+        WTSSendMessage(IntPtr.Zero, session, caption, caption.Length * 2, body, body.Length * 2, InformationIcon | 0x40000, timeoutSeconds, out _, false);
+    }
+
     public static bool Enabled => Environment.GetEnvironmentVariable("DLP_USER_NOTICES_ENABLED") == "true";
 
     public static string Clip(string value, int length) => value.Length <= length ? value : value[..length];

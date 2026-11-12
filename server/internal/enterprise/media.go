@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"universitydlp/internal/core"
 )
@@ -123,8 +124,13 @@ func approvals(c *core.Ctx) (any, error) {
 	}
 	out := []core.M{}
 	for _, row := range rows {
+		details := row.Details.Map()
+		if details == nil {
+			details = core.M{}
+		}
 		out = append(out, core.M{"id": row.ID, "serial": row.Serial, "department": row.Department, "reason": row.Reason, "requester": row.Requester,
-			"status": row.Status, "created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "decision": row.Decision.Map()})
+			"status": row.Status, "created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "decision": row.Decision.Map(),
+			"endpoint_id": row.EndpointID, "hostname": details["hostname"], "model": details["model"]})
 	}
 	return out, nil
 }
@@ -153,7 +159,7 @@ func requestApproval(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	approval := core.Approval{ID: core.UID(), Serial: body.Serial, Department: body.Department, Reason: body.Reason, Requester: c.User.Username,
-		Status: "pending", CreatedAt: core.Now(), ExpiresAt: expiry, Decision: core.ToJSON(core.M{})}
+		Status: "pending", CreatedAt: core.Now(), ExpiresAt: expiry, Decision: core.ToJSON(core.M{}), Details: core.ToJSON(core.M{})}
 	if err := core.Insert(c.Tx, "approval_requests", &approval); err != nil {
 		return nil, err
 	}
@@ -166,16 +172,18 @@ func requestApproval(c *core.Ctx) (any, error) {
 // decideApproval closes a request. The one who decides must not be the one who asked; an approval
 // puts the medium on the trusted list until the requested date.
 func decideApproval(c *core.Ctx) (any, error) {
-	var body struct {
+	body := struct {
 		Decision string `json:"decision"`
 		Comment  string `json:"comment"`
-	}
+		Hours    int    `json:"hours"` // for a request from a computer: how long the medium stays open there
+	}{Hours: 8}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
 	var v core.Check
 	v.OneOf("decision", body.Decision, "approved", "rejected")
 	v.Len("comment", body.Comment, 5, 2000)
+	v.Range("hours", body.Hours, 1, 24*366)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -191,10 +199,18 @@ func decideApproval(c *core.Ctx) (any, error) {
 		return nil, core.Fail(http.StatusConflict, "Запрос уже обработан или истёк")
 	}
 	decision := core.M{"by": c.User.Username, "at": core.Now(), "comment": body.Comment}
+	if body.Decision == "approved" && approval.EndpointID != "" {
+		// A request from a computer: the medium is opened on that computer only, for the hours given.
+		grant, err := grantMedia(c, approval.Serial, approval.EndpointID, body.Hours, body.Comment, approval.ID)
+		if err != nil {
+			return nil, err
+		}
+		decision["hours"], decision["grant_id"], decision["until"] = body.Hours, grant.ID, grant.ExpiresAt
+	}
 	if _, err := t.Exec("UPDATE approval_requests SET status=?, decision=? WHERE id=?", body.Decision, core.ToJSON(decision), approval.ID); err != nil {
 		return nil, err
 	}
-	if body.Decision == "approved" {
+	if body.Decision == "approved" && approval.EndpointID == "" {
 		device, fresh, err := deviceBySerial(t, approval.Serial)
 		if err != nil {
 			return nil, err
@@ -209,6 +225,114 @@ func decideApproval(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	return core.M{"ok": true, "note": "Разрешение доверия не отменяет внешние запреты Windows и не выполняет системные команды."}, nil
+}
+
+// ---- a medium opened on one computer ----
+
+// grantMedia opens a medium on a computer for a number of hours. A grant still in force for the same pair is ended:
+// the new term replaces it.
+func grantMedia(c *core.Ctx, serial, endpointID string, hours int, reason, requestID string) (*core.MediaGrant, error) {
+	endpoint, err := core.EndpointByID(c.Tx, endpointID)
+	if err != nil {
+		return nil, err
+	}
+	if endpoint == nil {
+		return nil, core.Fail(http.StatusUnprocessableEntity, "Компьютер не найден")
+	}
+	now := time.Now()
+	if _, err := c.Tx.Exec("UPDATE media_grants SET revoked_at=?, revoked_by=? WHERE serial=? AND endpoint_id=? AND revoked_at='' AND expires_at>?",
+		core.Stamp(now), c.User.Username, serial, endpointID, core.Stamp(now)); err != nil {
+		return nil, err
+	}
+	grant := core.MediaGrant{ID: core.UID(), Serial: serial, EndpointID: endpointID, GrantedBy: c.User.Username, Reason: reason, RequestID: requestID,
+		CreatedAt: core.Stamp(now), ExpiresAt: core.Stamp(now.Add(time.Duration(hours) * time.Hour))}
+	if err := core.Insert(c.Tx, "media_grants", &grant); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "media.access_granted", grant.ID, core.M{"serial": serial, "endpoint_id": endpointID, "hostname": endpoint.Hostname,
+		"hours": hours, "until": grant.ExpiresAt, "request_id": requestID}); err != nil {
+		return nil, err
+	}
+	return &grant, nil
+}
+
+func mediaGrants(c *core.Ctx) (any, error) {
+	rows, err := core.Select[core.MediaGrant](c.Tx, "SELECT * FROM media_grants ORDER BY created_at DESC LIMIT 500")
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	now := core.Now()
+	out := []core.M{}
+	for _, row := range rows {
+		if _, known := names[row.EndpointID]; !known {
+			endpoint, err := core.EndpointByID(c.Tx, row.EndpointID)
+			if err != nil {
+				return nil, err
+			}
+			if names[row.EndpointID] = ""; endpoint != nil {
+				names[row.EndpointID] = endpoint.Hostname
+			}
+		}
+		state := "active"
+		switch {
+		case row.RevokedAt != "":
+			state = "revoked"
+		case row.ExpiresAt <= now:
+			state = "expired"
+		}
+		out = append(out, core.M{"id": row.ID, "serial": row.Serial, "endpoint_id": row.EndpointID, "hostname": names[row.EndpointID], "granted_by": row.GrantedBy,
+			"reason": row.Reason, "created_at": row.CreatedAt, "expires_at": row.ExpiresAt, "revoked_at": row.RevokedAt, "revoked_by": row.RevokedBy, "state": state})
+	}
+	return out, nil
+}
+
+// openMedia opens a medium on a computer without a request from it: the officer decides on their own.
+func openMedia(c *core.Ctx) (any, error) {
+	body := struct {
+		Serial     string `json:"serial"`
+		EndpointID string `json:"endpoint_id"`
+		Hours      int    `json:"hours"`
+		Reason     string `json:"reason"`
+	}{Hours: 8}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	var v core.Check
+	v.Len("serial", body.Serial, 2, 200)
+	v.Pattern("serial", body.Serial, serialShape)
+	v.Len("endpoint_id", body.EndpointID, 1, 36)
+	v.Range("hours", body.Hours, 1, 24*366)
+	v.Len("reason", body.Reason, 5, 2000)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	grant, err := grantMedia(c, body.Serial, body.EndpointID, body.Hours, body.Reason, "")
+	if err != nil {
+		return nil, err
+	}
+	return core.Created(core.M{"id": grant.ID, "expires_at": grant.ExpiresAt}), nil
+}
+
+// closeMedia ends a grant before its term: at the next exchange the agent takes the medium away again.
+func closeMedia(c *core.Ctx) (any, error) {
+	grant, err := core.Get[core.MediaGrant](c.Tx, "SELECT * FROM media_grants WHERE id=?"+c.Tx.ForUpdate(), c.Param("grant_id"))
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case grant == nil:
+		return nil, core.NotFound()
+	case grant.RevokedAt != "" || grant.ExpiresAt <= core.Now():
+		return nil, core.Fail(http.StatusConflict, "Доступ уже закрыт")
+	}
+	if _, err := c.Tx.Exec("UPDATE media_grants SET revoked_at=?, revoked_by=? WHERE id=?", core.Now(), c.User.Username, grant.ID); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "media.access_revoked", grant.ID, core.M{"serial": grant.Serial, "endpoint_id": grant.EndpointID}); err != nil {
+		return nil, err
+	}
+	return core.M{"ok": true}, nil
 }
 
 // ---- notification centre ----

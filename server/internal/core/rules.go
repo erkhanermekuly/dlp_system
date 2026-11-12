@@ -297,6 +297,8 @@ func Evaluate(config *PolicyConfig, eventType string, details M, localMatch bool
 			enforcement = "quarantine"
 		case config.BlocksInBrowser():
 			enforcement = "browser"
+		case config.DeniesUntrustedMedia():
+			enforcement = "eject"
 		case config.Mode == "block" || config.Mode == "approval":
 			enforcement = "unsupported"
 		case config.Mode == "audit":

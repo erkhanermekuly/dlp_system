@@ -4,7 +4,7 @@ import { api, formValues, localToIso, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column, FilterSelect, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
+import { Actions, Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column, FilterSelect, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 
 /** Form shared by "add a trusted medium" and "trust a medium seen by an agent". */
 function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: string; name?: string; onClose: () => void; onSaved: () => void }) {
@@ -182,8 +182,9 @@ function Inventory() {
 }
 
 function Approvals() {
-  const { can, me, notify } = useApp();
-  const list = useLoader<Row[]>(() => api('/approvals'), []);
+  const { can, notify } = useApp();
+  const all = useLoader<Row[]>(() => api('/approvals'), []);
+  const list = { ...all, data: all.data?.filter((a) => !a.endpoint_id) };
   const [request, setRequest] = useState(false);
   const [decide, setDecide] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
@@ -220,8 +221,7 @@ function Approvals() {
       width: '150px',
       render: (a) =>
         a.status === 'pending' &&
-        can('devices') &&
-        a.requester !== me.username && (
+        can('devices') && (
           <Button size="small" onClick={() => setDecide(a)}>
             Принять решение
           </Button>
@@ -231,7 +231,7 @@ function Approvals() {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <Note>Заявитель и согласующий должны быть разными людьми. Согласование добавляет носитель в доверенные на запрошенный срок.</Note>
+      <Note>Согласование добавляет носитель в доверенные для подразделения на запрошенный срок. Доступ для одного компьютера открывается на вкладке «Доступ к носителям».</Note>
       <Panel
         flush
         title="Запросы временного разрешения"
@@ -304,15 +304,216 @@ function Approvals() {
   );
 }
 
-export function MediaPage() {
-  const [tab, setTab] = useState('trusted');
+const accessTerms: [number, string][] = [
+  [1, '1 час'],
+  [4, '4 часа'],
+  [8, 'до конца рабочего дня (8 часов)'],
+  [24, 'сутки'],
+  [168, 'неделя'],
+];
+
+/**
+ * Removable media are closed by default: the agent takes away a medium that is not allowed on its computer, and
+ * the person may ask for access from there. Here the security officer opens one medium on one computer for a time
+ * (or refuses), sees what is open now and closes it early.
+ */
+function Access() {
+  const { can, notify } = useApp();
+  const requests = useLoader<Row[]>(() => api('/approvals'), [], 15);
+  const grants = useLoader<Row[]>(() => api('/media-grants'), [], 15);
+  const [decide, setDecide] = useState<{ request: Row; decision: 'approved' | 'rejected' } | null>(null);
+  const [open, setOpen] = useState(false);
+  const endpoints = useLoader<Row[]>(() => (open ? api('/endpoints') : Promise.resolve([])), [open]);
+  const [busy, setBusy] = useState(false);
+  const submit = async (work: () => Promise<unknown>, done: string, close: () => void) => {
+    setBusy(true);
+    try {
+      await work();
+      notify(done, 'success');
+      close();
+      await Promise.all([requests.reload(), grants.reload()]);
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fromComputers = (requests.data ?? []).filter((r) => r.endpoint_id);
+  const waiting = fromComputers.filter((r) => r.status === 'pending').length;
+  const requestColumns: Column<Row>[] = [
+    { key: 'serial', title: 'Носитель', render: (r) => <Cell primary={r.model || 'Модель неизвестна'} secondary={<Mono>{r.serial}</Mono>} /> },
+    { key: 'computer', title: 'Компьютер', render: (r) => <Cell primary={r.hostname || '—'} secondary={`${r.requester} · ${r.department || 'без подразделения'}`} /> },
+    { key: 'created', title: 'Запрошен', render: (r) => formatDateTime(r.created_at, true), sort: (r) => r.created_at },
+    {
+      key: 'status',
+      title: 'Решение',
+      render: (r) => (
+        <Cell
+          primary={<ToneBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{{ pending: 'Ждёт решения', approved: 'Доступ открыт', rejected: 'Отклонён' }[r.status as string] ?? r.status}</ToneBadge>}
+          secondary={r.decision?.by ? `${r.decision.by}${r.decision.until ? ' · до ' + formatDateTime(r.decision.until, true) : ''}: ${r.decision.comment}` : ''}
+        />
+      ),
+    },
+    {
+      key: 'actions',
+      title: '',
+      width: '250px',
+      render: (r) =>
+        r.status === 'pending' &&
+        can('devices') && (
+          <Actions>
+            <Button size="small" appearance="primary" onClick={() => setDecide({ request: r, decision: 'approved' })}>
+              Открыть доступ
+            </Button>
+            <Button size="small" onClick={() => setDecide({ request: r, decision: 'rejected' })}>
+              Отклонить
+            </Button>
+          </Actions>
+        ),
+    },
+  ];
+  const grantColumns: Column<Row>[] = [
+    { key: 'serial', title: 'Носитель', render: (g) => <Mono>{g.serial}</Mono> },
+    { key: 'computer', title: 'Компьютер', render: (g) => g.hostname || '—' },
+    { key: 'until', title: 'Открыт до', render: (g) => formatDateTime(g.expires_at, true), sort: (g) => g.expires_at },
+    { key: 'by', title: 'Кто открыл', render: (g) => <Cell primary={g.granted_by} secondary={g.reason} /> },
+    {
+      key: 'state',
+      title: 'Состояние',
+      render: (g) => <ToneBadge tone={g.state === 'active' ? 'success' : 'subtle'}>{{ active: 'Открыт', expired: 'Срок истёк', revoked: 'Закрыт досрочно' }[g.state as string] ?? g.state}</ToneBadge>,
+    },
+    {
+      key: 'actions',
+      title: '',
+      width: '150px',
+      render: (g) =>
+        g.state === 'active' &&
+        can('devices') && (
+          <Button size="small" disabled={busy} onClick={() => void submit(() => api('/media-grants/' + g.id + '/revoke', 'POST'), 'Доступ закрыт', () => undefined)}>
+            Закрыть доступ
+          </Button>
+        ),
+    },
+  ];
+  const term = (
+    <Field label="На какой срок">
+      <Select name="hours" defaultValue="8">
+        {accessTerms.map(([hours, label]) => (
+          <option key={hours} value={hours}>
+            {label}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
   return (
-    <Page title="Съёмные носители" description="Доверенные носители, обнаруженные подключения и согласования.">
+    <Stack>
+      <ErrorBar message={requests.error ?? grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
+      <Note>
+        Съёмные носители закрыты по умолчанию: агент извлекает носитель, не разрешённый на компьютере, и предлагает человеку запросить доступ. Доступ открывается для одного носителя на одном
+        компьютере на срок. Файлы, которые записывают на открытый носитель, по-прежнему проверяются: документ с ИИН, ключом ЭЦП, номером карты или счётом на носителе не останется.
+      </Note>
+      <Panel flush title="Запросы с компьютеров" count={waiting || undefined}>
+        <DataTable
+          label="Запросы доступа к носителям"
+          columns={requestColumns}
+          rows={fromComputers}
+          rowKey={(row) => row.id}
+          loading={requests.loading}
+          empty={<EmptyState title="Запросов нет" hint="Запрос появится, когда человек вставит носитель и попросит доступ." />}
+        />
+      </Panel>
+      <Panel
+        flush
+        title="Открытый доступ"
+        actions={
+          can('devices') && (
+            <Button icon={<PlusOutlined />} onClick={() => setOpen(true)}>
+              Открыть без запроса
+            </Button>
+          )
+        }
+      >
+        <DataTable label="Открытый доступ к носителям" columns={grantColumns} rows={grants.data ?? []} rowKey={(row) => row.id} loading={grants.loading} empty={<EmptyState title="Доступ никому не открыт" />} />
+      </Panel>
+      {decide && (
+        <Modal
+          title={decide.decision === 'approved' ? `Открыть носитель на ${decide.request.hostname}` : `Отклонить запрос с ${decide.request.hostname}`}
+          onClose={() => setDecide(null)}
+          onSubmit={(target) => {
+            const values = formValues(target);
+            void submit(
+              () => api('/approvals/' + decide.request.id + '/decision', 'POST', { decision: decide.decision, comment: values.comment, hours: Number(values.hours ?? 8) }),
+              decide.decision === 'approved' ? 'Доступ открыт: человеку нужно вставить носитель заново' : 'Запрос отклонён',
+              () => setDecide(null),
+            );
+          }}
+          actions={
+            <Button appearance="primary" type="submit" disabled={busy}>
+              {decide.decision === 'approved' ? 'Открыть доступ' : 'Отклонить'}
+            </Button>
+          }
+        >
+          <Stack>
+            <Cell primary={decide.request.model || 'Съёмный носитель'} secondary={<Mono>{decide.request.serial}</Mono>} />
+            {decide.decision === 'approved' && term}
+            <Field label={decide.decision === 'approved' ? 'Для чего открывается' : 'Причина отказа'} required>
+              <Input name="comment" required minLength={5} defaultValue={decide.decision === 'approved' ? 'По запросу пользователя' : ''} />
+            </Field>
+          </Stack>
+        </Modal>
+      )}
+      {open && (
+        <Modal
+          title="Открыть носитель на компьютере"
+          onClose={() => setOpen(false)}
+          onSubmit={(target) => {
+            const values = formValues(target);
+            void submit(() => api('/media-grants', 'POST', { serial: values.serial, endpoint_id: values.endpoint_id, hours: Number(values.hours), reason: values.reason }), 'Доступ открыт', () => setOpen(false));
+          }}
+          actions={
+            <Button appearance="primary" type="submit" disabled={busy}>
+              Открыть доступ
+            </Button>
+          }
+        >
+          <Stack>
+            <FormGrid>
+              <Field label="Серийный номер носителя" required hint="Виден в разделе «Обнаруженные» и в событиях">
+                <Input name="serial" required minLength={2} />
+              </Field>
+              <Field label="Компьютер" required>
+                <Select name="endpoint_id" required>
+                  {(endpoints.data ?? []).map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.hostname}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {term}
+            </FormGrid>
+            <Field label="Для чего открывается" required>
+              <Input name="reason" required minLength={5} />
+            </Field>
+          </Stack>
+        </Modal>
+      )}
+    </Stack>
+  );
+}
+
+export function MediaPage() {
+  const [tab, setTab] = useState('access');
+  return (
+    <Page title="Съёмные носители" description="Доступ к носителям на компьютерах, доверенные носители, обнаруженные подключения.">
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
+        <Tab value="access">Доступ к носителям</Tab>
         <Tab value="trusted">Доверенные</Tab>
         <Tab value="inventory">Обнаруженные</Tab>
         <Tab value="approvals">Согласования</Tab>
       </TabList>
+      {tab === 'access' && <Access />}
       {tab === 'trusted' && <Trusted />}
       {tab === 'inventory' && <Inventory />}
       {tab === 'approvals' && <Approvals />}
