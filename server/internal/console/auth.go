@@ -175,21 +175,26 @@ func login(c *core.Ctx) (any, error) {
 	if _, err := c.Tx.Exec("UPDATE users SET failures=0, last_totp=? WHERE id=?", user.LastTOTP, user.ID); err != nil {
 		return nil, err
 	}
-	token := core.Token(48)
-	if err := core.Insert(c.Tx, "sessions", &core.LoginSession{TokenHash: core.Digest(token), UserID: user.ID, Created: epoch, LastSeen: epoch}); err != nil {
+	how := "password"
+	if user.FromDirectory() {
+		how = "directory"
+	}
+	if err := core.StartSession(c, user, how, ""); err != nil {
 		return nil, err
 	}
-	if err := c.Audit(user.Username, "auth.login", "", nil); err != nil {
-		return nil, err
-	}
-	c.SetSessionCookie(token)
 	return core.UserJSON(c, user)
 }
 
 func me(c *core.Ctx) (any, error) { return core.UserJSON(c, c.User) }
 
 func logout(c *core.Ctx) (any, error) {
+	idToken := ""
 	if cookie, err := c.R.Cookie(core.SessionCookie); err == nil {
+		if session, err := core.Get[core.LoginSession](c.Tx, "SELECT * FROM sessions WHERE token_hash=?", core.Digest(cookie.Value)); err != nil {
+			return nil, err
+		} else if session != nil {
+			idToken = session.IDToken
+		}
 		if _, err := c.Tx.Exec("DELETE FROM sessions WHERE token_hash=?", core.Digest(cookie.Value)); err != nil {
 			return nil, err
 		}
@@ -198,7 +203,14 @@ func logout(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	c.ClearSessionCookie()
-	return core.M{"ok": true}, nil
+	out := core.M{"ok": true}
+	if c.User.FromSSO() && core.SSOLogoutURL != nil {
+		// The session at the identity provider ends too, or the next "Sign in with Keycloak" would not ask anyone.
+		if to := core.SSOLogoutURL(c, idToken); to != "" {
+			out["sso_logout_url"] = to
+		}
+	}
+	return out, nil
 }
 
 func mfaSetup(c *core.Ctx) (any, error) {

@@ -1,0 +1,51 @@
+{
+  "realm": "kaztbu",
+  "displayName": "КазУТБ",
+  "enabled": true,
+  "sslRequired": "external",
+  "bruteForceProtected": true,
+  "groups": [
+    { "name": "dlp-admins" }
+  ],
+  "requiredActions": [
+    { "alias": "CONFIGURE_TOTP", "name": "Configure OTP", "providerId": "CONFIGURE_TOTP", "enabled": true, "defaultAction": true, "priority": 10, "config": {} }
+  ],
+  "clients": [
+    {
+      "clientId": "university-dlp",
+      "name": "University DLP",
+      "description": "Консоль University DLP: вход администраторов (специалистов ИБ)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "redirectUris": ["https://dlp.kaztbu.edu.kz/api/v1/auth/sso/callback"],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://dlp.kaztbu.edu.kz/"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

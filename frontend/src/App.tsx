@@ -31,6 +31,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   directories: section(async () => ({ DirectoriesPage: (await import('./modules/directories')).DirectoriesPage }), 'DirectoriesPage'),
   agent: section(async () => ({ AgentPage: (await import('./modules/agent')).AgentPage }), 'AgentPage'),
   integrations: section(async () => ({ IntegrationsPage: (await import('./modules/integrations')).IntegrationsPage }), 'IntegrationsPage'),
+  sso: section(async () => ({ SSOPage: (await import('./modules/sso')).SSOPage }), 'SSOPage'),
   directory: section(async () => ({ DirectoryPage: (await import('./modules/directory')).DirectoryPage }), 'DirectoryPage'),
   retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
   diagnostics: section(async () => ({ DiagnosticsPage: (await import('./modules/diagnostics')).DiagnosticsPage }), 'DiagnosticsPage'),
@@ -157,7 +158,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       notify,
       refreshMe: async () => setMe(await api<Row>('/auth/me')),
       signOut: () => {
-        api('/auth/logout', 'POST')
+        api<Row>('/auth/logout', 'POST')
+          .then((out) => {
+            // An account of single sign-on leaves the identity provider too; it sends the browser back here.
+            if (typeof out.sso_logout_url === 'string' && out.sso_logout_url) window.location.assign(out.sso_logout_url);
+          })
           .catch(() => undefined)
           .finally(() => setMe(null));
       },

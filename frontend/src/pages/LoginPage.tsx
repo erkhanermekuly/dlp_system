@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { LineChartOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { useEffect, useState } from 'react';
+import { KeyOutlined, LineChartOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Field, Input, Muted } from '../components/ui';
 
@@ -9,14 +9,42 @@ const points = [
   { icon: <LockOutlined />, title: 'Данные внутри университета', text: 'Платформа работает локально, действия записываются в журнал аудита.' },
 ];
 
+/** Why the identity provider did not let the person in (the server sends the browser back with ?sso_error=). */
+const ssoErrors: Record<string, string> = {
+  off: 'Единый вход выключен.',
+  unavailable: 'Система единого входа недоступна. Повторите позже или войдите паролем консоли.',
+  refused: 'Вход через единую систему отменён.',
+  expired: 'Вход через единую систему занял слишком много времени или был прерван. Начните заново.',
+  failed: 'Не удалось проверить ответ системы единого входа. Обратитесь к администратору.',
+  not_admin: 'Ваша учётная запись не входит в группу администраторов DLP.',
+  conflict: 'В консоли уже есть учётная запись с таким логином. Войдите её паролем или обратитесь к администратору.',
+  disabled: 'Учётная запись отключена в консоли.',
+};
+
+function takeSSOError(): string {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get('sso_error');
+  if (!code) return '';
+  params.delete('sso_error');
+  const rest = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+  return ssoErrors[code] ?? 'Вход через единую систему не выполнен.';
+}
+
 /**
  * Sign-in. The form asks for the login and the password only; the code field appears as a second step
  * when the server says that this account has two-factor authentication turned on.
  */
 export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
-  const [error, setError] = useState('');
+  const [error, setError] = useState(takeSSOError);
   const [busy, setBusy] = useState(false);
   const [needCode, setNeedCode] = useState(false);
+  const [sso, setSSO] = useState<{ enabled: boolean; label: string } | null>(null);
+  useEffect(() => {
+    api<{ enabled: boolean; label: string }>('/auth/sso')
+      .then(setSSO)
+      .catch(() => setSSO(null));
+  }, []);
   return (
     <div className="dlp-login">
       <section className="dlp-login-hero" aria-label="О системе">
@@ -74,6 +102,16 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               {busy ? 'Проверка…' : needCode ? 'Подтвердить и войти' : 'Войти в систему'}
             </Button>
           </form>
+          {sso?.enabled && (
+            <>
+              <div className="dlp-login-or">
+                <span>или</span>
+              </div>
+              <Button size="large" icon={<KeyOutlined />} href="/api/v1/auth/sso/start">
+                {sso.label}
+              </Button>
+            </>
+          )}
           <Muted>Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.</Muted>
         </div>
       </div>

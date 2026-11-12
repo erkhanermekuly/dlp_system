@@ -1527,6 +1527,21 @@ body {
   color: var(--dlp-text-2);
 }
 
+.dlp-login-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--dlp-text-2);
+  font-size: 12px;
+}
+
+.dlp-login-or::before,
+.dlp-login-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--dlp-border);
+}
+
 .dlp-login-brand {
   display: flex;
   align-items: center;

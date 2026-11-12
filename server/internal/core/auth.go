@@ -249,7 +249,8 @@ func Authorize(c *Ctx, user *User, permission string) error {
 	if err != nil {
 		return err
 	}
-	if c.App.MFARequired() && !user.MFAEnabled {
+	// The identity provider asks for the second factor of an SSO account: the console does not ask again.
+	if c.App.MFARequired() && !user.MFAEnabled && !user.FromSSO() {
 		for role := range roles {
 			if Privileged[role] {
 				return Fail(http.StatusForbidden, "Сначала настройте MFA в разделе «Профиль и безопасность»")
@@ -350,14 +351,33 @@ func UserJSON(c *Ctx, user *User) (M, error) {
 		"department":           user.Department,
 		"enabled":              user.Enabled,
 		"mfa_enabled":          user.MFAEnabled,
-		"source":               map[bool]string{true: "directory", false: "local"}[user.FromDirectory()],
+		"source":               user.SourceName(),
 		"external_dn":          user.ExternalDN,
-		"mfa_required":         c.App.MFARequired() && privileged,
+		"mfa_required":         c.App.MFARequired() && privileged && !user.FromSSO(),
 		"mfa_available":        c.App.MFAAvailable(),
 		"must_change_password": must,
 		"permissions":          Keys(permissions),
 		"access_version":       version,
 	}, nil
+}
+
+// StartSession signs a console user in: a new session, its cookie and the audit record. how is "password",
+// "directory" or "sso"; idToken is the ID token of an SSO sign-in.
+func StartSession(c *Ctx, user *User, how, idToken string) error {
+	epoch := time.Now().Unix()
+	token := Token(48)
+	if err := Insert(c.Tx, "sessions", &LoginSession{TokenHash: Digest(token), UserID: user.ID, Created: epoch, LastSeen: epoch, IDToken: idToken}); err != nil {
+		return err
+	}
+	var details M
+	if how != "password" {
+		details = M{"method": how}
+	}
+	if err := c.Audit(user.Username, "auth.login", "", details); err != nil {
+		return err
+	}
+	c.SetSessionCookie(token)
+	return nil
 }
 
 // SetSessionCookie starts the browser session; ClearSessionCookie ends it.

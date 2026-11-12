@@ -113,3 +113,41 @@ def valid(headers, body: bytes, key: str) -> bool:
 
 Проверка на стенде: Samba AD 4 в WSL (`data/wsl/stand/ad-*.sh`), контрактные тесты `server/contract/test_directory.py`
 запускаются с `DLP_TEST_LDAP_URL`, `DLP_TEST_LDAP_CA` и `DLP_TEST_LDAP_ADMIN`.
+
+## Единый вход через Keycloak (ТЗ 2.1: AC-01, AC-02)
+
+«Администрирование → Единый вход (Keycloak)». Консоль — клиент OpenID Connect: кнопка «Войти через Keycloak» на
+странице входа отправляет браузер в Keycloak, тот проверяет пароль и второй фактор, консоль принимает ответ и
+открывает сессию.
+
+**В Keycloak** (шаблон — [`deployment/keycloak/university-dlp-realm.json`](../deployment/keycloak/university-dlp-realm.json),
+импорт: Create realm → Resource file, или `kc.sh import --file …`):
+
+1. Клиент `university-dlp`: Client authentication — On, Standard flow — On, остальные потоки выключены, PKCE — S256.
+2. Valid redirect URIs — `https://<адрес консоли>/api/v1/auth/sso/callback`; Valid post logout redirect URIs —
+   `https://<адрес консоли>/`. Точные адреса показаны на странице настроек (берутся из `DLP_PUBLIC_URL`).
+3. Mapper «Group Membership» с именем утверждения `groups`, Add to ID token — On. Вместо групп можно допускать по
+   роли области (`realm_access.roles`) или роли клиента (`resource_access.university-dlp.roles`).
+4. Группа `dlp-admins` — её члены будут администраторами DLP. Если пользователи приходят из AD через
+   User Federation, группу можно сопоставить с группой домена (group-ldap-mapper).
+5. Второй фактор: Required actions → Configure OTP — Default action (в шаблоне включено), либо условный OTP в потоке
+   browser. Консоль не спрашивает свой код у учётных записей единого входа.
+
+**В консоли:** издатель (`https://sso.kaztbu.edu.kz/realms/kaztbu`), идентификатор и секрет клиента (секрет хранится
+зашифрованным), утверждение и значение для допуска, надпись на кнопке. «Проверить подключение» читает
+`/.well-known/openid-configuration`.
+
+**Как проверяется вход:** код авторизации с PKCE S256; `state`, `nonce` и проверочный код PKCE хранятся 10 минут в
+зашифрованном cookie; у ID-токена проверяются подпись (ключи издателя), издатель, получатель, срок и `nonce`; затем
+утверждение допуска. Пользователь консоли создаётся при первом входе с пометкой «единый вход» (аудит
+`auth.sso_user_created`), имя берётся из токена, связь — по паре «издатель + subject». Логин, занятый локальной
+учётной записью или учётной записью каталога, не подменяется (аудит `auth.sso_conflict`). Учётную запись единого входа
+можно отключить в «Пользователи и роли»; пароль её меняется только в Keycloak.
+
+**Выход** из консоли завершает и сеанс в Keycloak (`end_session_endpoint` с `id_token_hint`), иначе следующий
+человек за тем же компьютером вошёл бы без пароля. Причины отказа показываются на странице входа: не в группе,
+логин занят, учётная запись отключена, Keycloak недоступен, вход прерван.
+
+Проверка на стенде: Keycloak 26.8.2 в режиме разработки (`data/tools/keycloak`, область строит
+`deployment/keycloak/stand-realm.py`), `DLP_TEST_OIDC_ISSUER=http://127.0.0.1:8180/realms/kaztbu` включает
+`server/contract/test_sso.py` и сценарий консоли `frontend/tests/sso.spec.ts`.

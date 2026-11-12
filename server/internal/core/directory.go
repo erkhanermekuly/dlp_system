@@ -19,6 +19,10 @@ type DirectoryIdentity struct {
 // identity is nil for a wrong password or an account outside the group of administrators.
 var DirectorySignIn func(ctx context.Context, app *App, login, password string) (identity *DirectoryIdentity, configured bool, err error)
 
+// SSOLogoutURL is set by the single sign-on module: where the browser of an SSO account goes after leaving the
+// console, so that the session at the identity provider ends too ("" for none).
+var SSOLogoutURL func(c *Ctx, idToken string) string
+
 // DirectoryLogin reduces the forms a person may type ("KAZUTB\a.ivanov", "a.ivanov@kaztbu.edu.kz") to the login.
 func DirectoryLogin(typed string) string {
 	login := strings.TrimSpace(typed)

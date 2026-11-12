@@ -15,18 +15,30 @@ type User struct {
 	MFASecret   string `db:"mfa_secret"`
 	MFAEnabled  bool   `db:"mfa_enabled"`
 	LastTOTP    int64  `db:"last_totp"`
-	Source      string `db:"source"`      // "local" ("" in rows of old releases) or "directory"
-	ExternalDN  string `db:"external_dn"` // the distinguished name of a directory account
+	Source      string `db:"source"`      // "local" ("" in rows of old releases), "directory" or "sso"
+	ExternalDN  string `db:"external_dn"` // the distinguished name of a directory account; issuer#subject of an SSO one
 }
 
 // FromDirectory tells whether the account's password is checked by the university directory.
 func (u *User) FromDirectory() bool { return u.Source == "directory" }
+
+// FromSSO tells whether the account signs in through the identity provider (Keycloak or another OpenID Connect one).
+func (u *User) FromSSO() bool { return u.Source == "sso" }
+
+// SourceName is the source of the account as the API shows it.
+func (u *User) SourceName() string {
+	if u.Source == "" {
+		return "local"
+	}
+	return u.Source
+}
 
 type LoginSession struct {
 	TokenHash string `db:"token_hash"`
 	UserID    string `db:"user_id"`
 	Created   int64  `db:"created"`
 	LastSeen  int64  `db:"last_seen"`
+	IDToken   string `db:"id_token"` // of an SSO session: the hint that ends the provider's session at logout
 }
 
 type Enrollment struct {

@@ -353,6 +353,8 @@ var limited = map[string]bool{
 	"/api/v1/auth/mfa/setup":      true,
 	"/api/v1/auth/password":       true,
 	"/api/v1/auth/recovery-codes": true,
+	"/api/v1/auth/sso/start":      true,
+	"/api/v1/auth/sso/callback":   true,
 }
 
 // largeUploads are the routes that accept up to 100 MiB instead of 2 MiB.

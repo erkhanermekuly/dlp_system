@@ -38,7 +38,7 @@ function Users() {
   };
 
   const allColumns: Column<Row>[] = [
-    { key: 'name', title: 'Пользователь', render: (u) => <Cell primary={u.name} secondary={<><Mono>{u.username}</Mono>{u.source === 'directory' ? ' · из каталога' : ''}</>} />, sort: (u) => u.name },
+    { key: 'name', title: 'Пользователь', render: (u) => <Cell primary={u.name} secondary={<><Mono>{u.username}</Mono>{u.source === 'directory' ? ' · из каталога' : u.source === 'sso' ? ' · единый вход' : ''}</>} />, sort: (u) => u.name },
     {
       key: 'roles',
       title: 'Роли',
@@ -69,7 +69,7 @@ function Users() {
             <Button size="small" onClick={() => setDialog({ kind: 'access', user: u })}>
               Изменить доступ
             </Button>
-            {u.source !== 'directory' && (
+            {(u.source ?? 'local') === 'local' && (
               <Button size="small" onClick={() => setDialog({ kind: 'password', user: u })}>
                 Сбросить пароль
               </Button>
