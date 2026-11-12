@@ -110,12 +110,25 @@ dotnet run --project agent-windows -c Release
 
 ## Резервирование и восстановление
 
-На Linux: `sh deployment/backup.sh /secure-backups`. На Windows с Docker: `deployment/backup.ps1`. Сохраняются PostgreSQL custom-format dumps. Отдельно резервируйте .env, MFA-ключ, TLS-ключи, релиз и настройки внешних интеграций. Архивы шифруйте средствами университета.
-
-Тест восстановления выполняется в отдельной изолированной БД:
+Резервные копии шифруются (ТЗ 2.1, SC-03): AES-256-GCM блоками по 1 МиБ, с защитой от подмены, перестановки и обрезки. Ключ
+создаётся один раз и хранится отдельно от копий: без него копии не прочитать, с ним — прочитает любой.
 
 ```sh
-docker compose cp /secure-backups/dlp-YYYYMMDD-HHMMSS.dump db:/tmp/restore.dump
+dlp-backup-report keygen --out /etc/university-dlp/backup.key     # один раз; существующий ключ не перезаписывается
+DLP_BACKUP_KEY_FILE=/etc/university-dlp/backup.key sh deployment/backup.sh /secure-backups
+```
+
+Получается `dlp-ГГГГММДД-ЧЧММСС.dump.sealed`; незашифрованный дамп на диск не попадает. На Windows с Docker: `$env:DLP_BACKUP_KEY_FILE='…'; deployment/backup.ps1`.
+Без ключа сценарии отказываются работать; незашифрованная копия — только явно, с `DLP_BACKUP_ALLOW_PLAIN=1`. Для
+службы `dlp-backup.service` ключ задаётся строкой `Environment=DLP_BACKUP_KEY_FILE=…` (через `systemctl edit`). Отдельно
+резервируйте .env, MFA-ключ, TLS-ключи, ключ резервных копий, релиз и настройки внешних интеграций.
+
+Тест восстановления выполняется в отдельной изолированной БД. Сначала архив расшифровывается; при повреждении, обрезке
+или чужом ключе `open` завершается ошибкой и не оставляет расшифрованного файла:
+
+```sh
+dlp-backup-report open --key-file /etc/university-dlp/backup.key --in /secure-backups/dlp-YYYYMMDD-HHMMSS.dump.sealed --out /secure-restore/restore.dump
+docker compose cp /secure-restore/restore.dump db:/tmp/restore.dump
 docker compose exec db createdb -U dlp dlp_restore_test
 docker compose exec db pg_restore -U dlp -d dlp_restore_test --exit-on-error /tmp/restore.dump
 docker compose exec db psql -U dlp -d dlp_restore_test -c 'SELECT count(*) FROM policies;'

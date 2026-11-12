@@ -119,6 +119,12 @@ func send(client *http.Client, address, token string, body []byte) error {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "keygen", "seal", "open":
+			os.Exit(sealCommand(os.Args[1], os.Args[2:]))
+		}
+	}
 	flags := flag.NewFlagSet("dlp-backup-report", flag.ExitOnError)
 	server := flags.String("server", "", "address of the DLP server (required)")
 	archive := flags.String("archive", "", "the archive the job produced or restored (required)")
