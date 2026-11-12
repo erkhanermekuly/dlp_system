@@ -7,5 +7,6 @@ $env:GOCACHE = Join-Path $root 'data\gocache'
 $env:GOFLAGS = '-mod=mod'
 $env:GOTOOLCHAIN = 'local'
 $env:CGO_ENABLED = '0'
+& (Join-Path $PSScriptRoot 'materialize.ps1')  # OneDrive cloud files break Go 1.27 (see the script)
 Push-Location $PSScriptRoot
 try { & (Join-Path $env:GOROOT 'bin\go.exe') @args; exit $LASTEXITCODE } finally { Pop-Location }

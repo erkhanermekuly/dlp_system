@@ -29,6 +29,8 @@ const fail = (message) => {
 if (!process.env.DLP_SERVER_BINARY) {
   const local = join(root, 'data', 'go', 'bin', windows ? 'go.exe' : 'go');
   const go = existsSync(local) ? local : 'go';
+  // OneDrive cloud files break the Go build: see server/materialize.ps1
+  if (windows) spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(root, 'server', 'materialize.ps1')], { stdio: 'inherit' });
   const env = { ...process.env, GOFLAGS: '-mod=mod', CGO_ENABLED: '0', GOTOOLCHAIN: 'local' };
   if (go === local) Object.assign(env, { GOROOT: join(root, 'data', 'go'), GOPATH: join(root, 'data', 'gopath'), GOCACHE: join(root, 'data', 'gocache') });
   const built = spawnSync(go, ['build', '-o', binary, './cmd/dlp-server'], { cwd: join(root, 'server'), env, stdio: 'inherit' });

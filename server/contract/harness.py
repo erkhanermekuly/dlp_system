@@ -47,6 +47,8 @@ def _build():
         return binary
     go = ROOT / "data" / "go" / "bin" / ("go.exe" if os.name == "nt" else "go")
     target = WORK / ("dlp-server.exe" if os.name == "nt" else "dlp-server")
+    if os.name == "nt":  # OneDrive cloud files break the Go build: see server/materialize.ps1
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SERVER / "materialize.ps1")], check=False)
     env = dict(os.environ, GOFLAGS="-mod=mod", CGO_ENABLED="0", GOTOOLCHAIN="local")
     if go.exists():
         env.update(GOROOT=str(go.parents[1]), GOPATH=str(ROOT / "data" / "gopath"), GOCACHE=str(ROOT / "data" / "gocache"))

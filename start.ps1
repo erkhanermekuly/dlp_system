@@ -31,6 +31,7 @@ if ($go) {
     if ($go -like (Join-Path $PSScriptRoot 'data\*')) { $env:GOROOT=Join-Path $PSScriptRoot 'data/go' }
     $env:GOPATH=Join-Path $PSScriptRoot 'data/gopath'; $env:GOCACHE=Join-Path $PSScriptRoot 'data/gocache'
     $env:GOFLAGS='-mod=mod'; $env:GOTOOLCHAIN='local'; $env:CGO_ENABLED='0'
+    & (Join-Path $PSScriptRoot 'server\materialize.ps1')  # OneDrive cloud files break the Go build
     Push-Location server
     try { & $go build -trimpath -o (Split-Path $server) ./cmd/...; if($LASTEXITCODE -ne 0){throw 'Не удалось собрать сервер (go build)'} } finally { Pop-Location }
 } elseif (!(Test-Path $server)) {
