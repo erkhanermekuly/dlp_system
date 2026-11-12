@@ -4,6 +4,7 @@ import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
+import { OutboundPanel } from './outbound';
 import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column, Button, Field, Input, Select } from '../components/ui';
 
 /** Log sources for mail, web and print. They observe existing logs and never intercept a transfer. */
@@ -45,7 +46,7 @@ export function IntegrationsPage() {
   return (
     <Page
       title="Интеграции"
-      description="Источники событий почты, веба и печати."
+      description="Источники событий почты, веба и печати; получатели — SIEM, веб-хуки, Telegram."
       actions={
         <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setCreate(true)}>
           Подключить источник
@@ -57,6 +58,7 @@ export function IntegrationsPage() {
       <Panel flush title="Подключённые источники" count={list.data?.length}>
         <DataTable label="Интеграции" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Источников пока нет" />} />
       </Panel>
+      <OutboundPanel />
       {create && !token && (
         <Modal
           title="Подключить источник"

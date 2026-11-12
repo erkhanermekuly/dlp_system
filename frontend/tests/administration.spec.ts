@@ -78,6 +78,22 @@ test('administration: users with the one role, directories, media, integrations,
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: 'UI proxy ' + suffix })).toContainText('Включён');
 
+  // A recipient outside: a SIEM over syslog (UDP to the discard port of this machine), checked and removed
+  await page.getByRole('button', { name: 'Добавить получателя' }).click();
+  const recipient = page.getByRole('dialog', { name: 'Новый получатель' });
+  await recipient.getByLabel('Название').fill('SIEM ' + suffix);
+  await recipient.getByLabel('Адрес').fill('127.0.0.1:9');
+  await choose(recipient.getByLabel('Протокол'), 'UDP');
+  await recipient.getByRole('checkbox', { name: 'Журнал аудита' }).check();
+  await capture(page, 'outbound-new');
+  await recipient.getByRole('button', { name: 'Добавить' }).click();
+  const siem = page.locator('tbody tr').filter({ hasText: 'SIEM ' + suffix });
+  await expect(siem).toContainText('127.0.0.1:9 · UDP · CEF');
+  await siem.getByRole('button', { name: 'Проверить связь' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Проверочное сообщение доставлено' })).toBeVisible();
+  await siem.getByRole('button', { name: 'Удалить' }).click();
+  await expect(siem).toHaveCount(0);
+
   // Agent versions and enforcement tests
   await open(page, 'Агент');
   await expect(page.locator('tbody tr').filter({ hasText: 'Целевая' })).toHaveCount(1);
