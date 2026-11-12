@@ -76,7 +76,7 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await choose(incident.getByLabel('Статус'), 'В расследовании');
   const comment = 'Проверено в браузерном сценарии ' + Date.now();
   await incident.getByLabel('Комментарий').fill(comment);
-  await incident.getByRole('button', { name: 'Сохранить действие' }).click();
+  await incident.getByRole('button', { name: 'Сохранить запись' }).click();
   await expect(incident.getByText(comment, { exact: true })).toBeVisible();
   await capture(page, 'incident-card');
   await incident.getByRole('button', { name: 'Закрыть' }).click();

@@ -247,7 +247,8 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
             <div className="dlp-stack">
               {can('investigate') && (
                 <>
-                  <SectionTitle>Добавить действие</SectionTitle>
+                  <SectionTitle>Ход расследования: новая запись</SectionTitle>
+                  <Muted>Выберите статус, напишите, что проверено, и нажмите «Сохранить запись». Она появится в истории инцидента ниже.</Muted>
                   <form
                     className={form}
                     key={data.updated_at}
@@ -278,7 +279,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                     </Field>
                     <div>
                       <Button appearance="primary" type="submit" disabled={busy}>
-                        Сохранить действие
+                        Сохранить запись
                       </Button>
                     </div>
                   </form>
