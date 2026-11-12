@@ -5,6 +5,7 @@ The file runs last (zz): the set applies to every device, so it is paused again 
 
 import os
 import socket
+import ssl
 import subprocess
 import tempfile
 import time
@@ -123,6 +124,48 @@ def test_a_new_installation_starts_protected():
         process, c = launch(Path(work), DLP_DEFAULT_POLICIES="off")
         try:
             assert c.get("/api/v1/policies").json() == []
+        finally:
+            process.terminate()
+            process.wait(timeout=30)
+
+
+def test_an_encrypted_address_for_the_network_beside_the_local_one():
+    """A pilot in a local network: other computers reach the server over HTTPS with the installation's own authority."""
+    if os.getenv("DLP_TEST_DATABASE_URL"):
+        return  # as above: the second server keeps its own SQLite file
+    with tempfile.TemporaryDirectory(prefix="dlp-tls-", ignore_cleanup_errors=True) as work:
+        folder = Path(work)
+        binary = os.getenv("DLP_SERVER_BINARY") or str(harness.WORK / ("dlp-server.exe" if os.name == "nt" else "dlp-server"))
+        if not Path(binary).exists():
+            binary = harness._build()
+        made = subprocess.run([binary, "tls-init", str(folder / "tls"), "localhost", "127.0.0.1"], capture_output=True, timeout=60)
+        assert made.returncode == 0, made.stderr
+        assert {p.name for p in (folder / "tls").iterdir()} == {"ca.pem", "ca.key", "server.pem", "server.key"}
+        authority = (folder / "tls" / "ca.pem").read_bytes()
+        again = subprocess.run([binary, "tls-init", str(folder / "tls"), "localhost", "127.0.0.1"], capture_output=True, timeout=60)
+        assert again.returncode == 0 and (folder / "tls" / "ca.pem").read_bytes() == authority  # the authority is made once
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            secure_port = probe.getsockname()[1]
+        process, local = launch(folder, DLP_TLS_CERT_FILE=str(folder / "tls" / "server.pem"), DLP_TLS_KEY_FILE=str(folder / "tls" / "server.key"),
+                                DLP_TLS_LISTEN=f"127.0.0.1:{secure_port}", DLP_DEFAULT_POLICIES="off")
+        try:
+            assert local.get("/api/v1/auth/me").status_code == 200  # the local address works as before, in clear
+            base = f"https://localhost:{secure_port}"
+            trusted = httpx.Client(base_url=base, verify=ssl.create_default_context(cafile=str(folder / "tls" / "ca.pem")), timeout=30, headers={"Origin": base})
+            assert trusted.get("/api/v1/health").status_code == 200
+            r = trusted.post("/api/v1/auth/login", json={"username": "admin", "password": "Fresh-Install-Password-123!", "otp": ""})
+            assert r.status_code == 200 and "secure" in r.headers["set-cookie"].lower(), r.headers
+            assert trusted.get("/api/v1/auth/me").status_code == 200
+            # Somebody who does not hold the authority of this installation does not trust the server.
+            try:
+                httpx.get(base + "/api/v1/health", timeout=10)
+                raise AssertionError("a client without the authority trusted the server")
+            except httpx.ConnectError:
+                pass
+            # The local cookie is not marked Secure: the console on the loopback address keeps working over HTTP.
+            r = local.post("/api/v1/auth/login", json={"username": "admin", "password": "Fresh-Install-Password-123!", "otp": ""})
+            assert r.status_code == 200 and "secure" not in r.headers["set-cookie"].lower()
         finally:
             process.terminate()
             process.wait(timeout=30)

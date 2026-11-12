@@ -316,7 +316,7 @@ func redirect(to string) *core.Response {
 }
 
 func clearFlow(c *core.Ctx) {
-	http.SetCookie(c.W, &http.Cookie{Name: stateCookie, Value: "", Path: statePath, HttpOnly: true, Secure: c.App.Cfg.CookieSecure,
+	http.SetCookie(c.W, &http.Cookie{Name: stateCookie, Value: "", Path: statePath, HttpOnly: true, Secure: c.SecureCookie(),
 		SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
 
@@ -360,7 +360,7 @@ func start(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	// Lax, not Strict: the browser comes back to the callback from the provider's site.
-	http.SetCookie(c.W, &http.Cookie{Name: stateCookie, Value: string(sealed), Path: statePath, HttpOnly: true, Secure: c.App.Cfg.CookieSecure,
+	http.SetCookie(c.W, &http.Cookie{Name: stateCookie, Value: string(sealed), Path: statePath, HttpOnly: true, Secure: c.SecureCookie(),
 		SameSite: http.SameSiteLaxMode, MaxAge: int(stateTTL.Seconds())})
 	config := oauthConfig(c, s, p, "")
 	return redirect(config.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier))), nil

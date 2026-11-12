@@ -3,6 +3,7 @@ using System.Management;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -196,6 +197,38 @@ if (args.Contains("--self-test"))
             if (!RemovableBlock.Matches(keyRule, @"E:\отпуск.jpg", "S", new Dictionary<string, int> { [ContentInspection.KeyClassifier] = 1 }, ""))
                 throw new Exception("The rule on key containers did not match");
         }
+        // The server is trusted by the certificate authority of the installation, and by that one only.
+        {
+            var since = DateTimeOffset.UtcNow.AddDays(-1);
+            X509Certificate2 Authority(string name, ECDsa key)
+            {
+                var request = new CertificateRequest("CN=" + name, key, HashAlgorithmName.SHA256);
+                request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+                request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
+                return request.CreateSelfSigned(since, since.AddDays(30));
+            }
+            using var ownKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var own = Authority("DLP self-test authority", ownKey);
+            using var other = Authority("Somebody else", otherKey);
+            using var serverKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var serverRequest = new CertificateRequest("CN=dlp.test", serverKey, HashAlgorithmName.SHA256);
+            var names = new SubjectAlternativeNameBuilder();
+            names.AddDnsName("dlp.test");
+            serverRequest.CertificateExtensions.Add(names.Build());
+            using var serverCertificate = serverRequest.Create(own, since, since.AddDays(20), [1, 2, 3, 4, 5, 6, 7, 8]);
+            var trusted = new X509Certificate2Collection(own);
+            var foreign = new X509Certificate2Collection(other);
+            const System.Net.Security.SslPolicyErrors chainOnly = System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors;
+            if (
+                !ServerTrust.Valid(trusted, serverCertificate, null, chainOnly)
+                || ServerTrust.Valid(foreign, serverCertificate, null, chainOnly)
+                || ServerTrust.Valid(trusted, serverCertificate, null, chainOnly | System.Net.Security.SslPolicyErrors.RemoteCertificateNameMismatch)
+                || ServerTrust.Valid(trusted, null, null, chainOnly)
+                || ServerTrust.Valid(trusted, other, null, chainOnly)
+            )
+                throw new Exception("Server trust: the certificate authority of the installation was not the only one believed");
+        }
         string? priorEnforcement = Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED");
         try
         {
@@ -362,7 +395,7 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
         );
     }
@@ -543,7 +576,7 @@ sealed class AgentWorker : BackgroundService
         var uri = new Uri(server);
         if (uri.Scheme != "https" && !(uri.IsLoopback && uri.Scheme == "http"))
             throw new InvalidOperationException("HTTPS required for non-loopback server");
-        using var client = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(30) };
+        using var client = ServerTrust.Client(uri, TimeSpan.FromSeconds(30));
         var queue = new DurableQueue(Path.Combine(root, "queue.db"));
         var pollSeconds = int.TryParse(Environment.GetEnvironmentVariable("DLP_POLL_SECONDS"), out var poll)
             ? Math.Clamp(poll, 5, 300)
@@ -1038,8 +1071,8 @@ sealed class AgentWorker : BackgroundService
             stoppingToken
         );
         // Recording runs beside the event delivery: uploads have their own connection, helpers their own supervision.
-        using var watchClient = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(30) };
-        using var sessionClient = new HttpClient { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(30) };
+        using var watchClient = ServerTrust.Client(uri, TimeSpan.FromSeconds(30));
+        using var sessionClient = ServerTrust.Client(uri, TimeSpan.FromSeconds(30));
         var router = new SpoolRouter(watchState, sessionState);
         var sessionHeartbeat = TimeSpan.FromSeconds(pollSeconds);
         Task[] watchTasks = canWatch

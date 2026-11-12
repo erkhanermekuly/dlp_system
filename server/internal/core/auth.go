@@ -380,11 +380,15 @@ func StartSession(c *Ctx, user *User, how, idToken string) error {
 	return nil
 }
 
+// SecureCookie tells whether cookies of this answer are marked Secure: always when the installation says so
+// (COOKIE_SECURE behind a gateway), and whenever the request itself came over TLS.
+func (c *Ctx) SecureCookie() bool { return c.App.Cfg.CookieSecure || c.R.TLS != nil }
+
 // SetSessionCookie starts the browser session; ClearSessionCookie ends it.
 func (c *Ctx) SetSessionCookie(token string) {
-	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: c.App.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: sessionLifetime})
+	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: c.SecureCookie(), SameSite: http.SameSiteStrictMode, MaxAge: sessionLifetime})
 }
 
 func (c *Ctx) ClearSessionCookie() {
-	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: c.App.Cfg.CookieSecure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(c.W, &http.Cookie{Name: SessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: c.SecureCookie(), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 }

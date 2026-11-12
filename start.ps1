@@ -1,4 +1,4 @@
-﻿param([switch]$Demo, [int]$Port=8000, [ValidateSet('on','off')][string]$Mfa)
+﻿param([switch]$Demo, [int]$Port=8000, [ValidateSet('on','off')][string]$Mfa, [switch]$Lan, [int]$LanPort=8443)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 New-Item -ItemType Directory -Force data | Out-Null
@@ -60,6 +60,30 @@ $env:DLP_STATIC_DIR=Join-Path $PSScriptRoot 'frontend/dist'
 # Готовые политики (блокировка ИИН, счетов, паролей и грифа на съёмных носителях, учёт записи): включаются один раз,
 # политику, которую администратор потом убрал, сервер заново не создаёт. Отключить: $env:DLP_DEFAULT_POLICIES='off'
 if(-not $env:DLP_DEFAULT_POLICIES){$env:DLP_DEFAULT_POLICIES='recommended'}
+# Пилот в локальной сети (-Lan): кроме локального адреса сервер слушает защищённый адрес (HTTPS) для других
+# компьютеров сети. Центр сертификации установки и сертификат сервера создаются в data/tls; агентам передаётся
+# только data/tls/ca.pem — его кладёт в папку с агентом deployment\agent-kit.ps1.
+$lanAddresses=@()
+if ($Lan) {
+    $lanAddresses=@(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | ForEach-Object { $_.IPAddress })
+    $tls=Join-Path $PSScriptRoot 'data/tls'
+    & $server tls-init $tls $env:COMPUTERNAME localhost 127.0.0.1 @lanAddresses
+    if($LASTEXITCODE -ne 0){throw 'Не удалось подготовить сертификаты сервера'}
+    $env:DLP_TLS_CERT_FILE=Join-Path $tls 'server.pem'
+    $env:DLP_TLS_KEY_FILE=Join-Path $tls 'server.key'
+    $env:DLP_TLS_LISTEN="0.0.0.0:$LanPort"
+    # Входящие подключения — только из локальной подсети. Правило брандмауэра создаётся один раз, нужны права администратора.
+    $rule="University DLP $LanPort"
+    if (-not (Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue)) {
+        Write-Host "Брандмауэр Windows: разрешаю входящие подключения на порт $LanPort из локальной сети. Подтвердите запрос Windows."
+        $command="New-NetFirewallRule -DisplayName '$rule' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $LanPort -RemoteAddress LocalSubnet -Profile Any | Out-Null"
+        # Запрос Windows показывает отдельный процесс: сервер запускается, не дожидаясь ответа на него.
+        $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','$encoded'"
+        Write-Host "Если запрос отклонён, другие компьютеры не подключатся, пока администратор не выполнит: $command" 
+    }
+}
 # База приводится к версии сервера до запуска; перед изменением структуры её копия остаётся в data/backups.
 & $server migrate
 if($LASTEXITCODE -ne 0){throw 'Database migration failed; server was not started'}
@@ -72,5 +96,10 @@ Write-Host "University DLP: http://127.0.0.1:$Port"
 Write-Host "Логин: admin. Первоначальный пароль находится в $credentialPath (если вы его не меняли)."
 if ($mfaRequired) { Write-Host 'После первого входа консоль попросит настроить MFA: понадобится приложение-аутентификатор на телефоне. Выключить MFA на этом компьютере: start.cmd -Mfa off' }
 else { Write-Host 'Вход только по паролю: двухфакторная аутентификация выключена.' }
+if ($Lan) {
+    foreach ($address in $lanAddresses) { Write-Host "Для компьютеров сети: https://${address}:$LanPort" }
+    Write-Host 'Папку с агентом для другого компьютера собирает deployment\agent-kit.ps1'
+    if (-not $mfaRequired) { Write-Warning 'Консоль доступна из локальной сети по одному паролю: MFA выключена. Включить: start.cmd -Mfa on' }
+}
 Write-Host 'Для остановки нажмите Ctrl+C в этом окне или запустите stop.cmd.'
 & $server

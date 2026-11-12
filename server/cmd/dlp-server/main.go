@@ -4,11 +4,14 @@
 //	dlp-server migrate         only bring the database schema up to date
 //	dlp-server inspect-worker  internal: parse one document from standard input
 //	dlp-server healthcheck     exit code 0 when the server on DLP_LISTEN answers (container health probe)
+//	dlp-server tls-init DIR NAME...  make the certificate authority of the installation and a server certificate
+//	                                 for the given names and addresses (DLP_TLS_CERT_FILE, DLP_TLS_KEY_FILE)
 //	dlp-server version
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -58,9 +61,21 @@ func main() {
 	case "inspect-worker":
 		inspect.Worker(os.Stdin, os.Stdout)
 		return
+	case "tls-init":
+		if len(os.Args) < 4 {
+			fatal(fmt.Errorf("usage: dlp-server tls-init <folder> <name or address>..."))
+		}
+		if err := initTLS(os.Args[2], os.Args[3:]); err != nil {
+			fatal(err)
+		}
+		return
 	case "healthcheck":
-		client := http.Client{Timeout: 5 * time.Second}
-		response, err := client.Get("http://" + localAddress() + "/api/v1/health")
+		client, scheme := http.Client{Timeout: 5 * time.Second}, "http"
+		if certificate, _ := tlsFiles(); certificate != "" && os.Getenv("DLP_TLS_LISTEN") == "" {
+			// A probe of this very host: the certificate names the addresses agents use, not the loopback.
+			scheme, client.Transport = "https", &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+		}
+		response, err := client.Get(scheme + "://" + localAddress() + "/api/v1/health")
 		if err != nil {
 			fatal(err)
 		}
@@ -88,6 +103,17 @@ func main() {
 	if command == "migrate" {
 		return
 	}
+	certificate, key := tlsFiles()
+	if (certificate == "") != (key == "") {
+		fatal(fmt.Errorf("задайте и DLP_TLS_CERT_FILE, и DLP_TLS_KEY_FILE"))
+	}
+	// DLP_TLS_LISTEN adds a second, encrypted address beside DLP_LISTEN: the console and the agent of this host
+	// keep the plain loopback address, other computers of the network get HTTPS. Without it the certificate
+	// applies to DLP_LISTEN itself.
+	secureAddress := os.Getenv("DLP_TLS_LISTEN")
+	if secureAddress != "" && certificate == "" {
+		fatal(fmt.Errorf("DLP_TLS_LISTEN требует DLP_TLS_CERT_FILE и DLP_TLS_KEY_FILE"))
+	}
 	app := core.NewApp(db, cfg, mfaMode)
 	if err := core.Bootstrap(app); err != nil {
 		fatal(err)
@@ -105,16 +131,39 @@ func main() {
 	registerModules(app)
 
 	address := listenAddress()
-	server := &http.Server{Addr: address, Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute}
+	listener := func(at string) *http.Server {
+		return &http.Server{Addr: at, Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: tlsConfig()}
+	}
+	server := listener(address)
+	servers := []*http.Server{server}
 	stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	startBackground(stop, app)
+	if secureAddress != "" {
+		secure := listener(secureAddress)
+		servers = append(servers, secure)
+		go func() {
+			fmt.Printf("University DLP %s: https://%s (для компьютеров сети)\n", core.Version, secureAddress)
+			if err := secure.ListenAndServeTLS(certificate, key); err != nil && err != http.ErrServerClosed {
+				fatal(err)
+			}
+		}()
+	}
 	go func() {
 		<-stop.Done()
 		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
 		defer done()
-		_ = server.Shutdown(shutdown)
+		for _, each := range servers {
+			_ = each.Shutdown(shutdown)
+		}
 	}()
+	if certificate != "" && secureAddress == "" {
+		fmt.Printf("University DLP %s: https://%s\n", core.Version, address)
+		if err := server.ListenAndServeTLS(certificate, key); err != nil && err != http.ErrServerClosed {
+			fatal(err)
+		}
+		return
+	}
 	fmt.Printf("University DLP %s: http://%s\n", core.Version, address)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(err)
