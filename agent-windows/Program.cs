@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 if (args.Length == 2 && args[0] == "--inspect-file")
 {
-    Console.WriteLine(JsonSerializer.Serialize(ContentInspection.Extract(args[1])));
+    Console.WriteLine(ContentInspection.Inspect(args[1]).ToJsonString());
     return;
 }
 
@@ -154,6 +154,47 @@ if (args.Contains("--self-test"))
                 || Directory.GetFiles(RemovableBlock.Folder(folder)).Length != 0
             )
                 throw new Exception("Quarantine: an expired file was blockKept");
+        }
+        // Keys of an electronic signature are recognised by their bytes: a real PFX made here, the header BouncyCastle
+        // writes for the keys of НУЦ РК, a Java key store, a PEM key; a certificate and a PDF are not keys.
+        {
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+                "CN=DLP self-test",
+                rsa,
+                HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1
+            );
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            byte[] pfx = certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pkcs12, "self-test");
+            byte[] publicOnly = certificate.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Cert);
+            byte[] bouncyCastle = [0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x01, 0xA0, 0x80, 0x24, 0x80, 0x04, 0x82, 0x03, 0xE8];
+            if (
+                !ContentInspection.KeyContainers(pfx).SequenceEqual(["pkcs12"])
+                || !ContentInspection.KeyContainers(bouncyCastle).SequenceEqual(["pkcs12"])
+                || !ContentInspection.KeyContainers(new byte[] { 0xFE, 0xED, 0xFE, 0xED, 0, 0, 0, 2 }).SequenceEqual(["jks"])
+                || !ContentInspection.KeyContainers(Encoding.ASCII.GetBytes("-----BEGIN ENCRYPTED PRIVATE KEY----- MIIF")).SequenceEqual(["pem_private_key"])
+                || ContentInspection.KeyContainers(publicOnly).Count != 0
+                || ContentInspection.KeyContainers(Encoding.ASCII.GetBytes("%PDF-1.7 ordinary document")).Count != 0
+                || ContentInspection.KeyContainers(ReadOnlySpan<byte>.Empty).Count != 0
+            )
+                throw new Exception("Key containers were recognised wrongly");
+            // Renamed to a picture, the key is still a key, and the parser process says so.
+            string disguised = Path.Combine(folder, "отпуск.jpg");
+            File.WriteAllBytes(disguised, pfx);
+            var seen = await ContentInspection.InspectIsolated(disguised, CancellationToken.None);
+            if (seen.GetProperty("status").GetString() != "inspected" || seen.GetProperty("key_containers")[0].GetString() != "pkcs12")
+                throw new Exception("A renamed key container was not recognised");
+            string ordinary = Path.Combine(folder, "фото.jpg");
+            File.WriteAllBytes(ordinary, [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46]);
+            var plainPicture = await ContentInspection.InspectIsolated(ordinary, CancellationToken.None);
+            if (plainPicture.GetProperty("status").GetString() == "inspected" || plainPicture.GetProperty("key_containers").GetArrayLength() != 0)
+                throw new Exception("An ordinary picture was reported as inspected");
+            var keyRule = JsonSerializer.SerializeToElement(
+                new { channel = "file", mode = "block", location = "removable", condition = "classifier", value = ContentInspection.KeyClassifier, minimum_matches = 1 }
+            );
+            if (!RemovableBlock.Matches(keyRule, @"E:\отпуск.jpg", "S", new Dictionary<string, int> { [ContentInspection.KeyClassifier] = 1 }, ""))
+                throw new Exception("The rule on key containers did not match");
         }
         string? priorEnforcement = Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED");
         try
@@ -321,7 +362,7 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
         );
     }
@@ -670,6 +711,13 @@ sealed class AgentWorker : BackgroundService
                         var status = result.GetProperty("status").GetString();
                         var counts =
                             status == "inspected" ? ContentInspection.Counts(result.GetProperty("text").GetString() ?? "") : new Dictionary<string, int>();
+                        // A key of an electronic signature is known by the bytes of the file, not by its text.
+                        var keyContainers =
+                            status == "inspected" && result.TryGetProperty("key_containers", out var kinds) && kinds.ValueKind == JsonValueKind.Array
+                                ? kinds.EnumerateArray().Select(k => k.GetString() ?? "").Where(k => k.Length > 0).ToArray()
+                                : [];
+                        if (keyContainers.Length > 0)
+                            counts[ContentInspection.KeyClassifier] = keyContainers.Length;
                         var classifications = counts.Select(c => (object)new { id = c.Key, count = c.Value }).ToList();
                         var ruleMatches = new List<object>();
                         var ruleErrors = new List<string>();
@@ -724,6 +772,7 @@ sealed class AgentWorker : BackgroundService
                             ["path"] = item.path,
                             ["inspection_status"] = ruleErrors.Count > 0 ? "not_inspected" : status,
                             ["classifications"] = classifications,
+                            ["key_containers"] = keyContainers,
                             ["local_rule_matches"] = ruleMatches,
                             ["rule_errors"] = ruleErrors,
                             ["enforcement_status"] = "audit",

@@ -109,6 +109,7 @@ export const classifierLabel: Record<string, string> = {
   credentials: 'Пароли и приватные ключи',
   student_records: 'Учебные ведомости',
   confidential_marker: 'Гриф конфиденциальности',
+  eds_key: 'Ключи ЭЦП и закрытые ключи (.p12, .pfx, JKS, PEM) — по содержимому файла',
 };
 
 export const locationLabel: Record<string, string> = {

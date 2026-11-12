@@ -121,3 +121,49 @@ def test_what_happened_to_the_file_is_recorded_as_it_was(client):
     assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [allowed]}).status_code == 200
     row = stored(client, identity, allowed["event_id"])
     assert row["outcome"] == "audit" and not [m for m in row["matches"] if m["id"] == p["id"]], row
+
+
+def pfx():
+    """A real PKCS#12 container with a throwaway key, as any tool would write it."""
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "DLP contract test")])
+    moment = datetime.now(timezone.utc)
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+                   .not_valid_before(moment - timedelta(days=1)).not_valid_after(moment + timedelta(days=1)).sign(key, hashes.SHA256()))
+    container = pkcs12.serialize_key_and_certificates(b"test", key, certificate, None, serialization.BestAvailableEncryption(b"synthetic"))
+    return container, certificate.public_bytes(serialization.Encoding.DER)
+
+
+def test_a_key_of_an_electronic_signature_is_known_by_its_bytes(client):
+    identity, headers, _ = make_agent(client)
+    watch = make_policy(client, name="Ключи ЭЦП: учёт " + uuid4().hex[:6], channel="file", condition="classifier", value="eds_key", mode="audit",
+                        inspect_content=True, exceptions=["never-" + uuid4().hex])
+    assert publish(client, watch).status_code == 200
+    block = published(client, value="eds_key")
+    container, certificate = pfx()
+
+    # The check of a document in the console: the key is recognised although it is called a picture and has no text.
+    r = client.post("/api/v1/inspection", files={"file": ("отпуск.jpg", container, "image/jpeg")})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "inspected" and r.json()["key_containers"] == ["pkcs12"], r.text
+    assert watch["id"] in [m["id"] for m in r.json()["matches"]]
+    # A certificate is public: it is not a key; an ordinary text is not one either.
+    r = client.post("/api/v1/inspection", files={"file": ("сертификат.cer", certificate, "application/octet-stream")})
+    assert r.status_code == 200 and r.json()["key_containers"] == [] and r.json()["status"] == "not_inspected", r.text
+    r = client.post("/api/v1/inspection", files={"file": ("заметки.txt", "Обычный текст.".encode(), "text/plain")})
+    assert r.status_code == 200 and r.json()["key_containers"] == [] and watch["id"] not in [m["id"] for m in r.json()["matches"]], r.text
+
+    # From an agent: the key written to a stick and taken off it.
+    taken = inspected("STICK-" + uuid4().hex[:8], "quarantined", [{"id": "eds_key", "count": 1}], key_containers=["pkcs12"], quarantine_id=uuid4().hex,
+                      sha256="0" * 64, path="E:\отпуск.jpg")
+    assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [taken]}).status_code == 200
+    row = stored(client, identity, taken["event_id"])
+    assert row["outcome"] == "blocked" and {watch["id"], block["id"]} <= {m["id"] for m in row["matches"]}, row

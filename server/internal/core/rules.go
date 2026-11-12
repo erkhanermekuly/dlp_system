@@ -237,6 +237,10 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 		} else {
 			found, _ = details["classifications"].([]any)
 		}
+		// A container of private keys is known by the bytes of the file (KeyContainers), not by its text.
+		if kinds, _ := details["key_containers"].([]any); len(kinds) > 0 {
+			found = append(found, M{"id": EDSKeyClassifier, "count": float64(len(kinds))})
+		}
 		for _, item := range found {
 			entry, _ := item.(M)
 			count, whole := wholeNumber(entry["count"])
@@ -319,6 +323,7 @@ var Catalog = []Classifier{
 	{"kz_phone", "Номер телефона РК", "+7 или 8, затем код, начинающийся с 7, и 7 цифр; номера России (+7 9…) не считаются"},
 	{"kz_id_document", "Удостоверение личности или паспорт РК", "9 цифр удостоверения или N и 8 цифр паспорта рядом со словами «удостоверение личности», «жеке куәлік», «паспорт», «ID card»"},
 	{"credentials", "Учётные данные и приватные ключи", "Маркеры приватного ключа и присваивания паролей/API-ключей"},
+	{EDSKeyClassifier, "Ключи ЭЦП и закрытые ключи", "Контейнеры PKCS#12 (.p12, .pfx — ключи НУЦ РК), хранилища ключей Java (JKS, JCEKS), закрытые ключи PEM и PuTTY. Определяются по содержимому файла, а не по имени или расширению"},
 	{"student_records", "Учебные ведомости", "Ведомости, списки студентов, зачётные книжки, транскрипты — на русском, казахском и английском"},
 	{"confidential_marker", "Конфиденциальные материалы", "Грифы конфиденциальности и ограниченного распространения на русском, казахском и английском"},
 	{"personal_data_marker", "Персональные данные", "Упоминание персональных данных на русском, казахском и английском (персональные данные, дербес деректер, personal data)"},

@@ -40,12 +40,17 @@ func PolicyTemplates() []PolicyTemplate {
 		template("removable_credentials_block", "Пароли и ключи на съёмном носителе: блокировка",
 			"Файл с паролями, ключами API или приватными ключами, записанный на недоверенный съёмный носитель, убирается в карантин.",
 			func(p *PolicyConfig) { p.Value = "credentials" }),
+		template("removable_eds_key_block", "Ключи ЭЦП на съёмном носителе: блокировка",
+			"Ключ ЭЦП (.p12, .pfx НУЦ РК), хранилище ключей или закрытый ключ, записанный на недоверенный съёмный носитель, убирается в карантин. Файл узнаётся по содержимому, переименование не помогает.",
+			func(p *PolicyConfig) { p.Value = EDSKeyClassifier }),
 		template("removable_confidential_block", "Документы с грифом на съёмном носителе: блокировка",
 			"Файл с грифом конфиденциальности («Конфиденциально», «Для служебного пользования», «Құпия»), записанный на недоверенный съёмный носитель, убирается в карантин.",
 			func(p *PolicyConfig) { p.Value = "confidential_marker" }),
 		template("removable_student_records_alert", "Учебные ведомости на съёмном носителе: предупреждение",
 			"Ведомости и списки студентов на съёмном носителе: инцидент для проверки, без блокировки.",
-			func(p *PolicyConfig) { p.Value, p.Mode, p.Location, p.Severity, p.NotifyUser = "student_records", "alert", "removable", "medium", false }),
+			func(p *PolicyConfig) {
+				p.Value, p.Mode, p.Location, p.Severity, p.NotifyUser = "student_records", "alert", "removable", "medium", false
+			}),
 		template("removable_write_audit", "Запись на съёмный носитель: учёт",
 			"Каждый файл, записанный на съёмный носитель, попадает в журнал событий: кто, что, на какой носитель.",
 			func(p *PolicyConfig) {

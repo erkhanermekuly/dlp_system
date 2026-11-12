@@ -201,7 +201,7 @@ func TestCompareVersions(t *testing.T) {
 
 func TestReadyMadePolicies(t *testing.T) {
 	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
-	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true}
+	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true}
 	templates := PolicyTemplates()
 	seen := map[string]bool{}
 	for i := range templates {
@@ -231,5 +231,53 @@ func TestReadyMadePolicies(t *testing.T) {
 	}
 	if !seen["removable_iin_block"] || !templates[0].Config.BlocksOnRemovable() {
 		t.Error("the set must block files with an IIN on removable media")
+	}
+}
+
+func TestKeyContainers(t *testing.T) {
+	// PFX headers as the tools write them: OpenSSL and Windows (definite lengths), BouncyCastle — the keys of
+	// НУЦ РК — (indefinite lengths), and a short container.
+	definite := []byte{0x30, 0x82, 0x0a, 0x10, 0x02, 0x01, 0x03, 0x30, 0x82, 0x09, 0xd6, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x82, 0x09, 0xc7}
+	indefinite := []byte{0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x80, 0x24, 0x80, 0x04, 0x82, 0x03, 0xe8}
+	short := []byte{0x30, 0x7e, 0x02, 0x01, 0x03, 0x30, 0x48, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x3b, 0x04, 0x39, 0x30, 0x37, 0x30, 0x35}
+	for name, data := range map[string][]byte{"definite": definite, "indefinite": indefinite, "short": short} {
+		if kinds := KeyContainers(data); len(kinds) != 1 || kinds[0] != "pkcs12" {
+			t.Errorf("%s PFX: %v", name, kinds)
+		}
+	}
+	for name, data := range map[string][]byte{
+		"a certificate (X.509, not a key)": {0x30, 0x82, 0x03, 0x4a, 0x30, 0x82, 0x02, 0x32, 0xa0, 0x03, 0x02, 0x01, 0x02, 0x02, 0x08, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x30, 0x0d, 0x06},
+		"a PKCS#7 signature":               {0x30, 0x82, 0x05, 0x00, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x82, 0x04, 0xf1, 0x30, 0x82, 0x04, 0xed, 0x02, 0x01, 0x01},
+		"version 3 of something else":      {0x30, 0x82, 0x0a, 0x10, 0x02, 0x01, 0x03, 0x30, 0x82, 0x09, 0xd6, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0xa0, 0x82, 0x09, 0xc7},
+		"a PDF":                            []byte("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj"),
+		"a public key":                     []byte("-----BEGIN PUBLIC KEY-----\nMIIB\n-----END PUBLIC KEY-----\n"),
+		"a truncated file":                 {0x30, 0x82},
+		"nothing":                          {},
+	} {
+		if kinds := KeyContainers(data); len(kinds) != 0 {
+			t.Errorf("%s was taken for %v", name, kinds)
+		}
+	}
+	for want, data := range map[string][]byte{
+		"jks":               {0xfe, 0xed, 0xfe, 0xed, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01},
+		"jceks":             {0xce, 0xce, 0xce, 0xce, 0x00, 0x00, 0x00, 0x02},
+		"pem_private_key":   []byte("Bag Attributes\n-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFHDBO\n-----END ENCRYPTED PRIVATE KEY-----\n"),
+		"putty_private_key": []byte("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: aes256-cbc\n"),
+	} {
+		if kinds := KeyContainers(data); len(kinds) != 1 || kinds[0] != want {
+			t.Errorf("%s: %v", want, kinds)
+		}
+	}
+	// The rule on the classifier matches on the kind of the file, with no text at all.
+	rule := DefaultPolicy()
+	rule.Channel, rule.Condition, rule.Value, rule.InspectContent = "file", "classifier", EDSKeyClassifier, true
+	if matched, _ := matches(&rule, "file.inspected", M{"text": "", "key_containers": []any{"pkcs12"}}, false); !matched {
+		t.Error("a key container in a checked document did not match the rule")
+	}
+	if matched, _ := matches(&rule, "file.inspected", M{"classifications": []any{M{"id": EDSKeyClassifier, "count": float64(1)}}}, false); !matched {
+		t.Error("a key container reported by an agent did not match the rule")
+	}
+	if matched, _ := matches(&rule, "file.inspected", M{"text": "обычный текст", "key_containers": []any{}}, false); matched {
+		t.Error("an ordinary document matched the rule on key containers")
 	}
 }

@@ -63,6 +63,14 @@ func inspectDocument(c *core.Ctx) (any, error) {
 		return core.M{"status": "not_inspected", "reason": "Лимит 1 MiB", "matches": []core.M{}}, nil
 	}
 	result := extract(filename, data)
+	// A key of an electronic signature is recognised by its bytes, whatever the file is called and although it has no text.
+	keys := []any{}
+	for _, kind := range core.KeyContainers(data) {
+		keys = append(keys, kind)
+	}
+	if len(keys) > 0 && result.Status != "inspected" {
+		result = inspect.Result{Status: "inspected"}
+	}
 	matches := []core.M{}
 	if result.Status == "inspected" {
 		active, err := core.ActivePolicies(c.Tx, false)
@@ -70,7 +78,7 @@ func inspectDocument(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 		for i := range active {
-			evaluated := core.Evaluate(&active[i].Config, "file.inspected", core.M{"filename": filename, "text": result.Text}, false)
+			evaluated := core.Evaluate(&active[i].Config, "file.inspected", core.M{"filename": filename, "text": result.Text, "key_containers": keys}, false)
 			if evaluated["evaluation_status"] == "timeout" {
 				result.Status, result.Reason = "not_inspected", "Лимит времени правила: "+active[i].Name
 			}
@@ -82,7 +90,7 @@ func inspectDocument(c *core.Ctx) (any, error) {
 	if err := c.Audit(c.User.Username, "content.inspected", filename, core.M{"status": result.Status, "matches": len(matches)}); err != nil {
 		return nil, err
 	}
-	out := core.M{"status": result.Status, "matches": matches,
+	out := core.M{"status": result.Status, "matches": matches, "key_containers": keys,
 		"note": "Содержимое не сохраняется. Сканированные PDF без OCR могут не содержать извлекаемого текста."}
 	if strings.TrimSpace(result.Reason) != "" {
 		out["reason"] = result.Reason

@@ -122,6 +122,97 @@ static class ContentInspection
         }
     }
 
+    /// <summary>Classifier of private-key containers: the keys of an electronic digital signature (ЭЦП) and other private keys.</summary>
+    public const string KeyClassifier = "eds_key";
+
+    /// <summary>
+    /// What the parser process answers: the text of the document (<see cref="Extract"/>) and the kinds of private-key
+    /// containers the file is by its bytes. A key container has no text to read, yet its kind is known: such a file is
+    /// «inspected» whatever its name and extension are.
+    /// </summary>
+    public static System.Text.Json.Nodes.JsonObject Inspect(string path)
+    {
+        var answer = JsonSerializer.SerializeToNode(Extract(path))!.AsObject();
+        List<string> kinds;
+        try
+        {
+            kinds = KeyContainers(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            kinds = [];
+        }
+        answer["key_containers"] = new System.Text.Json.Nodes.JsonArray(kinds.Select(k => (System.Text.Json.Nodes.JsonNode)k).ToArray());
+        if (kinds.Count > 0 && answer["status"]?.GetValue<string>() != "inspected")
+        {
+            answer["status"] = "inspected";
+            answer["reason"] = "";
+            answer["text"] = "";
+        }
+        return answer;
+    }
+
+    /// <summary>
+    /// The kinds of private-key containers a file is, judged by its first bytes: "pkcs12" (.p12, .pfx — the keys of
+    /// НУЦ РК are such files), "jks" and "jceks" (Java key stores), "pem_private_key", "putty_private_key".
+    /// The same rules as KeyContainers of the server.
+    /// </summary>
+    public static List<string> KeyContainers(string path)
+    {
+        var head = new byte[64 * 1024];
+        int read;
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            read = file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        return KeyContainers(head.AsSpan(0, read));
+    }
+
+    public static List<string> KeyContainers(ReadOnlySpan<byte> head)
+    {
+        var kinds = new List<string>();
+        if (IsPkcs12(head))
+            kinds.Add("pkcs12");
+        if (head.StartsWith(new byte[] { 0xFE, 0xED, 0xFE, 0xED }))
+            kinds.Add("jks");
+        if (head.StartsWith(new byte[] { 0xCE, 0xCE, 0xCE, 0xCE }))
+            kinds.Add("jceks");
+        string ascii = Encoding.Latin1.GetString(head);
+        if (Regex.IsMatch(ascii, "-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"))
+            kinds.Add("pem_private_key");
+        if (ascii.StartsWith("PuTTY-User-Key-File-", StringComparison.Ordinal))
+            kinds.Add("putty_private_key");
+        return kinds;
+    }
+
+    /// <summary>Skips the length octets of a BER/DER element; BouncyCastle (the keys of НУЦ РК) writes indefinite lengths.</summary>
+    static int DerContent(ReadOnlySpan<byte> data, int at)
+    {
+        if (at >= data.Length)
+            return -1;
+        byte first = data[at];
+        if (first <= 0x80)
+            return at + 1;
+        if (first > 0x84)
+            return -1;
+        int next = at + 1 + (first & 0x7F);
+        return next <= data.Length ? next : -1;
+    }
+
+    /// <summary>A PFX: SEQUENCE { INTEGER 3, ContentInfo { OID pkcs7-data or pkcs7-signedData, … } }.</summary>
+    static bool IsPkcs12(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 24 || data[0] != 0x30)
+            return false;
+        int at = DerContent(data, 1);
+        if (at < 0 || !data[at..].StartsWith(new byte[] { 0x02, 0x01, 0x03 }))
+            return false;
+        at += 3;
+        if (at >= data.Length || data[at] != 0x30)
+            return false;
+        at = DerContent(data, at + 1);
+        ReadOnlySpan<byte> pkcs7 = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07];
+        return at >= 0 && data[at..].StartsWith(pkcs7) && at + pkcs7.Length < data.Length && data[at + pkcs7.Length] is 0x01 or 0x02;
+    }
+
     public static async Task<JsonElement> InspectIsolated(string path, CancellationToken token)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!)
