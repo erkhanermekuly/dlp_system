@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:879af4f9-33e2-4a10-b824-b581a3a3d417",
+  "serialNumber": "urn:uuid:ad926751-428a-4273-a052-ba3e2c18f021",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-12T12:14:47+05:00",
+    "timestamp": "2026-11-12T13:01:59+05:00",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -46,14 +46,43 @@
       }
     ],
     "component": {
-      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261112065053-91269af2d121?type=module",
+      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261112075841-1b586bf8b9ca?type=module",
       "type": "application",
       "name": "universitydlp",
-      "version": "v0.0.0-20261112065053-91269af2d121",
-      "purl": "pkg:golang/universitydlp@v0.0.0-20261112065053-91269af2d121?goarch=amd64\u0026goos=windows\u0026type=module"
+      "version": "v0.0.0-20261112075841-1b586bf8b9ca",
+      "purl": "pkg:golang/universitydlp@v0.0.0-20261112075841-1b586bf8b9ca?goarch=amd64\u0026goos=windows\u0026type=module"
     }
   },
   "components": [
+    {
+      "bom-ref": "pkg:golang/github.com/Azure/go-ntlmssp@v0.1.1?type=module",
+      "type": "library",
+      "name": "github.com/Azure/go-ntlmssp",
+      "version": "v0.1.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "97e14cfc410c6f453d41913b98a3440f0e4cbb798589a6b618a3a84d2b0d0cfc"
+        }
+      ],
+      "purl": "pkg:golang/github.com/Azure/go-ntlmssp@v0.1.1?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/Azure/go-ntlmssp",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
     {
       "bom-ref": "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
       "type": "library",
@@ -70,6 +99,64 @@
       "externalReferences": [
         {
           "url": "https://github.com/dustin/go-humanize",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-asn1-ber/asn1-ber@v1.5.8?type=module",
+      "type": "library",
+      "name": "github.com/go-asn1-ber/asn1-ber",
+      "version": "v1.5.8",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fd01990adb650e99f5fc27ce2e6f2699c4a259dc53075709fcb30a0c30bee24"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-asn1-ber/asn1-ber@v1.5.8?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-asn1-ber/asn1-ber",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?type=module",
+      "type": "library",
+      "name": "github.com/go-ldap/ldap/v3",
+      "version": "v3.4.15",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7910787f811c9f53ce2f598ef3afae50395e726c96b1d889c21eb46c0512e146"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-ldap/ldap",
           "type": "vcs"
         }
       ],
@@ -554,8 +641,9 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:golang/universitydlp@v0.0.0-20261112065053-91269af2d121?type=module",
+      "ref": "pkg:golang/universitydlp@v0.0.0-20261112075841-1b586bf8b9ca?type=module",
       "dependsOn": [
+        "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?type=module",
         "pkg:golang/github.com/jackc/pgx/v5@v5.12.0?type=module",
         "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20261020125853-5e46805f718e?type=module",
         "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
@@ -566,7 +654,22 @@
       ]
     },
     {
+      "ref": "pkg:golang/github.com/Azure/go-ntlmssp@v0.1.1?type=module"
+    },
+    {
       "ref": "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-asn1-ber/asn1-ber@v1.5.8?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?type=module",
+      "dependsOn": [
+        "pkg:golang/github.com/Azure/go-ntlmssp@v0.1.1?type=module",
+        "pkg:golang/github.com/go-asn1-ber/asn1-ber@v1.5.8?type=module",
+        "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+        "pkg:golang/golang.org/x/crypto@v0.59.0?type=module"
+      ]
     },
     {
       "ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
