@@ -69,6 +69,8 @@ export const outcomeLabel: Record<string, string> = {
   unverified: 'Блокировка не подтверждена',
   unsupported: 'Не поддерживается',
   configured_pending_test: 'Настроено, ждёт испытания',
+  blocked: 'Заблокировано: файл в карантине',
+  quarantine: 'Действует: карантин на съёмных носителях',
 };
 export const outcomeTone: Record<string, Tone> = {
   audit: 'informative',
@@ -77,6 +79,8 @@ export const outcomeTone: Record<string, Tone> = {
   unverified: 'warning',
   unsupported: 'subtle',
   configured_pending_test: 'warning',
+  blocked: 'success',
+  quarantine: 'success',
 };
 
 export const roleLabel: Record<string, string> = {
@@ -86,7 +90,7 @@ export const roleLabel: Record<string, string> = {
 export const modeLabel: Record<string, string> = {
   audit: 'Audit — только регистрация',
   alert: 'Alert — регистрация и предупреждение',
-  block: 'Block — запрет после испытания',
+  block: 'Block — запрет (файлы на носителях: карантин; USB: после испытания)',
   approval: 'Approval — не публикуется',
 };
 
@@ -134,6 +138,7 @@ export const eventTypeLabel: Record<string, string> = {
   'email.delivery_observed': 'Отправка почты (журнал сервера)',
   'agent.queue_overflow': 'Переполнение очереди агента',
   'agent.inspection_overflow': 'Переполнение очереди проверки',
+  'agent.quarantine_purged': 'Карантин агента: удалены файлы с истёкшим сроком',
   'agent.watcher_error': 'Сбой наблюдателя каталогов',
   'agent.enforcement_failed': 'Сбой применения запрета',
   'agent.policy_error': 'Ошибка политики на агенте',

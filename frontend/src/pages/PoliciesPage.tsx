@@ -102,7 +102,7 @@ function options(labels: Record<string, string>) {
   ));
 }
 
-function PolicySheet({ selected, onClose, onChanged }: { selected: Row | null; onClose: () => void; onChanged: () => void }) {
+function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row | null; onClose: () => void; onChanged: () => void; onSaved: (id: string) => void }) {
   const form = useFormStyles();
   const { can, notify } = useApp();
   const editable = can('policies');
@@ -130,10 +130,14 @@ function PolicySheet({ selected, onClose, onChanged }: { selected: Row | null; o
     }
   };
 
+  // A saved policy is only a draft: its card opens again at once, with the button that publishes it.
   const save = () =>
     run(
-      () => (selected ? api('/policies/' + selected.id + '?expected_version=' + selected.version, 'PUT', policy) : api('/policies', 'POST', policy)),
-      'Политика сохранена как черновик',
+      async () => {
+        const saved = await (selected ? api<Row>('/policies/' + selected.id + '?expected_version=' + selected.version, 'PUT', policy) : api<Row>('/policies', 'POST', policy));
+        onSaved(saved.id);
+      },
+      'Сохранено как черновик. Чтобы политика начала действовать, нажмите «Опубликовать»',
       true,
     );
   const setStatus = (status: string, done: string) => run(() => api('/policies/' + selected!.id + '/status', 'POST', { status }), done, true);
@@ -289,8 +293,9 @@ function PolicySheet({ selected, onClose, onChanged }: { selected: Row | null; o
           </fieldset>
           {['block', 'approval'].includes(policy.mode) && (
             <Note intent="warning">
-              Block публикуется только для USB с действием запрета, условием «любое событие», без исключений и для явно перечисленных устройств с действующим
-              протоколом физического испытания. Approval можно сохранить в черновике, но опубликовать нельзя.
+              {policy.channel === 'file'
+                ? 'Block для файлов действует на съёмных носителях (выберите «Только запись на съёмный носитель» или «…на недоверенный носитель»): файл, подошедший под правило, агент через 1–3 секунды после записи убирает с носителя в карантин на компьютере. Это не перехват в момент копирования. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.'
+                : 'Block для USB публикуется только с действием запрета, условием «любое событие», без исключений и для явно перечисленных устройств с действующим протоколом физического испытания. Approval можно сохранить в черновике, но опубликовать нельзя.'}
             </Note>
           )}
           {editable && (
@@ -333,8 +338,8 @@ function PolicySheet({ selected, onClose, onChanged }: { selected: Row | null; o
 
         {selected && can('publish') && (
           <>
-            <SectionTitle>Независимая проверка версии</SectionTitle>
-            <Muted>Критическую или блокирующую версию перед публикацией подтверждает другой администратор, не автор.</Muted>
+            <SectionTitle>Проверка версии</SectionTitle>
+            <Muted>Критическую или блокирующую версию перед публикацией нужно подтвердить: проверьте условие и область действия, затем нажмите кнопку.</Muted>
             <div>
               <Button
                 disabled={busy}
@@ -523,7 +528,7 @@ export function PoliciesPage() {
           empty={<EmptyState title="Политик нет" hint="Создайте первую политику: начните с режима Audit." />}
         />
       </Panel>
-      {open && <PolicySheet key={open === 'new' ? 'new' : open.id + open.version} selected={open === 'new' ? null : open} onClose={() => setOpen(null)} onChanged={list.reload} />}
+      {open && <PolicySheet key={open === 'new' ? 'new' : open.id + open.version} selected={open === 'new' ? null : open} onClose={() => setOpen(null)} onChanged={list.reload} onSaved={(id) => (wanted.current = id)} />}
       {inspect && <InspectDialog onClose={() => setInspect(false)} />}
     </Page>
   );

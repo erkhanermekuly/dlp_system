@@ -288,10 +288,12 @@ func Evaluate(config *PolicyConfig, eventType string, details M, localMatch bool
 	requested, enforcement := "none", "allowed"
 	if matched {
 		requested = config.Mode
-		switch config.Mode {
-		case "block", "approval":
+		switch {
+		case config.BlocksOnRemovable():
+			enforcement = "quarantine"
+		case config.Mode == "block" || config.Mode == "approval":
 			enforcement = "unsupported"
-		case "audit":
+		case config.Mode == "audit":
 			enforcement = "audit"
 		default:
 			enforcement = "alert"

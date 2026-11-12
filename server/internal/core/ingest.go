@@ -226,9 +226,17 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		if order != nil && len(matching) > 0 && severityRank[severity] < severityRank["high"] {
 			severity = "high"
 		}
-		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it.
+		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it. A file moved
+		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
 		switch requested, _ := item.Details["enforcement_status"].(string); {
+		case requested == "quarantined":
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.BlocksOnRemovable() {
+					outcome = "blocked"
+				}
+			}
 		case requested == "blocked":
 			outcome = "unverified"
 		case requested == "failed" || timedOut:

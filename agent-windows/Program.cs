@@ -66,6 +66,95 @@ if (args.Contains("--self-test"))
             || PolicyFeedback.Status(blockUsb, "unsupported") != "unsupported"
         )
             throw new Exception("USB configuration was misreported");
+        // Block on a removable medium: the rule is decided as the server decides it, the file goes into quarantine.
+        {
+            var iinRule = JsonSerializer.SerializeToElement(
+                new
+                {
+                    id = "p1",
+                    name = "ИИН",
+                    version = 1,
+                    channel = "file",
+                    mode = "block",
+                    location = "untrusted_removable",
+                    condition = "classifier",
+                    value = "kz_iin",
+                    minimum_matches = 2,
+                    exceptions = new[] { "allowed-folder" },
+                    trusted_serials = new[] { "TRUSTED-1" },
+                }
+            );
+            var two = new Dictionary<string, int> { ["kz_iin"] = 2 };
+            if (
+                !RemovableBlock.Matches(iinRule, @"E:\a.pdf", "STICK-1", two, "x")
+                || !RemovableBlock.Matches(iinRule, @"E:\a.pdf", "", two, "x") // a medium without a serial number is not trusted
+                || RemovableBlock.Matches(iinRule, @"E:\a.pdf", "TRUSTED-1", two, "x")
+                || RemovableBlock.Matches(iinRule, @"E:\Allowed-Folder\a.pdf", "STICK-1", two, "x")
+                || RemovableBlock.Matches(iinRule, @"E:\a.pdf", "STICK-1", new Dictionary<string, int> { ["kz_iin"] = 1 }, "x")
+                || RemovableBlock.Matches(iinRule, @"E:\a.pdf", "STICK-1", null, null)
+                || !RemovableBlock.NeedsContent(iinRule)
+                || PolicyFeedback.Status(iinRule, "audit") != "quarantine"
+            )
+                throw new Exception("Removable block: the classifier rule was decided wrongly");
+            var auditRule = JsonSerializer.SerializeToElement(
+                new { channel = "file", mode = "audit", location = "removable", condition = "any", value = "" }
+            );
+            var anywhere = JsonSerializer.SerializeToElement(new { channel = "file", mode = "block", location = "any", condition = "any", value = "" });
+            var byExtension = JsonSerializer.SerializeToElement(
+                new { channel = "file", mode = "block", location = "removable", condition = "extension", value = "pdf, .DOCX" }
+            );
+            var byKeyword = JsonSerializer.SerializeToElement(
+                new { channel = "file", mode = "block", location = "removable", condition = "keyword", value = "секретно, приказ" }
+            );
+            if (
+                RemovableBlock.Matches(auditRule, @"E:\a.pdf", "S", null, null)
+                || RemovableBlock.Matches(anywhere, @"E:\a.pdf", "S", null, null)
+                || !RemovableBlock.Matches(byExtension, @"E:\Report.PDF", "S", null, null)
+                || !RemovableBlock.Matches(byExtension, @"E:\x\y.docx", "S", null, null)
+                || RemovableBlock.Matches(byExtension, @"E:\pdf.txt", "S", null, null)
+                || RemovableBlock.NeedsContent(byExtension)
+                || !RemovableBlock.Matches(byKeyword, @"E:\a.txt", "S", null, "Совершенно СЕКРЕТНО")
+                || !RemovableBlock.Matches(byKeyword, @"E:\Приказ 12.txt", "S", null, null)
+                || RemovableBlock.Matches(byKeyword, @"E:\a.txt", "S", null, "обычный текст")
+            )
+                throw new Exception("Removable block: a rule without a classifier was decided wrongly");
+            string blockStick = Path.Combine(folder, "blockStick");
+            Directory.CreateDirectory(blockStick);
+            string taken = Path.Combine(blockStick, "ведомость.txt");
+            File.WriteAllText(taken, "synthetic document that must leave the medium");
+            string expected = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(taken))).ToLowerInvariant();
+            var moved = RemovableBlock.Move(taken, folder, new { test = true });
+            string blockKept = Path.Combine(RemovableBlock.Folder(folder), moved.Id + ".bin");
+            if (
+                moved.Status != "quarantined"
+                || File.Exists(taken)
+                || moved.Sha256 != expected
+                || !File.Exists(blockKept)
+                || Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(blockKept))).ToLowerInvariant() != expected
+                || !File.ReadAllText(Path.ChangeExtension(blockKept, ".json")).Contains("ведомость.txt")
+            )
+                throw new Exception("Removable block: the file was not moved into quarantine intact");
+            // A file another program holds open stays where it is, nothing is left in quarantine, and the result says so.
+            string held = Path.Combine(blockStick, "held.txt");
+            File.WriteAllText(held, "still being used");
+            using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                var refused = RemovableBlock.Move(held, folder, new { test = true });
+                if (refused.Status != "failed" || refused.Reason != "file_in_use" || !File.Exists(held))
+                    throw new Exception("Removable block: a file in use was reported as blocked");
+            }
+            if (Directory.GetFiles(RemovableBlock.Folder(folder), "*.bin").Length != 1)
+                throw new Exception("Removable block: a failed move left a copy in quarantine");
+            if (RemovableBlock.Move(Path.Combine(blockStick, "missing.txt"), folder, new { }).Status != "failed")
+                throw new Exception("Removable block: a missing file was reported as blocked");
+            if (RemovableBlock.Purge(folder, TimeSpan.FromDays(30), DateTimeOffset.UtcNow) != 0)
+                throw new Exception("Quarantine: a fresh file was purged");
+            if (
+                RemovableBlock.Purge(folder, TimeSpan.FromDays(30), DateTimeOffset.UtcNow.AddDays(31)) != 1
+                || Directory.GetFiles(RemovableBlock.Folder(folder)).Length != 0
+            )
+                throw new Exception("Quarantine: an expired file was blockKept");
+        }
         string? priorEnforcement = Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED");
         try
         {
@@ -232,7 +321,7 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
         );
     }
@@ -493,6 +582,42 @@ sealed class AgentWorker : BackgroundService
                 watchSpool.Signal(trigger);
         }
         bool Observe(string channel) => policies.Any(p => p.GetProperty("channel").GetString() == channel);
+        static string Serial(Dictionary<string, object> device) => device.TryGetValue("serial", out var serial) ? serial?.ToString() ?? "" : "";
+        // Block on a removable medium: the file goes into quarantine on this computer, and the event says what
+        // really happened to it («quarantined» or «failed» with the reason).
+        void Block(Dictionary<string, object?> details, string path, JsonElement[] matched)
+        {
+            var by = matched
+                .Select(p => new { policy_id = p.GetProperty("id").GetString(), version = p.GetProperty("version").GetInt32() })
+                .ToArray();
+            var moved = RemovableBlock.Move(
+                path,
+                root,
+                new
+                {
+                    policies = matched.Select(p => p.GetProperty("name").GetString()).ToArray(),
+                    user = sessionUser,
+                    serial = details.GetValueOrDefault("serial"),
+                }
+            );
+            details["enforcement_status"] = moved.Status;
+            details["enforcement_mechanism"] = "agent.removable.quarantine";
+            details["blocked_by"] = by;
+            if (moved.Status == "quarantined")
+            {
+                details["quarantine_id"] = moved.Id;
+                details["sha256"] = moved.Sha256;
+                // The person is told at once where the file went (shown only where notices were switched on at installation).
+                UserNotice.Show(
+                    "University DLP",
+                    $"Файл «{Path.GetFileName(path)}» убран со съёмного носителя по политике «{matched[0].GetProperty("name").GetString()}» "
+                        + "и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+                );
+                WatchFrame("policy");
+            }
+            else
+                details["enforcement_reason"] = moved.Reason;
+        }
         var inspectionQueue = Channel.CreateBounded<(string type, string path)>(
             new BoundedChannelOptions(200)
             {
@@ -543,8 +668,9 @@ sealed class AgentWorker : BackgroundService
                         }
                         var result = await ContentInspection.InspectIsolated(item.path, stoppingToken);
                         var status = result.GetProperty("status").GetString();
-                        var classifications =
-                            status == "inspected" ? ContentInspection.Classify(result.GetProperty("text").GetString() ?? "") : [];
+                        var counts =
+                            status == "inspected" ? ContentInspection.Counts(result.GetProperty("text").GetString() ?? "") : new Dictionary<string, int>();
+                        var classifications = counts.Select(c => (object)new { id = c.Key, count = c.Value }).ToList();
                         var ruleMatches = new List<object>();
                         var ruleErrors = new List<string>();
                         if (status == "inspected")
@@ -604,7 +730,18 @@ sealed class AgentWorker : BackgroundService
                             ["reason"] = result.GetProperty("reason").GetString(),
                         };
                         if (VolumeOf(item.path) is { } medium)
+                        {
                             AddMedium(inspected, medium.Device);
+                            if (status == "inspected" && ruleErrors.Count == 0)
+                            {
+                                string content = result.GetProperty("text").GetString() ?? "";
+                                var blocking = policies
+                                    .Where(p => RemovableBlock.Matches(p, item.path, Serial(medium.Device), counts, content))
+                                    .ToArray();
+                                if (blocking.Length > 0)
+                                    Block(inspected, item.path, blocking);
+                            }
+                        }
                         queue.Add("file.inspected", inspected, classifications.Count > 0 || ruleMatches.Count > 0 ? 2 : 1);
                         if (ruleMatches.Count > 0)
                             WatchFrame("policy");
@@ -764,6 +901,10 @@ sealed class AgentWorker : BackgroundService
                     device["serial"] = parts[1];
                 TrackVolume(directory, device);
             }
+        int quarantineDays = int.TryParse(Environment.GetEnvironmentVariable("DLP_QUARANTINE_DAYS"), out var keepDays)
+            ? Math.Clamp(keepDays, 1, 365)
+            : 30;
+        var lastPurge = DateTimeOffset.MinValue;
         int scanSeconds = int.TryParse(Environment.GetEnvironmentVariable("DLP_REMOVABLE_SCAN_SECONDS"), out var scan)
             ? Math.Clamp(scan, 2, 60)
             : 5;
@@ -775,7 +916,9 @@ sealed class AgentWorker : BackgroundService
                 {
                     try
                     {
-                        await Task.Delay(TimeSpan.FromSeconds(scanSeconds), stoppingToken);
+                        // While a rule blocks files on removable media the listing is compared every second: a file
+                        // is acted upon once it has stayed unchanged for one interval.
+                        await Task.Delay(TimeSpan.FromSeconds(policies.Any(RemovableBlock.Blocks) ? 1 : scanSeconds), stoppingToken);
                     }
                     catch (OperationCanceledException)
                     {
@@ -803,7 +946,18 @@ sealed class AgentWorker : BackgroundService
                                     ["enforcement_status"] = "audit",
                                 };
                                 AddMedium(written, volume.Device);
+                                // A blocking rule that does not need the content (any file, an extension) is applied at once.
+                                var blocking = policies
+                                    .Where(p =>
+                                        !RemovableBlock.NeedsContent(p)
+                                        && RemovableBlock.Matches(p, change.Path, Serial(volume.Device), null, null)
+                                    )
+                                    .ToArray();
+                                if (blocking.Length > 0)
+                                    Block(written, change.Path, blocking);
                                 queue.Add("file.removable_write", written, 2);
+                                if (written["enforcement_status"] as string == "quarantined")
+                                    continue; // the file is no longer on the medium: nothing to inspect
                                 if (
                                     inspect
                                     && debouncer.TryBeginInspection(change.Path)
@@ -979,7 +1133,17 @@ sealed class AgentWorker : BackgroundService
                     if (UserNotice.Enabled)
                         capabilities.Add("user.notice");
                     if (usb != null || !removable.IsEmpty)
+                    {
                         capabilities.Add("removable.write.audit");
+                        capabilities.Add("file.quarantine");
+                    }
+                    if (DateTimeOffset.UtcNow - lastPurge > TimeSpan.FromHours(1))
+                    {
+                        lastPurge = DateTimeOffset.UtcNow;
+                        int purged = RemovableBlock.Purge(root, TimeSpan.FromDays(quarantineDays), lastPurge);
+                        if (purged > 0)
+                            queue.Add("agent.quarantine_purged", new { files = purged, retention_days = quarantineDays });
+                    }
                     if (canWatch)
                     {
                         capabilities.Add("watch.screen");

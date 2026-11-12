@@ -120,7 +120,7 @@ function Users() {
                 <Input name="name" required minLength={2} />
               </Field>
               <Field label="Логин" required hint="Латинские буквы, цифры, точка, дефис.">
-                <Input name="username" pattern="[a-zA-Z0-9._-]+" minLength={3} required />
+                <Input name="username" pattern="[a-zA-Z0-9._\-]+" minLength={3} required />
               </Field>
               <Field label="Пароль" required hint="Не короче 12 символов.">
                 <Input name="password" type="password" minLength={12} autoComplete="new-password" required />

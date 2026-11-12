@@ -303,8 +303,21 @@ func ReplaceAssignments(t *Tx, policyID string, version int, config *PolicyConfi
 	return nil
 }
 
-// EnforcementMechanism is the Windows Removable Storage Access mechanism a Block policy asks for.
+// QuarantineMechanism is the block of a file on a removable medium: the agent moves the file that matched into its
+// quarantine folder on the computer and reports for each file what really happened.
+const QuarantineMechanism = "agent.removable.quarantine"
+
+// BlocksOnRemovable tells whether the rule asks the agent to take matching files off removable media.
+func (p *PolicyConfig) BlocksOnRemovable() bool {
+	return p.Channel == "file" && p.Mode == "block" && (p.Location == "removable" || p.Location == "untrusted_removable")
+}
+
+// EnforcementMechanism is the mechanism a Block policy asks for: the quarantine of files on removable media, or one
+// of the Windows Removable Storage Access prohibitions.
 func EnforcementMechanism(config *PolicyConfig) string {
+	if config.BlocksOnRemovable() {
+		return QuarantineMechanism
+	}
 	if config.USBAction == "deny_all" {
 		return "windows.removable_storage.deny_all"
 	}
@@ -318,6 +331,17 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		return "Approval управляет запросами доверия USB, но не перехватывает операцию. Этот режим нельзя публиковать как блокировку.", nil
 	}
 	if config.Mode != "block" {
+		return "", nil
+	}
+	if config.Channel == "file" {
+		// The agent carries this block out itself and says for every file whether it worked, so no protocol of a
+		// physical test is asked for. It works only where the file can be taken away: on removable media.
+		switch {
+		case !config.BlocksOnRemovable():
+			return "Block для файлов действует только на съёмных носителях: выберите «Только запись на съёмный носитель» или «Только запись на недоверенный носитель». Файл, записанный на носитель, перемещается в карантин на компьютере.", nil
+		case (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent:
+			return "Чтобы блокировать по содержимому, разрешите агенту проверять содержимое файлов этой политикой.", nil
+		}
 		return "", nil
 	}
 	if config.Channel != "usb" || config.Condition != "any" || (config.USBAction != "deny_write" && config.USBAction != "deny_all") || len(config.Exceptions) > 0 || len(config.EndpointIDs) == 0 {
@@ -344,6 +368,22 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// TrustedSerials lists the media trusted for this device now. The agent needs the list to decide a blocking rule
+// that spares trusted media: it acts before the server sees the event.
+func TrustedSerials(t *Tx, endpoint *Endpoint) ([]string, error) {
+	devices, err := Select[TrustedDevice](t, "SELECT * FROM trusted_devices WHERE enabled=? AND expires_at>? ORDER BY serial", true, Now())
+	if err != nil {
+		return nil, err
+	}
+	serials := []string{}
+	for _, device := range devices {
+		if (device.Department == "" || device.Department == endpoint.Department) && (device.Group == "" || endpoint.InGroup(device.Group)) {
+			serials = append(serials, device.Serial)
+		}
+	}
+	return serials, nil
 }
 
 // Trusted reports whether a medium is on the trusted list for this device: inside the department and

@@ -215,8 +215,9 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 	return core.EndpointJSON(endpoint, offline), nil
 }
 
-// Capabilities an agent may report. This release exposes observation only; a claim of enforcement is not trusted.
-var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "watch.screen": true,
+// Capabilities an agent may report. "file.quarantine": the agent can take a file off a removable medium into its
+// quarantine; what happened to each file is still judged per event (see Ingest).
+var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "watch.screen": true,
 	"session.screen": true, "session.terminal": true}
 
 func heartbeat(c *core.Ctx) (any, error) {
@@ -262,8 +263,19 @@ func agentPolicy(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	policies := []core.M{}
+	var trusted []string
 	for i := range assigned {
-		policies = append(policies, assigned[i].JSON())
+		policy := assigned[i].JSON()
+		// A rule that blocks on removable media is decided by the agent on the spot; it needs the trusted list.
+		if config := assigned[i].Config; config.BlocksOnRemovable() && (config.Location == "untrusted_removable" || config.Condition == "untrusted") {
+			if trusted == nil {
+				if trusted, err = core.TrustedSerials(c.Tx, c.Endpoint); err != nil {
+					return nil, err
+				}
+			}
+			policy["trusted_serials"] = trusted
+		}
+		policies = append(policies, policy)
 	}
 	// Orders of special control travel with the policies: the agent records the screen only while one is in force.
 	watch, err := core.WatchForAgent(c.Tx, c.Endpoint)

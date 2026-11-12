@@ -49,11 +49,12 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await expect(editor.getByText('Правило сработало', { exact: true })).toBeVisible();
   await capture(page, 'policy-editor');
   await editor.getByRole('button', { name: 'Сохранить черновик' }).click();
+  // A saved policy is a draft; its card stays open with the button that puts it in force
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'нажмите «Опубликовать»' })).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('черновик v1')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(policyName);
   await expect(page.locator('tbody tr')).toHaveCount(1);
-  await expect(page.locator('tbody tr').first()).toContainText('черновик v1');
-  await page.locator('tbody tr').first().click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Опубликовать', exact: true }).click();
   await expect(page.locator('tbody tr').first()).toContainText('действует v1');
   await page.locator('tbody tr').first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'В архив' }).click();

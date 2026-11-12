@@ -11,6 +11,9 @@ static class PolicyFeedback
             return "failed";
         if (channel == "usb" && mode == "block")
             return usbState;
+        // A file rule that blocks on removable media is carried out by the agent itself (RemovableBlock).
+        if (RemovableBlock.Blocks(policy))
+            return "quarantine";
         if (mode is "block" or "approval")
             return "unsupported";
         return "audit";
