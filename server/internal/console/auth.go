@@ -88,15 +88,28 @@ func login(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if user == nil && core.DirectoryLogin(body.Username) != body.Username {
+		// "KAZUTB\a.ivanov" or "a.ivanov@…": the account of the directory, once it has signed in before.
+		if user, err = core.Get[core.User](c.Tx, "SELECT * FROM users WHERE username=? AND source='directory'"+c.Tx.ForUpdate(),
+			core.DirectoryLogin(body.Username)); err != nil {
+			return nil, err
+		}
+	}
 	epoch := time.Now().Unix()
 	if user != nil && user.LockedUntil > epoch {
 		return nil, core.Fail(http.StatusTooManyRequests, "Вход временно заблокирован на 15 минут")
 	}
-	stored := dummyHash
-	if user != nil {
-		stored = user.Password
+	var passwordOK bool
+	if user, passwordOK, err = directorySignIn(c, user, body.Username, body.Password); err != nil {
+		return nil, err
 	}
-	passwordOK := core.VerifyPassword(body.Password, stored)
+	if user == nil || !user.FromDirectory() {
+		stored := dummyHash
+		if user != nil {
+			stored = user.Password
+		}
+		passwordOK = core.VerifyPassword(body.Password, stored)
+	}
 	step := epoch / 30
 	if user != nil && user.Enabled && passwordOK && user.MFAEnabled && strings.TrimSpace(body.OTP) == "" {
 		// First step of a two-step sign-in: the password is right, now the console asks for the code.
@@ -304,7 +317,7 @@ func addUser(c *core.Ctx) (any, error) {
 	if taken != "" {
 		return nil, core.Fail(http.StatusConflict, "Имя уже занято")
 	}
-	user := core.User{ID: core.UID(), Username: body.Username, Name: body.Name, Password: core.HashPassword(body.Password), Role: body.Role, Department: body.Department, Enabled: true}
+	user := core.User{ID: core.UID(), Username: body.Username, Name: body.Name, Password: core.HashPassword(body.Password), Role: body.Role, Department: body.Department, Enabled: true, Source: "local"}
 	if err := core.Insert(c.Tx, "users", &user); err != nil {
 		return nil, err
 	}

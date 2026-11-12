@@ -350,6 +350,8 @@ func UserJSON(c *Ctx, user *User) (M, error) {
 		"department":           user.Department,
 		"enabled":              user.Enabled,
 		"mfa_enabled":          user.MFAEnabled,
+		"source":               map[bool]string{true: "directory", false: "local"}[user.FromDirectory()],
+		"external_dn":          user.ExternalDN,
 		"mfa_required":         c.App.MFARequired() && privileged,
 		"mfa_available":        c.App.MFAAvailable(),
 		"must_change_password": must,

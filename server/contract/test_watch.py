@@ -331,7 +331,8 @@ def test_frames_outside_the_order_are_refused(client, ready):
     assert r.status_code == 413
     assert client.post("/api/v1/agents/recordings", data={"order_id": order["id"]}).status_code == 401
 
-    during = now()
+    # A second back: the server's clock on Windows moves in timer ticks and may stamp the end a few ms "earlier".
+    during = moment(seconds=-1)
     r = ready["first"].post("/api/v1/watch/orders/" + order["id"] + "/end", json={"outcome": "Проверка завершена, нарушений нет"})
     assert r.status_code == 200 and r.json()["status"] == "ended" and r.json()["ended_by"] == ready["first"].username
     assert client.get("/api/v1/agents/policy", headers=headers).json()["watch"] == []

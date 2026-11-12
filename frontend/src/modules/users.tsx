@@ -38,7 +38,7 @@ function Users() {
   };
 
   const allColumns: Column<Row>[] = [
-    { key: 'name', title: 'Пользователь', render: (u) => <Cell primary={u.name} secondary={<Mono>{u.username}</Mono>} />, sort: (u) => u.name },
+    { key: 'name', title: 'Пользователь', render: (u) => <Cell primary={u.name} secondary={<><Mono>{u.username}</Mono>{u.source === 'directory' ? ' · из каталога' : ''}</>} />, sort: (u) => u.name },
     {
       key: 'roles',
       title: 'Роли',
@@ -69,9 +69,11 @@ function Users() {
             <Button size="small" onClick={() => setDialog({ kind: 'access', user: u })}>
               Изменить доступ
             </Button>
-            <Button size="small" onClick={() => setDialog({ kind: 'password', user: u })}>
-              Сбросить пароль
-            </Button>
+            {u.source !== 'directory' && (
+              <Button size="small" onClick={() => setDialog({ kind: 'password', user: u })}>
+                Сбросить пароль
+              </Button>
+            )}
             <Button size="small" appearance="subtle" onClick={() => submit(() => api('/users/' + u.id, 'PATCH', { enabled: !u.enabled }), u.enabled ? 'Пользователь отключён' : 'Пользователь включён')}>
               {u.enabled ? 'Отключить' : 'Включить'}
             </Button>

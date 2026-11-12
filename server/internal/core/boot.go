@@ -15,7 +15,7 @@ func Bootstrap(app *App) error {
 			if len([]rune(password)) < 12 {
 				return errors.New("Задайте DLP_ADMIN_PASSWORD длиной не менее 12 символов")
 			}
-			admin := User{ID: UID(), Username: "admin", Name: "Администратор", Password: HashPassword(password), Role: AdminRole, Enabled: true}
+			admin := User{ID: UID(), Username: "admin", Name: "Администратор", Password: HashPassword(password), Role: AdminRole, Enabled: true, Source: "local"}
 			if err := Insert(t, "users", &admin); err != nil {
 				return err
 			}

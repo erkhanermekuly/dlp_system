@@ -15,7 +15,12 @@ type User struct {
 	MFASecret   string `db:"mfa_secret"`
 	MFAEnabled  bool   `db:"mfa_enabled"`
 	LastTOTP    int64  `db:"last_totp"`
+	Source      string `db:"source"`      // "local" ("" in rows of old releases) or "directory"
+	ExternalDN  string `db:"external_dn"` // the distinguished name of a directory account
 }
+
+// FromDirectory tells whether the account's password is checked by the university directory.
+func (u *User) FromDirectory() bool { return u.Source == "directory" }
 
 type LoginSession struct {
 	TokenHash string `db:"token_hash"`

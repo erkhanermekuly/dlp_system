@@ -45,6 +45,9 @@ func changePassword(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
+	if c.User.FromDirectory() {
+		return nil, core.Fail(http.StatusConflict, "Пароль этой учётной записи хранит каталог университета: смените его средствами домена")
+	}
 	if !core.VerifyPassword(current, c.User.Password) {
 		return nil, core.Fail(http.StatusBadRequest, "Текущий пароль неверен")
 	}
@@ -88,6 +91,9 @@ func resetPassword(c *core.Ctx) (any, error) {
 	}
 	if user.ID == c.User.ID {
 		return nil, core.Fail(http.StatusConflict, "Используйте смену собственного пароля")
+	}
+	if user.FromDirectory() {
+		return nil, core.Fail(http.StatusConflict, "Пароль этой учётной записи хранит каталог университета: сбросьте его средствами домена")
 	}
 	if _, err := c.Tx.Exec("UPDATE users SET password=?, failures=0, locked_until=0 WHERE id=?", core.HashPassword(body.NewPassword), user.ID); err != nil {
 		return nil, err

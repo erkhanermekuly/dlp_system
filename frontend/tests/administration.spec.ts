@@ -94,6 +94,22 @@ test('administration: users with the one role, directories, media, integrations,
   await siem.getByRole('button', { name: 'Удалить' }).click();
   await expect(siem).toHaveCount(0);
 
+  // The university directory: saved, the password never comes back, an unreachable controller is reported
+  await open(page, 'Каталог (AD/LDAP)');
+  await page.getByLabel('Адрес контроллера').fill('ldaps://127.0.0.1:1');
+  await page.getByLabel('Служебная учётная запись').fill('svc.dlp@kaztbu.local');
+  await page.getByLabel('Пароль служебной учётной записи').fill('Browser-Bind-Password-1!');
+  await page.getByLabel('База поиска').fill('DC=kaztbu,DC=local');
+  await page.getByLabel('Группа администраторов DLP').fill('CN=DLP-Admins,CN=Users,DC=kaztbu,DC=local');
+  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Настройки каталога сохранены' })).toBeVisible();
+  await expect(page.getByText('Сохранён; оставьте пустым, чтобы не менять')).toBeVisible();
+  await expect(page.getByLabel('Пароль служебной учётной записи')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Сверить сейчас' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Проверить подключение' }).click();
+  await expect(page.locator('.ant-notification-notice-error')).toBeVisible({ timeout: 30_000 });
+  await capture(page, 'directory');
+
   // Agent versions and enforcement tests
   await open(page, 'Агент');
   await expect(page.locator('tbody tr').filter({ hasText: 'Целевая' })).toHaveCount(1);

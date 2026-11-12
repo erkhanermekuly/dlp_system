@@ -338,4 +338,3 @@ func describe(err error) string {
 }
 
 var telegramTokenInURL = regexp.MustCompile(`/bot[^/\s]+/`)
-

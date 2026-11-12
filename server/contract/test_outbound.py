@@ -131,8 +131,11 @@ def test_incident_reaches_every_recipient_once_and_survives_an_outage(client, ou
     assert deliveries
     items = [item for c in deliveries for item in json.loads(c["body"])["items"]]
     opened = [x for x in items if x["type"] == "incident.opened"]
-    assert [x["number"] for x in opened] == [found["number"]]
-    assert opened[0]["url"] == "https://dlp.example/#/incidents?open=" + found["id"] and opened[0]["source"] == "University DLP"
+    # Policies of earlier tests that match any event open incidents for the same event: each arrives once.
+    numbers = [x["number"] for x in opened]
+    assert found["number"] in numbers and len(numbers) == len(set(numbers)), numbers
+    mine = next(x for x in opened if x["number"] == found["number"])
+    assert mine["url"] == "https://dlp.example/#/incidents?open=" + found["id"] and mine["source"] == "University DLP"
     assert any(x["stream"] == "events" for x in items) and any(x["stream"] == "audit" for x in items)
     for c in deliveries:
         timestamp = c["headers"]["x-dlp-timestamp"]

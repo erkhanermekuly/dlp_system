@@ -31,6 +31,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   directories: section(async () => ({ DirectoriesPage: (await import('./modules/directories')).DirectoriesPage }), 'DirectoriesPage'),
   agent: section(async () => ({ AgentPage: (await import('./modules/agent')).AgentPage }), 'AgentPage'),
   integrations: section(async () => ({ IntegrationsPage: (await import('./modules/integrations')).IntegrationsPage }), 'IntegrationsPage'),
+  directory: section(async () => ({ DirectoryPage: (await import('./modules/directory')).DirectoryPage }), 'DirectoryPage'),
   retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
   diagnostics: section(async () => ({ DiagnosticsPage: (await import('./modules/diagnostics')).DiagnosticsPage }), 'DiagnosticsPage'),
   audit: section(async () => ({ AuditPage: (await import('./pages/AuditPage')).AuditPage }), 'AuditPage'),
