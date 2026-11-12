@@ -88,6 +88,93 @@ func TestKazakhstanIdentifiers(t *testing.T) {
 	}
 }
 
+// withControl completes 11 digits with the control digit of an IIN or a BIN ("" when the number cannot have one).
+func withControl(eleven string) string {
+	digits := make([]int, 11)
+	for i, r := range eleven {
+		digits[i] = int(r - '0')
+	}
+	check := 0
+	for i, d := range digits {
+		check += d * (i + 1)
+	}
+	if check %= 11; check == 10 {
+		check = 0
+		for i, w := range []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2} {
+			check += digits[i] * w
+		}
+		if check %= 11; check == 10 {
+			return ""
+		}
+	}
+	return eleven + string(rune('0'+check))
+}
+
+func counted(text string) map[string]int {
+	out := map[string]int{}
+	for _, item := range Classify(text) {
+		out[item["id"].(string)] = int(item["count"].(float64))
+	}
+	return out
+}
+
+func TestKazakhstanDetectors(t *testing.T) {
+	// Generated numbers, not anyone's: a person born 1 Feb 1995 (male, 1900s) and a resident company of May 2010.
+	iin, bin := withControl("95020130012"), withControl("10054000123")
+	if iin == "" || bin == "" {
+		t.Fatal("pick other samples")
+	}
+	if !ValidIIN(iin) || ValidBIN(iin) || !ValidBIN(bin) || ValidIIN(bin) {
+		t.Fatalf("IIN %s BIN %s", iin, bin)
+	}
+	if bad := withControl("95130130012"); bad != "" && ValidIIN(bad) { // month 13
+		t.Fatal("an IIN with month 13 was accepted")
+	}
+	if bad := withControl("95020170012"); bad != "" && ValidIIN(bad) { // century digit 7
+		t.Fatal("an IIN with century digit 7 was accepted")
+	}
+
+	// Cards: test numbers of the payment systems, valid by Luhn.
+	for _, card := range []string{"4111111111111111", "5555555555554444", "378282246310005", "2200000000000004"} {
+		if !ValidCard(card) {
+			t.Errorf("card %s rejected", card)
+		}
+	}
+	for _, card := range []string{"4111111111111112", "1234567812345670", "9111111111111111"} {
+		if ValidCard(card) {
+			t.Errorf("card %s accepted", card)
+		}
+	}
+
+	text := "Студент: ИИН " + iin + ", БИН работодателя " + bin + ".\n" +
+		"Карта 4111 1111 1111 1111, ещё раз 4111-1111-1111-1111; и 5555555555554444.\n" +
+		"Не карта: 41111111111111111111 (20 цифр), счёт 1234567812345670.\n" +
+		"Тел.: +7 (701) 234-56-78, 8 727 250 10 20; российский +7 916 123-45-67 не считается.\n" +
+		"Удостоверение личности № 043512345, паспорт N12345678; просто число 987654321.\n" +
+		"Жеке куәлік 012345678. Personal data of the student; дербес деректер; персональных данных.\n" +
+		"СТРОГО КОНФИДЕНЦИАЛЬНО. Құпия. Internal use only.\n" +
+		"Зачётная книжка, экзаменационная ведомость, емтихан ведомосі, gradebook.\n" +
+		"Медицинская карта, диагноз; медициналық карта; medical record."
+	got := counted(text)
+	want := map[string]int{"kz_iin": 1, "kz_bin": 1, "payment_card": 2, "kz_phone": 2, "kz_id_document": 3,
+		"personal_data_marker": 3, "confidential_marker": 3, "student_records": 4, "medical_data": 4}
+	for id, n := range want {
+		if got[id] != n {
+			t.Errorf("%s: %d, want %d (all: %v)", id, got[id], n, got)
+		}
+	}
+	for _, id := range []string{"iban_kz", "credentials"} {
+		if got[id] != 0 {
+			t.Errorf("%s found in %v", id, got)
+		}
+	}
+	for _, item := range Catalog {
+		if item.Name == "" || item.Description == "" || !KnownClassifier(item.ID) {
+			t.Errorf("catalog entry %+v", item)
+		}
+	}
+}
+
 func TestRuleEvaluation(t *testing.T) {
 	policy := DefaultPolicy()
 	policy.Name, policy.Channel, policy.Condition, policy.Value, policy.Exceptions = "rule", "file", "regex", `договор\s+№\d+`, []string{"public"}

@@ -310,11 +310,17 @@ type Classifier struct {
 }
 
 var Catalog = []Classifier{
-	{"kz_iin", "ИИН/12-значный идентификатор РК", "12 цифр с двухцикловой проверкой контрольного разряда; без проверки реестра и даты рождения"},
+	{"kz_iin", "ИИН РК", "12 цифр: дата рождения, признак века и пола, контрольный разряд по двум циклам весов; реестр не проверяется"},
+	{"kz_bin", "БИН РК", "12 цифр: год и месяц регистрации, тип организации (5-я цифра 4, 5 или 6), контрольный разряд как у ИИН"},
 	{"iban_kz", "Банковский счёт KZ IBAN", "20 символов и контроль MOD97"},
+	{"payment_card", "Номер платёжной карты", "13–19 цифр (можно группами через пробел или дефис) с известным префиксом платёжной системы и проверкой по алгоритму Луна"},
+	{"kz_phone", "Номер телефона РК", "+7 или 8, затем код, начинающийся с 7, и 7 цифр; номера России (+7 9…) не считаются"},
+	{"kz_id_document", "Удостоверение личности или паспорт РК", "9 цифр удостоверения или N и 8 цифр паспорта рядом со словами «удостоверение личности», «жеке куәлік», «паспорт», «ID card»"},
 	{"credentials", "Учётные данные и приватные ключи", "Маркеры приватного ключа и присваивания паролей/API-ключей"},
-	{"student_records", "Учебные ведомости", "Контекст студенческих списков и ведомостей, требует проверки аналитиком"},
-	{"confidential_marker", "Конфиденциальные материалы", "Явные маркеры классификации на русском, казахском и английском"},
+	{"student_records", "Учебные ведомости", "Ведомости, списки студентов, зачётные книжки, транскрипты — на русском, казахском и английском"},
+	{"confidential_marker", "Конфиденциальные материалы", "Грифы конфиденциальности и ограниченного распространения на русском, казахском и английском"},
+	{"personal_data_marker", "Персональные данные", "Упоминание персональных данных на русском, казахском и английском (персональные данные, дербес деректер, personal data)"},
+	{"medical_data", "Медицинские сведения", "Медицинская карта, диагноз, врачебная тайна — на русском, казахском и английском"},
 }
 
 // KnownClassifier reports whether id names a built-in detector.
@@ -327,23 +333,54 @@ func KnownClassifier(id string) bool {
 	return false
 }
 
-// ValidIIN checks the control digit of a Kazakhstan individual identification number.
-func ValidIIN(value string) bool {
+// kzDigits reads 12 digits that are not all the same.
+func kzDigits(value string) ([]int, bool) {
 	if len(value) != 12 {
-		return false
+		return nil, false
 	}
 	digits := make([]int, 12)
 	same := true
 	for i, r := range value {
 		if r < '0' || r > '9' {
-			return false
+			return nil, false
 		}
 		digits[i] = int(r - '0')
 		same = same && digits[i] == digits[0]
 	}
-	if same {
+	return digits, !same
+}
+
+// ValidIIN checks a Kazakhstan individual identification number: the date of birth (YYMMDD), the digit of century
+// and sex (0 for some foreign citizens, 1–6) and the control digit.
+func ValidIIN(value string) bool {
+	digits, ok := kzDigits(value)
+	if !ok {
 		return false
 	}
+	month, day := digits[2]*10+digits[3], digits[4]*10+digits[5]
+	if month < 1 || month > 12 || day < 1 || day > 31 || digits[6] > 6 {
+		return false
+	}
+	return kzControl(digits)
+}
+
+// ValidBIN checks a Kazakhstan business identification number: year and month of registration (YYMM), the type of
+// organisation (4 resident, 5 non-resident, 6 individual entrepreneur in joint venture), an attribute digit 0–3 and
+// the control digit, computed as for the IIN.
+func ValidBIN(value string) bool {
+	digits, ok := kzDigits(value)
+	if !ok {
+		return false
+	}
+	month := digits[2]*10 + digits[3]
+	if month < 1 || month > 12 || digits[4] < 4 || digits[4] > 6 || digits[5] > 3 {
+		return false
+	}
+	return kzControl(digits)
+}
+
+// kzControl checks the twelfth digit of an IIN or a BIN: weights 1…11, and 3…11,1,2 when the first sum gives 10.
+func kzControl(digits []int) bool {
 	check := 0
 	for i := 0; i < 11; i++ {
 		check += digits[i] * (i + 1)
@@ -378,11 +415,80 @@ func ValidIBAN(value string) bool {
 	return remainder == 1
 }
 
+// ValidCard checks a payment card number: length, a prefix of a known payment system and the Luhn sum.
+func ValidCard(number string) bool {
+	n := len(number)
+	if n < 13 || n > 19 {
+		return false
+	}
+	for _, r := range number {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	prefix := func(width int) int {
+		v := 0
+		for _, r := range number[:width] {
+			v = v*10 + int(r-'0')
+		}
+		return v
+	}
+	known := false
+	switch {
+	case number[0] == '4': // Visa
+		known = n == 13 || n == 16 || n == 19
+	case prefix(2) >= 51 && prefix(2) <= 55, prefix(4) >= 2221 && prefix(4) <= 2720: // Mastercard
+		known = n == 16
+	case prefix(2) == 34 || prefix(2) == 37: // American Express
+		known = n == 15
+	case prefix(4) >= 2200 && prefix(4) <= 2204, prefix(2) == 62, prefix(2) == 35: // Мир, UnionPay, JCB
+		known = n >= 16
+	}
+	if !known {
+		return false
+	}
+	sum, double := 0, false
+	for i := n - 1; i >= 0; i-- {
+		d := int(number[i] - '0')
+		if double {
+			if d *= 2; d > 9 {
+				d -= 9
+			}
+		}
+		sum += d
+		double = !double
+	}
+	return sum%10 == 0
+}
+
 var (
 	ibanCandidate = regexp.MustCompile(`(?i)KZ[0-9]{2}[A-Z0-9]{16}`)
 	privateKey    = regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`)
 	secretAssign  = regexp.MustCompile(`(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}`)
+	// Digits in groups split by single spaces or dashes, 13–19 digits in all.
+	cardCandidate = regexp.MustCompile(`[0-9](?:[ -]?[0-9]){12,18}`)
+	// +7 or 8, then a code beginning with 7 (Kazakhstan; Russia's codes begin with 3, 4, 8 or 9) and seven digits.
+	kzPhone = regexp.MustCompile(`(?:\+7|8)[ \t(-]*7[0-9]{2}[ \t)-]*[0-9]{3}[ \t-]*[0-9]{2}[ \t-]*[0-9]{2}`)
+	// The number of an identity card (9 digits) or passport (N and 8 digits) shortly after a word that names it.
+	kzDocument = regexp.MustCompile(`(?i)(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9\n]{0,30}?(?:№\s*)?(N?[0-9]{8,9})\b`)
 )
+
+// Dictionaries of the markers, in Russian, Kazakh and English (ТЗ 2.1, CI-03). Each is a regular expression over the
+// lower-cased text, so that the inflected forms of a word are found too.
+var markerDictionaries = map[string]*regexp.Regexp{
+	"student_records": regexp.MustCompile(`список\S* студент|экзаменационн\S* ведомост|ведомост\S* успеваемост|зач[её]тн\S* книжк|журнал\S* успеваемост|транскрипт|` +
+		`студенттер тізім|емтихан ведомос|бағалау ведомос|сынақ кітапша|` +
+		`student roster|grade ?book|grade report|transcript of records`),
+	"confidential_marker": regexp.MustCompile(`конфиденциальн|коммерческ\S* тайн|для служебного пользования|не для распространения|` +
+		`құпия|қызметтік пайдалану үшін|таратуға жатпайды|` +
+		`confidential|internal use only|not for distribution|do not distribute`),
+	"personal_data_marker": regexp.MustCompile(`персональн\S* данн|` +
+		`дербес деректер|жеке деректер|` +
+		`personal data|personally identifiable|personal information`),
+	"medical_data": regexp.MustCompile(`медицинск\S* карт|врачебн\S* тайн|диагноз|` +
+		`медициналық карта|дәрігерлік құпия|диагнозы|` +
+		`medical record|diagnosis|health record`),
+}
 
 func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
@@ -406,9 +512,54 @@ func Classify(content string) []M {
 		}
 		if candidate := string(runes[start:i]); i-start == 12 && !seen[candidate] {
 			seen[candidate] = true
-			if ValidIIN(candidate) {
+			switch {
+			case ValidIIN(candidate):
 				counts["kz_iin"]++
+			case ValidBIN(candidate):
+				counts["kz_bin"]++
 			}
+		}
+	}
+
+	// Numbers must stand apart from other digits: a card inside a longer run of digits is not a card.
+	apart := func(start, end int) bool {
+		before, _ := lastRune(content[:start])
+		after, _ := firstRune(content[end:])
+		return !unicode.IsDigit(before) && !unicode.IsDigit(after)
+	}
+	seen = map[string]bool{}
+	for _, span := range cardCandidate.FindAllStringIndex(content, -1) {
+		if !apart(span[0], span[1]) {
+			continue
+		}
+		number := strings.NewReplacer(" ", "", "-", "").Replace(content[span[0]:span[1]])
+		if !seen[number] && ValidCard(number) {
+			seen[number] = true
+			counts["payment_card"]++
+		}
+	}
+	seen = map[string]bool{}
+	for _, span := range kzPhone.FindAllStringIndex(content, -1) {
+		if !apart(span[0], span[1]) {
+			continue
+		}
+		digits := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, content[span[0]:span[1]])
+		number := digits[len(digits)-10:]
+		if !seen[number] {
+			seen[number] = true
+			counts["kz_phone"]++
+		}
+	}
+	seen = map[string]bool{}
+	for _, match := range kzDocument.FindAllStringSubmatch(content, -1) {
+		if number := match[1]; !seen[number] {
+			seen[number] = true
+			counts["kz_id_document"]++
 		}
 	}
 
@@ -432,11 +583,8 @@ func Classify(content string) []M {
 			counts["credentials"]++
 		}
 	}
-	for _, marker := range []string{"список студентов", "экзаменационная ведомость", "студенттер тізімі", "student roster", "транскрипт"} {
-		counts["student_records"] += strings.Count(lower, marker)
-	}
-	for _, marker := range []string{"конфиденциально", "құпия", "confidential", "коммерческая тайна", "для служебного пользования"} {
-		counts["confidential_marker"] += strings.Count(lower, marker)
+	for id, dictionary := range markerDictionaries {
+		counts[id] += len(dictionary.FindAllStringIndex(lower, -1))
 	}
 	out := []M{}
 	for _, item := range Catalog {
