@@ -1,12 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
 
-test('administration: users with several roles, directories, media, integrations, agent, retention, diagnostics', async ({ page, request }) => {
+test('administration: users with the one role, directories, media, integrations, agent, retention, diagnostics', async ({ page, request }) => {
   const errors = watchErrors(page);
   await signIn(page);
   const suffix = Date.now().toString();
 
-  // A user with two roles, then a change of access that ends the sessions
+  // A user: there is one role, the administrator (the information security officer); a change of access ends the sessions
   await open(page, 'Пользователи и роли');
   await page.getByRole('button', { name: 'Добавить пользователя' }).click();
   const create = page.getByRole('dialog');
@@ -15,30 +15,27 @@ test('administration: users with several roles, directories, media, integrations
   await create.getByLabel('Имя').fill('Сотрудник ' + suffix);
   await create.getByLabel('Логин').fill(username);
   await create.getByLabel('Пароль').fill(staffPassword);
-  await choose(create.getByLabel('Основная роль'), 'Аналитик ИБ');
-  await create.getByRole('checkbox', { name: 'Аудитор' }).check();
+  await expect(create.getByText('Других ролей в системе нет')).toBeVisible();
+  await expect(create.getByLabel('Основная роль')).toHaveCount(0);
   await create.getByRole('button', { name: 'Создать пользователя' }).click();
   const row = page.locator('tbody tr').filter({ hasText: username });
-  await expect(row).toContainText('Аналитик ИБ');
-  await expect(row).toContainText('также: Аудитор');
+  await expect(row).toContainText('Администратор');
   await capture(page, 'users');
 
   await row.getByRole('button', { name: 'Изменить доступ' }).click();
   const access = page.getByRole('dialog');
-  await choose(access.getByLabel('Основная роль'), 'Руководитель подразделения');
-  await access.getByLabel('Подразделение').fill('Бухгалтерия');
-  await access.getByRole('checkbox', { name: 'Аудитор' }).uncheck();
+  await access.getByLabel('Подразделение').fill('Отдел ИБ');
   await access.getByLabel('Основание изменения').fill('Проверка изменения ответственности в браузере');
   await access.getByRole('button', { name: 'Изменить права и отозвать сессии' }).click();
-  await expect(row).toContainText('Руководитель подразделения');
+  await expect(row).toContainText('Отдел ИБ');
   const login = await request.post('/api/v1/auth/login', { data: { username, password: staffPassword } });
   expect(login.ok()).toBe(true);
-  expect((await login.json()).roles).toEqual(['manager']);
-  expect((await request.get('/api/v1/events')).status()).toBe(403);
-  expect((await (await request.get('/api/v1/reports/summary')).json()).endpoints).toBe(5);
+  expect((await login.json()).roles).toEqual(['admin']);
+  expect((await request.get('/api/v1/events')).status()).toBe(200);
 
   await page.getByRole('tab', { name: 'Роли и права' }).click();
-  await expect(page.locator('tbody tr').filter({ hasText: 'Аудитор' })).toContainText('Чтение журнала аудита');
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr').first()).toContainText('Чтение журнала аудита');
 
   // Directories
   await open(page, 'Подразделения и группы');

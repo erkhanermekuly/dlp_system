@@ -380,6 +380,18 @@ func createOrder(c *core.Ctx) (any, error) {
 		"endpoint_id": order.EndpointID, "incident_id": order.IncidentID, "basis": order.Basis, "days": order.Days}); err != nil {
 		return nil, err
 	}
+	// One role, no separation of duties (decision of the project owner, 12 Nov 2026): the administrator who places
+	// the order puts it into effect at once; the decision is recorded as his own.
+	const comment = "Введено в действие администратором при постановке"
+	if err := activateOrder(c, &order, comment); err != nil {
+		return nil, err
+	}
+	if err := core.Update(t, "watch_orders", &order); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "watch.approved", order.ID, core.M{"number": order.Number, "comment": comment, "expires_at": order.ExpiresAt}); err != nil {
+		return nil, err
+	}
 	row, err := findOrder(c, order.ID)
 	if err != nil {
 		return nil, err
@@ -409,7 +421,25 @@ func answerOrder(c *core.Ctx, order *core.WatchOrder) (any, error) {
 	return orderJSON(row), nil
 }
 
-// decideOrder is the second signature: an officer other than the initiator approves or rejects the order.
+// activateOrder puts an order into effect from now for its term; an order that prolongs another ends that one here.
+func activateOrder(c *core.Ctx, order *core.WatchOrder, comment string) error {
+	now := time.Now()
+	order.Approver, order.DecidedAt, order.DecisionComment = c.User.Username, core.Stamp(now), comment
+	order.Status, order.StartsAt, order.ExpiresAt = "active", core.Stamp(now), core.Stamp(now.Add(time.Duration(order.Days)*24*time.Hour))
+	appendHistory(order, c.User.Username, "approved", comment)
+	if order.ExtendsID == "" {
+		return nil
+	}
+	previous, err := core.Get[core.WatchOrder](c.Tx, "SELECT * FROM watch_orders WHERE id=? AND status='active'"+c.Tx.ForUpdate(), order.ExtendsID)
+	if err != nil || previous == nil {
+		return err
+	}
+	previous.Status, previous.EndedAt, previous.EndedBy, previous.Outcome = "ended", core.Stamp(now), c.User.Username, "Продлён постановкой "+order.Number
+	appendHistory(previous, c.User.Username, "ended", previous.Outcome)
+	return core.Update(c.Tx, "watch_orders", previous)
+}
+
+// decideOrder approves or rejects an order still waiting for a decision (one placed before orders took effect at once).
 func decideOrder(c *core.Ctx) (any, error) {
 	var body struct {
 		Approve *bool  `json:"approve"`
@@ -429,14 +459,9 @@ func decideOrder(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if order.RequestedBy == c.User.Username {
-		return nil, core.Fail(http.StatusForbidden, "Утвердить постановку должен другой уполномоченный сотрудник")
-	}
 	if order.Status != "pending" {
 		return nil, core.Fail(http.StatusConflict, "Решение по этой постановке уже принято")
 	}
-	now := time.Now()
-	order.Approver, order.DecidedAt, order.DecisionComment = c.User.Username, core.Stamp(now), body.Comment
 	action := "watch.rejected"
 	if *body.Approve {
 		rules, err := core.WatchProcedure(c.Tx)
@@ -447,23 +472,11 @@ func decideOrder(c *core.Ctx) (any, error) {
 			return nil, core.Fail(http.StatusConflict, "Порядок особого контроля не утверждён: постановку нельзя ввести в действие")
 		}
 		action = "watch.approved"
-		order.Status, order.StartsAt, order.ExpiresAt = "active", core.Stamp(now), core.Stamp(now.Add(time.Duration(order.Days)*24*time.Hour))
-		appendHistory(order, c.User.Username, "approved", body.Comment)
-		if order.ExtendsID != "" {
-			// The prolonged order ends where the new decision begins.
-			previous, err := core.Get[core.WatchOrder](c.Tx, "SELECT * FROM watch_orders WHERE id=? AND status='active'"+c.Tx.ForUpdate(), order.ExtendsID)
-			if err != nil {
-				return nil, err
-			}
-			if previous != nil {
-				previous.Status, previous.EndedAt, previous.EndedBy, previous.Outcome = "ended", core.Stamp(now), c.User.Username, "Продлён постановкой "+order.Number
-				appendHistory(previous, c.User.Username, "ended", previous.Outcome)
-				if err := core.Update(c.Tx, "watch_orders", previous); err != nil {
-					return nil, err
-				}
-			}
+		if err := activateOrder(c, order, body.Comment); err != nil {
+			return nil, err
 		}
 	} else {
+		order.Approver, order.DecidedAt, order.DecisionComment = c.User.Username, core.Now(), body.Comment
 		order.Status = "rejected"
 		appendHistory(order, c.User.Username, "rejected", body.Comment)
 	}

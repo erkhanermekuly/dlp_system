@@ -143,19 +143,14 @@ func policyStatus(c *core.Ctx) (any, error) {
 			return nil, core.Fail(http.StatusUnprocessableEntity, reason)
 		}
 		if config.Severity == "critical" || config.Mode == "block" {
-			// Two people: the version must be reviewed by an administrator other than its author.
-			author, err := core.Scalar[string](t, "SELECT author FROM policy_versions WHERE policy_id=? AND version=?", policy.ID, policy.Version)
+			// An explicit confirmation of this very version before it can block or raise critical incidents. Any
+			// administrator, its author included, may give it: duties are not separated (decision of the owner).
+			reviewed, err := core.Scalar[string](t, "SELECT id FROM policy_reviews WHERE policy_id=? AND version=?", policy.ID, policy.Version)
 			if err != nil {
 				return nil, err
 			}
-			reviewed := ""
-			if author != "" {
-				if reviewed, err = core.Scalar[string](t, "SELECT id FROM policy_reviews WHERE policy_id=? AND version=? AND reviewer<>?", policy.ID, policy.Version, author); err != nil {
-					return nil, err
-				}
-			}
 			if reviewed == "" {
-				return nil, core.Fail(http.StatusUnprocessableEntity, "Критическая или блокирующая политика требует проверки другим администратором для этой версии")
+				return nil, core.Fail(http.StatusUnprocessableEntity, "Критическую или блокирующую политику сначала подтвердите: проверьте эту версию и нажмите «Подтвердить»")
 			}
 		}
 		others, err := core.ActivePolicies(t, true)

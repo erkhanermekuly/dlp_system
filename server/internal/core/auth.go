@@ -9,26 +9,22 @@ import (
 	"time"
 )
 
-// Roles is the built-in access model: permissions per role. A user may hold several roles; rights add up.
+// Roles is the built-in access model: permissions per role. By decision of the project owner (12 November 2026)
+// there is one role: the administrator, who is the information security officer, holds every permission; duties
+// are not separated. The tables of roles stay, so a finer model can come back without a change of schema.
 var Roles = map[string][]string{
-	"system_admin":  {"read", "devices", "users", "audit", "export", "reports", "policies", "publish", "investigate", "evidence", "settings", "integrations", "updates"},
-	"dlp_admin":     {"read", "devices", "policies", "publish", "audit", "reports", "export", "integrations", "watch", "watch_approve"},
-	"analyst":       {"read", "investigate", "reports", "export", "evidence", "watch", "watch_approve", "recordings"},
-	"auditor":       {"read", "audit", "reports", "watch_audit"},
-	"manager":       {"reports"},
-	"endpoint_user": {},
+	AdminRole: {"read", "devices", "users", "audit", "export", "reports", "policies", "publish", "investigate", "evidence", "settings",
+		"integrations", "updates", "watch", "watch_approve", "recordings", "watch_audit"},
 }
 
+// AdminRole is the one role.
+const AdminRole = "admin"
+
 // RoleOrder lists the role identifiers in the order they are offered.
-var RoleOrder = []string{"system_admin", "dlp_admin", "analyst", "auditor", "manager", "endpoint_user"}
+var RoleOrder = []string{AdminRole}
 
 var RoleNames = map[string]string{
-	"system_admin":  "Системный администратор",
-	"dlp_admin":     "Администратор DLP",
-	"analyst":       "Аналитик ИБ",
-	"auditor":       "Аудитор",
-	"manager":       "Руководитель подразделения",
-	"endpoint_user": "Пользователь компьютера",
+	AdminRole: "Администратор",
 }
 
 var PermissionNames = map[string]string{
@@ -45,8 +41,7 @@ var PermissionNames = map[string]string{
 	"settings":     "Параметры платформы",
 	"integrations": "Управление интеграциями",
 	"updates":      "Управление версиями агента",
-	// Special control (specification 7.18). The system administrator holds none of these: who is under
-	// special control and what was recorded is the business of information security and of the auditor.
+	// Special control (specification 7.18) and the recording of sessions on servers (7.17).
 	"watch":         "Особый контроль: постановка и снятие",
 	"watch_approve": "Особый контроль: утверждение постановок и правила",
 	"recordings":    "Особый контроль: просмотр записей экрана",
@@ -54,7 +49,7 @@ var PermissionNames = map[string]string{
 }
 
 // Privileged roles must protect the account with MFA when the installation requires it.
-var Privileged = map[string]bool{"system_admin": true, "dlp_admin": true}
+var Privileged = map[string]bool{AdminRole: true}
 
 // ServiceActors are names the platform itself writes to the audit log; people cannot register them as logins.
 var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "maintenance", "demo-fixture"}
@@ -121,6 +116,30 @@ func SyncRBAC(t *Tx) error {
 			if _, err := t.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", role, permission); err != nil {
 				return err
 			}
+		}
+	}
+	// Roles that are no longer in the model: their holders become administrators, the roles go.
+	list, args := In(RoleOrder)
+	moved, err := Column[string](t, "SELECT username FROM users WHERE role NOT IN ("+list+")", args...)
+	if err != nil {
+		return err
+	}
+	if len(moved) > 0 {
+		if _, err := t.Exec("UPDATE users SET role=? WHERE role NOT IN ("+list+")", append([]any{AdminRole}, args...)...); err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{"user_roles", "role_permissions"} {
+		if _, err := t.Exec("DELETE FROM "+table+" WHERE role_id NOT IN ("+list+")", args...); err != nil {
+			return err
+		}
+	}
+	if _, err := t.Exec("DELETE FROM roles WHERE id NOT IN ("+list+")", args...); err != nil {
+		return err
+	}
+	if len(moved) > 0 {
+		if err := SignedAudit(t, "system", "rbac.single_role", "", M{"role": AdminRole, "users": moved}); err != nil {
+			return err
 		}
 	}
 	_, err = t.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, u.role FROM users u

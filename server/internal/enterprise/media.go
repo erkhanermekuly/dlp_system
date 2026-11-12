@@ -189,8 +189,6 @@ func decideApproval(c *core.Ctx) (any, error) {
 		return nil, core.NotFound()
 	case approval.Status != "pending" || approval.ExpiresAt <= core.Now():
 		return nil, core.Fail(http.StatusConflict, "Запрос уже обработан или истёк")
-	case approval.Requester == c.User.Username:
-		return nil, core.Fail(http.StatusConflict, "Согласующий должен отличаться от заявителя")
 	}
 	decision := core.M{"by": c.User.Username, "at": core.Now(), "comment": body.Comment}
 	if _, err := t.Exec("UPDATE approval_requests SET status=?, decision=? WHERE id=?", body.Decision, core.ToJSON(decision), approval.ID); err != nil {

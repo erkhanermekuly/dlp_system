@@ -468,7 +468,7 @@ function AccessLog({ orderId }: { orderId: string }) {
 
 function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; onClose: () => void; onChanged: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
-  const { can, me, notify, refreshCounters } = useApp();
+  const { can, notify, refreshCounters } = useApp();
   const order = useLoader<Row>(() => api('/watch/orders/' + orderId), [orderId]);
   const incidents = useLoader<Row[]>(() => (can('watch') && can('read') ? api('/incidents') : Promise.resolve([])), []);
   const [tab, setTab] = useState('order');
@@ -505,7 +505,6 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
     void act(() => api(`/watch/orders/${orderId}/decision`, 'POST', { approve, comment }), approve ? 'Постановка утверждена: особый контроль действует' : 'Постановка отклонена');
   };
 
-  const own = data?.requested_by === me.username;
   return (
     <SideSheet title={data ? `${data.number} · ${subjectOf(data)}` : 'Постановка'} size="large" onClose={onClose} step={step}>
       <ErrorBar message={order.error} onRetry={order.reload} />
@@ -536,10 +535,10 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
           {tab === 'order' && (
             <Stack>
               {data.status === 'pending' &&
-                (can('watch_approve') && !own ? (
+                (can('watch_approve') ? (
                   <div className={form}>
                     <Note intent="warning" title="Нужно ваше решение">
-                      Постановку подал {data.requested_by}. Проверьте основание и срок: после утверждения агент начнёт запись экрана пользователя.
+                      Постановка подана до того, как постановки стали вступать в силу сразу ({data.requested_by}). Проверьте основание и срок: после утверждения агент начнёт запись экрана пользователя.
                     </Note>
                     <Field label="Основание решения" required>
                       <Textarea value={comment} onChange={(_, typed) => setComment(typed.value)} maxLength={1000} placeholder="Что проверено и почему решение такое" />
@@ -554,7 +553,7 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
                     </Actions>
                   </div>
                 ) : (
-                  <Note>{own ? 'Постановка ждёт решения другого сотрудника с правом утверждения. Утвердить собственную постановку нельзя.' : 'Постановка ждёт решения сотрудника с правом утверждения.'}</Note>
+                  <Note>Постановка ждёт решения администратора.</Note>
                 ))}
               <KeyValues
                 // What has not happened yet (a decision, an end) is left out instead of shown as a dash.
@@ -686,7 +685,7 @@ const orderColumns: Column<Row>[] = [
       order.status === 'active' ? (
         <Cell primary={'до ' + formatDateTime(order.expires_at, true)} secondary={`осталось ${daysLeft(order.expires_at)} дн.`} />
       ) : order.status === 'pending' ? (
-        `${order.days} дн. после утверждения`
+        `${order.days} дн.`
       ) : order.ended_at ? (
         <Cell primary={formatDateTime(order.ended_at, true)} secondary={`${order.days} дн.`} />
       ) : (
@@ -712,7 +711,7 @@ const orderColumns: Column<Row>[] = [
 ];
 
 function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => void }) {
-  const { can, me, refreshCounters } = useApp();
+  const { can, refreshCounters } = useApp();
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
   const [view, setView] = useState(params.get('open') ? 'all' : 'current');
@@ -725,11 +724,11 @@ function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => voi
     const all = list.data ?? [];
     return {
       current: all.filter((item) => !isOver(item)),
-      mine: all.filter((item) => item.status === 'pending' && item.requested_by !== me.username),
+      mine: all.filter((item) => item.status === 'pending'),
       over: all.filter(isOver),
       all,
     } as Record<string, Row[]>;
-  }, [list.data, me.username]);
+  }, [list.data]);
   const reload = async () => {
     await list.reload();
     refreshCounters();
@@ -761,7 +760,7 @@ function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => voi
             onChange={setView}
             options={[
               { value: 'current', label: 'Текущие', count: views.current.length },
-              ...(can('watch_approve') ? [{ value: 'mine', label: 'Ждут моего решения', count: views.mine.length }] : []),
+              ...(can('watch_approve') ? [{ value: 'mine', label: 'Ждут решения', count: views.mine.length }] : []),
               { value: 'over', label: 'Завершённые', count: views.over.length },
               { value: 'all', label: 'Все', count: views.all.length },
             ]}
@@ -791,7 +790,7 @@ function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => voi
           empty={
             <EmptyState
               title={list.data?.length ? 'В этом виде постановок нет' : 'Под особым контролем никого нет'}
-              hint={list.data?.length ? 'Выберите другой вид реестра.' : 'Постановку подаёт сотрудник ИБ с основанием и сроком до 30 дней; утверждает её другой сотрудник.'}
+              hint={list.data?.length ? 'Выберите другой вид реестра.' : 'Постановку вводит администратор с основанием и сроком до 30 дней; она действует сразу.'}
             />
           }
         />
@@ -887,7 +886,7 @@ function Rules({ rules }: { rules: Loader<Row> }) {
               </Button>
             </div>
           ) : (
-            <Muted>Правила меняет сотрудник с правом утверждения постановок.</Muted>
+            <Muted>Правила меняет администратор.</Muted>
           )}
         </form>
       </Panel>

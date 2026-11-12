@@ -88,9 +88,9 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
   expect(errors).toEqual([]);
 });
 
-test('sessions on servers are closed to the system administrator', async ({ page }) => {
+test('one role: the bootstrap administrator also sees sessions on servers', async ({ page }) => {
   await signIn(page);
-  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Сеансы на серверах', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Сеансы на серверах', exact: true })).toBeVisible();
   await page.goto('/#/servers');
-  await expect(page.getByText('Раздел недоступен для вашей роли')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Вид списка сеансов' })).toBeVisible();
 });

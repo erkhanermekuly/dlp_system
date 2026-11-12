@@ -207,44 +207,21 @@ def test_audit_mode_registers_without_warning_alert_warns(client):
 # ---------- section 10 entities ----------
 
 
-def test_role_catalog_and_multiple_roles(client):
-    catalog = {r["id"]: {p["id"] for p in r["permissions"]} for r in client.get("/api/v1/roles").json()}
-    # 0.7.0: the auditor also reads the register of special control; the system administrator holds none of its rights.
-    assert catalog["auditor"] == {"read", "audit", "reports", "watch_audit"} and catalog["endpoint_user"] == set()
-    assert not {"watch", "watch_approve", "recordings", "watch_audit"} & catalog["system_admin"]
-    name = "multi-" + uuid4().hex[:8]
-    password = "Multi-Role-Password-123!"
-    r = client.post(
-        "/api/v1/users",
-        json={
-            "username": name,
-            "name": "Two roles",
-            "password": password,
-            "role": "analyst",
-            "extra_roles": ["auditor"],
-        },
-    )
-    assert r.status_code == 201 and r.json()["roles"] == ["analyst", "auditor"], r.text
-    assert {"investigate", "audit"} <= set(r.json()["permissions"])
-    uid_, version = r.json()["id"], r.json()["access_version"]
-    client.post("/api/v1/auth/logout")
-    login(client, name, password)
-    assert client.get("/api/v1/audit-log").status_code == 200  # from auditor
-    assert client.get("/api/v1/reports/events.csv").status_code == 200  # from analyst
-    assert client.post("/api/v1/policies", json={"name": "forbidden"}).status_code == 403
-    client.post("/api/v1/auth/logout")
-    login(client, "admin", ADMIN)
-    r = client.put(
-        "/api/v1/users/" + uid_ + "/access",
-        json={"role": "analyst", "name": "One role", "expected_version": version, "reason": "Remove the audit duty"},
-    )
-    assert r.status_code == 200 and r.json()["roles"] == ["analyst"], r.text
+def test_role_catalog_has_one_role(client):
+    """By decision of the project owner there is one role, the administrator (the information security officer),
+    holding every permission; roles that existed before are refused."""
+    roles = client.get("/api/v1/roles").json()
+    assert [r["id"] for r in roles] == ["admin"]
+    granted = {p["id"] for p in roles[0]["permissions"]}
+    assert {"read", "users", "audit", "policies", "publish", "watch", "watch_approve", "recordings", "watch_audit", "settings"} <= granted
+    name = "one-" + uuid4().hex[:8]
+    body = {"username": name, "name": "One role", "password": "One-Role-Password-123!", "role": "admin"}
+    assert client.post("/api/v1/users", json=body | {"extra_roles": ["auditor"]}).status_code == 422
+    assert client.post("/api/v1/users", json=body | {"role": "analyst"}).status_code == 422
+    r = client.post("/api/v1/users", json=body)
+    assert r.status_code == 201 and r.json()["roles"] == ["admin"], r.text
     with Session() as db:
-        assert set(db.scalars(select(UserRole.role_id).where(UserRole.user_id == uid_))) == {"analyst"}
-        assert db.scalar(select(func.count()).select_from(RolePermission)) > 20
-    client.post("/api/v1/auth/logout")
-    login(client, name, password)
-    assert client.get("/api/v1/audit-log").status_code == 403
+        assert set(db.scalars(select(UserRole.role_id).where(UserRole.user_id == r.json()["id"]))) == {"admin"}
 
 
 def test_device_groups_scope_policies_and_filters(client):
@@ -492,35 +469,13 @@ def test_summary_is_aggregated_and_scoped(client):
         any(a["action"] == "policy.active" for a in s["admin_actions"])
         and s["agent_target_version"] == AGENT_TARGET_DEFAULT
     )
-    name = "boss-" + uuid4().hex[:8]
-    password = "Manager-Password-123!"
-    client.post(
-        "/api/v1/users",
-        json={"username": name, "name": "Boss", "password": password, "role": "manager", "department": dept},
-    )
-    client.post("/api/v1/auth/logout")
-    login(client, name, password)
-    scoped = client.get("/api/v1/reports/summary", params={"days": 1}).json()
-    assert (
-        scoped["endpoints"] == 1
-        and scoped["events"] == 4
-        and scoped["incidents"] == 1
-        and scoped["policies"] == []
-        and scoped["admin_actions"] == []
-    )
-    report = client.get("/api/v1/reports/operational").json()
-    assert report["scope"] == dept and report["admin_actions"] == [] and report["investigations"]["total"] == 1
-    assert (
-        report["policy_application"] == [] and report["policy_errors"] == []
-    )  # rule names stay with the security team
-    assert client.get("/api/v1/reports/incidents.csv").status_code == 403
 
 
 def test_service_actor_names_cannot_be_logins(client):
     for name in ("monitor", "System", "backup-service"):
         r = client.post(
             "/api/v1/users",
-            json={"username": name, "name": "Impostor", "password": "Impostor-Password-123!", "role": "auditor"},
+            json={"username": name, "name": "Impostor", "password": "Impostor-Password-123!", "role": "admin"},
         )
         assert r.status_code == 422, r.text
 
@@ -703,9 +658,6 @@ def test_full_removable_ban_needs_its_own_protocol(client):
         ).status_code
         == 201
     )
-    reviewer, password, _ = user(client, "dlp_admin")
-    client.post("/api/v1/auth/logout")
-    login(client, reviewer, password)
     assert (
         client.post(
             "/api/v1/policies/" + p["id"] + "/review",

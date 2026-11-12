@@ -7,29 +7,14 @@ import { useApp } from '../components/app-context';
 import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column, Button, Caption1, Checkbox, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 
 /** Extra roles as checkboxes; the primary role is excluded when the form is read. */
-function ExtraRoles({ selected = [], primary = '' }: { selected?: string[]; primary?: string }) {
-  const labelId = useId();
-  // A plain group, not a Field: a Field gives its single control one id, which would tie every label to the first box.
+// One role (decision of the project owner): every user is an administrator, the information security officer.
+function OneRole() {
   return (
-    <div role="group" aria-labelledby={labelId} className="dlp-field">
-      <span id={labelId} className="dlp-field-label">
-        Дополнительные роли
-      </span>
-      <div className="dlp-check-row">
-        {Object.entries(roleLabel).map(([role, label]) => (
-          <Checkbox key={role} name="extra_roles" value={role} label={label} defaultChecked={selected.includes(role) && role !== primary} />
-        ))}
-      </div>
-      <Caption1>Права суммируются: пользователь получает всё, что разрешает любая из его ролей.</Caption1>
-    </div>
+    <>
+      <input type="hidden" name="role" value="admin" />
+      <Caption1>Роль: {roleLabel.admin} — специалист информационной безопасности, все права. Других ролей в системе нет.</Caption1>
+    </>
   );
-}
-
-function readRoles(form: HTMLFormElement, primary: string): string[] {
-  return new FormData(form)
-    .getAll('extra_roles')
-    .map(String)
-    .filter((role) => role !== primary);
 }
 
 function Users() {
@@ -74,7 +59,11 @@ function Users() {
       width: '360px',
       render: (u) =>
         u.id === me.id ? (
-          <Muted>Собственные права меняет другой администратор</Muted>
+          <Actions>
+            <Button size="small" onClick={() => setDialog({ kind: 'access', user: u })}>
+              Изменить сведения
+            </Button>
+          </Actions>
         ) : (
           <Actions>
             <Button size="small" onClick={() => setDialog({ kind: 'access', user: u })}>
@@ -115,7 +104,7 @@ function Users() {
           onClose={() => setDialog(null)}
           onSubmit={(target) => {
             const values = formValues(target);
-            void submit(() => api('/users', 'POST', { ...values, extra_roles: readRoles(target, values.role) }), 'Пользователь создан');
+            void submit(() => api('/users', 'POST', { ...values, extra_roles: [] }), 'Пользователь создан');
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
@@ -134,20 +123,11 @@ function Users() {
               <Field label="Пароль" required hint="Не короче 12 символов.">
                 <Input name="password" type="password" minLength={12} autoComplete="new-password" required />
               </Field>
-              <Field label="Основная роль">
-                <Select name="role" defaultValue="analyst">
-                  {Object.entries(roleLabel).map(([role, label]) => (
-                    <option key={role} value={role}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Подразделение" hint="Обязательно для руководителя подразделения.">
+              <Field label="Подразделение">
                 <Input name="department" />
               </Field>
             </FormGrid>
-            <ExtraRoles />
+            <OneRole />
           </Stack>
         </Modal>
       )}
@@ -160,7 +140,7 @@ function Users() {
             const values = formValues(target);
             const user = dialog.user!;
             void submit(
-              () => api('/users/' + user.id + '/access', 'PUT', { ...values, extra_roles: readRoles(target, values.role), expected_version: user.access_version }),
+              () => api('/users/' + user.id + '/access', 'PUT', { ...values, extra_roles: [], expected_version: user.access_version }),
               'Полномочия изменены, сессии пользователя завершены',
             );
           }}
@@ -175,20 +155,11 @@ function Users() {
               <Field label="Отображаемое имя" required>
                 <Input name="name" defaultValue={dialog.user.name} minLength={2} required />
               </Field>
-              <Field label="Основная роль">
-                <Select name="role" defaultValue={dialog.user.role}>
-                  {Object.entries(roleLabel).map(([role, label]) => (
-                    <option key={role} value={role}>
-                      {label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Подразделение" hint="Обязательно для руководителя подразделения.">
+              <Field label="Подразделение">
                 <Input name="department" defaultValue={dialog.user.department} />
               </Field>
             </FormGrid>
-            <ExtraRoles selected={dialog.user.roles} primary={dialog.user.role} />
+            <OneRole />
             <Field label="Основание изменения" required>
               <Textarea name="reason" minLength={5} required resize="vertical" />
             </Field>

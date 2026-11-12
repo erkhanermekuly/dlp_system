@@ -113,43 +113,22 @@ def test_unsupported_enforcement_cannot_publish(client):
         assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 422
 
 
-def test_auditor_cannot_modify_or_export(client):
-    username = "auditor-" + str(uuid4())[:8]
-    assert (
-        client.post(
-            "/api/v1/users",
-            json={"username": username, "name": "Test Auditor", "password": "Auditor-Password-123!", "role": "auditor"},
-        ).status_code
-        == 201
-    )
+def test_every_user_is_a_full_administrator(client):
+    """One role (decision of the project owner): a new user is an administrator, the information security officer,
+    with every right; there are no reduced roles to give."""
+    username = "officer-" + str(uuid4())[:8]
+    r = client.post("/api/v1/users", json={"username": username, "name": "Специалист ИБ", "password": "Officer-Password-123!", "role": "admin"})
+    assert r.status_code == 201, r.text
+    for role in ("auditor", "manager", "analyst", "system_admin"):
+        assert client.post("/api/v1/users", json={"username": username + role[:3], "name": "X", "password": "Officer-Password-123!",
+                                                  "role": role}).status_code == 422
     client.post("/api/v1/auth/logout")
-    assert (
-        client.post("/api/v1/auth/login", json={"username": username, "password": "Auditor-Password-123!"}).status_code
-        == 200
-    )
+    assert client.post("/api/v1/auth/login", json={"username": username, "password": "Officer-Password-123!"}).status_code == 200
     assert client.get("/api/v1/audit-log").status_code == 200
-    assert client.get("/api/v1/reports/events.csv").status_code == 403
-    assert client.post("/api/v1/policies", json={"name": "forbidden"}).status_code == 403
-    assert client.post("/api/v1/enrollment-tokens", json={"department": "X"}).status_code == 403
-
-
-def test_manager_scoped_and_no_raw_access(client):
-    username = "manager-" + str(uuid4())[:8]
-    client.post(
-        "/api/v1/users",
-        json={
-            "username": username,
-            "name": "Test Manager",
-            "password": "Manager-Password-123!",
-            "role": "manager",
-            "department": "Empty-" + str(uuid4()),
-        },
-    )
-    client.post("/api/v1/auth/logout")
-    client.post("/api/v1/auth/login", json={"username": username, "password": "Manager-Password-123!"})
-    assert client.get("/api/v1/reports/summary").json()["endpoints"] == 0
-    assert client.get("/api/v1/incidents").status_code == 403
-    assert client.get("/api/v1/endpoints").status_code == 403
+    assert client.get("/api/v1/reports/events.csv").status_code == 200
+    assert client.get("/api/v1/watch/orders").status_code == 200
+    assert client.get("/api/v1/server-sessions").status_code == 200
+    assert client.post("/api/v1/enrollment-tokens", json={"department": "X"}).status_code == 200
 
 
 def test_rule_test_and_redos_limit(client):
@@ -207,7 +186,7 @@ def test_mfa_enrollment_and_replay_prevention(client):
     username = "mfa-" + str(uuid4())[:8]
     client.post(
         "/api/v1/users",
-        json={"username": username, "name": "MFA test", "password": "Mfa-Test-Password-123!", "role": "analyst"},
+        json={"username": username, "name": "MFA test", "password": "Mfa-Test-Password-123!", "role": "admin"},
     )
     client.post("/api/v1/auth/logout")
     client.post("/api/v1/auth/login", json={"username": username, "password": "Mfa-Test-Password-123!"})

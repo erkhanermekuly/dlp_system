@@ -55,20 +55,17 @@ func editAccess(c *core.Ctx) (any, error) {
 	v.Pattern("expected_version", body.ExpectedVersion, versionShape)
 	v.Len("reason", body.Reason, 5, 1000)
 	v.Max("extra_roles", len(body.ExtraRoles), 5)
-	manager := body.Role == "manager"
 	for _, role := range body.ExtraRoles {
 		v.OneOf("extra_roles", role, core.RoleOrder...)
-		manager = manager || role == "manager"
 	}
 	department, name := strings.TrimSpace(body.Department), strings.TrimSpace(body.Name)
 	v.That(len([]rune(name)) >= 2, "", "Укажите имя пользователя")
-	v.That(!manager || department != "", "", "У руководителя должно быть подразделение")
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
 	t := c.Tx
 	// Every administrator is locked in a stable order before any of them changes.
-	administrators, err := core.Column[string](t, "SELECT id FROM users WHERE enabled=? AND role='system_admin' ORDER BY id"+t.ForUpdate(), true)
+	administrators, err := core.Column[string](t, "SELECT id FROM users WHERE enabled=? AND role=? ORDER BY id"+t.ForUpdate(), true, core.AdminRole)
 	if err != nil {
 		return nil, err
 	}
@@ -92,9 +89,6 @@ func editAccess(c *core.Ctx) (any, error) {
 	if user == nil {
 		return nil, core.NotFound()
 	}
-	if user.ID == c.User.ID {
-		return nil, core.Fail(http.StatusConflict, "Собственные полномочия меняет другой администратор")
-	}
 	version, err := core.AccessVersion(t, user)
 	if err != nil {
 		return nil, err
@@ -102,8 +96,8 @@ func editAccess(c *core.Ctx) (any, error) {
 	switch {
 	case body.ExpectedVersion != version:
 		return nil, core.Fail(http.StatusConflict, "Права уже изменились. Обновите список пользователей.")
-	case user.Enabled && user.Role == "system_admin" && body.Role != "system_admin" && len(administrators) <= 1:
-		return nil, core.Fail(http.StatusConflict, "Нельзя убрать последнего действующего системного администратора")
+	case user.Enabled && user.Role == core.AdminRole && body.Role != core.AdminRole && len(administrators) <= 1:
+		return nil, core.Fail(http.StatusConflict, "Нельзя убрать последнего действующего администратора")
 	}
 	held, _, err := core.Effective(t, user)
 	if err != nil {

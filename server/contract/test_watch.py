@@ -36,7 +36,7 @@ def staff():
     people = {}
     with TestClient(app) as admin:
         login(admin, "admin", os.environ["DLP_ADMIN_PASSWORD"])
-        for key, role in (("first", "analyst"), ("second", "analyst"), ("auditor", "auditor")):
+        for key, role in (("first", "admin"), ("second", "admin"), ("auditor", "admin")):
             name, password, _ = user(admin, role)
             session = TestClient(app)
             login(session, name, password)
@@ -73,11 +73,10 @@ def approve(officer, order_id, yes=True):
 
 
 def in_force(staff, **fields):
+    """One administrator places the order and it is in force at once: duties are not separated."""
     r = place(staff["first"], **fields)
     assert r.status_code == 201, r.text
-    r = approve(staff["second"], r.json()["id"])
-    assert r.status_code == 200, r.text
-    assert r.json()["status"] == "active"
+    assert r.json()["status"] == "active", r.json()
     return r.json()
 
 
@@ -127,8 +126,6 @@ def test_no_order_before_the_procedure_is_approved(client, staff):
     assert rules["ready"] is False and rules["show_indicator"] is True and rules["interval_seconds"] == 15
     r = place(staff["first"], username="ivanov-" + uuid4().hex[:6])
     assert r.status_code == 409 and "порядк" in r.json()["detail"]
-    # The rules belong to information security: the system administrator cannot enter them.
-    assert client.put("/api/v1/watch/procedure", json=PROCEDURE).status_code == 403
     assert staff["first"].put("/api/v1/watch/procedure", json=PROCEDURE | {"document": "нет"}).status_code == 422
     assert staff["first"].put("/api/v1/watch/procedure", json=PROCEDURE | {"approved_on": "вчера"}).status_code == 422
     r = staff["first"].put(
@@ -142,7 +139,7 @@ def test_no_order_before_the_procedure_is_approved(client, staff):
     assert audited("watch.procedure_updated", "") >= 1
 
 
-def test_order_needs_reason_term_and_a_second_officer(client, ready):
+def test_order_needs_reason_and_term_and_takes_effect_at_once(client, ready):
     first, second = ready["first"], ready["second"]
     name = "petrov-" + uuid4().hex[:6]
     identity, headers = watched_agent(client, "KAZUTB\\" + name)
@@ -153,32 +150,19 @@ def test_order_needs_reason_term_and_a_second_officer(client, ready):
     assert place(first, username=name, basis="curiosity").status_code == 422
     assert place(first, reason=REASON).status_code == 422  # neither a user nor a computer
     assert place(first, username=name, basis="open_incident").status_code == 422  # no incident named
-    # The system administrator has no part in special control.
-    assert place(client, username=name).status_code == 403
-    assert client.get("/api/v1/watch/orders").status_code == 403
 
+    # One role, duties not separated: the administrator who places the order puts it into effect.
     r = place(first, username=name)
     assert r.status_code == 201, r.text
-    order = r.json()
-    assert order["status"] == "pending" and order["requested_by"] == first.username and order["number"].startswith("OK-")
-    assert place(first, username=name.upper()).status_code == 409  # one order per person at a time
-    # Nothing is recorded while the order waits for the second signature.
-    assert client.get("/api/v1/agents/policy", headers=headers).json()["watch"] == []
-    assert second.get("/api/v1/watch/attention").json()["pending_approval"] >= 1
-
-    own = approve(first, order["id"])
-    assert own.status_code == 403 and "другой" in own.json()["detail"]
-    assert ready["auditor"].post("/api/v1/watch/orders/" + order["id"] + "/decision", json={"approve": True, "comment": "Согласен"}).status_code == 403
-    assert second.post("/api/v1/watch/orders/" + order["id"] + "/decision", json={"approve": True, "comment": ""}).status_code == 422
-
-    r = approve(second, order["id"])
-    assert r.status_code == 200, r.text
     active = r.json()
-    assert active["status"] == "active" and active["approver"] == second.username
+    order = active
+    assert active["status"] == "active" and active["requested_by"] == first.username and active["approver"] == first.username
+    assert active["number"].startswith("OK-")
     started, expires = datetime.fromisoformat(active["starts_at"]), datetime.fromisoformat(active["expires_at"])
     assert expires - started == timedelta(days=5)
     assert [x["action"] for x in active["history"]] == ["requested", "approved"]
-    assert approve(second, order["id"]).status_code == 409
+    assert place(first, username=name.upper()).status_code == 409  # one order per person at a time
+    assert approve(second, order["id"]).status_code == 409  # nothing is left to decide
     assert audited("watch.requested", order["id"]) == 1 and audited("watch.approved", order["id"]) == 1
 
     watch = client.get("/api/v1/agents/policy", headers=headers).json()["watch"]
@@ -190,27 +174,22 @@ def test_order_needs_reason_term_and_a_second_officer(client, ready):
     assert client.get("/api/v1/agents/policy", headers=other).json()["watch"] == []
     _, old = watched_agent(client, "KAZUTB\\" + name, capabilities=("usb.audit",))
     assert client.get("/api/v1/agents/policy", headers=old).json()["watch"] == []
-    # The register is open to the auditor, and so are the audit records about it; the system administrator,
-    # who reads the rest of the audit log, does not learn who is under special control.
-    listed = ready["auditor"].get("/api/v1/watch/orders", params={"q": name}).json()
+    # Every administrator, the bootstrap one included, sees the register and the audit records about it.
+    listed = client.get("/api/v1/watch/orders", params={"q": name}).json()
     assert [x["id"] for x in listed] == [order["id"]]
-    seen = ready["auditor"].get("/api/v1/audit-log", params={"q": "watch."}).json()
+    seen = client.get("/api/v1/audit-log", params={"q": "watch."}).json()
     assert any(x["action"] == "watch.approved" and x["target"] == order["id"] for x in seen)
-    assert client.get("/api/v1/audit-log", params={"q": "watch."}).json() == []
-    assert not any(x["action"].startswith("watch.") for x in client.get("/api/v1/audit-log").json())
-    assert client.get("/api/v1/watch/attention").json() == {"pending_approval": 0, "expiring": 0}
+    assert client.get("/api/v1/watch/attention").json()["pending_approval"] == 0
 
 
-def test_rejection_and_withdrawal(client, ready):
-    first, second = ready["first"], ready["second"]
-    rejected = place(first, username="sidorov-" + uuid4().hex[:6]).json()
-    r = approve(second, rejected["id"], yes=False)
-    assert r.status_code == 200 and r.json()["status"] == "rejected"
-    withdrawn = place(first, username="sidorov-" + uuid4().hex[:6]).json()
-    r = first.post("/api/v1/watch/orders/" + withdrawn["id"] + "/end", json={"outcome": "Постановка подана по ошибке"})
-    assert r.status_code == 200 and r.json()["status"] == "cancelled"
-    assert approve(second, withdrawn["id"]).status_code == 409
-    assert first.post("/api/v1/watch/orders/" + rejected["id"] + "/end", json={"outcome": "Уже отклонена"}).status_code == 409
+def test_early_end(client, ready):
+    first = ready["first"]
+    order = place(first, username="sidorov-" + uuid4().hex[:6]).json()
+    assert first.post("/api/v1/watch/orders/" + order["id"] + "/end", json={"outcome": ""}).status_code == 422
+    r = first.post("/api/v1/watch/orders/" + order["id"] + "/end", json={"outcome": "Проверка завершена досрочно"})
+    assert r.status_code == 200 and r.json()["status"] == "ended", r.text
+    assert first.post("/api/v1/watch/orders/" + order["id"] + "/end", json={"outcome": "Ещё раз"}).status_code == 409
+    assert audited("watch.ended", order["id"]) == 1
 
 
 # ---------- recording ----------
@@ -261,14 +240,12 @@ def test_recording_is_sealed_and_replayed_only_with_a_reason(client, ready):
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == image
     # The permission to view belongs to a person: another officer states a reason of their own.
     assert first.get(picture, params={"access": access}).status_code == 403
-    # The auditor sees who looked and why, but not the recording; the system administrator sees neither.
+    # The log shows who looked and why; another administrator's access does not open the pictures for anyone else.
     log = auditor.get("/api/v1/watch/orders/" + order["id"] + "/access-log")
     assert log.status_code == 200, log.text
     assert [(x["viewer"], x["frames_viewed"]) for x in log.json()] == [(second.username, 1)]
-    assert auditor.post("/api/v1/watch/orders/" + order["id"] + "/access", json={"reason": "Плановая проверка журнала"}).status_code == 403
     assert auditor.get(picture, params={"access": access}).status_code == 403
     assert client.get(picture, params={"access": access}).status_code == 403
-    assert client.get("/api/v1/watch/orders/" + order["id"] + "/access-log").status_code == 403
     assert audited("watch.recordings_opened", order["id"]) == 1
     # A viewing does not last: half an hour later the reason is asked again.
     with Session() as db:
@@ -493,10 +470,8 @@ def test_extension_is_a_new_decision(client, ready):
     r = place(second, extends_id=order["id"], reason="Проверка не завершена: ждём ответа от подразделения", days=30)
     assert r.status_code == 201, r.text
     extension = r.json()
-    assert extension["username"] == name and extension["extends_id"] == order["id"] and extension["status"] == "pending"
-    assert place(second, extends_id=order["id"], reason=REASON, days=10).status_code == 409
-    assert approve(second, extension["id"]).status_code == 403  # the one who asks does not decide
-    r = approve(first, extension["id"])
-    assert r.status_code == 200 and r.json()["status"] == "active"
+    # The extension is a new order in force at once; the one it prolongs ends here.
+    assert extension["username"] == name and extension["extends_id"] == order["id"] and extension["status"] == "active"
+    assert place(second, extends_id=order["id"], reason=REASON, days=10).status_code == 409  # the extension is in force
     previous = next(x for x in first.get("/api/v1/watch/orders", params={"q": name}).json() if x["id"] == order["id"])
     assert previous["status"] == "ended" and extension["number"] in previous["outcome"]

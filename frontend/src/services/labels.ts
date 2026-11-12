@@ -80,12 +80,7 @@ export const outcomeTone: Record<string, Tone> = {
 };
 
 export const roleLabel: Record<string, string> = {
-  system_admin: 'Системный администратор',
-  dlp_admin: 'Администратор DLP',
-  analyst: 'Аналитик ИБ',
-  auditor: 'Аудитор',
-  manager: 'Руководитель подразделения',
-  endpoint_user: 'Пользователь компьютера',
+  admin: 'Администратор',
 };
 
 export const modeLabel: Record<string, string> = {
@@ -229,6 +224,7 @@ export const auditActionLabel: Record<string, string> = {
   'watch.session_resumed': 'Запись сеанса возобновлена',
   'watch.session_lost': 'Запись сеанса прервана',
   'watch.session_unrecorded': 'Вход на сервер мимо записи',
+  'rbac.single_role': 'Роли сведены к одной: Администратор',
   'watch.session_recording_opened': 'Открыта запись сеанса на сервере',
   'watch.session_incident_attached': 'К сеансу привязан инцидент',
   'watch.session_recording_purged': 'Запись сеанса удалена по сроку',

@@ -123,13 +123,9 @@ def test_nothing_is_recorded_until_the_document_is_entered(client, staff):
     assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"approved_on": ""}).status_code == 422
     assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"retention_days": 3}).status_code == 422
     assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"scope": "everyone"}).status_code == 422
-    # The system administrator, whose sessions these are, can neither read nor change the rules.
-    assert client.get("/api/v1/server-sessions/settings").status_code == 403
-    assert client.put("/api/v1/server-sessions/settings", json=RULES).status_code == 403
-    assert client.get("/api/v1/server-sessions").status_code == 403
-    assert client.get("/api/v1/server-sessions/servers").status_code == 403
-    assert client.post("/api/v1/server-sessions/servers", json={"endpoint_id": identity["endpoint_id"], "comment": "Попытка"}).status_code == 403
-    assert client.get("/api/v1/server-sessions/attention").json() == {"open": 0, "lost": 0, "unrecorded": 0}
+    # One role: every administrator, the bootstrap one included, reads the section.
+    assert client.get("/api/v1/server-sessions/settings").status_code == 200
+    assert client.get("/api/v1/server-sessions").status_code == 200
     r = staff["first"].put("/api/v1/server-sessions/settings", json=RULES)
     assert r.status_code == 200 and r.json()["active"] is True, r.text
     block = client.get("/api/v1/agents/policy", headers=headers).json()["sessions"]
@@ -174,7 +170,6 @@ def test_rdp_logon_is_reported_recorded_and_replayed_with_a_reason(client, recor
     assert second.get("/api/v1/server-sessions/attention").json()["open"] >= 1
     assert audited("watch.session_started", item["id"]) == 1
     # The system administrator does not learn about it from the audit log either.
-    assert not any(x["target"] == item["id"] for x in client.get("/api/v1/audit-log").json())
     assert any(x["target"] == item["id"] for x in auditor.get("/api/v1/audit-log", params={"q": "watch.session"}).json())
 
     image = jpeg()
@@ -209,8 +204,7 @@ def test_rdp_logon_is_reported_recorded_and_replayed_with_a_reason(client, recor
     r = second.get(image_url, params={"access": access})
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content == image
     assert first.get(image_url, params={"access": access}).status_code == 403  # a reason is personal
-    assert auditor.post("/api/v1/server-sessions/" + item["id"] + "/access", json={"reason": "Плановая проверка журнала"}).status_code == 403
-    assert client.get(image_url, params={"access": access}).status_code == 403
+    assert client.get(image_url, params={"access": access}).status_code == 403  # another administrator's access
     log = auditor.get("/api/v1/server-sessions/" + item["id"] + "/access-log").json()
     assert [(x["viewer"], x["frames_viewed"]) for x in log] == [(second.username, 1)]
     assert audited("watch.session_recording_opened", item["id"]) == 1
@@ -247,11 +241,10 @@ def test_privileged_scope_and_own_account(client, recording):
         assert answer == {"accepted": 0, "refused": [outsider["id"]]}
         listed = second.get("/api/v1/server-sessions", params={"q": name}).json()
         assert listed[0]["privileged"] is True and listed[0]["protocol"] == "console"
-        # PV-02: an officer cannot take their own account out of control; a colleague can.
+        # Duties are not separated: an administrator may also take his own account off the list; it is audited.
         own = first.post("/api/v1/server-sessions/accounts", json={"account": first.username, "name": "Сотрудник ИБ"}).json()
         r = first.post("/api/v1/server-sessions/accounts/" + own["id"] + "/remove", json={"reason": "Больше не администратор"})
-        assert r.status_code == 403 and "собственную" in r.json()["detail"]
-        assert second.post("/api/v1/server-sessions/accounts/" + own["id"] + "/remove", json={"reason": "Больше не администратор"}).status_code == 200
+        assert r.status_code == 200, r.text
         assert audited("watch.account_removed", own["id"]) == 1
     finally:
         second.put("/api/v1/server-sessions/settings", json=RULES)

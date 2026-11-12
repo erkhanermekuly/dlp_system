@@ -39,7 +39,7 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
         setBusy(true);
         try {
           const order = await api<Row>('/watch/orders', 'POST', body);
-          notify(`Постановка ${order.number} отправлена на утверждение`, 'success');
+          notify(`Постановка ${order.number} введена в действие`, 'success');
           onSaved?.(order);
           onClose();
         } catch (problem) {
@@ -50,7 +50,7 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
       }}
       actions={
         <Button appearance="primary" type="submit" disabled={busy || !ready}>
-          Отправить на утверждение
+          Ввести в действие
         </Button>
       }
     >
@@ -130,10 +130,10 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
             <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={rules.data?.interval_seconds ?? 15} key={rules.data?.interval_seconds ?? 0} required />
           </Field>
         </FormGrid>
-        <Field label="Обоснование" required hint="Что произошло и что предстоит проверить. Текст увидят утверждающий сотрудник и аудитор.">
+        <Field label="Обоснование" required hint="Что произошло и что предстоит проверить. Текст сохраняется в реестре и в журнале аудита.">
           <Textarea name="reason" required minLength={10} maxLength={2000} rows={4} />
         </Field>
-        <Note>Постановка вступит в силу только после утверждения другим сотрудником с правом утверждения. Срок отсчитывается от утверждения.</Note>
+        <Note>Постановка вступает в силу сразу: агент начнёт запись при следующем обращении к серверу. Срок отсчитывается от момента постановки.</Note>
       </Stack>
     </Modal>
   );

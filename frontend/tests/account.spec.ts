@@ -26,7 +26,7 @@ test('account: a locked account is told what to do, then password change and MFA
 
   // An administrator creates the account and issues a temporary password: the next sign-in must change it.
   expect((await request.post('/api/v1/auth/login', { data: { username: 'admin', password: adminPassword } })).ok()).toBe(true);
-  expect((await request.post('/api/v1/users', { data: { username, name: 'Сотрудник с временным паролем', password: 'Initial-Browser-Password-0!', role: 'analyst' } })).status()).toBe(201);
+  expect((await request.post('/api/v1/users', { data: { username, name: 'Сотрудник с временным паролем', password: 'Initial-Browser-Password-0!', role: 'admin' } })).status()).toBe(201);
   const created = ((await (await request.get('/api/v1/users')).json()) as Array<{ id: string; username: string }>).find((user) => user.username === username)!;
   expect((await request.post(`/api/v1/users/${created.id}/reset-password`, { data: { new_password: temporary } })).ok()).toBe(true);
 

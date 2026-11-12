@@ -286,16 +286,11 @@ func addUser(c *core.Ctx) (any, error) {
 	v.That(core.IsRole(body.Role), "role", "Неизвестная роль")
 	v.Len("department", body.Department, 0, 200)
 	v.Max("extra_roles", len(body.ExtraRoles), 5)
-	manager := body.Role == "manager"
 	for _, role := range body.ExtraRoles {
 		v.That(core.IsRole(role), "extra_roles", "Неизвестная роль")
-		manager = manager || role == "manager"
 	}
 	if err := v.Err(); err != nil {
 		return nil, err
-	}
-	if manager && body.Department == "" {
-		return nil, core.Fail(http.StatusUnprocessableEntity, "Руководителю требуется подразделение")
 	}
 	for _, reserved := range core.ServiceActors {
 		if strings.ToLower(body.Username) == reserved {
@@ -338,7 +333,7 @@ func enableUser(c *core.Ctx) (any, error) {
 		return nil, core.Invalid("enabled", "Поле обязательно")
 	}
 	// The administrators are locked first: two of them switching each other off at the same moment must not both succeed.
-	administrators, err := core.Column[string](c.Tx, "SELECT id FROM users WHERE enabled=? AND role='system_admin' ORDER BY id"+c.Tx.ForUpdate(), true)
+	administrators, err := core.Column[string](c.Tx, "SELECT id FROM users WHERE enabled=? AND role=? ORDER BY id"+c.Tx.ForUpdate(), true, core.AdminRole)
 	if err != nil {
 		return nil, err
 	}
@@ -364,8 +359,8 @@ func enableUser(c *core.Ctx) (any, error) {
 		return nil, core.NotFound()
 	case user.ID == c.User.ID:
 		return nil, core.Fail(http.StatusConflict, "Нельзя отключить собственную учётную запись")
-	case !*body.Enabled && user.Enabled && user.Role == "system_admin" && len(administrators) <= 1:
-		return nil, core.Fail(http.StatusConflict, "Нельзя отключить последнего действующего системного администратора")
+	case !*body.Enabled && user.Enabled && user.Role == core.AdminRole && len(administrators) <= 1:
+		return nil, core.Fail(http.StatusConflict, "Нельзя отключить последнего действующего администратора")
 	}
 	user.Enabled = *body.Enabled
 	if _, err := c.Tx.Exec("UPDATE users SET enabled=? WHERE id=?", user.Enabled, user.ID); err != nil {

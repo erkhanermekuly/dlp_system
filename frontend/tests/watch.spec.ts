@@ -1,22 +1,23 @@
 import { expect, test } from '@playwright/test';
 import { capture, choose, expectNoHorizontalScroll, open, signIn, watchErrors } from './helpers';
 
-// The demo fixture has two information security officers (the administrator's password), an order in force
-// with a drawn recording (OK-DEMO0001), an order that waits for a decision (OK-DEMO0002) and a finished one.
+// The demo fixture has two administrators besides admin (the administrator's password), an order in force with a
+// drawn recording (OK-DEMO0001), an order placed before orders took effect at once and still waiting for a decision
+// (OK-DEMO0002), and a finished one. There is one role: the administrator, who is the information security officer.
 
-test('special control: the second officer decides, recordings open only with a reason', async ({ page }) => {
+test('special control: the administrator places and decides, recordings open only with a reason', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page, 'ib.aigerim');
   const navigation = page.getByRole('navigation', { name: 'Разделы консоли' });
-  // A colleague's order waits for this officer: the navigation says so.
+  // An order waits for a decision: the navigation says so.
   await expect(navigation.getByRole('button', { name: 'Особый контроль', exact: true })).toContainText('1');
   await open(page, 'Особый контроль');
   const views = page.getByRole('group', { name: 'Вид реестра' });
   await expect(views.getByRole('button', { name: /Текущие/ })).toContainText('2');
   await capture(page, 'watch-register');
 
-  // The decision of the second officer
-  await views.getByRole('button', { name: /Ждут моего решения/ }).click();
+  // The decision on the waiting order
+  await views.getByRole('button', { name: /Ждут решения/ }).click();
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.locator('tbody tr').first().click();
   const card = page.getByRole('dialog');
@@ -61,16 +62,16 @@ test('special control: the second officer decides, recordings open only with a r
   await expect(card.locator('tbody tr').filter({ hasText: 'ib.aigerim' })).toHaveCount(1);
   await card.getByRole('button', { name: 'Закрыть' }).click();
 
-  // A new order: reason and term, then it waits for the colleague
+  // A new order: reason and term, and it is in force at once
   await page.getByRole('button', { name: 'Поставить под контроль' }).click();
   const dialog = page.getByRole('dialog', { name: 'Постановка под особый контроль' });
   await dialog.getByLabel('Учётная запись Windows').fill('demo.user5');
   await choose(dialog.getByLabel('Компьютер'), 'DEMO-PC-005 · demo.user5');
   await dialog.getByLabel('Обоснование').fill('Служебная проверка по обращению руководителя подразделения');
   await capture(page, 'watch-place');
-  await dialog.getByRole('button', { name: 'Отправить на утверждение' }).click();
-  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'отправлена на утверждение' })).toBeVisible();
-  await expect(card.getByText('Утвердить собственную постановку нельзя', { exact: false })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Ввести в действие' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'введена в действие' })).toBeVisible();
+  await expect(card.locator('.dlp-tone').filter({ hasText: 'Действует' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Утвердить' })).toHaveCount(0);
   await card.getByRole('button', { name: 'Закрыть' }).click();
 
@@ -92,14 +93,12 @@ test('special control: the second officer decides, recordings open only with a r
   expect(errors).toEqual([]);
 });
 
-test('special control is closed to the system administrator', async ({ page }) => {
+test('one role: the bootstrap administrator also works with special control and sees its audit', async ({ page }) => {
   await signIn(page);
-  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Особый контроль', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Особый контроль', exact: true })).toBeVisible();
   await page.goto('/#/watch');
-  await expect(page.getByText('Раздел недоступен для вашей роли')).toBeVisible();
-  // The audit log does not tell who is under special control either
+  await expect(page.getByRole('heading', { level: 1, name: 'Особый контроль' })).toBeVisible();
   await page.goto('/#/audit');
   await expect(page.getByRole('heading', { level: 1, name: 'Журнал аудита' })).toBeVisible();
-  await expect(page.locator('tbody tr').first()).toBeVisible();
-  await expect(page.getByText(/Особый контроль/)).toHaveCount(0);
+  await expect(page.getByText(/Особый контроль/).first()).toBeVisible();
 });

@@ -158,14 +158,14 @@ def test_backup_service_scope_idempotency_and_future_validation(client, monkeypa
 
 
 def test_access_change_revokes_sessions_and_rejects_stale_edit(client):
-    name, password, user_id = user(client, "analyst")
+    name, password, user_id = user(client)
     with TestClient(app) as staff:
         login(staff, name, password)
         row = next(r for r in client.get("/api/v1/users").json() if r["id"] == user_id)
         update = {
-            "role": "manager",
+            "role": "admin",
             "department": "Scoped Department",
-            "name": "Department manager",
+            "name": "Department officer",
             "expected_version": row["access_version"],
             "reason": "Approved change of responsibility",
         }
@@ -174,32 +174,33 @@ def test_access_change_revokes_sessions_and_rejects_stale_edit(client):
         assert staff.get("/api/v1/auth/me").status_code == 401
         assert client.put("/api/v1/users/" + user_id + "/access", json=update).status_code == 409
         login(staff, name, password)
-        assert staff.get("/api/v1/events").status_code == 403
-        assert staff.get("/api/v1/reports/summary").status_code == 200
+        assert staff.get("/api/v1/events").status_code == 200
 
 
-def test_self_access_and_invalid_manager_are_rejected(client):
+def test_one_role_only_and_own_details(client):
+    """There is one role; a role that no longer exists is refused. Duties are not separated: an administrator may
+    edit his own details, but stays an administrator."""
     me = client.get("/api/v1/auth/me").json()
     body = {
-        "role": "analyst",
-        "department": "",
+        "role": "admin",
+        "department": "ИБ",
         "name": me["name"],
         "expected_version": me["access_version"],
-        "reason": "Cannot remove own administrator",
+        "reason": "Own department entered",
     }
-    assert client.put("/api/v1/users/" + me["id"] + "/access", json=body).status_code == 409
+    r = client.put("/api/v1/users/" + me["id"] + "/access", json=body)
+    assert r.status_code == 200, r.text
+    login(client, "admin", "Test-Password-Only-123!")  # own access changed: own sessions are revoked too
     name, password, uid = user(client)
     row = next(r for r in client.get("/api/v1/users").json() if r["id"] == uid)
-    assert (
-        client.put(
-            "/api/v1/users/" + uid + "/access",
-            json=body | {"role": "manager", "expected_version": row["access_version"]},
-        ).status_code
-        == 422
-    )
+    for role in ("manager", "analyst", "system_admin", "auditor"):
+        r = client.put("/api/v1/users/" + uid + "/access", json=body | {"role": role, "expected_version": row["access_version"]})
+        assert r.status_code == 422, role
+    assert client.post("/api/v1/users", json={"username": "x-" + uuid4().hex[:6], "name": "X", "password": "Some-Password-123456!",
+                                              "role": "auditor"}).status_code == 422
 
 
-def test_readiness_export_integrity_and_auditor_permissions(client):
+def test_readiness_export_integrity(client):
     report = client.get("/api/v1/operations/readiness/download")
     assert report.status_code == 200, report.text
     body = report.json()
@@ -211,13 +212,9 @@ def test_readiness_export_integrity_and_auditor_permissions(client):
     )
     body["report"]["fleet"]["offline"] = 123456
     assert client.post("/api/v1/operations/readiness/verify", json=body).json()["valid"] is False
-    name, password, _ = user(client, "auditor")
     client.post("/api/v1/auth/logout")
-    login(client, name, password)
-    assert client.get("/api/v1/operations/readiness").status_code == 200
-    assert client.get("/api/v1/operations/readiness/download").status_code == 403
-    assert client.post("/api/v1/operations/check").status_code == 403
-    assert client.get("/api/v1/operations/backups").status_code == 403
+    assert client.get("/api/v1/operations/readiness").status_code == 401
+    assert client.get("/api/v1/operations/backups").status_code == 401
 
 
 def test_monitor_settings_validate_priorities(client):
@@ -236,7 +233,7 @@ def test_access_revision_survives_change_back_to_original(client):
     name, password, uid = user(client)
     original = next(r for r in client.get("/api/v1/users").json() if r["id"] == uid)
     fields = {
-        "role": "manager",
+        "role": "admin",
         "department": "Temporary department",
         "name": original["name"],
         "expected_version": original["access_version"],

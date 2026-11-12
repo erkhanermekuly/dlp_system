@@ -41,7 +41,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 		} else if taken != "" {
 			continue
 		}
-		user := core.User{ID: core.UID(), Username: officer.login, Name: officer.name, Password: core.HashPassword(password), Role: "analyst", Enabled: true}
+		user := core.User{ID: core.UID(), Username: officer.login, Name: officer.name, Password: core.HashPassword(password), Role: core.AdminRole, Enabled: true}
 		if err := core.Insert(t, "users", &user); err != nil {
 			return err
 		}

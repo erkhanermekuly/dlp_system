@@ -21,7 +21,7 @@ def event(details, channel="usb"):
     return {"event_id": str(uuid4()), "event_type": channel + ".observed", "occurred_at": now(), "details": details}
 
 
-def user(c, role="analyst"):
+def user(c, role="admin"):
     name = "test-" + str(uuid4())[:8]
     password = "Enterprise-Test-Password-123!"
     r = c.post("/api/v1/users", json={"username": name, "name": "Test User", "password": password, "role": role})
@@ -107,24 +107,14 @@ def test_unknown_usb_does_not_claim_untrusted(client):
     assert "trusted" not in row["details"]
 
 
-def test_approval_separation_of_duties(client):
-    analyst, password, _ = user(client)
-    client.post("/api/v1/auth/logout")
-    login(client, analyst, password)
+def test_approval_decided_by_any_administrator_once(client):
+    """One role, duties not separated: the administrator who asked may also decide; a decision is taken once."""
     r = client.post(
         "/api/v1/approvals",
         json={"serial": "APPROVAL-" + str(uuid4()), "reason": "Temporary research transfer", "expires_at": future()},
     )
     assert r.status_code == 201
     aid = r.json()["id"]
-    assert (
-        client.post(
-            "/api/v1/approvals/" + aid + "/decision", json={"decision": "approved", "comment": "Approved by analyst"}
-        ).status_code
-        == 403
-    )
-    client.post("/api/v1/auth/logout")
-    login(client, "admin", "Test-Password-Only-123!")
     assert (
         client.post(
             "/api/v1/approvals/" + aid + "/decision",
@@ -166,11 +156,9 @@ def test_evidence_encryption_download_hold_and_rbac(client):
         ).status_code
         == 200
     )
-    auditor, password, _ = user(client, "auditor")
     client.post("/api/v1/auth/logout")
-    login(client, auditor, password)
-    assert client.get("/api/v1/evidence/" + eid + "/download").status_code == 403
-    assert client.get("/api/v1/incidents/" + i["id"] + "/evidence").status_code == 403
+    assert client.get("/api/v1/evidence/" + eid + "/download").status_code == 401
+    assert client.get("/api/v1/incidents/" + i["id"] + "/evidence").status_code == 401
 
 
 def test_audit_tampering_detected(client):
@@ -330,22 +318,15 @@ def test_password_reset_revokes_and_gates(client):
     assert client.get("/api/v1/events").status_code == 200
 
 
-def test_critical_policy_requires_independent_review(client):
+def test_critical_policy_requires_an_explicit_confirmation(client):
+    """A critical or blocking version is published only after it was confirmed; duties are not separated, so its
+    author may confirm it himself. A confirmation holds for that version only."""
     p = make_policy(client, severity="critical", condition="any", value=str(uuid4()))
     assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 422
+    assert client.post("/api/v1/policies/" + p["id"] + "/review", json={"version": 2, "comment": "Not this version"}).status_code == 404
     assert (
         client.post(
-            "/api/v1/policies/" + p["id"] + "/review", json={"version": 1, "comment": "Author tries own approval"}
-        ).status_code
-        == 409
-    )
-    reviewer, password, _ = user(client, "dlp_admin")
-    client.post("/api/v1/auth/logout")
-    login(client, reviewer, password)
-    assert (
-        client.post(
-            "/api/v1/policies/" + p["id"] + "/review",
-            json={"version": 1, "comment": "Independently checked synthetic policy"},
+            "/api/v1/policies/" + p["id"] + "/review", json={"version": 1, "comment": "Author confirms the synthetic policy"}
         ).status_code
         == 200
     )
@@ -386,9 +367,6 @@ def test_enforcement_requires_evidence_capability_and_review(client):
         value=str(uuid4()),
     )
     assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 422
-    reviewer, password, _ = user(client, "dlp_admin")
-    client.post("/api/v1/auth/logout")
-    login(client, reviewer, password)
     assert (
         client.post(
             "/api/v1/policies/" + p["id"] + "/review",

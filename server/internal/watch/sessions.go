@@ -335,10 +335,6 @@ func removeAccount(c *core.Ctx) (any, error) {
 	if row == nil {
 		return nil, core.NotFound()
 	}
-	// PV-02: nobody takes their own account out of control.
-	if row.Account == core.AccountName(c.User.Username) {
-		return nil, core.Fail(http.StatusForbidden, "Убрать из перечня собственную учётную запись нельзя: это делает другой сотрудник")
-	}
 	if _, err := c.Tx.Exec("DELETE FROM privileged_accounts WHERE id=?", row.ID); err != nil {
 		return nil, err
 	}

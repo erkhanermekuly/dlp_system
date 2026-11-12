@@ -165,8 +165,6 @@ func reviewPolicy(c *core.Ctx) (any, error) {
 		return nil, core.NotFound()
 	case *body.Version != policy.Version:
 		return nil, core.Fail(http.StatusConflict, "Проверьте актуальную версию")
-	case version.Author == c.User.Username:
-		return nil, core.Fail(http.StatusConflict, "Автор не может согласовать собственное изменение")
 	}
 	review := core.PolicyReview{ID: core.UID(), PolicyID: policy.ID, Version: policy.Version, Reviewer: c.User.Username, Comment: body.Comment, ReviewedAt: core.Now()}
 	if err := core.Insert(c.Tx, "policy_reviews", &review); err != nil {
