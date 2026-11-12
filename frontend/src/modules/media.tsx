@@ -305,12 +305,39 @@ function Approvals() {
 }
 
 const accessTerms: [number, string][] = [
-  [1, '1 час'],
-  [4, '4 часа'],
-  [8, 'до конца рабочего дня (8 часов)'],
-  [24, 'сутки'],
-  [168, 'неделя'],
+  [15, '15 минут'],
+  [30, '30 минут'],
+  [60, '1 час'],
+  [240, '4 часа'],
+  [480, 'до конца рабочего дня (8 часов)'],
+  [1440, 'сутки'],
 ];
+
+/** The term of access in minutes: one of the usual terms, or any number of minutes. */
+function TermField() {
+  const [choice, setChoice] = useState('30');
+  return (
+    <>
+      <Field label="На какой срок" hint="По истечении срока носитель снова блокируется">
+        <Select name="term" value={choice} onChange={(_, data) => setChoice(data.value)}>
+          {accessTerms.map(([minutes, label]) => (
+            <option key={minutes} value={minutes}>
+              {label}
+            </option>
+          ))}
+          <option value="other">Другой срок…</option>
+        </Select>
+      </Field>
+      {choice === 'other' && (
+        <Field label="Сколько минут" required>
+          <Input name="term_minutes" type="number" min={1} max={527040} defaultValue="10" required />
+        </Field>
+      )}
+    </>
+  );
+}
+
+const termOf = (values: Record<string, unknown>) => Number(values.term === 'other' ? values.term_minutes : values.term);
 
 /**
  * Removable media are closed by default: the agent takes away a medium that is not allowed on its computer, and
@@ -318,7 +345,7 @@ const accessTerms: [number, string][] = [
  * (or refuses), sees what is open now and closes it early.
  */
 function Access() {
-  const { can, notify } = useApp();
+  const { can, notify, refreshCounters } = useApp();
   const requests = useLoader<Row[]>(() => api('/approvals'), [], 15);
   const grants = useLoader<Row[]>(() => api('/media-grants'), [], 15);
   const [decide, setDecide] = useState<{ request: Row; decision: 'approved' | 'rejected' } | null>(null);
@@ -332,6 +359,7 @@ function Access() {
       notify(done, 'success');
       close();
       await Promise.all([requests.reload(), grants.reload()]);
+      refreshCounters();
     } catch (problem) {
       notify((problem as Error).message, 'error');
     } finally {
@@ -395,17 +423,7 @@ function Access() {
         ),
     },
   ];
-  const term = (
-    <Field label="На какой срок">
-      <Select name="hours" defaultValue="8">
-        {accessTerms.map(([hours, label]) => (
-          <option key={hours} value={hours}>
-            {label}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
+  const term = <TermField />;
   return (
     <Stack>
       <ErrorBar message={requests.error ?? grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
@@ -443,7 +461,7 @@ function Access() {
           onSubmit={(target) => {
             const values = formValues(target);
             void submit(
-              () => api('/approvals/' + decide.request.id + '/decision', 'POST', { decision: decide.decision, comment: values.comment, hours: Number(values.hours ?? 8) }),
+              () => api('/approvals/' + decide.request.id + '/decision', 'POST', { decision: decide.decision, comment: values.comment, minutes: decide.decision === 'approved' ? termOf(values) : undefined }),
               decide.decision === 'approved' ? 'Доступ открыт: человеку нужно вставить носитель заново' : 'Запрос отклонён',
               () => setDecide(null),
             );
@@ -469,7 +487,7 @@ function Access() {
           onClose={() => setOpen(false)}
           onSubmit={(target) => {
             const values = formValues(target);
-            void submit(() => api('/media-grants', 'POST', { serial: values.serial, endpoint_id: values.endpoint_id, hours: Number(values.hours), reason: values.reason }), 'Доступ открыт', () => setOpen(false));
+            void submit(() => api('/media-grants', 'POST', { serial: values.serial, endpoint_id: values.endpoint_id, minutes: termOf(values), reason: values.reason }), 'Доступ открыт', () => setOpen(false));
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { Alert, App as AntApp, Button, ConfigProvider, Spin, theme as antdTheme } from 'antd';
 import ruRU from 'antd/locale/ru_RU';
 import { api, type Row } from './services/api';
@@ -54,7 +54,9 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0 });
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0 });
+  // Requests for access to a medium this console has already told the officer about.
+  const toldRequests = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     api<Row>('/auth/me')
@@ -95,13 +97,19 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     const holds = (permission: string) => Boolean(me.permissions?.includes(permission));
     if (holds('read'))
       Promise.all([api<Row[]>('/incidents'), api<Row[]>('/notifications')])
-        .then(([incidents, notifications]) =>
+        .then(([incidents, notifications]) => {
+          const requests = notifications.filter((notification) => notification.kind === 'media_request');
+          // Somebody is waiting at a computer: say so at once, wherever in the console the officer is.
+          const told = toldRequests.current;
+          if (told) for (const request of requests) if (!told.has(request.id)) notification.open({ type: 'warning', title: String(request.title), description: 'Решение: «Съёмные носители» → «Доступ к носителям»', placement: 'bottomRight', duration: 15 });
+          toldRequests.current = new Set(requests.map((request) => String(request.id)));
           setCounters((now) => ({
             ...now,
             openIncidents: incidents.filter((incident) => !['closed', 'false_positive'].includes(incident.status)).length,
             unread: notifications.filter((notification) => !notification.read).length,
-          })),
-        )
+            media: requests.length,
+          }));
+        })
         .catch(() => undefined);
     // Special control: orders of a colleague that wait for this officer's decision, and own orders about to end.
     if (holds('watch') || holds('watch_approve'))
@@ -113,11 +121,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       api<Row>('/server-sessions/attention')
         .then((attention) => setCounters((now) => ({ ...now, sessions: Number(attention.open ?? 0) })))
         .catch(() => undefined);
-  }, [me, locked]);
+  }, [me, locked, notification]);
 
   useEffect(() => {
     refreshCounters();
-    const timer = window.setInterval(refreshCounters, 60000);
+    const timer = window.setInterval(refreshCounters, 15000);
     return () => window.clearInterval(timer);
   }, [refreshCounters]);
 

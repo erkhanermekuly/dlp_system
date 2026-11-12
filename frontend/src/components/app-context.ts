@@ -23,7 +23,7 @@ export interface AppState {
   /** Non-empty until the account is safe to use; only the profile page works, on the server side as well. */
   locked: Lock;
   /** Counters shown in the header and navigation. */
-  counters: { openIncidents: number; unread: number; watch: number; sessions: number };
+  counters: { openIncidents: number; unread: number; watch: number; sessions: number; media: number };
   refreshCounters: () => void;
   /** Reload /auth/me after the account changed (MFA enabled, password changed). */
   refreshMe: () => Promise<void>;

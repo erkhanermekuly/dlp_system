@@ -172,18 +172,21 @@ func requestApproval(c *core.Ctx) (any, error) {
 // decideApproval closes a request. The one who decides must not be the one who asked; an approval
 // puts the medium on the trusted list until the requested date.
 func decideApproval(c *core.Ctx) (any, error) {
-	body := struct {
+	var body struct {
 		Decision string `json:"decision"`
 		Comment  string `json:"comment"`
-		Hours    int    `json:"hours"` // for a request from a computer: how long the medium stays open there
-	}{Hours: 8}
+		// For a request from a computer: how long the medium stays open there. Minutes; hours are accepted as well.
+		Minutes int `json:"minutes"`
+		Hours   int `json:"hours"`
+	}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
+	minutes := termMinutes(body.Minutes, body.Hours)
 	var v core.Check
 	v.OneOf("decision", body.Decision, "approved", "rejected")
 	v.Len("comment", body.Comment, 5, 2000)
-	v.Range("hours", body.Hours, 1, 24*366)
+	v.Range("minutes", minutes, 1, maxTermMinutes)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -201,11 +204,11 @@ func decideApproval(c *core.Ctx) (any, error) {
 	decision := core.M{"by": c.User.Username, "at": core.Now(), "comment": body.Comment}
 	if body.Decision == "approved" && approval.EndpointID != "" {
 		// A request from a computer: the medium is opened on that computer only, for the hours given.
-		grant, err := grantMedia(c, approval.Serial, approval.EndpointID, body.Hours, body.Comment, approval.ID)
+		grant, err := grantMedia(c, approval.Serial, approval.EndpointID, minutes, body.Comment, approval.ID)
 		if err != nil {
 			return nil, err
 		}
-		decision["hours"], decision["grant_id"], decision["until"] = body.Hours, grant.ID, grant.ExpiresAt
+		decision["minutes"], decision["grant_id"], decision["until"] = minutes, grant.ID, grant.ExpiresAt
 	}
 	if _, err := t.Exec("UPDATE approval_requests SET status=?, decision=? WHERE id=?", body.Decision, core.ToJSON(decision), approval.ID); err != nil {
 		return nil, err
@@ -229,9 +232,22 @@ func decideApproval(c *core.Ctx) (any, error) {
 
 // ---- a medium opened on one computer ----
 
-// grantMedia opens a medium on a computer for a number of hours. A grant still in force for the same pair is ended:
-// the new term replaces it.
-func grantMedia(c *core.Ctx, serial, endpointID string, hours int, reason, requestID string) (*core.MediaGrant, error) {
+const maxTermMinutes = 366 * 24 * 60
+
+// termMinutes is the length of access in minutes: given in minutes, or in hours, or eight hours when neither is given.
+func termMinutes(minutes, hours int) int {
+	switch {
+	case minutes != 0:
+		return minutes
+	case hours != 0:
+		return hours * 60
+	}
+	return 8 * 60
+}
+
+// grantMedia opens a medium on a computer for a number of minutes. A grant still in force for the same pair is
+// ended: the new term replaces it.
+func grantMedia(c *core.Ctx, serial, endpointID string, minutes int, reason, requestID string) (*core.MediaGrant, error) {
 	endpoint, err := core.EndpointByID(c.Tx, endpointID)
 	if err != nil {
 		return nil, err
@@ -245,12 +261,12 @@ func grantMedia(c *core.Ctx, serial, endpointID string, hours int, reason, reque
 		return nil, err
 	}
 	grant := core.MediaGrant{ID: core.UID(), Serial: serial, EndpointID: endpointID, GrantedBy: c.User.Username, Reason: reason, RequestID: requestID,
-		CreatedAt: core.Stamp(now), ExpiresAt: core.Stamp(now.Add(time.Duration(hours) * time.Hour))}
+		CreatedAt: core.Stamp(now), ExpiresAt: core.Stamp(now.Add(time.Duration(minutes) * time.Minute))}
 	if err := core.Insert(c.Tx, "media_grants", &grant); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "media.access_granted", grant.ID, core.M{"serial": serial, "endpoint_id": endpointID, "hostname": endpoint.Hostname,
-		"hours": hours, "until": grant.ExpiresAt, "request_id": requestID}); err != nil {
+		"minutes": minutes, "until": grant.ExpiresAt, "request_id": requestID}); err != nil {
 		return nil, err
 	}
 	return &grant, nil
@@ -289,25 +305,27 @@ func mediaGrants(c *core.Ctx) (any, error) {
 
 // openMedia opens a medium on a computer without a request from it: the officer decides on their own.
 func openMedia(c *core.Ctx) (any, error) {
-	body := struct {
+	var body struct {
 		Serial     string `json:"serial"`
 		EndpointID string `json:"endpoint_id"`
+		Minutes    int    `json:"minutes"`
 		Hours      int    `json:"hours"`
 		Reason     string `json:"reason"`
-	}{Hours: 8}
+	}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
+	minutes := termMinutes(body.Minutes, body.Hours)
 	var v core.Check
 	v.Len("serial", body.Serial, 2, 200)
 	v.Pattern("serial", body.Serial, serialShape)
 	v.Len("endpoint_id", body.EndpointID, 1, 36)
-	v.Range("hours", body.Hours, 1, 24*366)
+	v.Range("minutes", minutes, 1, maxTermMinutes)
 	v.Len("reason", body.Reason, 5, 2000)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	grant, err := grantMedia(c, body.Serial, body.EndpointID, body.Hours, body.Reason, "")
+	grant, err := grantMedia(c, body.Serial, body.EndpointID, minutes, body.Reason, "")
 	if err != nil {
 		return nil, err
 	}
@@ -351,10 +369,29 @@ func notifications(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	out := []core.M{}
+	// A person waits at a computer for the officer to open a medium: shown first, and unread until it is decided.
+	waiting, err := core.Select[core.Approval](c.Tx, "SELECT * FROM approval_requests WHERE status='pending' AND endpoint_id<>'' AND expires_at>? ORDER BY created_at DESC LIMIT 100", core.Now())
+	if err != nil {
+		return nil, err
+	}
+	for _, request := range waiting {
+		details := request.Details.Map()
+		title := "Запрошен доступ к съёмному носителю: компьютер " + core.Truncate(text(details["hostname"]), 80) + ", пользователь " + request.Requester
+		if model := text(details["model"]); model != "" {
+			title += " · " + core.Truncate(model, 60)
+		}
+		out = append(out, core.M{"id": "media-" + request.ID, "kind": "media_request", "request_id": request.ID, "incident_id": "", "title": title,
+			"severity": "high", "created_at": request.CreatedAt, "read": false})
+	}
 	for _, row := range rows {
-		out = append(out, core.M{"id": row.ID, "incident_id": row.IncidentID, "title": row.Title, "severity": row.Severity, "created_at": row.CreatedAt, "read": read[row.ID]})
+		out = append(out, core.M{"id": row.ID, "kind": "incident", "incident_id": row.IncidentID, "title": row.Title, "severity": row.Severity, "created_at": row.CreatedAt, "read": read[row.ID]})
 	}
 	return out, nil
+}
+
+func text(value any) string {
+	s, _ := value.(string)
+	return s
 }
 
 func markRead(c *core.Ctx) (any, error) {

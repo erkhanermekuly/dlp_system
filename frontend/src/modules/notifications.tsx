@@ -8,9 +8,9 @@ import { IncidentSheet } from '../pages/IncidentsPage';
 
 /** Warnings about new incidents. Policies in Audit mode do not produce them. */
 export function NotificationsPage() {
-  const { notify, refreshCounters } = useApp();
+  const { notify, refreshCounters, navigate } = useApp();
   const [open, setOpen] = useState('');
-  const list = useLoader<Row[]>(() => api('/notifications'), [], 60);
+  const list = useLoader<Row[]>(() => api('/notifications'), [], 15);
 
   const markRead = async (id: string) => {
     try {
@@ -25,12 +25,25 @@ export function NotificationsPage() {
   const columns: Column<Row>[] = [
     { key: 'title', title: 'Предупреждение', render: (n) => <Cell primary={n.title} secondary={formatDateTime(n.created_at)} />, sort: (n) => n.created_at },
     { key: 'severity', title: 'Критичность', render: (n) => <SeverityBadge value={n.severity} />, width: '140px' },
-    { key: 'state', title: 'Состояние', render: (n) => <ToneBadge tone={n.read ? 'subtle' : 'danger'}>{n.read ? 'Прочитано' : 'Новое'}</ToneBadge>, width: '130px' },
+    {
+      key: 'state',
+      title: 'Состояние',
+      render: (n) => <ToneBadge tone={n.read ? 'subtle' : 'danger'}>{n.kind === 'media_request' ? 'Ждёт решения' : n.read ? 'Прочитано' : 'Новое'}</ToneBadge>,
+      width: '140px',
+    },
     {
       key: 'actions',
       title: '',
       width: '280px',
-      render: (n) => (
+      render: (n) =>
+        n.kind === 'media_request' ? (
+          // A person waits at a computer: the decision is taken where the requests are.
+          <Actions>
+            <Button size="small" appearance="primary" onClick={() => navigate('media')}>
+              Открыть запрос
+            </Button>
+          </Actions>
+        ) : (
         <Actions>
           <Button size="small" onClick={() => setOpen(n.incident_id)}>
             Открыть инцидент
@@ -48,7 +61,7 @@ export function NotificationsPage() {
   return (
     <Page
       title="Уведомления"
-      description="Предупреждения о новых инцидентах. Политики в режиме Audit предупреждений не создают."
+      description="Запросы доступа к съёмным носителям и предупреждения о новых инцидентах. Политики в режиме Audit предупреждений не создают."
       actions={
         <RefreshButton onClick={list.reload} />
       }

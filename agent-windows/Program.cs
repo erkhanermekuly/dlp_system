@@ -1215,6 +1215,26 @@ sealed class AgentWorker : BackgroundService
         var lastPurge = DateTimeOffset.MinValue;
         enforceMedia = EnforceMedia;
         EnforceMedia(); // the rules kept from the last exchange already apply, with or without the server
+        // Access is given for minutes: the moment it runs out is watched here, not left to the next exchange.
+        var mediaClock = Task.Run(
+            async () =>
+            {
+                while (!stoppingToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                        EnforceMedia();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+                }
+            },
+            stoppingToken
+        );
         int scanSeconds = int.TryParse(Environment.GetEnvironmentVariable("DLP_REMOVABLE_SCAN_SECONDS"), out var scan)
             ? Math.Clamp(scan, 2, 60)
             : 5;
@@ -1518,7 +1538,8 @@ sealed class AgentWorker : BackgroundService
                     }
                     backoff = 5;
                     log.LogInformation("Heartbeat and queue sync successful at {Time}", DateTimeOffset.UtcNow);
-                    await Task.Delay(TimeSpan.FromSeconds(pollSeconds), stoppingToken);
+                    // While a person waits for the officer's answer about a medium, the server is asked more often.
+                    await Task.Delay(TimeSpan.FromSeconds(mediaRequested.IsEmpty ? pollSeconds : Math.Min(pollSeconds, 5)), stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

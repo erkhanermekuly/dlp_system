@@ -58,6 +58,9 @@ def test_a_medium_is_closed_until_the_officer_opens_it_on_that_computer(client):
     assert request["status"] == "pending" and request["endpoint_id"] == identity["endpoint_id"] and request["model"] == "General UDisk USB Device"
     assert request["hostname"] and request["department"] == department
     assert audited("media.access_requested", request["id"]) == 1
+    # The officer is told in the notification centre, and the notice stays unread until the request is decided.
+    notice = next(n for n in client.get("/api/v1/notifications").json() if n.get("request_id") == request["id"])
+    assert notice["kind"] == "media_request" and notice["read"] is False and request["hostname"] in notice["title"] and "General UDisk" in notice["title"]
 
     # The officer opens it for two hours: on that computer only.
     r = client.post("/api/v1/approvals/" + request["id"] + "/decision", json={"decision": "approved", "comment": "Срочная передача отчёта", "hours": 2})
@@ -68,7 +71,8 @@ def test_a_medium_is_closed_until_the_officer_opens_it_on_that_computer(client):
     grant = next(g for g in client.get("/api/v1/media-grants").json() if g["serial"] == stick)
     assert grant["state"] == "active" and grant["endpoint_id"] == identity["endpoint_id"] and grant["hostname"] == request["hostname"]
     decided = next(r for r in client.get("/api/v1/approvals").json() if r["id"] == request["id"])
-    assert decided["status"] == "approved" and decided["decision"]["hours"] == 2 and decided["decision"]["grant_id"] == grant["id"]
+    assert decided["status"] == "approved" and decided["decision"]["minutes"] == 120 and decided["decision"]["grant_id"] == grant["id"]
+    assert not [n for n in client.get("/api/v1/notifications").json() if n.get("request_id") == request["id"]]  # decided: no longer waiting
     assert client.post("/api/v1/approvals/" + request["id"] + "/decision", json={"decision": "rejected", "comment": "Повторное решение"}).status_code == 409
 
     # While it is open the medium counts as trusted there and nowhere else; files on it are still judged.
@@ -115,15 +119,15 @@ def test_refusal_a_medium_without_a_number_and_access_without_a_request(client):
 
     # The officer may open a medium on their own, and a new term replaces the old one.
     own = "STICK-" + uuid4().hex[:10]
-    for bad in ({"hours": 0}, {"serial": "x"}, {"reason": "мало"}, {"endpoint_id": str(uuid4())}):
-        body = {"serial": own, "endpoint_id": identity["endpoint_id"], "hours": 4, "reason": "Перенос архива кафедры"} | bad
+    for bad in ({"minutes": -5}, {"minutes": 366 * 24 * 60 + 1}, {"serial": "x"}, {"reason": "мало"}, {"endpoint_id": str(uuid4())}):
+        body = {"serial": own, "endpoint_id": identity["endpoint_id"], "minutes": 240, "reason": "Перенос архива кафедры"} | bad
         assert client.post("/api/v1/media-grants", json=body).status_code == 422, bad
     first = client.post("/api/v1/media-grants", json={"serial": own, "endpoint_id": identity["endpoint_id"], "hours": 4, "reason": "Перенос архива кафедры"})
     assert first.status_code == 201, first.text
-    second = client.post("/api/v1/media-grants", json={"serial": own, "endpoint_id": identity["endpoint_id"], "hours": 1, "reason": "Срок сокращён"})
+    second = client.post("/api/v1/media-grants", json={"serial": own, "endpoint_id": identity["endpoint_id"], "minutes": 15, "reason": "Срок сокращён до четверти часа"})
     assert second.status_code == 201
     until = datetime.fromisoformat(allowed(client, headers, rule)[own])
-    assert until - datetime.now(timezone.utc) < timedelta(minutes=65)
+    assert timedelta(minutes=13) < until - datetime.now(timezone.utc) < timedelta(minutes=16)  # the term is given in minutes
     states = {g["id"]: g["state"] for g in client.get("/api/v1/media-grants").json() if g["serial"] == own}
     assert states == {first.json()["id"]: "revoked", second.json()["id"]: "active"}
 
