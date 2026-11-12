@@ -1,0 +1,245 @@
+/**
+ * The browser extension, the agent and the server together, in a real Chromium.
+ *
+ *   DLP_AGENT_EXE=…\UniversityDlp.Agent.exe DLP_SERVER_BINARY=…\dlp-server.exe node browser-extension/test/e2e.mjs
+ *
+ * A throwaway server starts with the ready-made policies, a real agent enrols at it and opens its browser gate
+ * (port 47600 must be free: stop the agent of this computer first), Chromium starts with the extension, and a test
+ * page receives files the five ways sites do: an input in the document, an input that is never put into the
+ * document (listener and onchange property), a drop, a paste. A file with personal data, a card number or a key of
+ * an electronic signature must never reach the page; an ordinary file must.
+ *
+ * Run from the frontend folder's dependencies: node resolves @playwright/test from frontend/node_modules.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..', '..');
+const { chromium } = createRequire(join(root, 'frontend', 'package.json'))('@playwright/test');
+const agentExe = process.env.DLP_AGENT_EXE;
+const serverExe = process.env.DLP_SERVER_BINARY;
+if (!agentExe || !serverExe) throw new Error('Set DLP_AGENT_EXE and DLP_SERVER_BINARY');
+
+const work = mkdtempSync(join(tmpdir(), 'dlp-extension-e2e-'));
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const failures = [];
+const check = (ok, what) => {
+  console.log((ok ? '  ok   ' : '  FAIL ') + what);
+  if (!ok) failures.push(what);
+};
+
+const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
+<input type="file" id="attached" multiple>
+<button id="detached">detached</button><button id="property">property</button>
+<div id="zone" style="width:300px;height:80px;border:1px dashed gray">drop here</div><textarea id="box"></textarea>
+<script>
+  window.got = [];
+  const names = (files) => Array.from(files).map((f) => f.name);
+  document.getElementById('attached').addEventListener('change', (e) => window.got.push({ via: 'attached', names: names(e.target.files) }));
+  document.getElementById('detached').addEventListener('click', () => {
+    const input = document.createElement('input'); input.type = 'file';
+    input.addEventListener('change', () => window.got.push({ via: 'detached', names: names(input.files) }));
+    input.click();
+  });
+  document.getElementById('property').addEventListener('click', () => {
+    const input = document.createElement('input'); input.type = 'file';
+    input.onchange = () => window.got.push({ via: 'property', names: names(input.files) });
+    input.click();
+  });
+  const zone = document.getElementById('zone');
+  zone.addEventListener('dragover', (e) => e.preventDefault());
+  zone.addEventListener('drop', (e) => { e.preventDefault(); window.got.push({ via: 'drop', names: names(e.dataTransfer.files) }); });
+  document.getElementById('box').addEventListener('paste', (e) => { if (e.clipboardData.files.length) window.got.push({ via: 'paste', names: names(e.clipboardData.files) }); });
+</script>`;
+
+const IIN = 'Ведомость. Студент Сейткали Алия, ИИН 900515300018\n';
+const files = {
+  'ведомость.txt': Buffer.from(IIN, 'utf8'),
+  'заметка.txt': Buffer.from('Обычная заметка без данных.\n', 'utf8'),
+  'карта.txt': Buffer.from('Карта для зачисления: 4111 1111 1111 1111\n', 'utf8'),
+  // The header BouncyCastle writes for a PKCS#12 container (the keys of НУЦ РК), named as a picture.
+  'отпуск.jpg': Buffer.from([0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x80, 0x24, 0x80, 0x04, 0x82, 0x03, 0xe8, 0, 0, 0, 0]),
+};
+mkdirSync(join(work, 'files'));
+const path = (name) => join(work, 'files', name);
+for (const [name, data] of Object.entries(files)) writeFileSync(path(name), data);
+
+const freePort = () =>
+  new Promise((done) => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => done(port));
+    });
+  });
+
+const children = [];
+let context;
+let site;
+try {
+  // The server, with the ready-made policies.
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const env = {
+    ...process.env,
+    DATABASE_URL: 'sqlite:///' + join(work, 'e2e.db').replaceAll('\\', '/'),
+    DLP_ADMIN_PASSWORD: 'Extension-E2E-Password-123!',
+    DLP_KEY_FILE: join(work, 'mfa.key'),
+    DLP_AUDIT_KEY_FILE: join(work, 'audit.key'),
+    DLP_EVIDENCE_KEY_FILE: join(work, 'evidence.key'),
+    DLP_MFA: 'off',
+    DLP_MONITOR_ENABLED: 'false',
+    DLP_LISTEN: `127.0.0.1:${port}`,
+    DLP_DEFAULT_POLICIES: 'recommended',
+  };
+  delete env.DLP_TLS_LISTEN;
+  delete env.DLP_TLS_CERT_FILE;
+  delete env.DLP_TLS_KEY_FILE;
+  if (spawnSync(serverExe, ['migrate'], { cwd: work, env }).status !== 0) throw new Error('migrate failed');
+  children.push(spawn(serverExe, [], { cwd: work, env, stdio: 'ignore' }));
+  let cookie = '';
+  const api = async (method, url, body) => {
+    const response = await fetch(base + '/api/v1' + url, {
+      method,
+      headers: { 'Content-Type': 'application/json', Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return response.json();
+  };
+  for (let attempt = 0; attempt < 100; attempt++) {
+    try {
+      if ((await fetch(base + '/api/v1/health')).ok) break;
+    } catch {
+      await sleep(200);
+    }
+  }
+  await api('POST', '/auth/login', { username: 'admin', password: 'Extension-E2E-Password-123!', otp: '' });
+  const { token } = await api('POST', '/enrollment-tokens', { department: 'Браузер', group: 'Стенд' });
+
+  // The agent, with its browser gate on the port the extension knows.
+  const agentEnv = { ...process.env, DLP_SERVER_URL: base, DLP_AGENT_DATA: join(work, 'agent'), DLP_WATCH_DIRECTORIES: '', DLP_POLL_SECONDS: '5', DLP_ENROLLMENT_TOKEN: token };
+  delete agentEnv.DLP_USER_NOTICES_ENABLED;
+  delete agentEnv.DLP_SERVER_CA_FILE;
+  delete agentEnv.DLP_BROWSER_PORT;
+  mkdirSync(join(work, 'agent'));
+  children.push(spawn(agentExe, [], { env: agentEnv, stdio: 'ignore' }));
+  let endpoint;
+  for (let attempt = 0; attempt < 60 && !endpoint; attempt++) {
+    await sleep(500);
+    endpoint = (await api('GET', '/endpoints')).find((e) => e.department === 'Браузер');
+  }
+  if (!endpoint) throw new Error('the agent did not enrol');
+  await sleep(7000); // the agent fetches the policies
+
+  // The test site and the browser with the extension.
+  site = createServer((request, response) => response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE));
+  await new Promise((done) => site.listen(0, '127.0.0.1', done));
+  const pageUrl = `http://localhost:${site.address().port}/`;
+  const extension = resolve(here, '..');
+  context = await chromium.launchPersistentContext(join(work, 'profile'), {
+    channel: 'chromium',
+    headless: true,
+    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+  });
+  const page = await context.newPage();
+  await page.goto(pageUrl);
+  await sleep(1500); // the service worker greets the agent
+
+  const got = () => page.evaluate(() => window.got.splice(0));
+  const refusedNotice = async () => (await page.locator('[role=alert]').count()) > 0;
+  const clearNotices = () => page.evaluate(() => document.querySelectorAll('[role=alert]').forEach((e) => e.remove()));
+  const expectRefused = async (what) => {
+    await sleep(3500);
+    const received = await got();
+    check(received.length === 0 && (await refusedNotice()), `${what}: refused, the page received nothing and the person was told`);
+    await clearNotices();
+  };
+  const expectPassed = async (what, via, name) => {
+    let received = [];
+    for (let attempt = 0; attempt < 40 && !received.length; attempt++) {
+      await sleep(250);
+      received = await got();
+    }
+    check(received.length === 1 && received[0].via === via && received[0].names[0] === name && !(await refusedNotice()), `${what}: passed to the page (${JSON.stringify(received)})`);
+  };
+  const viaChooser = async (button, name) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(button)]);
+    await chooser.setFiles(path(name));
+  };
+  const synthetic = (kind, name, text) =>
+    page.evaluate(
+      ([kind, name, text]) => {
+        const data = new DataTransfer();
+        data.items.add(new File([text], name, { type: 'text/plain' }));
+        if (kind === 'drop') document.getElementById('zone').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+        else document.getElementById('box').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+      },
+      [kind, name, text],
+    );
+
+  console.log('An input in the document:');
+  await page.setInputFiles('#attached', path('ведомость.txt'));
+  await expectRefused('file with an IIN');
+  check((await page.evaluate(() => document.getElementById('attached').files.length)) === 0, 'the refused file is no longer in the input');
+  await page.setInputFiles('#attached', path('заметка.txt'));
+  await expectPassed('ordinary file', 'attached', 'заметка.txt');
+  await page.setInputFiles('#attached', path('карта.txt'));
+  await expectRefused('file with a card number');
+  await page.setInputFiles('#attached', path('отпуск.jpg'));
+  await expectRefused('key of an electronic signature named as a picture');
+  await page.setInputFiles('#attached', [path('заметка.txt'), path('ведомость.txt')]);
+  await expectRefused('two files, one of them with an IIN');
+
+  console.log('An input that is never put into the document:');
+  await viaChooser('#detached', 'ведомость.txt');
+  await expectRefused('listener on the input, file with an IIN');
+  await viaChooser('#detached', 'заметка.txt');
+  await expectPassed('listener on the input, ordinary file', 'detached', 'заметка.txt');
+  await viaChooser('#property', 'ведомость.txt');
+  await expectRefused('onchange property, file with an IIN');
+  await viaChooser('#property', 'заметка.txt');
+  await expectPassed('onchange property, ordinary file', 'property', 'заметка.txt');
+
+  console.log('Drop and paste:');
+  await synthetic('drop', 'ведомость.txt', IIN);
+  await expectRefused('dropped file with an IIN');
+  await synthetic('drop', 'заметка.txt', 'Обычная заметка.');
+  await expectPassed('dropped ordinary file', 'drop', 'заметка.txt');
+  await synthetic('paste', 'ведомость.txt', IIN);
+  await expectRefused('pasted file with an IIN');
+  await synthetic('paste', 'заметка.txt', 'Обычная заметка.');
+  await expectPassed('pasted ordinary file', 'paste', 'заметка.txt');
+
+  console.log('What the server knows:');
+  await sleep(8000);
+  const events = (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.upload');
+  const blocked = events.filter((e) => e.outcome === 'blocked');
+  check(blocked.length >= 8, `refused files are recorded as blocked (${blocked.length} of ${events.length} upload events)`);
+  check(blocked.every((e) => e.details.domain === 'localhost' && e.details.enforcement_mechanism === 'browser.extension'), 'each names the site and the mechanism');
+  check(events.some((e) => e.outcome === 'audit' && e.details.filename === 'заметка.txt'), 'ordinary uploads are in the journal as registered');
+  check(blocked.some((e) => e.details.key_containers.includes('pkcs12')), 'the key container is named by its kind');
+  const card = await api('GET', '/endpoints/' + endpoint.id);
+  check(card.capabilities.includes('web.upload'), 'the device reports the extension');
+  const receipts = Object.values(card.policy_state).map((r) => r.status);
+  check(receipts.includes('browser') && !receipts.includes('no_browser_extension') && card.status === 'active', `browser policies are in force on the device (${[...new Set(receipts)].join(', ')})`);
+  const incidents = (await api('GET', '/incidents')).filter((i) => i.endpoint_id === endpoint.id);
+  check(incidents.length >= 3, `incidents were opened (${incidents.length})`);
+} catch (error) {
+  failures.push(String(error && error.stack ? error.stack : error));
+  console.log('  FAIL ' + error);
+} finally {
+  if (context) await context.close().catch(() => {});
+  if (site) site.close();
+  for (const child of children) child.kill();
+  await sleep(1500);
+  rmSync(work, { recursive: true, force: true });
+}
+console.log(failures.length ? `RESULT: FAIL (${failures.length})` : 'RESULT: PASS');
+process.exit(failures.length ? 1 : 0);

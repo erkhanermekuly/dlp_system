@@ -78,7 +78,7 @@ func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
 		return "offline"
 	}
 	for _, state := range endpoint.PolicyState.Map() {
-		if entry, ok := state.(M); ok && (entry["status"] == "failed" || entry["status"] == "unsupported") {
+		if entry, ok := state.(M); ok && (entry["status"] == "failed" || entry["status"] == "unsupported" || entry["status"] == "no_browser_extension") {
 			return "attention"
 		}
 	}
@@ -312,11 +312,21 @@ func (p *PolicyConfig) BlocksOnRemovable() bool {
 	return p.Channel == "file" && p.Mode == "block" && (p.Location == "removable" || p.Location == "untrusted_removable")
 }
 
-// EnforcementMechanism is the mechanism a Block policy asks for: the quarantine of files on removable media, or one
-// of the Windows Removable Storage Access prohibitions.
+// BrowserMechanism is the block of a file on its way to a site: the browser extension holds the file, the agent
+// inspects it and refuses it before the page ever receives it.
+const BrowserMechanism = "browser.extension"
+
+// BlocksInBrowser tells whether the rule asks to refuse matching files sent through a browser.
+func (p *PolicyConfig) BlocksInBrowser() bool { return p.Channel == "web" && p.Mode == "block" }
+
+// EnforcementMechanism is the mechanism a Block policy asks for: the quarantine of files on removable media, the
+// refusal of files in the browser, or one of the Windows Removable Storage Access prohibitions.
 func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksOnRemovable() {
 		return QuarantineMechanism
+	}
+	if config.BlocksInBrowser() {
+		return BrowserMechanism
 	}
 	if config.USBAction == "deny_all" {
 		return "windows.removable_storage.deny_all"
@@ -341,6 +351,17 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 			return "Block для файлов действует только на съёмных носителях: выберите «Только запись на съёмный носитель» или «Только запись на недоверенный носитель». Файл, записанный на носитель, перемещается в карантин на компьютере.", nil
 		case (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent:
 			return "Чтобы блокировать по содержимому, разрешите агенту проверять содержимое файлов этой политикой.", nil
+		}
+		return "", nil
+	}
+	if config.Channel == "web" {
+		// Carried out by the browser extension together with the agent, which reports every file it refused. A
+		// computer without the extension says so in the receipt of the policy.
+		if (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent {
+			return "Чтобы блокировать по содержимому, разрешите агенту проверять содержимое файлов этой политикой.", nil
+		}
+		if config.Condition == "untrusted" {
+			return "Условие «носитель не в списке доверенных» не относится к отправке через браузер.", nil
 		}
 		return "", nil
 	}

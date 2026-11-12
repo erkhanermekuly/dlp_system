@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "University DLP",
+  "version": "0.1.0",
+  "description": "Проверяет файлы перед отправкой на сайты (веб-мессенджеры, почта, облачные диски) по политикам University DLP. Работает вместе с агентом на этом компьютере.",
+  "minimum_chrome_version": "111",
+  "permissions": ["alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "University DLP" },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["page.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}

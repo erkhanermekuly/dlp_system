@@ -295,6 +295,8 @@ func Evaluate(config *PolicyConfig, eventType string, details M, localMatch bool
 		switch {
 		case config.BlocksOnRemovable():
 			enforcement = "quarantine"
+		case config.BlocksInBrowser():
+			enforcement = "browser"
 		case config.Mode == "block" || config.Mode == "approval":
 			enforcement = "unsupported"
 		case config.Mode == "audit":

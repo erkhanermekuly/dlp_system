@@ -2,7 +2,7 @@ using System.Text.Json;
 
 static class PolicyFeedback
 {
-    public static string Status(JsonElement policy, string usbState)
+    public static string Status(JsonElement policy, string usbState, bool browserExtension = false)
     {
         string channel = policy.GetProperty("channel").GetString() ?? "";
         string mode = policy.GetProperty("mode").GetString() ?? "";
@@ -14,6 +14,10 @@ static class PolicyFeedback
         // A file rule that blocks on removable media is carried out by the agent itself (RemovableBlock).
         if (RemovableBlock.Blocks(policy))
             return "quarantine";
+        // A rule that blocks files sent through a browser is carried out by the browser extension; without the
+        // extension in a browser of this computer the rule cannot be kept, and the receipt says so.
+        if (BrowserGate.Blocks(policy))
+            return browserExtension ? "browser" : "no_browser_extension";
         if (mode is "block" or "approval")
             return "unsupported";
         return "audit";

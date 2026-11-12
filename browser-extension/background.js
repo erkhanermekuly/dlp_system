@@ -1,0 +1,87 @@
+// University DLP, the service worker of the extension. It is the only part that talks to the agent: the gate of
+// the agent on the loopback address of this computer answers extensions only. Files arrive from bridge.js in
+// pieces, go to the agent in one request, and the agent's verdict goes back.
+const AGENT = 'http://127.0.0.1:47600';
+
+let known = { at: 0, agent: null };
+
+function show(agent) {
+  chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
+  chrome.action.setBadgeText({ text: agent ? '' : '!' });
+  chrome.action.setTitle({
+    title: !agent
+      ? 'University DLP: агент на этом компьютере не отвечает — файлы не проверяются'
+      : agent.inspect
+        ? `University DLP: файлы проверяются перед отправкой (агент ${agent.agent})`
+        : `University DLP: политик для браузера нет (агент ${agent.agent})`,
+  });
+}
+
+// What the agent says about itself; asked again after a quarter of a minute, sooner while it does not answer.
+async function agent(force) {
+  const age = Date.now() - known.at;
+  if (!force && age < (known.agent ? 15000 : 4000)) return known.agent;
+  try {
+    const response = await fetch(AGENT + '/v1/hello', { method: 'POST' });
+    known = { at: Date.now(), agent: response.ok ? await response.json() : null };
+  } catch {
+    known = { at: Date.now(), agent: null };
+  }
+  show(known.agent);
+  return known.agent;
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.alarms.create('hello', { periodInMinutes: 1 });
+  agent(true);
+});
+chrome.runtime.onStartup.addListener(() => {
+  chrome.alarms.create('hello', { periodInMinutes: 1 });
+  agent(true);
+});
+chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'hello' && agent(true));
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'inspect') return;
+  let file = null;
+  const pieces = [];
+  const answer = (verdict) => {
+    try {
+      port.postMessage({ kind: 'verdict', ...verdict });
+    } catch {
+      // the page is gone
+    }
+  };
+  port.onMessage.addListener(async (message) => {
+    if (message.kind === 'begin') {
+      file = message;
+      const state = await agent(false);
+      // Without the agent, or without a policy for the browser, nothing is inspected and nothing is held.
+      if (!state) return answer({ allowed: true, status: 'no_agent' });
+      if (!state.inspect) return answer({ allowed: true, status: 'off' });
+      port.postMessage({ kind: 'ready', max: state.max_bytes });
+    } else if (message.kind === 'chunk') {
+      pieces.push(Uint8Array.from(atob(message.data), (character) => character.charCodeAt(0)));
+    } else if (message.kind === 'end' && file) {
+      try {
+        const response = await fetch(AGENT + '/v1/inspect', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-DLP-Name': encodeURIComponent(file.name),
+            'X-DLP-Site': file.site,
+            'X-DLP-How': file.how,
+            'X-DLP-Size': String(file.size),
+            'X-DLP-Truncated': message.truncated ? '1' : '0',
+          },
+          body: new Blob(pieces),
+        });
+        answer(response.ok ? await response.json() : { allowed: true, status: 'agent_error' });
+      } catch {
+        known = { at: 0, agent: null };
+        show(null);
+        answer({ allowed: true, status: 'no_agent' });
+      }
+    }
+  });
+});

@@ -324,6 +324,39 @@ static class ContentInspection
         output.Append('\n');
     }
 
+    /// <summary>A payment card number: length, a prefix of a known payment system and the Luhn sum (as ValidCard of the server).</summary>
+    public static bool ValidCard(string number)
+    {
+        int n = number.Length;
+        if (n < 13 || n > 19 || number.Any(c => c < '0' || c > '9'))
+            return false;
+        int Prefix(int width) => int.Parse(number[..width]);
+        bool known;
+        if (number[0] == '4') // Visa
+            known = n is 13 or 16 or 19;
+        else if (Prefix(2) is >= 51 and <= 55 || Prefix(4) is >= 2221 and <= 2720) // Mastercard
+            known = n == 16;
+        else if (Prefix(2) is 34 or 37) // American Express
+            known = n == 15;
+        else if (Prefix(4) is >= 2200 and <= 2204 || Prefix(2) is 62 or 35) // Мир, UnionPay, JCB
+            known = n >= 16;
+        else
+            known = false;
+        if (!known)
+            return false;
+        int sum = 0;
+        bool twice = false;
+        for (int i = n - 1; i >= 0; i--)
+        {
+            int d = number[i] - '0';
+            if (twice && (d *= 2) > 9)
+                d -= 9;
+            sum += d;
+            twice = !twice;
+        }
+        return sum % 10 == 0;
+    }
+
     public static List<object> Classify(string text) => Counts(text).Select(c => (object)new { id = c.Key, count = c.Value }).ToList();
 
     /// <summary>How many times each classifier was found; classifiers that found nothing are left out.</summary>
@@ -353,6 +386,15 @@ static class ContentInspection
                 iban++;
         }
         Add("iban_kz", iban);
+        // Payment cards: 13–19 digits, alone or in groups, standing apart from other digits; each number once.
+        Add(
+            "payment_card",
+            Regex
+                .Matches(text, @"(?<![0-9])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])")
+                .Select(m => m.Value.Replace(" ", "").Replace("-", ""))
+                .Distinct()
+                .Count(ValidCard)
+        );
         Add(
             "credentials",
             Regex

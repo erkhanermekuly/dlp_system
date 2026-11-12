@@ -237,6 +237,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case requested == "blocked" && item.Details["enforcement_mechanism"] == BrowserMechanism:
+			// A file refused in the browser is a block when a published rule for the browser asked for it.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.BlocksInBrowser() {
+					outcome = "blocked"
+				}
+			}
 		case requested == "blocked":
 			outcome = "unverified"
 		case requested == "failed" || timedOut:

@@ -167,3 +167,45 @@ def test_a_key_of_an_electronic_signature_is_known_by_its_bytes(client):
     assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [taken]}).status_code == 200
     row = stored(client, identity, taken["event_id"])
     assert row["outcome"] == "blocked" and {watch["id"], block["id"]} <= {m["id"] for m in row["matches"]}, row
+
+
+def test_a_file_refused_in_the_browser(client):
+    """Files on their way to a site (web messengers, mail, cloud storage): the browser extension and the agent carry
+    the block out; the server publishes the rule and records what happened."""
+    identity, headers, _ = make_agent(client)
+    # By content, the permission to read content is needed here as well.
+    r = publish(client, make_policy(client, name="Браузер " + uuid4().hex[:6], channel="web", condition="classifier", value="kz_iin", mode="block",
+                                    inspect_content=True, exceptions=["never-" + uuid4().hex]))
+    assert r.status_code == 422 and "подтвердите" in r.json()["detail"], r.text
+    rule = make_policy(client, name="ИИН в браузере " + uuid4().hex[:6], channel="web", condition="classifier", value="kz_iin", mode="block", inspect_content=True,
+                       severity="high", exceptions=["never-" + uuid4().hex])
+    assert client.post("/api/v1/policies/" + rule["id"] + "/review", json={"version": 1, "comment": "Условие и область действия проверены"}).status_code in (200, 201)
+    assert publish(client, rule).status_code == 200
+    mine = {p["id"]: p for p in client.get("/api/v1/agents/policy", headers=headers).json()["policies"]}
+    assert mine[rule["id"]]["channel"] == "web" and mine[rule["id"]]["mode"] == "block"
+
+    def upload(status, classifications, **more):
+        details = {"filename": "удостак.pdf", "domain": "web.whatsapp.com", "how": "picker", "size": 262144, "inspection_status": "inspected",
+                   "classifications": classifications, "key_containers": [], "local_rule_matches": [], "enforcement_status": status,
+                   "enforcement_mechanism": "browser.extension"} | more
+        return {"event_id": str(uuid4()), "event_type": "web.upload", "occurred_at": now(), "details": details}
+
+    refused = upload("blocked", [{"id": "kz_iin", "count": 1}], blocked_by=[{"policy_id": rule["id"], "version": 1}])
+    claimed = upload("blocked", [])  # "blocked" without a rule of this device that matches
+    passed = upload("audit", [])
+    assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [refused, claimed, passed]}).status_code == 200
+    row = stored(client, identity, refused["event_id"])
+    assert row["outcome"] == "blocked" and row["severity"] == "high" and rule["id"] in [m["id"] for m in row["matches"]], row
+    assert row["details"]["domain"] == "web.whatsapp.com"
+    assert stored(client, identity, claimed["event_id"])["outcome"] == "unverified"
+    assert stored(client, identity, passed["event_id"])["outcome"] == "audit"
+    assert [i for i in client.get("/api/v1/incidents").json() if i["policy_id"] == rule["id"] and i["endpoint_id"] == identity["endpoint_id"]]
+
+    # The computer says whether a browser on it has the extension: without it the rule cannot be kept there.
+    for status, expected in (("no_browser_extension", "attention"), ("browser", "active")):
+        r = client.post("/api/v1/agents/heartbeat", headers=headers, json={
+            "username": "LAB\\user", "agent_version": "0.6.0", "capabilities": ["file.audit", "web.upload"] if status == "browser" else ["file.audit"],
+            "policy_state": {rule["id"]: {"version": 1, "status": status}}})
+        assert r.status_code == 200, r.text
+        endpoint = client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()
+        assert endpoint["status"] == expected and ("web.upload" in endpoint["capabilities"]) == (status == "browser"), endpoint

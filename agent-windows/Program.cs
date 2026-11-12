@@ -229,6 +229,83 @@ if (args.Contains("--self-test"))
             )
                 throw new Exception("Server trust: the certificate authority of the installation was not the only one believed");
         }
+        // Files sent through a browser: card numbers are recognised, a rule of the channel «web» is decided like on the
+        // server, and the gate answers an extension only — never a web page.
+        {
+            if (
+                ContentInspection.Counts("Карта 4111 1111 1111 1111 и 5555-5555-5555-4444; не карта: 1234 5678 9012 3456, 41111111111111112").GetValueOrDefault("payment_card") != 2
+                || !ContentInspection.ValidCard("4111111111111111")
+                || ContentInspection.ValidCard("4111111111111112")
+                || ContentInspection.ValidCard("9999999999999995")
+            )
+                throw new Exception("Payment card numbers were recognised wrongly");
+            var webRule = JsonSerializer.SerializeToElement(
+                new
+                {
+                    id = "w1",
+                    name = "ИИН в браузере",
+                    version = 1,
+                    channel = "web",
+                    mode = "block",
+                    condition = "classifier",
+                    value = "kz_iin",
+                    minimum_matches = 1,
+                    exceptions = new[] { "portal.kaztbu" },
+                }
+            );
+            var fileRule = JsonSerializer.SerializeToElement(new { channel = "file", mode = "block", location = "removable", condition = "any", value = "" });
+            var oneIin = new Dictionary<string, int> { ["kz_iin"] = 1 };
+            if (
+                !BrowserGate.Matches(webRule, "a.pdf", "web.whatsapp.com", oneIin, "")
+                || BrowserGate.Matches(webRule, "a.pdf", "portal.kaztbu.edu.kz", oneIin, "")
+                || BrowserGate.Matches(webRule, "a.pdf", "web.whatsapp.com", new Dictionary<string, int>(), "")
+                || BrowserGate.Matches(fileRule, "a.pdf", "web.whatsapp.com", oneIin, "")
+                || PolicyFeedback.Status(webRule, "audit", true) != "browser"
+                || PolicyFeedback.Status(webRule, "audit", false) != "no_browser_extension"
+            )
+                throw new Exception("Browser gate: a rule of the channel web was decided wrongly");
+            var seenUploads = new List<string>();
+            var gate = new BrowserGate(0, folder, () => [webRule], (type, _, _) => { lock (seenUploads) seenUploads.Add(type); });
+            using var gateStop = new CancellationTokenSource();
+            _ = gate.Run(gateStop.Token);
+            using var browserClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{gate.Port}") };
+            async Task<(int Status, JsonElement Body)> Post(string path, string? origin, string text, string name)
+            {
+                var message = new HttpRequestMessage(HttpMethod.Post, path) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(text)) };
+                if (origin != null)
+                    message.Headers.TryAddWithoutValidation("Origin", origin);
+                message.Headers.TryAddWithoutValidation("X-DLP-Name", Uri.EscapeDataString(name));
+                message.Headers.TryAddWithoutValidation("X-DLP-Site", "web.whatsapp.com");
+                message.Headers.TryAddWithoutValidation("X-DLP-How", "picker");
+                var reply = await browserClient.SendAsync(message);
+                return ((int)reply.StatusCode, JsonSerializer.Deserialize<JsonElement>(await reply.Content.ReadAsStringAsync()));
+            }
+            const string extensionOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+            if (
+                (await Post("/v1/inspect", "https://evil.example", "ИИН 900515300018", "a.txt")).Status != 403
+                || (await Post("/v1/inspect", null, "ИИН 900515300018", "a.txt")).Status != 403
+                || gate.ExtensionPresent
+            )
+                throw new Exception("Browser gate answered somebody who is not an extension");
+            var greeting = await Post("/v1/hello", extensionOrigin, "", "");
+            if (greeting.Status != 200 || !greeting.Body.GetProperty("inspect").GetBoolean() || !gate.ExtensionPresent)
+                throw new Exception("Browser gate did not greet the extension");
+            var refusedUpload = await Post("/v1/inspect", extensionOrigin, "Ведомость. Студент, ИИН 900515300018", "ведомость.txt");
+            var cleanUpload = await Post("/v1/inspect", extensionOrigin, "Обычная заметка без данных", "заметка.txt");
+            if (
+                refusedUpload.Status != 200
+                || refusedUpload.Body.GetProperty("allowed").GetBoolean()
+                || !refusedUpload.Body.GetProperty("message").GetString()!.Contains("ведомость.txt")
+                || !refusedUpload.Body.GetProperty("message").GetString()!.Contains("ИИН")
+                || !cleanUpload.Body.GetProperty("allowed").GetBoolean()
+                || seenUploads.Count != 1
+                || seenUploads[0] != "web.upload"
+            )
+                throw new Exception("Browser gate: the file with an IIN was not refused, or the clean one was");
+            if (Directory.Exists(Path.Combine(folder, "browser")) && Directory.GetFiles(Path.Combine(folder, "browser")).Length != 0)
+                throw new Exception("Browser gate kept a file after the inspection");
+            gateStop.Cancel();
+        }
         string? priorEnforcement = Environment.GetEnvironmentVariable("DLP_USB_ENFORCEMENT_ENABLED");
         try
         {
@@ -395,7 +472,7 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
         );
     }
@@ -656,6 +733,19 @@ sealed class AgentWorker : BackgroundService
                 watchSpool.Signal(trigger);
         }
         bool Observe(string channel) => policies.Any(p => p.GetProperty("channel").GetString() == channel);
+        // Files a browser is about to send to a site: the extension asks this gate on the loopback address.
+        BrowserGate? browser = null;
+        try
+        {
+            int browserPort = int.TryParse(Environment.GetEnvironmentVariable("DLP_BROWSER_PORT"), out var chosen) ? chosen : BrowserGate.DefaultPort;
+            browser = new BrowserGate(browserPort, root, () => policies, (type, details, priority) => queue.Add(type, details, priority));
+            _ = browser.Run(stoppingToken);
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            log.LogWarning("The port of the browser gate is taken; files sent through browsers are not inspected");
+            queue.Add("agent.capability_error", new { channel = "web", reason = "browser_gate_port_busy" });
+        }
         static string Serial(Dictionary<string, object> device) => device.TryGetValue("serial", out var serial) ? serial?.ToString() ?? "" : "";
         // Block on a removable medium: the file goes into quarantine on this computer, and the event says what
         // really happened to it («quarantined» or «failed» with the reason).
@@ -1198,7 +1288,7 @@ sealed class AgentWorker : BackgroundService
                         p => new
                         {
                             version = p.GetProperty("version").GetInt32(),
-                            status = PolicyFeedback.Status(p, usbState),
+                            status = PolicyFeedback.Status(p, usbState, browser?.ExtensionPresent ?? false),
                             note = "Configuration is not proof of a prevented operation",
                         }
                     );
@@ -1218,6 +1308,10 @@ sealed class AgentWorker : BackgroundService
                     {
                         capabilities.Add("removable.write.audit");
                         capabilities.Add("file.quarantine");
+                    }
+                    if (browser?.ExtensionPresent ?? false)
+                    {
+                        capabilities.Add("web.upload");
                     }
                     if (DateTimeOffset.UtcNow - lastPurge > TimeSpan.FromHours(1))
                     {

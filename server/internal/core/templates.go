@@ -28,6 +28,11 @@ func template(key, name, why string, change func(*PolicyConfig)) PolicyTemplate 
 	return PolicyTemplate{Key: key, Why: why, Config: config}
 }
 
+// browser makes a ready-made policy that refuses files with a classifier on their way to a site.
+func browser(key, name, classifier, why string) PolicyTemplate {
+	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
+}
+
 // PolicyTemplates lists the ready-made policies. The classifiers are the ones the Windows agent recognises itself.
 func PolicyTemplates() []PolicyTemplate {
 	return []PolicyTemplate{
@@ -37,6 +42,9 @@ func PolicyTemplates() []PolicyTemplate {
 		template("removable_iban_block", "Банковские счета на съёмном носителе: блокировка",
 			"Файл с банковским счётом KZ IBAN, записанный на недоверенный съёмный носитель, убирается в карантин.",
 			func(p *PolicyConfig) { p.Value = "iban_kz" }),
+		template("removable_card_block", "Номера платёжных карт на съёмном носителе: блокировка",
+			"Файл с номером платёжной карты, записанный на недоверенный съёмный носитель, убирается в карантин.",
+			func(p *PolicyConfig) { p.Value = "payment_card" }),
 		template("removable_credentials_block", "Пароли и ключи на съёмном носителе: блокировка",
 			"Файл с паролями, ключами API или приватными ключами, записанный на недоверенный съёмный носитель, убирается в карантин.",
 			func(p *PolicyConfig) { p.Value = "credentials" }),
@@ -55,6 +63,24 @@ func PolicyTemplates() []PolicyTemplate {
 			"Каждый файл, записанный на съёмный носитель, попадает в журнал событий: кто, что, на какой носитель.",
 			func(p *PolicyConfig) {
 				p.Condition, p.Value, p.Mode, p.Location, p.Severity = "any", "", "audit", "removable", "low"
+				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
+			}),
+		browser("web_iin_block", "ИИН при отправке через браузер: блокировка", "kz_iin",
+			"Файл с ИИН не уходит на сайт: веб-мессенджер, почту, облачный диск. Его останавливает расширение браузера."),
+		browser("web_iban_block", "Банковские счета при отправке через браузер: блокировка", "iban_kz",
+			"Файл с банковским счётом KZ IBAN не уходит на сайт."),
+		browser("web_card_block", "Номера платёжных карт при отправке через браузер: блокировка", "payment_card",
+			"Файл с номером платёжной карты не уходит на сайт."),
+		browser("web_credentials_block", "Пароли и ключи при отправке через браузер: блокировка", "credentials",
+			"Файл с паролями, ключами API или приватными ключами не уходит на сайт."),
+		browser("web_eds_key_block", "Ключи ЭЦП при отправке через браузер: блокировка", EDSKeyClassifier,
+			"Ключ ЭЦП (.p12, .pfx НУЦ РК), хранилище ключей или закрытый ключ не уходит на сайт, как бы файл ни назывался."),
+		browser("web_confidential_block", "Документы с грифом при отправке через браузер: блокировка", "confidential_marker",
+			"Файл с грифом конфиденциальности не уходит на сайт."),
+		template("web_upload_audit", "Отправка файлов через браузер: учёт",
+			"Каждый файл, отправленный на сайт через браузер, попадает в журнал событий: кто, какой файл, на какой сайт.",
+			func(p *PolicyConfig) {
+				p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "web", "any", "", "audit", "any", "low"
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
 		template("usb_untrusted_alert", "Недоверенный USB-носитель: предупреждение",

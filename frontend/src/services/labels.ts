@@ -69,8 +69,10 @@ export const outcomeLabel: Record<string, string> = {
   unverified: 'Блокировка не подтверждена',
   unsupported: 'Не поддерживается',
   configured_pending_test: 'Настроено, ждёт испытания',
-  blocked: 'Заблокировано: файл в карантине',
+  blocked: 'Заблокировано',
   quarantine: 'Действует: карантин на съёмных носителях',
+  browser: 'Действует: расширение браузера',
+  no_browser_extension: 'Не действует: в браузере нет расширения',
 };
 export const outcomeTone: Record<string, Tone> = {
   audit: 'informative',
@@ -81,6 +83,8 @@ export const outcomeTone: Record<string, Tone> = {
   configured_pending_test: 'warning',
   blocked: 'success',
   quarantine: 'success',
+  browser: 'success',
+  no_browser_extension: 'danger',
 };
 
 export const roleLabel: Record<string, string> = {
@@ -90,7 +94,7 @@ export const roleLabel: Record<string, string> = {
 export const modeLabel: Record<string, string> = {
   audit: 'Audit — только регистрация',
   alert: 'Alert — регистрация и предупреждение',
-  block: 'Block — запрет (файлы на носителях: карантин; USB: после испытания)',
+  block: 'Block — запрет (носители: карантин; браузер: расширение; USB: после испытания)',
   approval: 'Approval — не публикуется',
 };
 
@@ -106,6 +110,7 @@ export const conditionLabel: Record<string, string> = {
 export const classifierLabel: Record<string, string> = {
   kz_iin: 'ИИН (12 цифр с контрольным разрядом)',
   iban_kz: 'Банковский счёт KZ IBAN',
+  payment_card: 'Номер платёжной карты',
   credentials: 'Пароли и приватные ключи',
   student_records: 'Учебные ведомости',
   confidential_marker: 'Гриф конфиденциальности',
@@ -136,6 +141,7 @@ export const eventTypeLabel: Record<string, string> = {
   'file.inspection_failed': 'Содержимое не проверено',
   'file.removable_write': 'Запись на съёмный носитель',
   'web.request_observed': 'Веб-запрос (журнал прокси)',
+  'web.upload': 'Отправка файла через браузер',
   'email.delivery_observed': 'Отправка почты (журнал сервера)',
   'agent.queue_overflow': 'Переполнение очереди агента',
   'agent.inspection_overflow': 'Переполнение очереди проверки',
@@ -349,6 +355,7 @@ export const formatBytes = (bytes: number) =>
 
 /** The most telling detail of an event for a one-line summary. */
 export function eventSubject(details: Record<string, unknown>): string {
+  if (typeof details?.filename === 'string' && typeof details?.domain === 'string' && details.filename && details.domain) return `${details.filename} → ${details.domain}`;
   for (const key of ['path', 'filename', 'serial', 'model', 'domain', 'reason']) {
     const value = details?.[key];
     if (typeof value === 'string' && value) return value;

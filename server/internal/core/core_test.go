@@ -201,7 +201,7 @@ func TestCompareVersions(t *testing.T) {
 
 func TestReadyMadePolicies(t *testing.T) {
 	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
-	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true}
+	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true}
 	templates := PolicyTemplates()
 	seen := map[string]bool{}
 	for i := range templates {
@@ -231,6 +231,15 @@ func TestReadyMadePolicies(t *testing.T) {
 	}
 	if !seen["removable_iin_block"] || !templates[0].Config.BlocksOnRemovable() {
 		t.Error("the set must block files with an IIN on removable media")
+	}
+	inBrowser := 0
+	for i := range templates {
+		if templates[i].Config.BlocksInBrowser() {
+			inBrowser++
+		}
+	}
+	if !seen["web_iin_block"] || !seen["web_eds_key_block"] || !seen["web_card_block"] || inBrowser < 6 {
+		t.Error("the set must block files with personal data, cards and keys sent through a browser")
 	}
 }
 
