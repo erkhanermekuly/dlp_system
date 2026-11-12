@@ -1,0 +1,233 @@
+package recorder
+
+import (
+	"net"
+	"strings"
+	"testing"
+	"time"
+)
+
+// pam sends one report of the PAM hook as the process of account uid, the way pam_exec runs it.
+func (h *harness) pam(uid int, kind string, sshd int, username string) error {
+	hook, daemon := net.Pipe()
+	go h.daemon().Serve(daemon, uid, 4242)
+	m := Message{Type: MsgPAM, PAM: kind, Service: "sshd", Username: username, ClientAddress: "10.10.4.27", PID: sshd}
+	return SendPAM(func() (net.Conn, error) { return hook, nil }, &m, time.Second)
+}
+
+// connection lays out the processes of one SSH connection: sshd [priv] → sshd user@pts → the wrapper.
+func (h *harness) connection(sshd int) (wrapper int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.parents[sshd+1] = sshd
+	h.parents[sshd+2] = sshd + 1
+	return sshd + 2
+}
+
+// settle lets the PAM wait pass, reaps and delivers.
+func (h *harness) settle() []SessionReport {
+	h.t.Helper()
+	time.Sleep(200 * time.Millisecond)
+	h.daemon().Reap()
+	if err := h.upload(); err != nil {
+		h.t.Fatal(err)
+	}
+	reports, _, _ := h.stub.snapshot()
+	return reports
+}
+
+func unrecordedOf(reports []SessionReport) []SessionReport {
+	out := []SessionReport{}
+	for _, r := range reports {
+		if r.Unrecorded != "" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func TestPAMLoginJoinedByItsWrapperIsAnOrdinarySession(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	wrapperPID := h.connection(500)
+	if err := h.pam(0, "open", 500, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	w := h.loginFrom(1000, wrapperPID, "a.ivanov", true)
+	if !w.link.Recording() {
+		t.Fatal("not recorded")
+	}
+	reports := h.settle()
+	if len(reports) == 0 || len(unrecordedOf(reports)) != 0 {
+		t.Fatalf("reports %+v", reports)
+	}
+	if err := h.pam(0, "close", 500, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	if got := unrecordedOf(h.settle()); len(got) != 0 {
+		t.Fatalf("a login with its wrapper reported as unrecorded: %+v", got)
+	}
+}
+
+func TestPAMLoginWithoutWrapperIsReportedUntilItCloses(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	h.connection(600)
+	if err := h.pam(0, "open", 600, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	// Another login of the same account, whose wrapper descends from a different sshd, does not cover it.
+	other := h.connection(700)
+	if err := h.pam(0, "open", 700, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	h.loginFrom(1000, other, "a.ivanov", true)
+	got := unrecordedOf(h.settle())
+	if len(got) != 1 || got[0].Username != "a.ivanov" || got[0].Protocol != "ssh" || got[0].ClientAddress != "10.10.4.27" ||
+		got[0].Unrecorded != UnrecordedNoRecorder || got[0].EndedAt != "" {
+		t.Fatalf("unrecorded reports %+v", got)
+	}
+	id := got[0].ID
+	// While it lasts, every poll reports it again, so the server does not take it for interrupted.
+	before := len(unrecordedOf(h.settle()))
+	h.poll()
+	if after := len(unrecordedOf(h.settle())); after <= before {
+		t.Fatalf("not reported again after a poll: %d → %d", before, after)
+	}
+	if err := h.pam(0, "close", 600, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	got = unrecordedOf(h.settle())
+	last := got[len(got)-1]
+	if last.ID != id || last.EndedAt == "" || last.EndReason != "logoff" {
+		t.Fatalf("end %+v", last)
+	}
+	if _, s := h.spoolCount(); s != 1 { // the open wrapper session of the other login is all that is left
+		t.Fatalf("%d sessions in the spool", s)
+	}
+	d := h.daemon()
+	d.SaveStatus()
+	st, err := ReadStatus(d.cfg.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.PamLogins != 2 || st.Unrecorded != 1 || st.PamOpen != 1 || st.LastPAM == "" {
+		t.Fatalf("status %+v", st)
+	}
+}
+
+func TestPAMConnectionClosedBeforeTheWaitIsReportedEnded(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	if err := h.pam(0, "open", 800, "b.petrov"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pam(0, "close", 800, "b.petrov"); err != nil {
+		t.Fatal(err)
+	}
+	got := unrecordedOf(h.settle())
+	if len(got) != 1 || got[0].EndedAt == "" || got[0].StartedAt == "" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestPAMSshdKilledWithoutCloseEndsTheLogin(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	if err := h.pam(0, "open", 900, "b.petrov"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.mu.Lock()
+	h.dead[900] = true
+	h.mu.Unlock()
+	got := unrecordedOf(h.settle())
+	last := got[len(got)-1]
+	if last.EndedAt == "" || last.EndReason != "disconnect" {
+		t.Fatalf("%+v", got)
+	}
+	if d := h.daemon(); len(d.pams) != 0 {
+		t.Fatal("the gone connection is still kept")
+	}
+}
+
+func TestPAMReportsOnlyFromRootAndOnlyForCoveredAccounts(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	if err := h.pam(1000, "open", 1100, "root"); err == nil {
+		t.Fatal("a user's process invented a login")
+	}
+	if !strings.Contains(strings.Join(h.logs, "\n"), "only root") {
+		t.Fatalf("logs %v", h.logs)
+	}
+	if err := h.pam(0, "open", 1, "root"); err == nil {
+		t.Fatal("a report without an sshd process taken")
+	}
+	h.stub.set(func(s *stub) {
+		s.sessions = `{"scope":"privileged","accounts":["KAZUTB\\a.ivanov"],"interval_seconds":5,"show_indicator":true}`
+	})
+	h.poll()
+	if err := h.pam(0, "open", 1200, "b.petrov"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pam(0, "open", 1300, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	got := unrecordedOf(h.settle())
+	if len(got) != 1 || got[0].Username != "a.ivanov" {
+		t.Fatalf("only the privileged account is reported: %+v", got)
+	}
+}
+
+func TestPAMLoginWithoutRecorderSurvivesARestart(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	if err := h.pam(0, "open", 1400, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	id := unrecordedOf(h.settle())[0].ID
+	h.restart()
+	h.poll()
+	if err := h.pam(0, "close", 1400, "a.ivanov"); err != nil {
+		t.Fatal(err)
+	}
+	got := unrecordedOf(h.settle())
+	last := got[len(got)-1]
+	if last.ID != id || last.EndedAt == "" {
+		t.Fatalf("after a restart the login is not ended by its PAM close: %+v", last)
+	}
+}
+
+func TestPAMHookEnvironment(t *testing.T) {
+	env := func(values map[string]string) func(string) string { return func(k string) string { return values[k] } }
+	m, ok := PAMReport(env(map[string]string{"PAM_TYPE": "open_session", "PAM_SERVICE": "sshd", "PAM_USER": "a.ivanov", "PAM_RHOST": "10.1.2.3"}), 321)
+	if !ok || m.Type != MsgPAM || m.PAM != "open" || m.Username != "a.ivanov" || m.ClientAddress != "10.1.2.3" || m.PID != 321 {
+		t.Fatalf("%+v %v", m, ok)
+	}
+	if m, ok := PAMReport(env(map[string]string{"PAM_TYPE": "close_session", "PAM_SERVICE": "sshd"}), 1); !ok || m.PAM != "close" {
+		t.Fatal("close")
+	}
+	for _, values := range []map[string]string{
+		{"PAM_TYPE": "auth", "PAM_SERVICE": "sshd"},
+		{"PAM_TYPE": "open_session", "PAM_SERVICE": "sudo"},
+		{},
+	} {
+		if _, ok := PAMReport(env(values), 1); ok {
+			t.Fatalf("%v taken", values)
+		}
+	}
+}
+
+func TestParentFromStat(t *testing.T) {
+	for stat, want := range map[string]int{
+		"812 (sshd) S 801 812 812 0 -1 4194560":              801,
+		"905 (bash -c ) x)) S 904 905 905 34816 905 4194304": 904,
+	} {
+		if got, err := ParentFromStat(stat); err != nil || got != want {
+			t.Errorf("%q: %d %v", stat, got, err)
+		}
+	}
+	if _, err := ParentFromStat("garbage"); err == nil {
+		t.Error("garbage parsed")
+	}
+}

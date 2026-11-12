@@ -74,6 +74,7 @@ type adminSession struct {
 	TerminalHeight int     `db:"terminal_height"`
 	IncidentID     *string `db:"incident_id"`
 	PurgedAt       string  `db:"purged_at"`
+	Unrecorded     string  `db:"unrecorded"` // "" | no_recorder: PAM saw the login, the recorder did not
 }
 
 var sessionIsOver = core.Fail(http.StatusConflict, "Сеанс не записывается: сервер не защищаемый, запись выключена или сеанс неизвестен")
@@ -376,7 +377,7 @@ func sessionJSON(row *sessionRow) core.M {
 		"client_address": row.ClientAddress, "client_name": row.ClientName, "started_at": row.StartedAt, "ended_at": row.EndedAt,
 		"end_reason": row.EndReason, "last_seen": row.LastSeen, "status": row.Status, "frames": row.Frames, "terminal_parts": row.TerminalParts,
 		"bytes": row.Bytes, "kind": kind, "duration_seconds": duration, "incident_id": row.IncidentID, "incident_number": text(row.IncidentNumber),
-		"incident_status": text(row.IncidentStatus), "purged_at": row.PurgedAt}
+		"incident_status": text(row.IncidentStatus), "purged_at": row.PurgedAt, "unrecorded": row.Unrecorded}
 }
 
 func findSession(c *core.Ctx, id string) (*sessionRow, error) {
@@ -429,7 +430,7 @@ func getSession(c *core.Ctx) (any, error) {
 
 // sessionAttention is the figure of the navigation: how many administrators are on protected servers right now.
 func sessionAttention(c *core.Ctx) (any, error) {
-	out := core.M{"open": 0, "lost": 0}
+	out := core.M{"open": 0, "lost": 0, "unrecorded": 0}
 	if requireAny(c, registerReaders...) != nil {
 		return out, nil
 	}
@@ -438,6 +439,9 @@ func sessionAttention(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	if out["lost"], err = core.Scalar[int](c.Tx, "SELECT count(*) FROM admin_sessions WHERE status='lost' AND ended_at>=?", core.Stamp(time.Now().Add(-24*time.Hour))); err != nil {
+		return nil, err
+	}
+	if out["unrecorded"], err = core.Scalar[int](c.Tx, "SELECT count(*) FROM admin_sessions WHERE unrecorded<>'' AND started_at>=?", core.Stamp(time.Now().Add(-24*time.Hour))); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -485,6 +489,9 @@ type sessionReport struct {
 	StartedAt     string `json:"started_at"`
 	EndedAt       string `json:"ended_at"`
 	EndReason     string `json:"end_reason"`
+	// Unrecorded "no_recorder": the login of a Linux server reported by its PAM module, which the recorder did not
+	// see start. Nothing of it is recorded; it exists so that information security learns of the login.
+	Unrecorded string `json:"unrecorded"`
 }
 
 func sessionNotice(row *adminSession, hostname, title, note string) core.M {
@@ -512,6 +519,8 @@ func reportSessions(c *core.Ctx) (any, error) {
 		v.Len("client_address", s.ClientAddress, 0, 100)
 		v.Len("client_name", s.ClientName, 0, 200)
 		v.OneOf("end_reason", s.EndReason, "", "logoff", "disconnect", "agent_stop", "policy_off")
+		v.OneOf("unrecorded", s.Unrecorded, "", "no_recorder")
+		v.That(s.Unrecorded == "" || s.Protocol == "ssh", "unrecorded", "Вход мимо регистратора бывает только по SSH")
 		started, err := core.ParseTime(s.StartedAt)
 		v.That(err == nil, "started_at", "Время должно быть в формате ISO 8601 с часовым поясом")
 		if err == nil {
@@ -575,12 +584,25 @@ func reportSessions(c *core.Ctx) (any, error) {
 			row := adminSession{ID: report.ID, Number: "SES-" + strings.ToUpper(core.UID()[:8]), EndpointID: c.Endpoint.ID, Username: report.Username,
 				Account: account, Privileged: privileged[account], Protocol: report.Protocol, ClientAddress: strings.TrimSpace(report.ClientAddress),
 				ClientName: strings.TrimSpace(report.ClientName), StartedAt: report.StartedAt, EndedAt: report.EndedAt, EndReason: report.EndReason,
-				LastSeen: now, Status: "open"}
+				LastSeen: now, Status: "open", Unrecorded: report.Unrecorded}
 			if row.EndedAt != "" {
 				row.Status = "closed"
 			}
 			if err := core.Insert(t, "admin_sessions", &row); err != nil {
 				return nil, err
+			}
+			if row.Unrecorded != "" {
+				// A login that went past the recorder is a matter for information security whatever the letters setting
+				// says about ordinary logins: it is audited apart and always mailed.
+				if err := c.Audit("agent:"+c.Endpoint.ID, "watch.session_unrecorded", row.ID, core.M{"number": row.Number, "hostname": c.Endpoint.Hostname,
+					"account": account, "client_address": row.ClientAddress, "reason": row.Unrecorded}); err != nil {
+					return nil, err
+				}
+				notices = append(notices, sessionNotice(&row, c.Endpoint.Hostname, "Вход на сервер мимо записи",
+					"Модуль PAM сервера сообщил о входе по SSH, но регистратор сеанса не запустился: вывод терминала не записан. "+
+						"Возможные причины: изменённый файл запуска оболочки пользователя (~/.bashrc, ~/.zshenv), учётная запись без оболочки "+
+						"или отдельная настройка sshd для этой учётной записи. Проверьте, кто и зачем это сделал."))
+				continue
 			}
 			if err := c.Audit("agent:"+c.Endpoint.ID, "watch.session_started", row.ID, core.M{"number": row.Number, "hostname": c.Endpoint.Hostname,
 				"account": account, "protocol": row.Protocol, "client_address": row.ClientAddress, "client_name": row.ClientName}); err != nil {

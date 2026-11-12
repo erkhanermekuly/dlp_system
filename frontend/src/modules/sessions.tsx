@@ -106,7 +106,9 @@ function Recording({ session }: { session: Row }) {
       <EmptyState
         title="Записи пока нет"
         hint={
-          session.status === 'open'
+          session.unrecorded
+            ? 'Вход прошёл мимо регистратора сеансов: о нём известно от модуля PAM, вывод терминала не записывался.'
+            : session.status === 'open'
             ? 'Вход зафиксирован; снимки или вывод терминала приходят с сервера в течение нескольких секунд.'
             : 'По этому сеансу на сервер ничего не поступило: вход без экрана или терминала, либо запись не велась.'
         }
@@ -211,6 +213,13 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
           </TabList>
           {tab === 'session' && (
             <Stack>
+              {data.unrecorded && (
+                <Note intent="error" title="Вход мимо записи">
+                  Модуль PAM сервера сообщил об этом входе по SSH, но регистратор сеанса не запустился, и вывод терминала не записан. Так бывает, если
+                  пользователь изменил файл запуска своей оболочки (~/.bashrc, ~/.zshenv), у учётной записи нет оболочки или для неё в sshd задана
+                  отдельная команда. Проверьте, кто и зачем это сделал.
+                </Note>
+              )}
               {data.status === 'lost' && (
                 <Note intent="error" title="Запись прервана">
                   Сервер перестал сообщать о сеансе: агент или регистратор остановлен, сервер выключен или недоступен по сети. Проверьте, кто и зачем это сделал.
@@ -227,7 +236,7 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
                   ['Окончание', data.ended_at ? `${formatDateTime(data.ended_at)} · ${sessionEndLabel[data.end_reason] ?? data.end_reason}` : 'сеанс идёт'],
                   ['Длительность', duration(data.duration_seconds)],
                   ['Последняя связь', relativeTime(data.last_seen)],
-                  ['Записано', data.kind === 'terminal' ? `${formatNumber(data.terminal_parts)} частей вывода · ${formatBytes(data.bytes)}` : `${formatNumber(data.frames)} снимков · ${formatBytes(data.bytes)}`],
+                  ['Записано', data.unrecorded ? 'запись не велась' : data.kind === 'terminal' ? `${formatNumber(data.terminal_parts)} частей вывода · ${formatBytes(data.bytes)}` : `${formatNumber(data.frames)} снимков · ${formatBytes(data.bytes)}`],
                   [
                     'Инцидент',
                     data.incident_id ? (
@@ -306,12 +315,33 @@ const sessionColumns: Column<Row>[] = [
     sort: (s) => s.started_at,
     width: '150px',
   },
-  { key: 'status', title: 'Состояние', render: (s) => <StatusBadge value={s.status} labels={sessionStatusLabel} tones={sessionStatusTone} />, sort: (s) => s.status, width: '170px' },
+  {
+    key: 'status',
+    title: 'Состояние',
+    render: (s) => (
+      <Actions>
+        <StatusBadge value={s.status} labels={sessionStatusLabel} tones={sessionStatusTone} />
+        {s.unrecorded && <ToneBadge tone="danger">Мимо записи</ToneBadge>}
+      </Actions>
+    ),
+    sort: (s) => s.status,
+    width: '210px',
+  },
   {
     key: 'recorded',
     title: 'Запись',
     render: (s) =>
-      s.purged_at ? <Muted>удалена</Muted> : s.kind === 'terminal' ? (s.terminal_parts ? `терминал · ${formatBytes(s.bytes)}` : '—') : s.frames ? `${formatNumber(s.frames)} снимков` : '—',
+      s.purged_at ? (
+        <Muted>удалена</Muted>
+      ) : s.unrecorded ? (
+        <Muted>не велась</Muted>
+      ) : s.kind === 'terminal' ? (
+        s.terminal_parts ? `терминал · ${formatBytes(s.bytes)}` : '—'
+      ) : s.frames ? (
+        `${formatNumber(s.frames)} снимков`
+      ) : (
+        '—'
+      ),
     sort: (s) => s.bytes,
     width: '150px',
   },
@@ -328,7 +358,12 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
   const list = useLoader<Row[]>(() => api('/server-sessions' + query({ q })), [q], 30);
   const views = useMemo(() => {
     const all = list.data ?? [];
-    return { open: all.filter((s) => s.status === 'open'), lost: all.filter((s) => s.status === 'lost'), all } as Record<string, Row[]>;
+    return {
+      open: all.filter((s) => s.status === 'open'),
+      lost: all.filter((s) => s.status === 'lost'),
+      unrecorded: all.filter((s) => s.unrecorded),
+      all,
+    } as Record<string, Row[]>;
   }, [list.data]);
   const reload = async () => {
     await list.reload();
@@ -362,6 +397,7 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
             options={[
               { value: 'open', label: 'Сейчас на серверах', count: views.open.length },
               { value: 'lost', label: 'Запись прервана', count: views.lost.length },
+              { value: 'unrecorded', label: 'Мимо записи', count: views.unrecorded.length },
               { value: 'all', label: 'Все входы', count: views.all.length },
             ]}
           />

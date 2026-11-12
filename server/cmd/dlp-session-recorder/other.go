@@ -31,6 +31,8 @@ func daemon(_ daemonOptions, stderr io.Writer) int {
 	return 1
 }
 
+func pam(string) int { return 0 }
+
 func shell(recorder.ShellOptions) int {
 	fmt.Fprintln(os.Stderr, "dlp-session-recorder: the shell wrapper runs on Linux only")
 	return 1

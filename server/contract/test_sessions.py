@@ -129,7 +129,7 @@ def test_nothing_is_recorded_until_the_document_is_entered(client, staff):
     assert client.get("/api/v1/server-sessions").status_code == 403
     assert client.get("/api/v1/server-sessions/servers").status_code == 403
     assert client.post("/api/v1/server-sessions/servers", json={"endpoint_id": identity["endpoint_id"], "comment": "Попытка"}).status_code == 403
-    assert client.get("/api/v1/server-sessions/attention").json() == {"open": 0, "lost": 0}
+    assert client.get("/api/v1/server-sessions/attention").json() == {"open": 0, "lost": 0, "unrecorded": 0}
     r = staff["first"].put("/api/v1/server-sessions/settings", json=RULES)
     assert r.status_code == 200 and r.json()["active"] is True, r.text
     block = client.get("/api/v1/agents/policy", headers=headers).json()["sessions"]
@@ -307,7 +307,10 @@ def test_ssh_terminal_is_replayed_without_keyboard_input(client, recording):
 # ---------- silence, removal of a server, retention ----------
 
 
-def test_silent_session_is_marked_lost_and_mailed_then_resumes(client, recording, monkeypatch):
+@pytest.fixture
+def mailbox(monkeypatch):
+    """A fake SMTP server the DLP server sends its letters to; yields the list of messages it received."""
+
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):
             self.wfile.write(b"220 fake ESMTP\r\n")
@@ -343,34 +346,72 @@ def test_silent_session_is_marked_lost_and_mailed_then_resumes(client, recording
             "DLP_SMTP_MIN_SEVERITY": "critical",  # the threshold of incident letters does not hold logon letters back
         }.items():
             monkeypatch.setenv(key, value)
-        identity, headers = server(client)
-        protect(recording["first"], identity)
-        item, _ = logon(client, headers, "KAZUTB\\b.petrov", client_address="192.0.2.15", client_name="HOME-LAPTOP")
-        assert notifier.wait_idle()
-        letters = [email.message_from_bytes(m, policy=email.policy.default) for m in smtp.messages]
-        hostname = recording["second"].get("/api/v1/server-sessions/" + item["id"]).json()["hostname"]
-        logon_letter = next(m for m in letters if "Вход на сервер" in m["Subject"])
-        body = logon_letter.get_content()
-        assert hostname in logon_letter["Subject"] and "b.petrov" in body and "RDP" in body and "HOME-LAPTOP 192.0.2.15" in body
-        sent = len(smtp.messages)
-
-        # Eleven minutes without a word from the server: the recording is interrupted.
-        result = harness.hook("watch-run", {"clock": moment(minutes=11)})
-        assert result["sessions_lost"] >= 1
-        state = session_row(item["id"])
-        assert state.status == "lost" and state.end_reason == "no_contact" and state.ended_at
-        assert audited("watch.session_lost", item["id"]) == 1
-        assert notifier.wait_idle()
-        assert any("Запись сеанса прервана" in email.message_from_bytes(m, policy=email.policy.default)["Subject"] for m in smtp.messages[sent:])
-        # The device comes back and the session is still on: recording goes on.
-        logon(client, headers, item["username"], id=item["id"], started_at=item["started_at"])
-        assert session_row(item["id"]).status == "open"
-        assert audited("watch.session_resumed", item["id"]) == 1
-        _, r = frame(client, headers, item["id"])
-        assert r.status_code == 200, r.text
+        yield smtp.messages
     finally:
         smtp.shutdown()
         smtp.server_close()
+
+
+def letters(messages):
+    assert notifier.wait_idle()
+    return [email.message_from_bytes(m, policy=email.policy.default) for m in messages]
+
+
+def test_silent_session_is_marked_lost_and_mailed_then_resumes(client, recording, mailbox):
+    smtp_messages = mailbox
+    identity, headers = server(client)
+    protect(recording["first"], identity)
+    item, _ = logon(client, headers, "KAZUTB\\b.petrov", client_address="192.0.2.15", client_name="HOME-LAPTOP")
+    hostname = recording["second"].get("/api/v1/server-sessions/" + item["id"]).json()["hostname"]
+    logon_letter = next(m for m in letters(smtp_messages) if "Вход на сервер" in m["Subject"])
+    body = logon_letter.get_content()
+    assert hostname in logon_letter["Subject"] and "b.petrov" in body and "RDP" in body and "HOME-LAPTOP 192.0.2.15" in body
+    sent = len(smtp_messages)
+
+    # Eleven minutes without a word from the server: the recording is interrupted.
+    result = harness.hook("watch-run", {"clock": moment(minutes=11)})
+    assert result["sessions_lost"] >= 1
+    state = session_row(item["id"])
+    assert state.status == "lost" and state.end_reason == "no_contact" and state.ended_at
+    assert audited("watch.session_lost", item["id"]) == 1
+    assert notifier.wait_idle()
+    assert any("Запись сеанса прервана" in m["Subject"] for m in letters(smtp_messages[sent:]))
+    # The device comes back and the session is still on: recording goes on.
+    logon(client, headers, item["username"], id=item["id"], started_at=item["started_at"])
+    assert session_row(item["id"]).status == "open"
+    assert audited("watch.session_resumed", item["id"]) == 1
+    _, r = frame(client, headers, item["id"])
+    assert r.status_code == 200, r.text
+
+
+def test_ssh_login_past_the_recorder_is_audited_and_always_mailed(client, recording, mailbox):
+    """PAM on a Linux server reported a login that the recorder never saw start (deployment/linux/README.md)."""
+    first, second = recording["first"], recording["second"]
+    r = second.put("/api/v1/server-sessions/settings", json=RULES | {"notify_email": False})
+    assert r.status_code == 200, r.text
+    identity, headers = server(client, capability="session.terminal")
+    protect(first, identity, comment="Сервер баз данных, вход по SSH")
+    item, answer = logon(client, headers, "dbadmin", protocol="ssh", client_address="10.10.4.31", client_name="", unrecorded="no_recorder")
+    assert answer == {"accepted": 1, "refused": []}
+    row = second.get("/api/v1/server-sessions/" + item["id"]).json()
+    assert row["unrecorded"] == "no_recorder" and row["status"] == "open" and row["terminal_parts"] == 0
+    assert audited("watch.session_unrecorded", item["id"]) == 1 and audited("watch.session_started", item["id"]) == 0
+    assert second.get("/api/v1/server-sessions/attention").json()["unrecorded"] >= 1
+    # Ordinary logon letters are off; this one goes all the same.
+    mailed = [m for m in letters(mailbox) if "мимо записи" in m["Subject"]]
+    assert len(mailed) == 1 and "dbadmin" in mailed[0].get_content() and "регистратор сеанса не запустился" in mailed[0].get_content()
+    ordinary, _ = logon(client, headers, "dbadmin", protocol="ssh", client_address="10.10.4.31", client_name="")
+    assert second.get("/api/v1/server-sessions/" + ordinary["id"]).json()["unrecorded"] == ""
+    assert not [m for m in letters(mailbox) if "Вход на сервер" in m["Subject"] and "мимо" not in m["Subject"]]
+    # Reported again while it lasts and closed at the end, like any session.
+    logon(client, headers, "dbadmin", protocol="ssh", id=item["id"], started_at=item["started_at"], unrecorded="no_recorder", ended_at=now())
+    assert session_row(item["id"]).status == "closed"
+    assert audited("watch.session_unrecorded", item["id"]) == 1
+    # Only SSH logins and only the known value.
+    for bad in ({"protocol": "rdp", "unrecorded": "no_recorder"}, {"protocol": "ssh", "unrecorded": "maybe"}):
+        body = {"id": str(uuid4()), "username": "dbadmin", "client_address": "", "client_name": "", "started_at": now(), "ended_at": "", "end_reason": ""} | bad
+        r = client.post("/api/v1/agents/sessions", headers=headers, json={"sessions": [body]})
+        assert r.status_code == 422, r.text
 
 
 def test_removed_server_stops_recording(client, recording):

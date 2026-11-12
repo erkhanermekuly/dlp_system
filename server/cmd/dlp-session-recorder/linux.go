@@ -77,7 +77,7 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 	}
 	spool.MaxBytes, spool.MaxAge = o.maxBytes, o.maxAge
 	d, err := recorder.NewDaemon(recorder.DaemonConfig{Client: client, Spool: spool, StatePath: filepath.Join(o.state, "status.json"),
-		Lookup: recorder.LookupUser, Log: logger.Printf})
+		Lookup: recorder.LookupUser, Log: logger.Printf, Parent: recorder.ParentPID, Alive: recorder.ProcessAlive})
 	if err != nil {
 		logger.Print(err)
 		return 1
@@ -110,7 +110,7 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		uid, err := recorder.PeerUID(conn)
+		uid, pid, err := recorder.PeerCred(conn)
 		if err != nil {
 			conn.Close()
 			continue
@@ -119,7 +119,7 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 		case slots <- struct{}{}:
 			go func() {
 				defer func() { <-slots }()
-				d.Serve(conn, uid)
+				d.Serve(conn, uid, pid)
 			}()
 		default:
 			conn.Close()
@@ -130,6 +130,8 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 	logger.Print("stopped")
 	return 0
 }
+
+func pam(socket string) int { return recorder.RunPAM(socket) }
 
 func shell(o recorder.ShellOptions) int {
 	if o.Socket == "" {

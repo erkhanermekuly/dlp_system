@@ -26,6 +26,10 @@ type Status struct {
 	Recording     int       `json:"recording"`
 	DroppedParts  int       `json:"dropped_parts"`  // not taken: the spool was full
 	RejectedParts int       `json:"rejected_parts"` // refused by the daemon's checks or by the server (400/413/422)
+	PamLogins     int       `json:"pam_logins"`     // SSH logins the PAM hook reported since the daemon started
+	LastPAM       string    `json:"last_pam"`       // when the PAM hook last reported a login
+	PamOpen       int       `json:"pam_open"`       // SSH connections open now, as PAM reported them
+	Unrecorded    int       `json:"unrecorded"`     // logins reported to the server as gone past the recorder, since the start
 	Updated       string    `json:"updated"`
 }
 
@@ -40,6 +44,12 @@ type DaemonConfig struct {
 	Now    func() time.Time
 	// Grace is how long a session waits for its wrapper to come back after the connection broke (daemon restart).
 	Grace time.Duration
+	// PamWait is how long a login PAM reported waits for its wrapper before it is reported as gone past the recorder.
+	PamWait time.Duration
+	// Parent names the parent of a process, Alive tells whether a process still exists (/proc on Linux). Without
+	// Parent no wrapper is matched to a PAM login; without Alive a login without its PAM close is never ended.
+	Parent func(pid int) (int, error)
+	Alive  func(pid int) bool
 }
 
 // Daemon keeps the sessions of the server: what the wrappers report over the socket, what the server's settings say
@@ -51,6 +61,7 @@ type Daemon struct {
 	mu       sync.Mutex
 	sessions map[string]*SessionState // by session id
 	logins   map[string]*login        // by login id
+	pams     map[int]*pamLogin        // SSH connections PAM reported, by the pid of their sshd process
 	policy   *Sessions
 	known    bool // settings were received at least once
 	status   Status
@@ -124,7 +135,10 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 	if cfg.Grace == 0 {
 		cfg.Grace = 2 * time.Minute
 	}
-	d := &Daemon{cfg: cfg, kick: make(chan struct{}, 1), sessions: map[string]*SessionState{}, logins: map[string]*login{}}
+	if cfg.PamWait == 0 {
+		cfg.PamWait = 30 * time.Second
+	}
+	d := &Daemon{cfg: cfg, kick: make(chan struct{}, 1), sessions: map[string]*SessionState{}, logins: map[string]*login{}, pams: map[int]*pamLogin{}}
 	if raw, err := os.ReadFile(cfg.StatePath); err == nil {
 		if json.Unmarshal(raw, &d.status) == nil {
 			d.policy, d.known = d.status.Sessions, d.status.PolicyKnown
@@ -139,6 +153,10 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 	now := cfg.Now()
 	for _, st := range states {
 		d.sessions[st.Report.ID] = st
+		if st.PamPID != 0 {
+			d.restorePAM(st)
+			continue
+		}
 		l := d.logins[st.Login]
 		if l == nil && !st.Ended() && !st.Abandoned {
 			l = &login{id: st.Login, uid: st.UID, username: st.Report.Username, clientAddress: st.Report.ClientAddress,
@@ -170,11 +188,21 @@ func (d *Daemon) save(st *SessionState) {
 	}
 }
 
-// Serve talks to one wrapper. uid is the account of the peer as the kernel reported it (SO_PEERCRED).
-func (d *Daemon) Serve(conn net.Conn, uid int) {
+// Serve talks to one wrapper, or takes one report of the PAM hook. uid and pid are the account and the process of
+// the peer as the kernel reported them (SO_PEERCRED).
+func (d *Daemon) Serve(conn net.Conn, uid, pid int) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	first, err := ReadMessage(conn)
+	if err == nil && first.Type == MsgPAM {
+		if err := d.pamEvent(uid, first); err != nil {
+			d.cfg.Log("PAM report from uid %d refused: %v", uid, err)
+			return
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = WriteMessage(conn, &Message{Type: MsgAck})
+		return
+	}
 	if err != nil || first.Type != MsgStart {
 		return
 	}
@@ -186,6 +214,7 @@ func (d *Daemon) Serve(conn net.Conn, uid int) {
 		d.cfg.Log("login from uid %d refused: %v", uid, err)
 		return
 	}
+	d.claim(pid)
 	for {
 		m, err := ReadMessage(conn)
 		if err != nil {
@@ -366,6 +395,9 @@ func (d *Daemon) ApplyPolicy(s *Sessions) {
 		for _, l := range d.logins {
 			l.refused = false
 		}
+		for _, p := range d.pams {
+			p.skipped = false
+		}
 	}
 	d.policy, d.known = s, true
 	for _, l := range d.logins {
@@ -375,6 +407,7 @@ func (d *Daemon) ApplyPolicy(s *Sessions) {
 			st.version++
 		}
 	}
+	d.applyPAM()
 	d.nudge()
 }
 
@@ -395,6 +428,7 @@ func (d *Daemon) Reap() {
 		}
 		delete(d.logins, id)
 	}
+	d.checkPAM(now)
 }
 
 // refuse ends the recording of a session the server will not have: everything spooled for it is deleted.
@@ -413,6 +447,11 @@ func (d *Daemon) refuse(id string) {
 		if l.current == id {
 			l.current, l.refused = "", true
 			d.decide(l, false)
+		}
+	}
+	for _, p := range d.pams {
+		if p.session == id {
+			p.session, p.skipped = "", true
 		}
 	}
 }
@@ -612,7 +651,7 @@ func (d *Daemon) Failed(err error) {
 func (d *Daemon) SaveStatus() {
 	d.mu.Lock()
 	d.status.PolicyKnown, d.status.Sessions = d.known, d.policy
-	d.status.OpenLogins, d.status.Recording = len(d.logins), 0
+	d.status.OpenLogins, d.status.Recording, d.status.PamOpen = len(d.logins), 0, len(d.pams)
 	for _, l := range d.logins {
 		if l.record {
 			d.status.Recording++

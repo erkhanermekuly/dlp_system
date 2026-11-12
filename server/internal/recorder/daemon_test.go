@@ -24,12 +24,15 @@ type harness struct {
 	d     *Daemon
 	down  bool
 	logs  []string
+	// The processes of the machine as /proc would show them: parent of each pid, and those that are gone.
+	parents map[int]int
+	dead    map[int]bool
 }
 
 var accounts = map[int]string{1000: "a.ivanov", 1001: "b.petrov", 0: "root"}
 
 func newHarness(t *testing.T) *harness {
-	h := &harness{t: t, stub: newStub(t), dir: t.TempDir()}
+	h := &harness{t: t, stub: newStub(t), dir: t.TempDir(), parents: map[int]int{}, dead: map[int]bool{}}
 	h.restart()
 	return h
 }
@@ -47,8 +50,26 @@ func (h *harness) restart() {
 			}
 			return "", errors.New("unknown")
 		},
-		Log:   func(format string, args ...any) { h.mu.Lock(); h.logs = append(h.logs, fmt.Sprintf(format, args...)); h.mu.Unlock() },
-		Grace: 200 * time.Millisecond,
+		Log: func(format string, args ...any) {
+			h.mu.Lock()
+			h.logs = append(h.logs, fmt.Sprintf(format, args...))
+			h.mu.Unlock()
+		},
+		Grace:   200 * time.Millisecond,
+		PamWait: 150 * time.Millisecond,
+		Parent: func(pid int) (int, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if parent, ok := h.parents[pid]; ok {
+				return parent, nil
+			}
+			return 1, nil
+		},
+		Alive: func(pid int) bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return !h.dead[pid]
+		},
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -64,7 +85,10 @@ func (h *harness) daemon() *Daemon {
 	return h.d
 }
 
-func (h *harness) dialAs(uid int) func() (net.Conn, error) {
+func (h *harness) dialAs(uid int) func() (net.Conn, error) { return h.dialFrom(uid, 0) }
+
+// dialFrom connects as the process pid of the account uid.
+func (h *harness) dialFrom(uid, pid int) func() (net.Conn, error) {
 	return func() (net.Conn, error) {
 		h.mu.Lock()
 		d, down := h.d, h.down
@@ -73,7 +97,7 @@ func (h *harness) dialAs(uid int) func() (net.Conn, error) {
 			return nil, errors.New("connection refused")
 		}
 		wrapper, daemon := net.Pipe()
-		go d.Serve(daemon, uid)
+		go d.Serve(daemon, uid, pid)
 		return wrapper, nil
 	}
 }
@@ -87,9 +111,14 @@ type wrapper struct {
 }
 
 func (h *harness) login(uid int, claimed string, terminal bool) *wrapper {
+	return h.loginFrom(uid, 0, claimed, terminal)
+}
+
+// loginFrom is a login whose wrapper is the process pid.
+func (h *harness) loginFrom(uid, pid int, claimed string, terminal bool) *wrapper {
 	w := &wrapper{builder: NewBuilder(120, 40)}
 	start := Message{Login: NewUUID(), Username: claimed, ClientAddress: "10.10.4.27", StartedAt: Stamp(time.Now()), Terminal: terminal}
-	w.link = NewLink(h.dialAs(uid), start, func(record, notice bool) {
+	w.link = NewLink(h.dialFrom(uid, pid), start, func(record, notice bool) {
 		w.mu.Lock()
 		w.states = append(w.states, record)
 		w.mu.Unlock()
@@ -401,7 +430,9 @@ func TestPolicyOffEndsTheSessionAndPolicyOnStartsAnother(t *testing.T) {
 	if first.ID != w.link.start.Login || first.EndReason != "policy_off" || first.EndedAt == "" {
 		t.Fatalf("policy_off report %+v", first)
 	}
-	h.stub.set(func(s *stub) { s.sessions = `{"scope":"all","accounts":[],"interval_seconds":5,"show_indicator":false}` })
+	h.stub.set(func(s *stub) {
+		s.sessions = `{"scope":"all","accounts":[],"interval_seconds":5,"show_indicator":false}`
+	})
 	h.poll()
 	eventually(t, "recording resumes", w.link.Recording)
 	w.output("after\r\n")
@@ -440,7 +471,9 @@ func TestOpenSessionsAreReportedAtEveryPoll(t *testing.T) {
 
 func TestAccountOutsideThePrivilegedListIsNeitherRecordedNorReported(t *testing.T) {
 	h := newHarness(t)
-	h.stub.set(func(s *stub) { s.sessions = `{"scope":"privileged","accounts":["b.petrov"],"interval_seconds":5,"show_indicator":true}` })
+	h.stub.set(func(s *stub) {
+		s.sessions = `{"scope":"privileged","accounts":["b.petrov"],"interval_seconds":5,"show_indicator":true}`
+	})
 	h.poll()
 	w := h.login(1000, "b.petrov", true) // claims to be in the list; the socket says uid 1000
 	other := h.login(1001, "", true)

@@ -14,6 +14,7 @@ import (
 //
 //	wrapper → daemon: start (once per connection, first), part, end
 //	daemon → wrapper: state (after start and whenever recording is switched on or off), ack (a part is spooled)
+//	PAM hook → daemon: pam (the only message of its connection, from root only); daemon → hook: ack
 //
 // The wrapper never sends keyboard input: the relay copies input to the terminal without looking at it.
 const (
@@ -22,6 +23,7 @@ const (
 	MsgEnd   = "end"
 	MsgState = "state"
 	MsgAck   = "ack"
+	MsgPAM   = "pam"
 )
 
 // maxFrame bounds one message: a part of at most 1 MiB with its envelope.
@@ -50,6 +52,12 @@ type Message struct {
 	// state: whether output is recorded now, and whether the user is to be told so (show_indicator).
 	Record bool `json:"record,omitempty"`
 	Notice bool `json:"notice,omitempty"`
+
+	// pam: "open" or "close" of a PAM session of sshd, with Username and ClientAddress from PAM, and PID the sshd
+	// process that opened it: every process of that SSH connection, the wrapper included, descends from it.
+	PAM     string `json:"pam,omitempty"`
+	Service string `json:"service,omitempty"`
+	PID     int    `json:"pid,omitempty"`
 }
 
 // WriteMessage writes one frame.

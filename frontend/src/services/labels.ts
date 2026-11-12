@@ -228,6 +228,7 @@ export const auditActionLabel: Record<string, string> = {
   'watch.session_started': 'Вход на защищаемый сервер',
   'watch.session_resumed': 'Запись сеанса возобновлена',
   'watch.session_lost': 'Запись сеанса прервана',
+  'watch.session_unrecorded': 'Вход на сервер мимо записи',
   'watch.session_recording_opened': 'Открыта запись сеанса на сервере',
   'watch.session_incident_attached': 'К сеансу привязан инцидент',
   'watch.session_recording_purged': 'Запись сеанса удалена по сроку',

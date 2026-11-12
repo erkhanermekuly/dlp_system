@@ -3,14 +3,14 @@ import { capture, expectNoHorizontalScroll, open, signIn, watchErrors } from './
 
 // The demo fixture has two made-up protected servers (DEMO-SRV-AD01 on Windows, DEMO-SRV-DB01 on Linux), an RDP
 // session with drawn pictures (SES-DEMO0001), an SSH session with made-up terminal output (SES-DEMO0002) and an
-// interrupted console session (SES-DEMO0003). The officers ib.aigerim and ib.daniyar have the administrator's password.
+// interrupted console session (SES-DEMO0003) and an SSH login that went past the recorder (SES-DEMO0004). The officers ib.aigerim and ib.daniyar have the administrator's password.
 
 test('sessions on servers: who logged in, RDP pictures and SSH replay open only with a reason', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page, 'ib.aigerim');
   await open(page, 'Сеансы на серверах');
   const views = page.getByRole('group', { name: 'Вид списка сеансов' });
-  await expect(views.getByRole('button', { name: /Все входы/ })).toContainText('3');
+  await expect(views.getByRole('button', { name: /Все входы/ })).toContainText('4');
   await expect(views.getByRole('button', { name: /Запись прервана/ })).toContainText('1');
   await capture(page, 'servers-sessions');
 
@@ -57,6 +57,15 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
   await views.getByRole('button', { name: /Запись прервана/ }).click();
   await page.locator('tbody tr').first().click();
   await expect(card.getByText('Сервер перестал сообщать о сеансе')).toBeVisible();
+  await card.getByRole('button', { name: 'Закрыть' }).click();
+
+  // A login that went past the recorder is set apart and explained
+  await views.getByRole('button', { name: /Мимо записи/ }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr').first()).toContainText('не велась');
+  await page.locator('tbody tr').first().click();
+  await expect(card.getByText('регистратор сеанса не запустился')).toBeVisible();
+  await capture(page, 'servers-unrecorded');
   await card.getByRole('button', { name: 'Закрыть' }).click();
 
   // Servers, accounts and rules

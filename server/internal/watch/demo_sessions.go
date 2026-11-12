@@ -140,6 +140,14 @@ func seedSessionsDemo(t *core.Tx, _ *core.App) error {
 		}
 	}
 
+	// An SSH login that PAM reported and the recorder never saw: nothing of it is recorded.
+	pastStart := now.Add(-5 * time.Hour)
+	past := session("SES-DEMO0004", "DEMO-SRV-DB01", "n.akhmetov", "ssh", "10.10.4.41", "", pastStart, pastStart.Add(9*time.Minute), "closed", "logoff")
+	past.Unrecorded = "no_recorder"
+	if err := core.Insert(t, "admin_sessions", past); err != nil {
+		return err
+	}
+
 	for _, record := range []struct {
 		actor, action, target string
 		details               core.M
@@ -151,12 +159,13 @@ func seedSessionsDemo(t *core.Tx, _ *core.App) error {
 		{"agent:" + ids["DEMO-SRV-DB01"], "watch.session_started", ssh.ID, core.M{"number": ssh.Number, "account": ssh.Account, "protocol": "ssh", "synthetic": true}},
 		{"agent:" + ids["DEMO-SRV-AD01"], "watch.session_started", lost.ID, core.M{"number": lost.Number, "account": lost.Account, "protocol": "console", "synthetic": true}},
 		{"system", "watch.session_lost", lost.ID, core.M{"number": lost.Number, "synthetic": true}},
+		{"agent:" + ids["DEMO-SRV-DB01"], "watch.session_unrecorded", past.ID, core.M{"number": past.Number, "account": past.Account, "reason": "no_recorder", "synthetic": true}},
 	} {
 		if err := core.SignedAudit(t, record.actor, record.action, record.target, record.details); err != nil {
 			return err
 		}
 	}
-	fmt.Println("Demo sessions on servers: 2 servers, 3 sessions (RDP pictures, SSH terminal, an interrupted recording)")
+	fmt.Println("Demo sessions on servers: 2 servers, 4 sessions (RDP pictures, SSH terminal, an interrupted recording, a login past the recorder)")
 	return nil
 }
 

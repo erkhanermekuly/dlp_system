@@ -189,6 +189,8 @@ type SessionReport struct {
 	StartedAt     string `json:"started_at"`
 	EndedAt       string `json:"ended_at"`
 	EndReason     string `json:"end_reason"`
+	// Unrecorded is "no_recorder" for a login that PAM reported and no wrapper joined: nothing of it is recorded.
+	Unrecorded string `json:"unrecorded,omitempty"`
 }
 
 // MaxReports is how many sessions one request may carry.
@@ -216,9 +218,9 @@ func (c *Client) ReportSessions(ctx context.Context, reports []SessionReport) ([
 type PartOutcome int
 
 const (
-	PartStored    PartOutcome = iota // stored, or known already (duplicate)
-	PartGone                         // 409: the session is unknown or must not be recorded
-	PartRejected                     // 400, 413, 422: the server will never take this part as it is
+	PartStored   PartOutcome = iota // stored, or known already (duplicate)
+	PartGone                        // 409: the session is unknown or must not be recorded
+	PartRejected                    // 400, 413, 422: the server will never take this part as it is
 )
 
 // SendPart posts one encoded part. Errors are left for the caller to retry: network, 5xx, 401, 429.

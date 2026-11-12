@@ -5,6 +5,7 @@
 //	dlp-session-recorder daemon            the service: talks to the server, keeps the spool, serves the socket
 //	dlp-session-recorder shell [--fail-closed] [--sftp-server PATH]
 //	                                       sshd's ForceCommand; runs as the logged-in user
+//	dlp-session-recorder pam               pam_exec hook of sshd; runs as root, tells the daemon of every SSH login
 //	dlp-session-recorder status            registration, last contact, spool
 //	dlp-session-recorder version
 package main
@@ -36,7 +37,7 @@ func main() {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: dlp-session-recorder enroll|daemon|shell|status|version [options]")
+	fmt.Fprintln(w, "usage: dlp-session-recorder enroll|daemon|shell|pam|status|version [options]")
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -89,6 +90,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return shell(recorder.ShellOptions{Socket: *socket, FailClosed: *failClosed, SFTPServer: *sftp})
+	case "pam":
+		if !parse() {
+			return 0 // never fail a login over the hook's arguments
+		}
+		return pam(*socket)
 	case "status":
 		if !parse() {
 			return 2
@@ -198,6 +204,12 @@ func status(identityPath, stateDir, socket string, stdout, stderr io.Writer) int
 		}
 		fmt.Fprintln(stdout, "recording:     ", describe(st))
 		fmt.Fprintf(stdout, "logins:         %d open, %d recorded now\n", st.OpenLogins, st.Recording)
+		if st.LastPAM == "" {
+			fmt.Fprintln(stdout, "pam:            no login reported since the daemon started (is pam_exec in /etc/pam.d/sshd?)")
+		} else {
+			fmt.Fprintf(stdout, "pam:            %d logins reported, last at %s; %d connections open; %d logins without the recorder\n",
+				st.PamLogins, st.LastPAM, st.PamOpen, st.Unrecorded)
+		}
 		if st.DroppedParts > 0 || st.RejectedParts > 0 {
 			fmt.Fprintf(stdout, "lost parts:     %d (spool full), %d (refused)\n", st.DroppedParts, st.RejectedParts)
 		}

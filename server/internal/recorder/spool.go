@@ -17,14 +17,15 @@ import (
 // SessionState is what the daemon keeps about one session of the protocol until the server has all of it.
 type SessionState struct {
 	Report    SessionReport `json:"report"`
-	Login     string        `json:"login"`      // the login it belongs to; one login gives a second session after policy_off
-	UID       int           `json:"uid"`        // the account that opened the login, from the socket peer
-	Terminal  bool          `json:"terminal"`   // with a terminal: output is recorded
-	NextSeq   int           `json:"next_seq"`   // number of the next part
-	LastPiece int64         `json:"last_piece"` // the wrapper's number of the latest part taken, so a resent part is recognised
-	Known     bool          `json:"known"`      // the server accepted a report: its parts may be sent
-	Dirty     bool          `json:"dirty"`      // a report is due
-	Abandoned bool          `json:"abandoned"`  // the wrapper vanished without an end: no more reports, the server marks it interrupted
+	Login     string        `json:"login"`             // the login it belongs to; one login gives a second session after policy_off
+	UID       int           `json:"uid"`               // the account that opened the login, from the socket peer
+	Terminal  bool          `json:"terminal"`          // with a terminal: output is recorded
+	NextSeq   int           `json:"next_seq"`          // number of the next part
+	LastPiece int64         `json:"last_piece"`        // the wrapper's number of the latest part taken, so a resent part is recognised
+	Known     bool          `json:"known"`             // the server accepted a report: its parts may be sent
+	Dirty     bool          `json:"dirty"`             // a report is due
+	Abandoned bool          `json:"abandoned"`         // the wrapper vanished without an end: no more reports, the server marks it interrupted
+	PamPID    int           `json:"pam_pid,omitempty"` // a login without the recorder: the sshd process PAM named
 	Updated   string        `json:"updated"`
 	version   int           // bumped by every change, so a report answered late does not clear a newer change
 }
