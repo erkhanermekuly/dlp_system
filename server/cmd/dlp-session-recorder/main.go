@@ -124,6 +124,10 @@ func enroll(server, token, hostname, ca, identity string, stdout, stderr io.Writ
 		if absolute, err := filepath.Abs(ca); err == nil {
 			ca = absolute
 		}
+		if hiddenFromService(ca) {
+			fmt.Fprintln(stderr, "dlp-session-recorder: the service cannot read "+ca+" (home and temporary folders are closed to it); copy the file to /etc/university-dlp/ and give that path")
+			return 2
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -142,6 +146,18 @@ func enroll(server, token, hostname, ca, identity string, stdout, stderr io.Writ
 	}
 	fmt.Fprintf(stdout, "registered as %s (device %s); identity saved to %s\n", id.Hostname, id.EndpointID, identity)
 	return 0
+}
+
+// hiddenFromService tells whether the daemon, sandboxed by its systemd unit (ProtectHome, PrivateTmp), would not see
+// a file at this path although enroll, running as root, can read it.
+func hiddenFromService(path string) bool {
+	path = filepath.ToSlash(filepath.Clean(path))
+	for _, closed := range []string{"/home", "/root", "/run/user", "/tmp", "/var/tmp"} {
+		if path == closed || strings.HasPrefix(path, closed+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // osName describes the system for the device registry, from /etc/os-release.

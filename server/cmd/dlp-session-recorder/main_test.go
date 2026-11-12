@@ -72,3 +72,15 @@ func TestEnrollAndStatus(t *testing.T) {
 		t.Fatal("status shows the device token")
 	}
 }
+
+func TestCAOutsideTheSandbox(t *testing.T) {
+	for path, hidden := range map[string]bool{
+		"/root/ca.pem": true, "/home/a.ivanov/ca.pem": true, "/tmp/ca.pem": true, "/var/tmp/x/ca.pem": true,
+		"/run/user/1000/ca.pem": true, "/etc/university-dlp/ca.pem": false, "/usr/local/share/ca-certificates/kaztbu.crt": false,
+		"/homework/ca.pem": false, "/tmpfiles/ca.pem": false,
+	} {
+		if got := hiddenFromService(path); got != hidden {
+			t.Errorf("%s: hidden %v, want %v", path, got, hidden)
+		}
+	}
+}
