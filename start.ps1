@@ -57,6 +57,9 @@ $env:DATABASE_URL=if($Demo){'sqlite:///./data/demo.db'}else{'sqlite:///./data/lo
 $env:DLP_MFA=if($mfaRequired){'required'}else{'off'}
 $env:DLP_LISTEN="127.0.0.1:$Port"
 $env:DLP_STATIC_DIR=Join-Path $PSScriptRoot 'frontend/dist'
+# Готовые политики (блокировка ИИН, счетов, паролей и грифа на съёмных носителях, учёт записи): включаются один раз,
+# политику, которую администратор потом убрал, сервер заново не создаёт. Отключить: $env:DLP_DEFAULT_POLICIES='off'
+if(-not $env:DLP_DEFAULT_POLICIES){$env:DLP_DEFAULT_POLICIES='recommended'}
 # База приводится к версии сервера до запуска; перед изменением структуры её копия остаётся в data/backups.
 & $server migrate
 if($LASTEXITCODE -ne 0){throw 'Database migration failed; server was not started'}

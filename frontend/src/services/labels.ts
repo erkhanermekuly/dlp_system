@@ -234,6 +234,7 @@ export const auditActionLabel: Record<string, string> = {
   'outbound.changed': 'Изменён получатель',
   'outbound.deleted': 'Удалён получатель',
   'outbound.tested': 'Проверка связи с получателем',
+  'policy.templates_applied': 'Включены готовые политики',
   'directory.settings_updated': 'Изменены настройки каталога',
   'directory.tested': 'Проверка подключения к каталогу',
   'directory.synced': 'Сверка с каталогом',

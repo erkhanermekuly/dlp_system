@@ -39,6 +39,8 @@ func Register(app *core.App) {
 	app.Route("GET /api/v1/policies/{policy_id}/versions", core.Permission("read"), policyVersions)
 	app.Route("POST /api/v1/policies/{policy_id}/rollback/{version}", core.Permission("policies"), rollbackPolicy)
 	app.Route("POST /api/v1/policies/test", core.Permission("policies"), testPolicy)
+	app.Route("GET /api/v1/policy-templates", core.Permission("read"), policyTemplates)
+	app.Route("POST /api/v1/policy-templates/apply", core.Permission("publish"), applyPolicyTemplates)
 
 	app.Route("GET /api/v1/events", core.Permission("read"), listEvents)
 	app.Route("GET /api/v1/incidents", core.Permission("read"), listIncidents)

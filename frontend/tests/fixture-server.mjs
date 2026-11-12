@@ -46,6 +46,8 @@ const env = {
   DLP_AUDIT_KEY_FILE: join(work, 'audit.key'),
   DLP_EVIDENCE_KEY_FILE: join(work, 'evidence.key'),
   DLP_MFA: 'optional',
+  // The demo data bring their own policies; the ready-made set is switched on by the scenario that tests it.
+  DLP_DEFAULT_POLICIES: 'off',
   // The scenarios assert exact alert lists; the background monitor would add its own between steps.
   DLP_MONITOR_ENABLED: 'false',
   DLP_LISTEN: '127.0.0.1:' + port,

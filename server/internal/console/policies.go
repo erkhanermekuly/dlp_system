@@ -260,3 +260,34 @@ func testPolicy(c *core.Ctx) (any, error) {
 	result["scope"] = scope
 	return result, nil
 }
+
+// policyTemplates lists the ready-made policies and what became of each on this installation.
+func policyTemplates(c *core.Ctx) (any, error) {
+	return core.PolicyTemplateStates(c.Tx)
+}
+
+// applyPolicyTemplates publishes the ready-made policies that were never applied here: all, or the keys named.
+func applyPolicyTemplates(c *core.Ctx) (any, error) {
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if len(c.Body) > 0 {
+		if err := c.Bind(&body); err != nil {
+			return nil, err
+		}
+	}
+	var v core.Check
+	v.Max("keys", len(body.Keys), 50)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	published, err := core.ApplyPolicyTemplates(c.Tx, c.User.Username, body.Keys)
+	if err != nil {
+		return nil, err
+	}
+	states, err := core.PolicyTemplateStates(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"published": published, "templates": states}, nil
+}

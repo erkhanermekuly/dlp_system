@@ -72,6 +72,8 @@ def start():
         os.environ,
         DLP_LISTEN=f"127.0.0.1:{port}",
         DLP_TEST_HOOKS="true",
+        # The scenarios create the policies they need; the ready-made set is tested by its own scenario.
+        DLP_DEFAULT_POLICIES="off",
         # The scenarios start the background monitor themselves where they need it.
         DLP_MONITOR_ENABLED=os.environ.get("DLP_MONITOR_ENABLED", "true"),
     )

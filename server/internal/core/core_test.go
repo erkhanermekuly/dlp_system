@@ -198,3 +198,38 @@ func TestCompareVersions(t *testing.T) {
 		t.Fatal("version order is wrong")
 	}
 }
+
+func TestReadyMadePolicies(t *testing.T) {
+	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
+	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true}
+	templates := PolicyTemplates()
+	seen := map[string]bool{}
+	for i := range templates {
+		item := templates[i]
+		if seen[item.Key] || item.Key == "" || item.Why == "" {
+			t.Errorf("%q: the key must be unique and the purpose stated", item.Key)
+		}
+		seen[item.Key] = true
+		config := item.Config
+		if err := config.Validate(); err != nil {
+			t.Errorf("%s is not a valid policy: %v", item.Key, err)
+		}
+		if reason, err := BlockPublishError(nil, &config); err != nil || reason != "" {
+			t.Errorf("%s cannot be published: %s %v", item.Key, reason, err)
+		}
+		if config.Condition == "classifier" && !agentKnows[config.Value] {
+			t.Errorf("%s uses the classifier %s the agent does not know", item.Key, config.Value)
+		}
+		if config.Department != "" || config.Group != "" || len(config.EndpointIDs) != 0 {
+			t.Errorf("%s must apply to every device", item.Key)
+		}
+		for j := range templates[:i] {
+			if config.SameRule(&templates[j].Config) {
+				t.Errorf("%s repeats the rule of %s", item.Key, templates[j].Key)
+			}
+		}
+	}
+	if !seen["removable_iin_block"] || !templates[0].Config.BlocksOnRemovable() {
+		t.Error("the set must block files with an IIN on removable media")
+	}
+}

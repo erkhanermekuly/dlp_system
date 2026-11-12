@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CaretRightOutlined, FileSearchOutlined, InboxOutlined, PauseOutlined, PlusOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, FileSearchOutlined, InboxOutlined, PauseOutlined, PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { api, isoToLocal, localToIso, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import {
@@ -460,6 +460,66 @@ const columns: Column<Row>[] = [
   },
 ];
 
+const templateStateLabel: Record<string, string> = { ...policyStatusLabel, absent: 'Не включена', removed: 'Удалена' };
+const templateStateTone = { ...policyStatusTone, absent: 'warning', removed: 'subtle' } as typeof policyStatusTone;
+
+/**
+ * Ready-made policies: the set the server brings, so that protection does not start with composing rules.
+ * One button publishes whatever of the set was never switched on here; afterwards they are ordinary policies.
+ */
+function TemplatesDialog({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
+  const { can, notify } = useApp();
+  const templates = useLoader<Row[]>(() => api('/policy-templates'), []);
+  const [busy, setBusy] = useState(false);
+  const missing = (templates.data ?? []).filter((item) => item.state === 'absent').length;
+  return (
+    <Modal
+      title="Готовые политики"
+      onClose={onClose}
+      actions={
+        can('publish') && missing > 0 ? (
+          <Button
+            appearance="primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const done = await api<Row>('/policy-templates/apply', 'POST', {});
+                notify(done.published.length ? `Включено политик: ${done.published.length}` : 'Все готовые политики уже были включены', 'success');
+                await templates.reload();
+                onChanged();
+              } catch (problem) {
+                notify((problem as Error).message, 'error');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {`Включить недостающие (${missing})`}
+          </Button>
+        ) : undefined
+      }
+    >
+      <Stack>
+        <Muted>
+          Набор, с которым система защищает сразу после установки. Блокирующие политики убирают файл со съёмного носителя в карантин на компьютере; доверенные носители из раздела «Съёмные
+          носители» не затрагиваются. Каждую политику потом можно изменить, приостановить или отправить в архив — заново она сама не включится.
+        </Muted>
+        <ErrorBar message={templates.error} onRetry={templates.reload} />
+        {(templates.data ?? []).map((item) => (
+          <div key={item.key}>
+            <Actions>
+              <Text weight="semibold">{item.policy.name}</Text>
+              <StatusBadge value={item.state} labels={templateStateLabel} tones={templateStateTone} />
+            </Actions>
+            <Muted>{item.why}</Muted>
+          </div>
+        ))}
+      </Stack>
+    </Modal>
+  );
+}
+
 export function PoliciesPage() {
   const { can } = useApp();
   const [search, setSearch] = useState('');
@@ -468,6 +528,7 @@ export function PoliciesPage() {
   const [params] = useState(routeParams);
   const [open, setOpen] = useState<Row | null | 'new'>(params.has('new') ? 'new' : null);
   const [inspect, setInspect] = useState(false);
+  const [templates, setTemplates] = useState(false);
   const list = useLoader<Row[]>(() => api('/policies'), [], 60);
   // A link from the search names a policy; its card opens as soon as the list has arrived.
   const wanted = useRef(params.get('open'));
@@ -490,6 +551,9 @@ export function PoliciesPage() {
       actions={
         <>
           <RefreshButton onClick={list.reload} />
+          <Button icon={<SafetyCertificateOutlined />} onClick={() => setTemplates(true)}>
+            Готовые политики
+          </Button>
           {can('policies') && (
             <Button icon={<FileSearchOutlined />} onClick={() => setInspect(true)}>
               Проверить документ
@@ -525,11 +589,12 @@ export function PoliciesPage() {
           onOpen={setOpen}
           activeKey={open && open !== 'new' ? open.id : undefined}
           loading={list.loading}
-          empty={<EmptyState title="Политик нет" hint="Создайте первую политику: начните с режима Audit." />}
+          empty={<EmptyState title="Политик нет" hint="Нажмите «Готовые политики», чтобы включить рекомендуемый набор, или создайте свою." />}
         />
       </Panel>
       {open && <PolicySheet key={open === 'new' ? 'new' : open.id + open.version} selected={open === 'new' ? null : open} onClose={() => setOpen(null)} onChanged={list.reload} onSaved={(id) => (wanted.current = id)} />}
       {inspect && <InspectDialog onClose={() => setInspect(false)} />}
+      {templates && <TemplatesDialog onClose={() => setTemplates(false)} onChanged={list.reload} />}
     </Page>
   );
 }
