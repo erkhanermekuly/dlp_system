@@ -2,6 +2,8 @@ package recorder
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -195,6 +197,127 @@ func TestPAMLoginWithoutRecorderSurvivesARestart(t *testing.T) {
 	last := got[len(got)-1]
 	if last.ID != id || last.EndedAt == "" {
 		t.Fatalf("after a restart the login is not ended by its PAM close: %+v", last)
+	}
+}
+
+// pamWith sends a report with the extra fields the hook fills in.
+func (h *harness) pamWith(m Message) error {
+	hook, daemon := net.Pipe()
+	go h.daemon().Serve(daemon, 0, 4242)
+	m.Type, m.Service = MsgPAM, "sshd"
+	if m.ClientAddress == "" {
+		m.ClientAddress = "10.10.4.27"
+	}
+	return SendPAM(func() (net.Conn, error) { return hook, nil }, &m, time.Second)
+}
+
+func TestPAMMatchesTheWrapperByItsSessionScopeWhenProcIsHidden(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	scope := "/user.slice/user-1000.slice/session-41.scope"
+	h.mu.Lock()
+	h.noProc = true // hidepid: the parents of other accounts' processes cannot be read
+	h.cgroups[scope] = []int{2000, 2001, 2005}
+	h.mu.Unlock()
+	if err := h.pamWith(Message{PAM: "open", Username: "a.ivanov", PID: 2000, Cgroup: scope}); err != nil {
+		t.Fatal(err)
+	}
+	h.loginFrom(1000, 2005, "a.ivanov", true)
+	// Another connection without a scope of its own (no pam_systemd) proves nothing and is reported.
+	if err := h.pamWith(Message{PAM: "open", Username: "a.ivanov", PID: 3000, Cgroup: "/system.slice/ssh.service"}); err != nil {
+		t.Fatal(err)
+	}
+	got := unrecordedOf(h.settle())
+	if len(got) != 1 || got[0].Unrecorded != UnrecordedNoRecorder {
+		t.Fatalf("%+v", got)
+	}
+	d := h.daemon()
+	d.mu.Lock()
+	claimed := d.pams[2000].claimed
+	d.mu.Unlock()
+	if !claimed {
+		t.Fatal("the wrapper in the session scope was not matched")
+	}
+}
+
+func TestPAMAccountsThatHaveNoWrapperByDesign(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	if err := h.pamWith(Message{PAM: "open", Username: "upload", PID: 4000, Reason: ReasonOwnCommand, Detail: "internal-sftp -d /upload"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pamWith(Message{PAM: "open", Username: "backup", PID: 4100, Reason: ReasonNoShell, Detail: "/usr/sbin/nologin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.pamWith(Message{PAM: "open", Username: "x", PID: 4200, Reason: "made_up"}); err != nil {
+		t.Fatal(err)
+	}
+	got := unrecordedOf(h.settle())
+	kinds := map[string]SessionReport{}
+	for _, r := range got {
+		kinds[r.Username] = r
+	}
+	if kinds["upload"].Unrecorded != ReasonOwnCommand || kinds["upload"].Detail != "internal-sftp -d /upload" ||
+		kinds["backup"].Unrecorded != ReasonNoShell || kinds["x"].Unrecorded != UnrecordedNoRecorder {
+		t.Fatalf("%+v", got)
+	}
+	d := h.daemon()
+	d.SaveStatus()
+	if st, _ := ReadStatus(d.cfg.StatePath); st.Unrecorded != 1 {
+		t.Fatalf("only the unexpected one counts as gone past the recorder: %d", st.Unrecorded)
+	}
+}
+
+func TestPAMReportsQueuedWhileTheDaemonWasDown(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	queue := filepath.Join(h.dir, "pam-queue")
+	opened := time.Now().Add(-10 * time.Minute)
+	for _, m := range []Message{
+		{Type: MsgPAM, PAM: "open", Username: "a.ivanov", ClientAddress: "10.10.4.27", PID: 5000},
+		{Type: MsgPAM, PAM: "open", Username: "b.petrov", ClientAddress: "10.10.4.28", PID: 5100},
+	} {
+		if err := QueuePAM(queue, &m, opened, nil); err != nil {
+			t.Fatal(err)
+		}
+		opened = opened.Add(time.Second)
+	}
+	closing := Message{Type: MsgPAM, PAM: "close", Username: "b.petrov", PID: 5100}
+	if err := QueuePAM(queue, &closing, time.Now().Add(-5*time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.daemon().TakePAMQueue(); n != 3 {
+		t.Fatalf("%d taken", n)
+	}
+	if entries, _ := os.ReadDir(queue); len(entries) != 0 {
+		t.Fatal("the queue is not emptied")
+	}
+	// a.ivanov's wrapper comes back within the wait, counted from now and not from the login long ago.
+	wrapperPID := h.connection(5000)
+	h.loginFrom(1000, wrapperPID, "a.ivanov", true)
+	got := unrecordedOf(h.settle())
+	if len(got) != 1 || got[0].Username != "b.petrov" || got[0].EndedAt == "" {
+		t.Fatalf("%+v", got)
+	}
+	started, _ := ParseTime(got[0].StartedAt)
+	if time.Since(started) < 9*time.Minute {
+		t.Fatalf("the login keeps the time PAM saw it: %s", got[0].StartedAt)
+	}
+}
+
+func TestPAMQueuedLoginWhoseWrapperIsAlreadyBack(t *testing.T) {
+	h := newHarness(t)
+	h.poll()
+	// The wrapper reconnected before the daemon read the queue: it is matched all the same.
+	wrapperPID := h.connection(6000)
+	h.loginFrom(1000, wrapperPID, "a.ivanov", true)
+	m := Message{Type: MsgPAM, PAM: "open", Username: "a.ivanov", ClientAddress: "10.10.4.27", PID: 6000}
+	if err := QueuePAM(filepath.Join(h.dir, "pam-queue"), &m, time.Now().Add(-time.Minute), nil); err != nil {
+		t.Fatal(err)
+	}
+	h.daemon().TakePAMQueue()
+	if got := unrecordedOf(h.settle()); len(got) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }
 

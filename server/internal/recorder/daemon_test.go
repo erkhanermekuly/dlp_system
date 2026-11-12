@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,12 +28,14 @@ type harness struct {
 	// The processes of the machine as /proc would show them: parent of each pid, and those that are gone.
 	parents map[int]int
 	dead    map[int]bool
+	cgroups map[string][]int // members of each cgroup, as cgroup.procs would list them
+	noProc  bool             // /proc hides other accounts' processes (hidepid)
 }
 
 var accounts = map[int]string{1000: "a.ivanov", 1001: "b.petrov", 0: "root"}
 
 func newHarness(t *testing.T) *harness {
-	h := &harness{t: t, stub: newStub(t), dir: t.TempDir(), parents: map[int]int{}, dead: map[int]bool{}}
+	h := &harness{t: t, stub: newStub(t), dir: t.TempDir(), parents: map[int]int{}, dead: map[int]bool{}, cgroups: map[string][]int{}}
 	h.restart()
 	return h
 }
@@ -55,11 +58,24 @@ func (h *harness) restart() {
 			h.logs = append(h.logs, fmt.Sprintf(format, args...))
 			h.mu.Unlock()
 		},
-		Grace:   200 * time.Millisecond,
-		PamWait: 150 * time.Millisecond,
+		Grace:    200 * time.Millisecond,
+		PamWait:  150 * time.Millisecond,
+		PAMQueue: filepath.Join(h.dir, "pam-queue"),
+		InCgroup: func(cgroup string, pid int) (bool, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			members, ok := h.cgroups[cgroup]
+			if !ok {
+				return false, errors.New("no such cgroup")
+			}
+			return slices.Contains(members, pid), nil
+		},
 		Parent: func(pid int) (int, error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
+			if h.noProc {
+				return 0, errors.New("hidden")
+			}
 			if parent, ok := h.parents[pid]; ok {
 				return parent, nil
 			}
@@ -489,18 +505,20 @@ func TestAccountOutsideThePrivilegedListIsNeitherRecordedNorReported(t *testing.
 	}
 }
 
-func TestLoginWithoutTerminalIsReportedNotRecorded(t *testing.T) {
+func TestLoginWithoutTerminalIsRecordedWithoutNotice(t *testing.T) {
 	h := newHarness(t)
 	h.poll()
 	w := h.login(1000, "a.ivanov", false)
-	if w.link.Recording() {
-		t.Fatal("scp/sftp output would be recorded")
+	if !w.link.Recording() {
+		t.Fatal("the output of a login without a terminal (ssh -T, ssh host command) is not recorded")
+	}
+	if w.link.notice {
+		t.Fatal("the notice would be mixed into a command's output")
 	}
 	if err := h.upload(); err != nil { // reported at once, like every login
 		t.Fatal(err)
 	}
-	// Even a part sent anyway is not spooled.
-	w.link.Send(Part{StartedAt: Stamp(time.Now()), Width: 80, Height: 24, Events: []Event{{0, "o", "file data"}}})
+	w.link.Send(Part{StartedAt: Stamp(time.Now()), Width: 120, Height: 40, Events: []Event{{0, "o", "$ uptime\r\n"}}})
 	eventually(t, "part confirmed", w.acked)
 	w.link.End(time.Now(), "logoff", time.Second)
 	eventually(t, "end taken", func() bool { d := h.daemon(); d.mu.Lock(); defer d.mu.Unlock(); return len(d.logins) == 0 })
@@ -508,7 +526,7 @@ func TestLoginWithoutTerminalIsReportedNotRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	reports, parts, _ := h.stub.snapshot()
-	if len(parts) != 0 || len(reports) != 2 || reports[1].EndReason != "logoff" {
+	if len(parts) != 1 || len(reports) != 2 || reports[1].EndReason != "logoff" || reports[0].Terminal {
 		t.Fatalf("reports %+v parts %d", reports, len(parts))
 	}
 }

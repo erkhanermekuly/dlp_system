@@ -70,6 +70,11 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 		logger.Print(err)
 		return 1
 	}
+	// Where the PAM hook (root) leaves its reports while the daemon is not running.
+	if err := os.MkdirAll(filepath.Join(o.state, "pam-queue"), 0o700); err != nil {
+		logger.Print(err)
+		return 1
+	}
 	spool, err := recorder.OpenSpool(filepath.Join(o.state, "spool"))
 	if err != nil {
 		logger.Print(err)
@@ -77,11 +82,14 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 	}
 	spool.MaxBytes, spool.MaxAge = o.maxBytes, o.maxAge
 	d, err := recorder.NewDaemon(recorder.DaemonConfig{Client: client, Spool: spool, StatePath: filepath.Join(o.state, "status.json"),
-		Lookup: recorder.LookupUser, Log: logger.Printf, Parent: recorder.ParentPID, Alive: recorder.ProcessAlive})
+		Lookup: recorder.LookupUser, Log: logger.Printf, Parent: recorder.ParentPID, Alive: recorder.ProcessAlive,
+		InCgroup: recorder.InCgroup, PAMQueue: filepath.Join(o.state, "pam-queue")})
 	if err != nil {
 		logger.Print(err)
 		return 1
 	}
+	// Logins PAM reported while the daemon was not running are known before their wrappers come back.
+	d.TakePAMQueue()
 	if err := os.MkdirAll(filepath.Dir(o.socket), 0o755); err != nil {
 		logger.Print(err)
 		return 1
@@ -131,7 +139,13 @@ func daemon(o daemonOptions, stderr io.Writer) int {
 	return 0
 }
 
-func pam(socket string) int { return recorder.RunPAM(socket) }
+func pam(o recorder.PAMOptions) int { return recorder.RunPAM(o) }
+
+func loginShell(argv []string) int { return recorder.RunLoginShell(argv) }
+
+func loginShellCommand(args []string, stdout, stderr io.Writer) int {
+	return recorder.LoginShellCommand(args, stdout, stderr)
+}
 
 func shell(o recorder.ShellOptions) int {
 	if o.Socket == "" {

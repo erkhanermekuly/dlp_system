@@ -23,7 +23,7 @@ import (
 // Messages shown to the person logging in.
 const (
 	noticeRecording = "\r\n[University DLP] Сеанс записывается: сохраняется вывод терминала. Ввод с клавиатуры не записывается.\r\n"
-	noticeAway      = "[University DLP] Регистратор сеансов недоступен: сеанс не записывается. Служба ИБ узнает об этом.\r\n"
+	noticeAway      = "[University DLP] Регистратор сеансов недоступен. Вывод сохраняется и будет передан, если он вернётся до конца сеанса; служба ИБ узнает о входе.\r\n"
 	noticeRefused   = "[University DLP] Вход запрещён: регистратор сеансов не работает. Обратитесь к администратору сервера.\r\n"
 )
 
@@ -50,12 +50,13 @@ func RunShell(o ShellOptions) int {
 		warn(err.Error())
 		return 1
 	}
-	tty := !plan.SFTP && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	tty := !plan.Transfer() && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 	username := getenv("USER")
 	if username == "" {
 		username = getenv("LOGNAME")
 	}
-	start := Message{Login: NewUUID(), Username: username, ClientAddress: ClientAddress(getenv), StartedAt: Stamp(time.Now()), Terminal: tty}
+	start := Message{Login: NewUUID(), Username: username, ClientAddress: ClientAddress(getenv), StartedAt: Stamp(time.Now()), Terminal: tty,
+		Command: plan.Command}
 	relay := &relay{tty: tty}
 	link := NewLink(func() (net.Conn, error) { return net.DialTimeout("unix", o.Socket, 2*time.Second) }, start, relay.state)
 	relay.link = link
@@ -65,10 +66,12 @@ func RunShell(o ShellOptions) int {
 			fmt.Fprint(os.Stderr, noticeRefused)
 			return 1
 		}
-		warn(fmt.Sprintf("login of %s from %s not recorded: the session daemon is unreachable (%v)", username, start.ClientAddress, err))
+		warn(fmt.Sprintf("login of %s from %s: the session daemon is unreachable (%v); output kept until it answers", username, start.ClientAddress, err))
 		if tty {
 			fmt.Fprint(os.Stderr, noticeAway)
 		}
+		// Recorded in memory until the daemon answers; it then takes what it is to record and drops the rest.
+		link.Assume()
 		link.KeepTrying()
 	}
 	if !tty {
@@ -77,16 +80,176 @@ func RunShell(o ShellOptions) int {
 	return relay.run(plan)
 }
 
-// runPlain runs a command without a terminal (scp, sftp, rsync, "ssh host command") on the session's own
-// descriptors: nothing is copied or recorded, the wrapper only waits to report the end.
+// endWait is how long the wrapper waits at the end for the daemon to take the end and the last parts: a little when
+// it is there, longer when it is away, so that a daemon restarting (systemd restarts it at once) still gets them.
+func endWait(link *Link) time.Duration {
+	if link.Connected() {
+		return 3 * time.Second
+	}
+	return 12 * time.Second
+}
+
+// plainLimit bounds what is recorded of the output of one login without a terminal.
+const plainLimit = 16 << 20
+
+// plainRecorder records the output of a login without a terminal ("ssh -T", "ssh host command"): text as it is
+// (with bare line feeds made into the terminal's CR LF so the replay looks like a terminal), binary data only by
+// its size, and nothing beyond plainLimit.
+type plainRecorder struct {
+	link     *Link
+	mu       sync.Mutex
+	builder  *Builder
+	recorded int
+	binary   int
+	stopped  bool
+}
+
+func newPlainRecorder(link *Link) *plainRecorder {
+	return &plainRecorder{link: link, builder: NewBuilder(plainWidth, plainHeight)}
+}
+
+const plainWidth, plainHeight = 120, 40
+
+// note records a line of the recorder's own, in brackets so the replay tells it from output.
+func (r *plainRecorder) note(text string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.link.Recording() {
+		r.builder.Output(time.Now(), []byte(text+"\r\n"))
+	}
+	r.flushLocked(false)
+}
+
+// output takes what the program wrote.
+func (r *plainRecorder) output(data []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopped || !r.link.Recording() {
+		return
+	}
+	now := time.Now()
+	if IsBinary(data) {
+		r.binary += len(data)
+		return
+	}
+	r.flushBinaryLocked(now)
+	if r.recorded+len(data) > plainLimit {
+		r.builder.Output(now, []byte("\r\n[University DLP: запись вывода остановлена, записано больше 16 МБ]\r\n"))
+		r.stopped = true
+		r.flushLocked(false)
+		return
+	}
+	r.recorded += len(data)
+	r.builder.Output(now, CRLF(data))
+	r.flushLocked(false)
+}
+
+func (r *plainRecorder) flushBinaryLocked(now time.Time) {
+	if r.binary > 0 {
+		r.builder.Output(now, []byte(fmt.Sprintf("[двоичные данные: %d байт]\r\n", r.binary)))
+		r.binary = 0
+	}
+}
+
+func (r *plainRecorder) tick() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.link.Recording() {
+		r.builder.Tick(time.Now())
+	}
+	r.flushLocked(false)
+}
+
+func (r *plainRecorder) finish() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.link.Recording() {
+		r.flushBinaryLocked(time.Now())
+	}
+	r.flushLocked(true)
+}
+
+func (r *plainRecorder) flushLocked(all bool) {
+	if !r.link.Recording() {
+		r.builder.Discard()
+		return
+	}
+	if all {
+		r.builder.Flush(time.Now())
+	}
+	for _, p := range r.builder.Take() {
+		r.link.Send(p)
+	}
+}
+
+// tee copies a program's output to where it belongs and to the recorder.
+func tee(from io.Reader, to *os.File, rec func([]byte), done *sync.WaitGroup) {
+	defer done.Done()
+	buffer := make([]byte, 32<<10)
+	for {
+		n, err := from.Read(buffer)
+		if n > 0 {
+			_, _ = to.Write(buffer[:n])
+			rec(buffer[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// runPlain runs what a login without a terminal asked for. A command or a shell (ssh host command, ssh -T) has its
+// output recorded while it passes to the client. A file transfer keeps the session's own descriptors, since its
+// output is protocol data: the recording holds the command and, for SFTP, sftp-server's log of file operations.
+// Keyboard input is never copied.
 func runPlain(plan Plan, link *Link) int {
+	rec := newPlainRecorder(link)
 	cmd := &exec.Cmd{Path: plan.Path, Args: plan.Args, Env: os.Environ(), Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+	var copies sync.WaitGroup
+	var pipes []*os.File
+	pipe := func(to *os.File, record func([]byte)) (*os.File, error) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		pipes = append(pipes, w)
+		copies.Add(1)
+		go tee(r, to, record, &copies)
+		return w, nil
+	}
+	var err error
+	switch plan.Kind {
+	case KindSFTP:
+		rec.note("[передача файлов по SFTP] " + plan.Command)
+		// sftp-server writes its log of file operations to stderr (-e): recorded, not passed to the client.
+		cmd.Stderr, err = pipe(devNull(), func(b []byte) { rec.output(b) })
+	case KindTransfer:
+		rec.note("[передача файлов] " + plan.Command)
+	case KindLogin:
+		rec.note("[сеанс без терминала]")
+		if cmd.Stdout, err = pipe(os.Stdout, rec.output); err == nil {
+			cmd.Stderr, err = pipe(os.Stderr, rec.output)
+		}
+	default:
+		rec.note("$ " + plan.Command)
+		if cmd.Stdout, err = pipe(os.Stdout, rec.output); err == nil {
+			cmd.Stderr, err = pipe(os.Stderr, rec.output)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "dlp-session-recorder:", err)
+		link.End(time.Now(), "logoff", endWait(link))
+		return 1
+	}
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "dlp-session-recorder:", err)
-		link.End(time.Now(), "logoff", 2*time.Second)
+		link.End(time.Now(), "logoff", endWait(link))
 		return 127
+	}
+	for _, w := range pipes {
+		w.Close() // the program holds the writing ends now; the copies end when it and its children close them
 	}
 	var hangup atomic.Bool
 	go func() {
@@ -97,14 +260,44 @@ func runPlain(plan Plan, link *Link) int {
 			_ = cmd.Process.Signal(s)
 		}
 	}()
-	err := cmd.Wait()
+	ticker := time.NewTicker(time.Second)
+	stopTicks := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-ticker.C:
+				rec.tick()
+			case <-stopTicks:
+				return
+			}
+		}
+	}()
+	err = cmd.Wait()
+	// Programs it left running may keep the output open: the copying is given a moment, not more.
+	finished := make(chan struct{})
+	go func() { copies.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+	}
+	ticker.Stop()
+	close(stopTicks)
 	signal.Stop(signals)
+	rec.finish()
 	reason := "logoff"
 	if hangup.Load() {
 		reason = "disconnect"
 	}
-	link.End(time.Now(), reason, 2*time.Second)
+	link.End(time.Now(), reason, endWait(link))
 	return exitStatus(cmd, err)
+}
+
+func devNull() *os.File {
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		return os.Stderr
+	}
+	return f
 }
 
 func exitStatus(cmd *exec.Cmd, err error) int {
@@ -287,7 +480,7 @@ loop:
 	if disconnected.Load() {
 		reason = "disconnect"
 	}
-	r.link.End(time.Now(), reason, 3*time.Second)
+	r.link.End(time.Now(), reason, endWait(r.link))
 	return exitStatus(cmd, waitErr)
 }
 

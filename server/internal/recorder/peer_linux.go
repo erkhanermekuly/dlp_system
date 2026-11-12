@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -44,34 +45,141 @@ func ParentPID(pid int) (int, error) {
 	return ParentFromStat(string(raw))
 }
 
-// ProcessAlive tells whether a process exists (a zombie counts as gone).
+// ProcessAlive tells whether a process exists. kill(pid, 0) answers EPERM for a process of another account, so it
+// works where /proc hides other accounts' processes (hidepid).
 func ProcessAlive(pid int) bool {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return false
+	err := unix.Kill(pid, 0)
+	return err == nil || errors.Is(err, unix.EPERM)
+}
+
+// cgroupRoots are where the cgroup hierarchies are mounted: the unified one, then systemd's named one (cgroup v1).
+var cgroupRoots = []string{"/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgroup/systemd"}
+
+// InCgroup tells whether a process belongs to a cgroup, from its cgroup.procs (readable by everyone, whatever /proc
+// shows).
+func InCgroup(cgroup string, pid int) (bool, error) {
+	if !SessionScope(cgroup) {
+		return false, errors.New("not a session scope")
 	}
-	stat := string(raw)
-	if end := strings.LastIndexByte(stat, ')'); end >= 0 {
-		if fields := strings.Fields(stat[end+1:]); len(fields) > 0 && fields[0] == "Z" {
-			return false
+	var last error
+	for _, root := range cgroupRoots {
+		raw, err := os.ReadFile(root + cgroup + "/cgroup.procs")
+		if err != nil {
+			last = err
+			continue
 		}
+		return ProcsListed(string(raw), pid), nil
 	}
-	return true
+	return false, last
+}
+
+func ownedByRoot(info os.FileInfo) bool {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
 }
 
 // RunPAM is the PAM hook (pam_exec in /etc/pam.d/sshd): it tells the daemon that sshd opened or closed the session
-// of a connection. It never fails the login: whatever happens, the exit status is 0, and a report that could not be
-// delivered is written to the authentication log.
-func RunPAM(socket string) int {
+// of a connection. It never fails the login: whatever happens, the exit status is 0. A report the daemon cannot take
+// now is left in its queue folder for when it runs again, and written to the authentication log.
+func RunPAM(o PAMOptions) int {
 	m, ok := PAMReport(os.Getenv, os.Getppid())
 	if !ok {
 		return 0
 	}
-	err := SendPAM(func() (net.Conn, error) { return net.DialTimeout("unix", socket, time.Second) }, &m, 2*time.Second)
-	if err != nil {
-		warn("SSH " + m.PAM + " of " + m.Username + " from " + orLocal(m.ClientAddress) + " not reported to the session daemon: " + err.Error())
+	if raw, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		m.Cgroup = CgroupOf(string(raw))
 	}
+	if m.PAM == "open" {
+		m.Reason, m.Detail = classifyLogin(o.Sshd, m.Username, m.ClientAddress, os.Getenv("SSH_CONNECTION"))
+	}
+	err := SendPAM(func() (net.Conn, error) { return net.DialTimeout("unix", o.Socket, time.Second) }, &m, 2*time.Second)
+	if err == nil {
+		return 0
+	}
+	what := "SSH " + m.PAM + " of " + m.Username + " from " + orLocal(m.ClientAddress)
+	if o.Queue == "" {
+		warn(what + " not reported to the session daemon: " + err.Error())
+		return 0
+	}
+	uid, gid := 0, 0
+	if account, lerr := user.Lookup(o.Account); lerr == nil { // without the account the daemon runs as root
+		uid, _ = strconv.Atoi(account.Uid)
+		gid, _ = strconv.Atoi(account.Gid)
+	}
+	if _, serr := os.Stat(o.Queue); errors.Is(serr, os.ErrNotExist) {
+		// Normally the daemon has made the folder; made here, it is given to the daemon all the same.
+		if merr := os.MkdirAll(o.Queue, 0o700); merr == nil {
+			_ = os.Chown(o.Queue, uid, gid)
+		}
+	}
+	owner := func(file string) error {
+		// root keeps the file (the daemon takes only root's files); the group lets the daemon read it.
+		if cerr := os.Chown(file, 0, gid); cerr != nil {
+			return cerr
+		}
+		return os.Chmod(file, 0o640)
+	}
+	if qerr := QueuePAM(o.Queue, &m, time.Now(), owner); qerr != nil {
+		warn(what + " not reported to the session daemon (" + err.Error() + ") and not queued: " + qerr.Error())
+		return 0
+	}
+	warn(what + ": the session daemon is not running (" + err.Error() + "); the report is queued for it")
 	return 0
+}
+
+// classifyLogin says why no wrapper is to be expected for a login, as root sees the account: no shell, or sshd gives
+// it a ForceCommand of its own. "" when the wrapper should come.
+func classifyLogin(sshd, username, address, connection string) (reason, detail string) {
+	if shell, err := accountShell(username); err == nil && AccountShellBlocked(shell) {
+		return ReasonNoShell, shell
+	}
+	if sshd == "" {
+		return "", ""
+	}
+	spec := "user=" + username + ",host=" + orHost(address) + ",addr=" + orHost(address)
+	if fields := strings.Fields(connection); len(fields) == 4 {
+		spec += ",laddr=" + fields[2] + ",lport=" + fields[3]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, sshd, "-T", "-C", spec).Output()
+	if err != nil {
+		return "", ""
+	}
+	if force := EffectiveForceCommand(string(out)); OwnCommand(force) {
+		return ReasonOwnCommand, force
+	}
+	return "", ""
+}
+
+func orHost(address string) string {
+	if address == "" {
+		return "127.0.0.1"
+	}
+	return address
+}
+
+// accountShell is the shell of an account: /etc/passwd first, then getent (directory services).
+func accountShell(username string) (string, error) {
+	if raw, err := os.ReadFile("/etc/passwd"); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Split(line, ":")
+			if len(fields) == 7 && fields[0] == username {
+				return fields[6], nil
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "getent", "passwd", username).Output()
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Split(strings.TrimSpace(string(out)), ":")
+	if len(fields) != 7 {
+		return "", errors.New("unknown account")
+	}
+	return fields[6], nil
 }
 
 // ListenSocket opens the daemon's socket. Every account may connect (the wrapper runs as the logged-in user);

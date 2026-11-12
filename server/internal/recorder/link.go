@@ -71,6 +71,16 @@ func (l *Link) KeepTrying() {
 	l.reconnect()
 }
 
+// Assume records provisionally while the daemon has not answered: the parts wait in the queue, and once the daemon
+// answers it takes those it is to record and drops the others.
+func (l *Link) Assume() {
+	l.mu.Lock()
+	if l.conn == nil {
+		l.record = true
+	}
+	l.mu.Unlock()
+}
+
 // Recording tells whether output is to be recorded now.
 func (l *Link) Recording() bool {
 	l.mu.Lock()

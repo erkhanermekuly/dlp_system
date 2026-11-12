@@ -6,8 +6,12 @@
 //	dlp-session-recorder shell [--fail-closed] [--sftp-server PATH]
 //	                                       sshd's ForceCommand; runs as the logged-in user
 //	dlp-session-recorder pam               pam_exec hook of sshd; runs as root, tells the daemon of every SSH login
+//	dlp-session-recorder login-shell enable|disable|status [--all | ACCOUNT...]
+//	                                       make the recorder the login shell of accounts (dlp-shell)
 //	dlp-session-recorder status            registration, last contact, spool
 //	dlp-session-recorder version
+//
+// Started under the name dlp-shell (a link to this program), it is a login shell: see recorder.RunLoginShell.
 package main
 
 import (
@@ -33,11 +37,14 @@ const (
 )
 
 func main() {
+	if recorder.IsLoginShellName(os.Args[0]) {
+		os.Exit(loginShell(os.Args))
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: dlp-session-recorder enroll|daemon|shell|pam|status|version [options]")
+	fmt.Fprintln(w, "usage: dlp-session-recorder enroll|daemon|shell|pam|login-shell|status|version [options]")
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
@@ -91,10 +98,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return shell(recorder.ShellOptions{Socket: *socket, FailClosed: *failClosed, SFTPServer: *sftp})
 	case "pam":
+		sshd := flags.String("sshd", "/usr/sbin/sshd", "sshd, asked for the effective settings of the account (\"\" not to ask)")
 		if !parse() {
 			return 0 // never fail a login over the hook's arguments
 		}
-		return pam(*socket)
+		return pam(recorder.PAMOptions{Socket: *socket, Queue: filepath.Join(*state, "pam-queue"), Sshd: *sshd, Account: serviceAccount})
+	case "login-shell":
+		return loginShellCommand(rest, stdout, stderr)
 	case "status":
 		if !parse() {
 			return 2

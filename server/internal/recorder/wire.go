@@ -40,6 +40,7 @@ type Message struct {
 	ClientAddress string `json:"client_address,omitempty"`
 	StartedAt     string `json:"started_at,omitempty"`
 	Terminal      bool   `json:"terminal,omitempty"`
+	Command       string `json:"command,omitempty"` // what the client asked to run; "" for the login shell
 
 	// part: the wrapper numbers its parts 1, 2, 3… within the login; the daemon assigns session and seq.
 	Piece int64 `json:"piece,omitempty"`
@@ -58,6 +59,15 @@ type Message struct {
 	PAM     string `json:"pam,omitempty"`
 	Service string `json:"service,omitempty"`
 	PID     int    `json:"pid,omitempty"`
+	// Cgroup is the cgroup of that sshd process: the logind session scope (".../session-N.scope") holds every
+	// process of the connection and, unlike /proc, stays readable when /proc is mounted with hidepid.
+	Cgroup string `json:"cgroup,omitempty"`
+	// Reason and Detail say why no wrapper is to be expected: "own_command" (sshd gives the account a ForceCommand of
+	// its own, Detail is that command) or "no_shell" (the account has no shell, Detail is it). "" when one is.
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	// At is when the hook saw the event, for a report it queued on disk while the daemon was not running.
+	At string `json:"at,omitempty"`
 }
 
 // WriteMessage writes one frame.

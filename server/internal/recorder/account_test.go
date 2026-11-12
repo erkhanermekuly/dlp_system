@@ -3,6 +3,7 @@ package recorder
 import (
 	"bytes"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -90,16 +91,34 @@ func TestClientAddressAndPlan(t *testing.T) {
 	if p.Path != "/bin/sh" || p.Args[0] != "-sh" {
 		t.Fatalf("no shell %+v", p)
 	}
-	p, err := PlanCommand("/bin/bash", "internal-sftp -l INFO -f AUTHPRIV", "/usr/lib/openssh/sftp-server")
-	if err != nil || !p.SFTP || p.Path != "/usr/lib/openssh/sftp-server" || len(p.Args) != 5 || p.Args[2] != "INFO" {
+	// The configuration's own log level is kept; the log goes to stderr (-e), where the wrapper takes it.
+	p, err := PlanCommand("/bin/bash", "internal-sftp -l VERBOSE -f AUTHPRIV", "/usr/lib/openssh/sftp-server")
+	if err != nil || !p.SFTP || p.Kind != KindSFTP || p.Path != "/usr/lib/openssh/sftp-server" ||
+		strings.Join(p.Args, " ") != "/usr/lib/openssh/sftp-server -l VERBOSE -f AUTHPRIV -e" {
 		t.Fatalf("internal-sftp %+v %v", p, err)
 	}
 	if _, err := PlanCommand("/bin/bash", "internal-sftp", ""); err == nil {
 		t.Fatal("internal-sftp without an sftp-server")
 	}
 	p, _ = PlanCommand("/bin/bash", "/usr/libexec/openssh/sftp-server", "")
-	if !p.SFTP || p.Path != "/bin/bash" {
+	if !p.SFTP || p.Path != "/usr/libexec/openssh/sftp-server" || strings.Join(p.Args[1:], " ") != "-l INFO -e" {
 		t.Fatalf("external sftp-server %+v", p)
+	}
+	for command, kind := range map[string]string{
+		"scp -t /tmp/x":  KindTransfer,
+		"scp -r -f /etc": KindTransfer,
+		"rsync --server -vlogDtpre.iLsfxCIvu . /": KindTransfer,
+		"rsync --server; bash -i":                 KindCommand, // looks like rsync, is not
+		"scp -t /tmp/x && cat /etc/shadow":        KindCommand,
+		"/usr/lib/openssh/sftp-server; sh":        KindCommand,
+		"uptime":                                  KindCommand,
+	} {
+		if p, _ := PlanCommand("/bin/bash", command, ""); p.Kind != kind || p.Command != command {
+			t.Errorf("%q: %+v", command, p)
+		}
+	}
+	if p, _ := PlanCommand("/bin/bash", "", ""); p.Kind != KindLogin || p.Transfer() {
+		t.Fatalf("login %+v", p)
 	}
 	found := FindSFTPServer(func(path string) bool { return path == "/usr/libexec/openssh/sftp-server" })
 	if found != "/usr/libexec/openssh/sftp-server" || FindSFTPServer(func(string) bool { return false }) != "" {

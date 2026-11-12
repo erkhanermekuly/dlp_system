@@ -50,6 +50,11 @@ type DaemonConfig struct {
 	// Parent no wrapper is matched to a PAM login; without Alive a login without its PAM close is never ended.
 	Parent func(pid int) (int, error)
 	Alive  func(pid int) bool
+	// InCgroup tells whether a process belongs to a cgroup (cgroup.procs under /sys/fs/cgroup). Without it a wrapper
+	// is matched to its PAM login through Parent only.
+	InCgroup func(cgroup string, pid int) (bool, error)
+	// PAMQueue is the folder where the PAM hook leaves its reports while the daemon is not running; "" for none.
+	PAMQueue string
 }
 
 // Daemon keeps the sessions of the server: what the wrappers report over the socket, what the server's settings say
@@ -74,10 +79,12 @@ type login struct {
 	clientAddress string
 	startedAt     string
 	terminal      bool
+	command       string
 	generation    int    // sessions this login has had; the first one takes the login's own id
-	current       string // the session reported (and, with a terminal, recorded) now; "" for none
+	current       string // the session reported and recorded now; "" for none
 	refused       bool   // the server refused it under the current settings
 	peer          *peer  // the wrapper's connection; nil while it is away
+	pid           int    // the wrapper's process, from the socket peer
 	detached      time.Time
 	record        bool // what the wrapper was told last
 	notice        bool
@@ -160,7 +167,7 @@ func NewDaemon(cfg DaemonConfig) (*Daemon, error) {
 		l := d.logins[st.Login]
 		if l == nil && !st.Ended() && !st.Abandoned {
 			l = &login{id: st.Login, uid: st.UID, username: st.Report.Username, clientAddress: st.Report.ClientAddress,
-				startedAt: st.Report.StartedAt, terminal: st.Terminal, detached: now}
+				startedAt: st.Report.StartedAt, terminal: st.Terminal, command: st.Report.Command, detached: now}
 			d.logins[st.Login] = l
 		}
 		if l != nil {
@@ -214,6 +221,9 @@ func (d *Daemon) Serve(conn net.Conn, uid, pid int) {
 		d.cfg.Log("login from uid %d refused: %v", uid, err)
 		return
 	}
+	d.mu.Lock()
+	l.pid = pid
+	d.mu.Unlock()
 	d.claim(pid)
 	for {
 		m, err := ReadMessage(conn)
@@ -260,7 +270,8 @@ func (d *Daemon) attach(p *peer, uid int, m *Message) (*login, error) {
 				return nil, errors.New("the login belongs to another account")
 			}
 		}
-		l = &login{id: m.Login, uid: uid, username: username, clientAddress: address, startedAt: Stamp(started), terminal: m.Terminal}
+		l = &login{id: m.Login, uid: uid, username: username, clientAddress: address, startedAt: Stamp(started), terminal: m.Terminal,
+			command: limitText(m.Command, maxCommand)}
 		for _, st := range d.sessions {
 			if st.Login == m.Login {
 				l.generation++
@@ -302,7 +313,7 @@ func (d *Daemon) decide(l *login, tell bool) {
 		}
 		l.generation++
 		st := &SessionState{Report: SessionReport{ID: id, Username: l.username, Protocol: "ssh", ClientAddress: l.clientAddress,
-			StartedAt: l.startedAt}, Login: l.id, UID: l.uid, Terminal: l.terminal, Dirty: true}
+			StartedAt: l.startedAt, Command: l.command, Terminal: l.terminal}, Login: l.id, UID: l.uid, Terminal: l.terminal, Dirty: true}
 		d.sessions[id] = st
 		d.save(st)
 		l.current = id
@@ -315,8 +326,10 @@ func (d *Daemon) decide(l *login, tell bool) {
 		}
 		l.current = ""
 	}
-	record := l.current != "" && l.terminal
-	notice := record && d.policy != nil && d.policy.ShowIndicator
+	// Logins without a terminal are recorded too (their output, or for file transfers the command and the log of
+	// file operations); the notice is for a terminal only, where it cannot get mixed into a command's output.
+	record := l.current != ""
+	notice := record && l.terminal && d.policy != nil && d.policy.ShowIndicator
 	if l.peer != nil && (tell || record != l.record || notice != l.notice) {
 		l.peer.send(&Message{Type: MsgState, Record: record, Notice: notice})
 	}
@@ -328,7 +341,7 @@ func (d *Daemon) takePart(l *login, p *peer, m *Message) {
 	defer d.mu.Unlock()
 	defer p.send(&Message{Type: MsgAck, Piece: m.Piece})
 	st := d.sessions[l.current]
-	if l.current == "" || st == nil || !st.Terminal || m.Part == nil {
+	if l.current == "" || st == nil || m.Part == nil {
 		return // not recorded now: the wrapper drops it
 	}
 	if m.Piece <= st.LastPiece {
@@ -708,6 +721,7 @@ func (d *Daemon) deliver(ctx context.Context) {
 		case <-tick.C:
 		case <-d.kick:
 		}
+		d.TakePAMQueue()
 		d.Reap()
 		if now := time.Now(); now.Sub(lastExpire) > time.Minute {
 			lastExpire = now

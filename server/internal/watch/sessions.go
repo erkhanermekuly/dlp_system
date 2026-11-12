@@ -74,7 +74,12 @@ type adminSession struct {
 	TerminalHeight int     `db:"terminal_height"`
 	IncidentID     *string `db:"incident_id"`
 	PurgedAt       string  `db:"purged_at"`
-	Unrecorded     string  `db:"unrecorded"` // "" | no_recorder: PAM saw the login, the recorder did not
+	// Unrecorded: "" for an ordinary session; for a login PAM saw and the recorder did not, why: no_recorder (it should
+	// have started: an alarm), own_command (sshd gives the account a command of its own), no_shell (no shell).
+	Unrecorded string `db:"unrecorded"`
+	Detail     string `db:"detail"`      // the command of own_command, the shell of no_shell
+	Command    string `db:"command"`     // what the SSH client asked to run; "" for an interactive login
+	NoTerminal bool   `db:"no_terminal"` // an SSH login without a terminal, its output recorded as text
 }
 
 var sessionIsOver = core.Fail(http.StatusConflict, "Сеанс не записывается: сервер не защищаемый, запись выключена или сеанс неизвестен")
@@ -377,7 +382,8 @@ func sessionJSON(row *sessionRow) core.M {
 		"client_address": row.ClientAddress, "client_name": row.ClientName, "started_at": row.StartedAt, "ended_at": row.EndedAt,
 		"end_reason": row.EndReason, "last_seen": row.LastSeen, "status": row.Status, "frames": row.Frames, "terminal_parts": row.TerminalParts,
 		"bytes": row.Bytes, "kind": kind, "duration_seconds": duration, "incident_id": row.IncidentID, "incident_number": text(row.IncidentNumber),
-		"incident_status": text(row.IncidentStatus), "purged_at": row.PurgedAt, "unrecorded": row.Unrecorded}
+		"incident_status": text(row.IncidentStatus), "purged_at": row.PurgedAt, "unrecorded": row.Unrecorded,
+		"detail": row.Detail, "command": row.Command, "terminal": !row.NoTerminal}
 }
 
 func findSession(c *core.Ctx, id string) (*sessionRow, error) {
@@ -441,7 +447,7 @@ func sessionAttention(c *core.Ctx) (any, error) {
 	if out["lost"], err = core.Scalar[int](c.Tx, "SELECT count(*) FROM admin_sessions WHERE status='lost' AND ended_at>=?", core.Stamp(time.Now().Add(-24*time.Hour))); err != nil {
 		return nil, err
 	}
-	if out["unrecorded"], err = core.Scalar[int](c.Tx, "SELECT count(*) FROM admin_sessions WHERE unrecorded<>'' AND started_at>=?", core.Stamp(time.Now().Add(-24*time.Hour))); err != nil {
+	if out["unrecorded"], err = core.Scalar[int](c.Tx, "SELECT count(*) FROM admin_sessions WHERE unrecorded='no_recorder' AND started_at>=?", core.Stamp(time.Now().Add(-24*time.Hour))); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -489,9 +495,14 @@ type sessionReport struct {
 	StartedAt     string `json:"started_at"`
 	EndedAt       string `json:"ended_at"`
 	EndReason     string `json:"end_reason"`
-	// Unrecorded "no_recorder": the login of a Linux server reported by its PAM module, which the recorder did not
-	// see start. Nothing of it is recorded; it exists so that information security learns of the login.
+	// Unrecorded: a login of a Linux server reported by its PAM module, which the recorder did not see start; nothing of
+	// it is recorded. "no_recorder" when the recorder should have started (an alarm), "own_command" when sshd gives the
+	// account a command of its own (Detail), "no_shell" when the account has no shell (Detail).
 	Unrecorded string `json:"unrecorded"`
+	Detail     string `json:"detail"`
+	Command    string `json:"command"`
+	// Terminal is false for an SSH login without a terminal. Devices before it sent nothing: taken as true then.
+	Terminal *bool `json:"terminal"`
 }
 
 func sessionNotice(row *adminSession, hostname, title, note string) core.M {
@@ -519,8 +530,10 @@ func reportSessions(c *core.Ctx) (any, error) {
 		v.Len("client_address", s.ClientAddress, 0, 100)
 		v.Len("client_name", s.ClientName, 0, 200)
 		v.OneOf("end_reason", s.EndReason, "", "logoff", "disconnect", "agent_stop", "policy_off")
-		v.OneOf("unrecorded", s.Unrecorded, "", "no_recorder")
+		v.OneOf("unrecorded", s.Unrecorded, "", "no_recorder", "own_command", "no_shell")
 		v.That(s.Unrecorded == "" || s.Protocol == "ssh", "unrecorded", "Вход мимо регистратора бывает только по SSH")
+		v.Len("detail", s.Detail, 0, 200)
+		v.Len("command", s.Command, 0, 1000)
 		started, err := core.ParseTime(s.StartedAt)
 		v.That(err == nil, "started_at", "Время должно быть в формате ISO 8601 с часовым поясом")
 		if err == nil {
@@ -584,14 +597,15 @@ func reportSessions(c *core.Ctx) (any, error) {
 			row := adminSession{ID: report.ID, Number: "SES-" + strings.ToUpper(core.UID()[:8]), EndpointID: c.Endpoint.ID, Username: report.Username,
 				Account: account, Privileged: privileged[account], Protocol: report.Protocol, ClientAddress: strings.TrimSpace(report.ClientAddress),
 				ClientName: strings.TrimSpace(report.ClientName), StartedAt: report.StartedAt, EndedAt: report.EndedAt, EndReason: report.EndReason,
-				LastSeen: now, Status: "open", Unrecorded: report.Unrecorded}
+				LastSeen: now, Status: "open", Unrecorded: report.Unrecorded, Detail: strings.TrimSpace(report.Detail),
+				Command: report.Command, NoTerminal: report.Protocol == "ssh" && report.Terminal != nil && !*report.Terminal}
 			if row.EndedAt != "" {
 				row.Status = "closed"
 			}
 			if err := core.Insert(t, "admin_sessions", &row); err != nil {
 				return nil, err
 			}
-			if row.Unrecorded != "" {
+			if row.Unrecorded == "no_recorder" {
 				// A login that went past the recorder is a matter for information security whatever the letters setting
 				// says about ordinary logins: it is audited apart and always mailed.
 				if err := c.Audit("agent:"+c.Endpoint.ID, "watch.session_unrecorded", row.ID, core.M{"number": row.Number, "hostname": c.Endpoint.Hostname,
@@ -600,17 +614,27 @@ func reportSessions(c *core.Ctx) (any, error) {
 				}
 				notices = append(notices, sessionNotice(&row, c.Endpoint.Hostname, "Вход на сервер мимо записи",
 					"Модуль PAM сервера сообщил о входе по SSH, но регистратор сеанса не запустился: вывод терминала не записан. "+
-						"Возможные причины: изменённый файл запуска оболочки пользователя (~/.bashrc, ~/.zshenv), учётная запись без оболочки "+
-						"или отдельная настройка sshd для этой учётной записи. Проверьте, кто и зачем это сделал."))
+						"Возможные причины: изменённый файл запуска оболочки пользователя (~/.bashrc, ~/.zshenv) у учётной записи, "+
+						"которой не назначена оболочка входа dlp-shell, или служба регистратора была остановлена. Проверьте, кто и зачем это сделал."))
 				continue
 			}
-			if err := c.Audit("agent:"+c.Endpoint.ID, "watch.session_started", row.ID, core.M{"number": row.Number, "hostname": c.Endpoint.Hostname,
-				"account": account, "protocol": row.Protocol, "client_address": row.ClientAddress, "client_name": row.ClientName}); err != nil {
+			details := core.M{"number": row.Number, "hostname": c.Endpoint.Hostname, "account": account, "protocol": row.Protocol,
+				"client_address": row.ClientAddress, "client_name": row.ClientName}
+			note := "Сеанс записывается. Запись открывается в разделе «Сеансы на серверах» с указанием основания."
+			switch row.Unrecorded {
+			case "own_command":
+				details["reason"], details["detail"] = row.Unrecorded, row.Detail
+				note = "Для этой учётной записи sshd выполняет свою команду (" + row.Detail + "), регистратор сеанса не запускается: " +
+					"сеанс не записывается. Так задано в настройке sshd сервера."
+			case "no_shell":
+				details["reason"], details["detail"] = row.Unrecorded, row.Detail
+				note = "У учётной записи нет оболочки (" + row.Detail + "): вход прошёл проверку, но работать на сервере она не может."
+			}
+			if err := c.Audit("agent:"+c.Endpoint.ID, "watch.session_started", row.ID, details); err != nil {
 				return nil, err
 			}
 			if settings.NotifyEmail {
-				notices = append(notices, sessionNotice(&row, c.Endpoint.Hostname, "Вход на сервер",
-					"Сеанс записывается. Запись открывается в разделе «Сеансы на серверах» с указанием основания."))
+				notices = append(notices, sessionNotice(&row, c.Endpoint.Hostname, "Вход на сервер", note))
 			}
 			continue
 		}

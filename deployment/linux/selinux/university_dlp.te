@@ -1,0 +1,39 @@
+module university_dlp 1.0;
+
+# University DLP session recorder (deployment/linux/README.md, section SELinux).
+#
+# The recorder's daemon runs from /usr/local/bin under systemd, in unconfined_service_t, and listens on
+# /run/university-dlp/recorder.sock (var_run_t). Two kinds of processes talk to it:
+#   - the PAM hook (pam_exec in /etc/pam.d/sshd), which runs in sshd_t, the domain of sshd;
+#   - the wrapper, which runs in the domain of the user who logged in: unconfined_t for most, staff_t, user_t or
+#     sysadm_t for users mapped to confined SELinux users.
+# While the daemon is not running, the hook leaves its reports in /var/lib/university-dlp/recorder/pam-queue
+# (init_var_lib_t, the type systemd gives a StateDirectory).
+
+require {
+	type sshd_t;
+	type unconfined_service_t;
+	type var_run_t;
+	type init_var_lib_t;
+	type staff_t;
+	type user_t;
+	type sysadm_t;
+	class unix_stream_socket connectto;
+	class sock_file write;
+	class dir { search write add_name remove_name };
+	class file { create open read write getattr setattr rename };
+}
+
+# Reports of the PAM hook: over the socket, or into the queue when the daemon is down.
+allow sshd_t unconfined_service_t:unix_stream_socket connectto;
+allow sshd_t var_run_t:sock_file write;
+allow sshd_t init_var_lib_t:dir { search write add_name remove_name };
+allow sshd_t init_var_lib_t:file { create open read write getattr setattr rename };
+
+# Wrappers of users in confined SELinux domains.
+allow staff_t unconfined_service_t:unix_stream_socket connectto;
+allow staff_t var_run_t:sock_file write;
+allow user_t unconfined_service_t:unix_stream_socket connectto;
+allow user_t var_run_t:sock_file write;
+allow sysadm_t unconfined_service_t:unix_stream_socket connectto;
+allow sysadm_t var_run_t:sock_file write;

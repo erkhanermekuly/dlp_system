@@ -414,6 +414,39 @@ def test_ssh_login_past_the_recorder_is_audited_and_always_mailed(client, record
         assert r.status_code == 422, r.text
 
 
+def test_ssh_logins_by_design_without_recorder_and_without_terminal(client, recording, mailbox):
+    """An account with sshd's own ForceCommand or without a shell is noted calmly; a login without a terminal keeps
+    its command and is recorded as text."""
+    first, second = recording["first"], recording["second"]
+    identity, headers = server(client, capability="session.terminal")
+    protect(first, identity, comment="Файловый сервер, вход по SSH")
+    alarms_before = second.get("/api/v1/server-sessions/attention").json()["unrecorded"]
+    upload, _ = logon(client, headers, "upload", protocol="ssh", client_name="", unrecorded="own_command", detail="internal-sftp -d /upload")
+    backup, _ = logon(client, headers, "backup", protocol="ssh", client_name="", unrecorded="no_shell", detail="/usr/sbin/nologin")
+    plain, _ = logon(client, headers, "dbadmin", protocol="ssh", client_name="", command="sudo journalctl -u postgresql -n 50", terminal=False)
+    rows = {r["id"]: r for r in second.get("/api/v1/server-sessions").json()}
+    assert rows[upload["id"]]["unrecorded"] == "own_command" and rows[upload["id"]]["detail"] == "internal-sftp -d /upload"
+    assert rows[backup["id"]]["unrecorded"] == "no_shell" and rows[backup["id"]]["detail"] == "/usr/sbin/nologin"
+    assert rows[plain["id"]]["command"] == "sudo journalctl -u postgresql -n 50" and rows[plain["id"]]["terminal"] is False
+    assert rows[plain["id"]]["unrecorded"] == ""
+    # These are expected, not alarms: an ordinary logon entry, no alarm letter, not counted as gone past the recorder.
+    for item in (upload, backup):
+        assert audited("watch.session_started", item["id"]) == 1 and audited("watch.session_unrecorded", item["id"]) == 0
+    assert not [m for m in letters(mailbox) if "мимо записи" in m["Subject"]]
+    assert second.get("/api/v1/server-sessions/attention").json()["unrecorded"] == alarms_before
+    letter = next(m for m in letters(mailbox) if "Вход на сервер" in m["Subject"] and "internal-sftp" in m.get_content())
+    assert "свою команду" in letter.get_content()
+    # A login without a terminal is recorded as text like a terminal.
+    r = terminal(client, headers, plain["id"], 0, [[0.0, "o", "$ sudo journalctl -u postgresql -n 50\r\n"], [0.2, "o", "-- No entries --\r\n"]])
+    assert r.status_code == 200, r.text
+    # An RDP logon says nothing of a terminal and is not taken for a login without one.
+    rdp, _ = logon(client, headers, "KAZUTB\\a.ivanov")
+    assert second.get("/api/v1/server-sessions/" + rdp["id"]).json()["terminal"] is True
+    assert client.post("/api/v1/agents/sessions", headers=headers, json={"sessions": [{
+        "id": str(uuid4()), "username": "x", "protocol": "ssh", "client_address": "", "client_name": "", "started_at": now(),
+        "ended_at": "", "end_reason": "", "command": "x" * 1001}]}).status_code == 422
+
+
 def test_removed_server_stops_recording(client, recording):
     identity, headers = server(client)
     protect(recording["first"], identity)

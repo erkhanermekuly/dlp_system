@@ -189,8 +189,12 @@ type SessionReport struct {
 	StartedAt     string `json:"started_at"`
 	EndedAt       string `json:"ended_at"`
 	EndReason     string `json:"end_reason"`
-	// Unrecorded is "no_recorder" for a login that PAM reported and no wrapper joined: nothing of it is recorded.
+	// Unrecorded is set for a login that PAM reported and no wrapper joined, so nothing of it is recorded:
+	// "no_recorder" (the wrapper should have started and did not), "own_command", "no_shell" (see Message.Reason).
 	Unrecorded string `json:"unrecorded,omitempty"`
+	Detail     string `json:"detail,omitempty"`  // the ForceCommand or the shell of own_command and no_shell
+	Command    string `json:"command,omitempty"` // what the client asked to run; "" for an interactive login
+	Terminal   bool   `json:"terminal"`          // the login had a terminal
 }
 
 // MaxReports is how many sessions one request may carry.

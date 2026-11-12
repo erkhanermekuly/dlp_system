@@ -107,7 +107,7 @@ function Recording({ session }: { session: Row }) {
         title="Записи пока нет"
         hint={
           session.unrecorded
-            ? 'Вход прошёл мимо регистратора сеансов: о нём известно от модуля PAM, вывод терминала не записывался.'
+            ? 'Регистратор сеансов для этого входа не запускался: о входе известно от модуля PAM, вывод не записывался.'
             : session.status === 'open'
             ? 'Вход зафиксирован; снимки или вывод терминала приходят с сервера в течение нескольких секунд.'
             : 'По этому сеансу на сервер ничего не поступило: вход без экрана или терминала, либо запись не велась.'
@@ -213,11 +213,22 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
           </TabList>
           {tab === 'session' && (
             <Stack>
-              {data.unrecorded && (
+              {data.unrecorded === 'no_recorder' && (
                 <Note intent="error" title="Вход мимо записи">
                   Модуль PAM сервера сообщил об этом входе по SSH, но регистратор сеанса не запустился, и вывод терминала не записан. Так бывает, если
-                  пользователь изменил файл запуска своей оболочки (~/.bashrc, ~/.zshenv), у учётной записи нет оболочки или для неё в sshd задана
-                  отдельная команда. Проверьте, кто и зачем это сделал.
+                  у учётной записи не назначена оболочка входа dlp-shell и пользователь изменил файл запуска своей оболочки (~/.bashrc, ~/.zshenv),
+                  или если служба регистратора была остановлена. Проверьте, кто и зачем это сделал.
+                </Note>
+              )}
+              {data.unrecorded === 'own_command' && (
+                <Note intent="info" title="Своя команда sshd">
+                  Для этой учётной записи sshd выполняет свою команду ({data.detail}), регистратор сеанса не запускается. Так задано в настройке sshd
+                  сервера (например, вход только для передачи файлов).
+                </Note>
+              )}
+              {data.unrecorded === 'no_shell' && (
+                <Note intent="info" title="Учётная запись без оболочки">
+                  Вход прошёл проверку, но у учётной записи нет оболочки ({data.detail}): работать на сервере она не может.
                 </Note>
               )}
               {data.status === 'lost' && (
@@ -231,6 +242,12 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
                   ['Сервер', `${data.hostname}${data.os ? ' · ' + data.os : ''}`],
                   ['Учётная запись', data.username],
                   ['Способ входа', sessionProtocolLabel[data.protocol] ?? data.protocol],
+                  ...(data.protocol === 'ssh'
+                    ? ([
+                        ['Команда', data.command || 'вход в оболочку'],
+                        ['Терминал', data.terminal ? 'есть' : 'нет: записан вывод команды как текст'],
+                      ] as [string, string][])
+                    : []),
                   ['Откуда', fromWhere(data)],
                   ['Начало', formatDateTime(data.started_at)],
                   ['Окончание', data.ended_at ? `${formatDateTime(data.ended_at)} · ${sessionEndLabel[data.end_reason] ?? data.end_reason}` : 'сеанс идёт'],
@@ -321,7 +338,9 @@ const sessionColumns: Column<Row>[] = [
     render: (s) => (
       <Actions>
         <StatusBadge value={s.status} labels={sessionStatusLabel} tones={sessionStatusTone} />
-        {s.unrecorded && <ToneBadge tone="danger">Мимо записи</ToneBadge>}
+        {s.unrecorded === 'no_recorder' && <ToneBadge tone="danger">Мимо записи</ToneBadge>}
+        {s.unrecorded === 'own_command' && <ToneBadge tone="informative">Своя команда sshd</ToneBadge>}
+        {s.unrecorded === 'no_shell' && <ToneBadge tone="subtle">Без оболочки</ToneBadge>}
       </Actions>
     ),
     sort: (s) => s.status,
@@ -361,7 +380,7 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
     return {
       open: all.filter((s) => s.status === 'open'),
       lost: all.filter((s) => s.status === 'lost'),
-      unrecorded: all.filter((s) => s.unrecorded),
+      unrecorded: all.filter((s) => s.unrecorded === 'no_recorder'),
       all,
     } as Record<string, Row[]>;
   }, [list.data]);
