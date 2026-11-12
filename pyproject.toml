@@ -1,4 +1,4 @@
-# Formatting only; runtime dependencies stay in backend/requirements.txt.
+# Formatting of the Python test tooling (server/contract) and helper scripts; the server itself has no Python in it.
 [tool.black]
 line-length = 120
 target-version = ["py314"]

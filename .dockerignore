@@ -15,4 +15,3 @@ data
 !frontend/public/brand/*.png
 deployment/tls
 server/contract
-backend

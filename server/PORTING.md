@@ -1,7 +1,7 @@
 # Porting the server from Python to Go: working rules
 
-The server of release 0.5.0 is the Python program in `backend/app/`. It is being replaced by the Go
-program in `server/`. The API must not change: same routes, same JSON, same status codes, same Russian
+The server of release 0.5.0 was the Python program in `backend/app/` (removed from the tree; see commit `9c214dd`
+and earlier in Git history). It has been replaced by the Go program in `server/`. The API must not change: same routes, same JSON, same status codes, same Russian
 messages, same audit actions, same database rows. The web console (`frontend/`) and the Windows agent
 keep working without modification, and an existing database keeps its data.
 
@@ -13,7 +13,7 @@ run against a real `dlp-server` process. A module is done when its tests pass.
     server/
       cmd/dlp-server/         entry point; mod_<name>.go imports one feature module each
       internal/core/          kernel: storage, HTTP, sign-in, audit, policy rules, event intake (done)
-      internal/console/       routes of backend/app/main.py (done) - read it as the example of the style
+      internal/console/       routes of the former backend/app/main.py (done) - read it as the example of the style
       internal/inspect/       document text extraction, runs in a child process (done)
       internal/<module>/      one package per feature module
       contract/               pytest suite + harness (Python is test tooling only, never part of the server)

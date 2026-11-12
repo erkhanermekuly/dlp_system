@@ -4,9 +4,9 @@ from pathlib import Path
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-target = root / "output" / "university-dlp-0.5.0-source.zip"
+target = root / "output" / "university-dlp-0.8.0-source.zip"
 target.parent.mkdir(exist_ok=True)
-allowed_roots = ["backend", "frontend", "agent-windows", "docs", "deployment"]
+allowed_roots = ["server", "frontend", "agent-windows", "docs", "deployment"]
 excluded = {
     "node_modules",
     "__pycache__",
@@ -26,7 +26,6 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         ".dockerignore",
         ".env.example",
         "pyproject.toml",
-        "alembic.ini",
         "compose.yaml",
         "start.cmd",
         "start.ps1",

@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
-/** Administrator of the throwaway fixture server (backend/tests/run_demo_server.py); synthetic, not a real credential. */
+/** Administrator of the throwaway fixture server (tests/fixture-server.mjs); synthetic, not a real credential. */
 export const adminPassword = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
 
 const screens = 'test-results/screens';
