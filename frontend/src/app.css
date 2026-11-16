@@ -1624,6 +1624,37 @@ body {
   max-height: calc(100vh - 120px);
 }
 
+/* A recorded viewing: the picture, the scale and the buttons fit on one screen. */
+.dlp-record-stage {
+  min-height: 300px;
+}
+
+.dlp-viewer:fullscreen .dlp-viewer-stage.dlp-record-stage img {
+  max-height: calc(100vh - 200px);
+}
+
+/* The viewing is being recorded: the dot of the badge blinks, as a recording lamp does. */
+.dlp-recording .dlp-tone {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-recording .dlp-tone-dot {
+  animation: dlp-recording-lamp 1.2s ease-in-out infinite;
+}
+
+@keyframes dlp-recording-lamp {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlp-recording .dlp-tone-dot {
+    animation: none;
+  }
+}
+
 .dlp-viewer:fullscreen .dlp-viewer-stage img {
   max-height: calc(100vh - 330px);
 }

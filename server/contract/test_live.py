@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
+import harness
 from harness import TestClient, hook
 from test_system import app, client, make_agent  # noqa: F401
 from test_watch import jpeg, moment, staff  # noqa: F401
@@ -270,3 +271,150 @@ def test_an_agent_on_line_without_its_live_channel_is_connecting(client, ready):
     frame = officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()
     assert frame["state"] == "channel_pending" and frame["online"] is True and frame["image"] == "", frame
     assert officer.post(f"/api/v1/control/views/{view}/end").status_code == 200
+
+
+# ---------- recording a viewing («Записать видео») ----------
+
+
+def recorded_files(recording_id):
+    folder = harness.WORK / "data" / "recordings" / "live" / recording_id
+    return sorted(folder.glob("*.bin")) if folder.exists() else []
+
+
+def watching(officer, c):
+    endpoint_id, headers = live_agent(c)
+    assert officer.put(f"/api/v1/control/endpoints/{endpoint_id}", json={"reason": REASON}).status_code == 200
+    r = officer.post(f"/api/v1/control/endpoints/{endpoint_id}/view", json={"reason": REASON})
+    assert r.status_code == 201, r.text
+    return endpoint_id, headers, r.json()["view_id"]
+
+
+def recording_of(officer, endpoint_id, recording_id):
+    listed = officer.get("/api/v1/control/recordings", params={"endpoint_id": endpoint_id})
+    assert listed.status_code == 200, listed.text
+    return next((item for item in listed.json()["items"] if item["id"] == recording_id), None)
+
+
+def test_recording_a_viewing(client, ready):
+    """The officer records what is shown: the live view goes on, and every picture is also kept, sealed."""
+    officer, other = ready["first"], ready["second"]
+    endpoint_id, headers, view = watching(officer, client)
+    answer = send(client, headers, image=jpeg()).json()
+    assert answer["watching"] is True and answer["recording"] is False
+    # Only the officer's own viewing can be recorded; there is nothing to stop yet.
+    assert other.post(f"/api/v1/control/views/{view}/recording").status_code == 404
+    assert officer.delete(f"/api/v1/control/views/{view}/recording").status_code == 409
+    r = officer.post(f"/api/v1/control/views/{view}/recording")
+    assert r.status_code == 201, r.text
+    recording, started = r.json()["recording_id"], r.json()["started_at"]
+    assert r.json()["keep_days"] == 180 and r.json()["expires_at"][:10] == moment(days=180)[:10]
+    assert officer.post(f"/api/v1/control/views/{view}/recording").status_code == 409
+    assert audited("live.recording_started", endpoint_id) == 1
+    assert started
+
+    # The live view and the recording go on together.
+    first, second = jpeg(5000), jpeg(6000)
+    answer = send(client, headers, image=first).json()
+    assert answer["watching"] is True and answer["recording"] is True
+    shown = officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()
+    assert base64.b64decode(shown["image"]) == first and shown["recording"]["id"] == recording
+    send(client, headers, image=first)  # the same picture again: kept once
+    send(client, headers, image=second)
+    send(client, headers, state="locked", image=jpeg())  # a state: its picture is dropped, it is kept without a file
+    send(client, headers, image=second, title="Почта — Xatbox")  # the same picture in another window: kept
+
+    # Stopping the recording leaves the viewing going; nothing more is kept.
+    r = officer.delete(f"/api/v1/control/views/{view}/recording")
+    assert r.status_code == 200 and r.json()["recording_id"] == recording, r.text
+    answer = send(client, headers, image=jpeg()).json()
+    assert answer["watching"] is True and answer["recording"] is False
+    assert officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()["recording"] is None
+    assert audited("live.recording_stopped", endpoint_id) == 1
+
+    item = recording_of(officer, endpoint_id, recording)
+    assert item["frames"] == 4 and item["recording"] is False and item["ended_how"] == "stopped", item
+    assert item["started_by"] == officer.username and item["reason"] == REASON and item["bytes"] == len(first) + 2 * len(second)
+    detail = officer.get(f"/api/v1/control/recordings/{recording}")
+    assert detail.status_code == 200, detail.text
+    frames = detail.json()["frames"]
+    assert [f["state"] for f in frames] == ["streaming", "streaming", "locked", "streaming"]
+    assert [f["image"] for f in frames] == [True, True, False, True]
+    assert frames[3]["title"] == "Почта — Xatbox" and frames[0]["process"] == "excel.exe"
+    assert all(frames[i]["at_ms"] <= frames[i + 1]["at_ms"] for i in range(3))
+    assert detail.json()["length_ms"] >= frames[-1]["at_ms"]
+    assert audited("live.recording_opened", endpoint_id) == 1
+    access = detail.json()["access"]
+    assert detail.json()["access_expires_in"] == 7200
+
+    def picture(seq, who=officer, given=access):
+        return who.get(f"/api/v1/control/recordings/{recording}/frames/{seq}", params={"access": given} if given else None)
+
+    # Every picture comes back as it was; a state has none.
+    got = picture(frames[0]["seq"])
+    assert got.status_code == 200 and got.headers["content-type"].startswith("image/jpeg") and got.content == first
+    assert picture(frames[1]["seq"]).content == second
+    assert picture(frames[2]["seq"]).status_code == 404
+
+    # A picture is given only to an opening of the recording by the same officer: the audit log has every one.
+    assert picture(frames[0]["seq"], given=None).status_code == 403
+    assert picture(frames[0]["seq"], given=str(uuid4())).status_code == 403
+    assert picture(frames[0]["seq"], who=other).status_code == 403
+    theirs = other.get(f"/api/v1/control/recordings/{recording}").json()["access"]
+    assert picture(frames[0]["seq"], who=other, given=theirs).content == first
+    assert audited("live.recording_opened", endpoint_id) == 2
+    # An opening gives the pictures for two hours; then the recording is opened again.
+    with Session() as db:
+        db.execute(text("UPDATE live_recording_access SET opened_at=:t WHERE id=:id"), {"t": moment(hours=-2, minutes=-1), "id": theirs})
+        db.commit()
+    assert picture(frames[0]["seq"], who=other, given=theirs).status_code == 403
+    assert picture(frames[0]["seq"]).status_code == 200
+    # On disk the pictures are sealed: three files, none of them readable as a picture.
+    files = recorded_files(recording)
+    assert len(files) == 3 and not any(f.read_bytes().startswith(b"\xff\xd8") for f in files)
+    assert officer.post(f"/api/v1/control/views/{view}/end").status_code == 200
+    # Without signing in, recordings are not given.
+    with TestClient(app) as anonymous:
+        assert anonymous.get("/api/v1/control/recordings").status_code == 401
+        assert anonymous.get(f"/api/v1/control/recordings/{recording}/frames/{frames[0]['seq']}").status_code == 401
+    assert officer.get(f"/api/v1/control/recordings/{uuid4()}").status_code == 404
+
+
+@pytest.mark.parametrize("how", ["stopped", "control_off", "abandoned"])
+def test_a_recording_ends_with_its_viewing(client, ready, how):
+    """However a viewing ends, its recording ends with it; a picture sent afterwards is not kept."""
+    officer = ready["first"]
+    endpoint_id, headers, view = watching(officer, client)
+    recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
+    assert send(client, headers, image=jpeg()).json()["recording"] is True
+    if how == "stopped":
+        assert officer.post(f"/api/v1/control/views/{view}/end").status_code == 200
+    elif how == "control_off":
+        assert officer.delete(f"/api/v1/control/endpoints/{endpoint_id}").status_code == 200
+    else:
+        assert hook("live-sweep", {"after_seconds": 31})["ended"] >= 1
+    item = recording_of(officer, endpoint_id, recording)
+    assert item["recording"] is False and item["ended_how"] == how and item["frames"] == 1, item
+    send(client, headers, image=jpeg())
+    assert recording_of(officer, endpoint_id, recording)["frames"] == 1
+    assert len(recorded_files(recording)) == 1
+
+
+def test_recordings_are_kept_180_days(client, ready):
+    """A recording is kept 180 days from its start, then deleted with its files; the deletion is audited."""
+    officer = ready["first"]
+    endpoint_id, headers, view = watching(officer, client)
+    recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
+    send(client, headers, image=jpeg())
+    assert officer.post(f"/api/v1/control/views/{view}/end").status_code == 200
+    assert recorded_files(recording)
+    # An opening of the recording goes with it.
+    assert officer.get(f"/api/v1/control/recordings/{recording}").status_code == 200
+    hook("live-recordings-purge", {"days_ahead": 179})
+    assert recording_of(officer, endpoint_id, recording) is not None
+    assert hook("live-recordings-purge", {"days_ahead": 181})["deleted"] >= 1
+    assert recording_of(officer, endpoint_id, recording) is None
+    assert officer.get(f"/api/v1/control/recordings/{recording}").status_code == 404
+    assert recorded_files(recording) == []
+    assert audited("live.recording_deleted", endpoint_id) == 1
+    with Session() as db:
+        assert db.execute(text("SELECT count(*) FROM live_recording_access WHERE recording_id=:r"), {"r": recording}).scalar() == 0

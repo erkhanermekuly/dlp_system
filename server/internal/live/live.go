@@ -1,10 +1,12 @@
 // Package live implements live control (the «Контроль» page): the information security officer watches the
 // screen of a computer as it is right now.
 //
-// Nothing of what is shown is stored. The agent sends pictures only while somebody watches, the server keeps
-// the last picture of each computer in memory for the viewer to fetch, and forgets it when the viewing ends.
-// What lasts is the list of computers under control (table controlled_endpoints) and the signed audit
-// records: who put a computer under control and why, who watched it, when and with what reason.
+// A viewing stores nothing of what is shown unless the officer records it. The agent sends pictures only while
+// somebody watches, the server keeps the last picture of each computer in memory for the viewer to fetch, and
+// forgets it when the viewing ends. What lasts is the list of computers under control (table
+// controlled_endpoints) and the signed audit records: who put a computer under control and why, who watched it,
+// when and with what reason. A viewing the officer records (recording.go) also keeps its pictures, sealed, for
+// RecordingDays.
 //
 // The user sees the indicator on the screen while it is watched, when the settings of special control ask for
 // it. No document has to be entered first (decision of the project owner, 16 Nov 2026).
@@ -22,6 +24,7 @@
 //	POST   /api/v1/control/endpoints/{id}/view      start watching (with the reason)
 //	GET    /api/v1/control/views/{id}/frame?after=N the next picture, held up to 8 s
 //	POST   /api/v1/control/views/{id}/end           stop watching
+//	… and the recording of a viewing, see recording.go
 //
 // The live state is in the memory of this server process: a deployment with several server processes behind
 // a balancer must send the agents and the console of one installation to the same process.
@@ -30,7 +33,9 @@ package live
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"strconv"
@@ -43,6 +48,7 @@ import (
 
 func init() {
 	core.RegisterModule(core.Module{Name: "live", Routes: register, Background: background})
+	core.RegisterDemo(seedDemo)
 }
 
 const (
@@ -82,6 +88,8 @@ type view struct {
 	// ending: somebody is ending this viewing (its audit record is being stored). It shows nothing more and nobody
 	// else ends it; it leaves the hub once the record is durable.
 	ending bool
+	// recording: the viewing is being recorded (nil when it is not).
+	recording *recording
 }
 
 // channel is what the server knows about one computer right now.
@@ -199,9 +207,32 @@ func register(app *core.App) {
 	app.Route("POST /api/v1/control/endpoints/{endpoint_id}/view", core.Permission("watch"), startView)
 	app.Route("GET /api/v1/control/views/{view_id}/frame", core.Permission("watch"), nextFrame)
 	app.Route("POST /api/v1/control/views/{view_id}/end", core.Permission("watch"), endView)
+	app.Route("POST /api/v1/control/views/{view_id}/recording", core.Permission("watch"), startRecording)
+	app.Route("DELETE /api/v1/control/views/{view_id}/recording", core.Permission("watch"), stopRecording)
+	app.Route("GET /api/v1/control/recordings", core.Permission("watch"), listRecordings)
+	app.Route("GET /api/v1/control/recordings/{recording_id}", core.Permission("watch"), recordingDetail)
+	app.Route("GET /api/v1/control/recordings/{recording_id}/frames/{seq}", core.Permission("watch"), recordingFrame)
 	app.Route("GET /api/v1/agents/live", core.Agent, agentLive)
 	app.Route("POST /api/v1/agents/live-frame", core.Agent, agentFrame)
 	if app.Cfg.TestHooks {
+		// Deletes the recordings that would be expired that many days from now, as the background work does hourly.
+		app.Route("POST /api/v1/_test/live-recordings-purge", core.Public, func(c *core.Ctx) (any, error) {
+			var body struct {
+				DaysAhead int `json:"days_ahead"`
+			}
+			_ = c.Bind(&body)
+			if err := release(c); err != nil {
+				return nil, err
+			}
+			deleted, err := purgeRecordings(c.App, time.Now().AddDate(0, 0, body.DaysAhead))
+			if problem := resume(c); err == nil {
+				err = problem
+			}
+			if err != nil {
+				return nil, err
+			}
+			return core.M{"deleted": deleted}, nil
+		})
 		// Ends the viewings whose page stopped asking, as the background work does every ten seconds.
 		app.Route("POST /api/v1/_test/live-sweep", core.Public, func(c *core.Ctx) (any, error) {
 			var body struct {
@@ -225,11 +256,37 @@ func register(app *core.App) {
 	}
 }
 
-// background ends the viewings of pages that were closed without saying so.
+// background ends the viewings of pages that were closed without saying so, and deletes the recordings kept for
+// RecordingDays.
 func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return
 	}
+	go func() {
+		// A recording still open belongs to a viewing of the previous run of the server: it ended with that run.
+		if err := closeOrphaned(app); err != nil {
+			app.Log.Error("live control: closing recordings left open failed", "error", err.Error())
+		}
+		purge := func() {
+			deleted, err := purgeRecordings(app, time.Now())
+			if err != nil {
+				app.Log.Error("live control: deleting expired recordings failed", "error", err.Error())
+			} else if deleted > 0 {
+				app.Log.Info("live control: expired recordings deleted", "count", deleted)
+			}
+		}
+		purge()
+		ticker := time.NewTicker(time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				purge()
+			}
+		}
+	}()
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
@@ -280,10 +337,18 @@ func abandoned(now time.Time) []view {
 	return ended
 }
 
+// auditEnd records the end of a viewing, and of its recording when it was being recorded: however a viewing ends,
+// its recording ends with it.
 func auditEnd(t *core.Tx, v view, how string) error {
-	return core.SignedAudit(t, v.viewer, "live.view_ended", v.endpointID, core.M{
+	if err := core.SignedAudit(t, v.viewer, "live.view_ended", v.endpointID, core.M{
 		"hostname": v.hostname, "view_id": v.id, "seconds": int(time.Since(v.started).Seconds()), "frames": v.frames, "how": how,
-	})
+	}); err != nil {
+		return err
+	}
+	if v.recording != nil {
+		return closeRecording(t, v.recording.id, v.viewer, how)
+	}
+	return nil
 }
 
 // ---- the console ----
@@ -624,7 +689,7 @@ func nextFrame(c *core.Ctx) (any, error) {
 		default:
 			waiting = "agent_offline"
 		}
-		return core.M{"seq": after, "state": waiting, "agent_ready": ready, "online": online, "agent_version": version, "image": ""}, nil
+		return core.M{"seq": after, "state": waiting, "agent_ready": ready, "online": online, "agent_version": version, "image": "", "recording": recordingOf(watching.id)}, nil
 	}
 	// The viewing may have been ended while this request waited for the database: nothing is shown after its end.
 	state.mu.Lock()
@@ -643,7 +708,7 @@ func nextFrame(c *core.Ctx) (any, error) {
 	return core.M{
 		"seq": shown.seq, "state": shown.state, "captured_at": shown.at, "received_at": core.Stamp(shown.received),
 		"process": shown.process, "title": shown.title, "width": shown.width, "height": shown.height, "monitor": shown.monitor, "monitors": shown.monitors,
-		"agent_ready": ready, "image": image,
+		"agent_ready": ready, "image": image, "recording": recordingOf(watching.id),
 	}, nil
 }
 
@@ -756,18 +821,32 @@ func agentFrame(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The fingerprint of the picture: a recording keeps it only when it differs from the last one kept.
+	sum := ""
+	if len(shown.image) > 0 {
+		digest := sha256.Sum256(shown.image)
+		sum = hex.EncodeToString(digest[:])
+	}
 	now := time.Now()
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	ch := state.channelOf(c.Endpoint.ID)
 	ch.agentAt = now
 	watching := state.watchers(c.Endpoint.ID, now) > 0
+	recorded := false
 	// A picture nobody waits for is not kept, not even in memory.
 	if watching {
 		state.seq++
 		shown.seq = state.seq
 		ch.frame = shown
 		notify(&ch.newFrame)
+		var keep []kept
+		keep, recorded = state.toKeep(c.Endpoint.ID, shown, sum, now)
+		if len(keep) > 0 {
+			// Written once this request is committed and the hub is free: storing never holds the live picture back.
+			app := c.App
+			c.AfterCommit(func() { storeFrames(app, keep) })
+		}
 	}
-	return core.M{"watching": watching, "show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions}, nil
+	return core.M{"watching": watching, "recording": recorded, "show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions}, nil
 }
