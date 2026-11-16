@@ -31,9 +31,34 @@ async function agent(force) {
   return known.agent;
 }
 
+// Tabs opened before the extension was installed or updated have none of its scripts: the browser puts them only
+// into pages loaded afterwards. They get them now, so that a WhatsApp or Telegram tab left open is checked without a reload.
+async function protectOpenTabs() {
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
+  } catch {
+    return;
+  }
+  for (const tab of tabs) {
+    for (const [file, world] of [
+      ['page.js', 'MAIN'],
+      ['mail.js', 'MAIN'],
+      ['bridge.js', 'ISOLATED'],
+    ]) {
+      try {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: [file], world, injectImmediately: true });
+      } catch {
+        // a page the browser keeps extensions out of (the store, a PDF viewer)
+      }
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('hello', { periodInMinutes: 1 });
   agent(true);
+  protectOpenTabs();
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create('hello', { periodInMinutes: 1 });
@@ -42,6 +67,37 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'hello' && agent(true));
 
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'letter') {
+    port.onMessage.addListener(async (message) => {
+      if (message.kind !== 'letter' || !message.letter) return;
+      const answer = (verdict) => {
+        try {
+          port.postMessage({ kind: 'verdict', ...verdict });
+        } catch {
+          // the page is gone
+        }
+      };
+      const state = await agent(false);
+      // Without the agent, without a policy for the browser, or with an older agent that does not read letters,
+      // nothing is inspected and nothing is held.
+      if (!state) return answer({ allowed: true, status: 'no_agent' });
+      if (!state.inspect) return answer({ allowed: true, status: 'off' });
+      if (!state.letters) return answer({ allowed: true, status: 'no_letters' });
+      try {
+        const response = await fetch(AGENT + '/v1/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(message.letter),
+        });
+        answer(response.ok ? await response.json() : { allowed: true, status: 'agent_error' });
+      } catch {
+        known = { at: 0, agent: null };
+        show(null);
+        answer({ allowed: true, status: 'no_agent' });
+      }
+    });
+    return;
+  }
   if (port.name !== 'inspect') return;
   let file = null;
   const pieces = [];

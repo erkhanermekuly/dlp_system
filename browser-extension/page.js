@@ -29,8 +29,9 @@
       const id = `${++counter}:${Math.random().toString(36).slice(2)}`;
       waiting.set(id, resolve);
       window.postMessage({ source: TAG, kind: 'inspect', id, how, files }, '*');
-      // The extension was reloaded or removed while the page stayed open: the page is not held for ever.
-      setTimeout(() => waiting.delete(id) && resolve(true), 60000);
+      // The extension was removed while the page stayed open: the page is not held for ever. The agent takes at
+      // most about ten seconds for a file.
+      setTimeout(() => waiting.delete(id) && resolve(true), 30000);
     });
   }
 

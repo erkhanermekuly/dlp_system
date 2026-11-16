@@ -17,7 +17,7 @@ from test_system import app, client, make_agent, make_policy  # noqa: F401
 from test_enterprise import user, login
 from app.database import Session, now
 
-PROCEDURE = {"document": "Приказ ректора № 118-ОД «О порядке особого контроля»", "approved_on": "2026-10-01"}
+SETTINGS = {"show_indicator": True, "interval_seconds": 15}
 REASON = "Служебная проверка по обращению руководителя подразделения"
 
 
@@ -49,8 +49,8 @@ def staff():
 
 @pytest.fixture
 def ready(staff):
-    """The approved procedure is on record: without it no order can be placed."""
-    r = staff["second"].put("/api/v1/watch/procedure", json=PROCEDURE)
+    """The settings of special control are the defaults: the indicator is shown, a picture every 15 seconds."""
+    r = staff["second"].put("/api/v1/watch/procedure", json=SETTINGS)
     assert r.status_code == 200, r.text
     return staff
 
@@ -118,23 +118,26 @@ def stored_file(order_id, frame_id):
 # ---------- the precondition and the two-person rule ----------
 
 
-def test_no_order_before_the_procedure_is_approved(client, staff):
+def test_orders_need_no_document(client, staff):
+    """Decision of the project owner (16 Nov 2026): no approved procedure has to be entered before an order."""
     with Session() as db:
         db.execute(text("DELETE FROM settings WHERE \"key\"='watch_procedure'"))
         db.commit()
     rules = staff["first"].get("/api/v1/watch/procedure").json()
-    assert rules["ready"] is False and rules["show_indicator"] is True and rules["interval_seconds"] == 15
+    assert rules["show_indicator"] is True and rules["interval_seconds"] == 15
+    # "ready" stays true for consoles built before the change; no document is asked for.
+    assert rules["ready"] is True and "document" not in rules
     r = place(staff["first"], username="ivanov-" + uuid4().hex[:6])
-    assert r.status_code == 409 and "порядк" in r.json()["detail"]
-    assert staff["first"].put("/api/v1/watch/procedure", json=PROCEDURE | {"document": "нет"}).status_code == 422
-    assert staff["first"].put("/api/v1/watch/procedure", json=PROCEDURE | {"approved_on": "вчера"}).status_code == 422
+    assert r.status_code == 201 and r.json()["status"] == "active", r.text
+    assert staff["first"].put("/api/v1/watch/procedure", json=SETTINGS | {"interval_seconds": 2}).status_code == 422
     r = staff["first"].put(
         "/api/v1/watch/procedure",
-        json=PROCEDURE | {"exclusions": {"processes": ["KeePass.exe", " keepass.exe "], "titles": ["Интернет-банк"]}},
+        # A document sent by an older console is accepted and ignored.
+        json=SETTINGS | {"document": "Приказ № 1", "exclusions": {"processes": ["KeePass.exe", " keepass.exe "], "titles": ["Интернет-банк"]}},
     )
     assert r.status_code == 200, r.text
     saved = r.json()
-    assert saved["ready"] is True and saved["recorded_by"] == staff["first"].username
+    assert saved["recorded_by"] == staff["first"].username and "document" not in saved
     assert saved["exclusions"] == {"processes": ["keepass.exe"], "titles": ["интернет-банк"]}
     assert audited("watch.procedure_updated", "") >= 1
 

@@ -75,9 +75,10 @@ test('special control: the administrator places and decides, recordings open onl
   await expect(card.getByRole('button', { name: 'Утвердить' })).toHaveCount(0);
   await card.getByRole('button', { name: 'Закрыть' }).click();
 
-  // The rules carry the approved procedure
-  await page.getByRole('tab', { name: 'Правила' }).click();
-  await expect(page.getByLabel('Документ, утвердивший порядок')).toHaveValue(/ДЕМО: приказ/);
+  // The settings: what is never recorded; no document is asked for
+  await page.getByRole('tab', { name: 'Настройки' }).click();
+  await expect(page.getByLabel('Программы, которые не записываются')).toHaveValue(/keepass\.exe/);
+  await expect(page.getByText('Дата утверждения')).toHaveCount(0);
   await capture(page, 'watch-rules');
 
   // The device card says that the computer is under special control

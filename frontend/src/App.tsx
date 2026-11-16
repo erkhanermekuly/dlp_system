@@ -2,16 +2,53 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import { Alert, App as AntApp, Button, ConfigProvider, Spin, theme as antdTheme } from 'antd';
 import ruRU from 'antd/locale/ru_RU';
 import { api, type Row } from './services/api';
-import { clearRouteParams, useHashRoute, useStored } from './services/hooks';
+import { beforeSigningOut, clearRouteParams, useHashRoute, useStored } from './services/hooks';
 import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/LoginPage';
 
+/**
+ * A section whose code could not be loaded. Usually the page was opened before the server got a new build of the
+ * console: the files of the old build are gone, and without this the whole console would turn into a blank page.
+ */
+function SectionUnavailable() {
+  return (
+    <Alert
+      type="warning"
+      showIcon
+      title="Консоль на сервере обновлена."
+      description="Этот раздел не загрузился: обновите страницу."
+      action={
+        <Button size="small" type="primary" onClick={() => window.location.reload()}>
+          Обновить
+        </Button>
+      }
+    />
+  );
+}
+
+/** Orders dotted versions such as "0.8.0": negative when `a` is older than `b`. */
+function compareVersions(a: string, b: string): number {
+  const left = a.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const right = b.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
+}
+
 /** Every section is loaded when it is first opened: the sign-in page stays small. */
 function section<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K): LazyExoticComponent<ComponentType> {
-  return lazy(async () => ({ default: (await load())[name] }));
+  return lazy(async () => {
+    try {
+      return { default: (await load())[name] };
+    } catch {
+      return { default: SectionUnavailable };
+    }
+  });
 }
 
 const pages: Record<string, LazyExoticComponent<ComponentType>> = {
@@ -20,6 +57,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
   notifications: section(async () => ({ NotificationsPage: (await import('./modules/notifications')).NotificationsPage }), 'NotificationsPage'),
   watch: section(async () => ({ WatchPage: (await import('./modules/watch')).WatchPage }), 'WatchPage'),
+  control: section(async () => ({ ControlPage: (await import('./modules/control')).ControlPage }), 'ControlPage'),
   servers: section(async () => ({ SessionsPage: (await import('./modules/sessions')).SessionsPage }), 'SessionsPage'),
   policies: section(async () => ({ PoliciesPage: (await import('./pages/PoliciesPage')).PoliciesPage }), 'PoliciesPage'),
   endpoints: section(async () => ({ EndpointsPage: (await import('./pages/EndpointsPage')).EndpointsPage }), 'EndpointsPage'),
@@ -55,6 +93,8 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
   const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0 });
+  // The server serves a newer build of the console than the one this page runs (restarted after an update).
+  const [newerConsole, setNewerConsole] = useState(false);
   // Requests for access to a medium this console has already told the officer about.
   const toldRequests = useRef<Set<string> | null>(null);
 
@@ -66,10 +106,22 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     // The server version is asked again every minute and when the window comes back into view: the warning
     // about a server that was not restarted disappears by itself once it is restarted, without reloading the page.
     // An unanswered check keeps the last known version rather than raising or hiding the warning.
+    // A server restarted with a new build of the same version is not told by the version: the page it serves now
+    // names another main script than the one this page was loaded with, and the new sections stay invisible here
+    // until the page is reloaded.
+    const loadedScript = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? '';
     const checkVersion = () => {
       api<Row>('/health')
         .then((health) => setVersion(String(health.version ?? '')))
         .catch(() => undefined);
+      if (loadedScript)
+        fetch('/', { cache: 'no-store', credentials: 'same-origin' })
+          .then((response) => (response.ok ? response.text() : ''))
+          .then((page) => {
+            const served = /<script[^>]*\ssrc="(\/assets\/[^"]+\.js)"/.exec(page)?.[1];
+            if (served && served !== loadedScript) setNewerConsole(true);
+          })
+          .catch(() => undefined);
     };
     checkVersion();
     const timer = window.setInterval(checkVersion, 60000);
@@ -166,7 +218,9 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       notify,
       refreshMe: async () => setMe(await api<Row>('/auth/me')),
       signOut: () => {
-        api<Row>('/auth/logout', 'POST')
+        // What pages hold open on the server (a live viewing) is ended first, while the session is still valid.
+        beforeSigningOut()
+          .then(() => api<Row>('/auth/logout', 'POST'))
           .then((out) => {
             // An account of single sign-on leaves the identity provider too; it sends the browser back here.
             if (typeof out.sso_logout_url === 'string' && out.sso_logout_url) window.location.assign(out.sso_logout_url);
@@ -191,7 +245,9 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const current = locked ? 'account' : allowed.includes(route) ? route : (allowed.find((id) => id !== 'account') ?? 'account');
   const CurrentPage = pages[current] ?? pages.account;
   // Server and console are released together. A different server version means the server was not restarted after an update.
-  const staleServer = version !== '' && version !== __CONSOLE_VERSION__;
+  // An older server was not restarted after an update. A newer page that the server now serves is told by its main
+  // script (newerConsole): only then does a reload help, so a mere version number does not ask for one.
+  const staleServer = version !== '' && compareVersions(version, __CONSOLE_VERSION__) < 0;
   const notice = (node: ReactNode) => <div style={{ marginBottom: 16 }}>{node}</div>;
 
   return (
@@ -208,6 +264,20 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
                   Консоль версии {__CONSOLE_VERSION__}, а сервер отвечает как версия {version}. Часть разделов не будет работать, пока сервер не перезапущен: запустите <code>start.cmd</code> — он остановит
                   прежний сервер, обновит базу и запустит новый.
                 </>
+              }
+            />,
+          )}
+        {newerConsole &&
+          notice(
+            <Alert
+              type="info"
+              showIcon
+              title="Консоль на сервере обновлена."
+              description="Обновите страницу, чтобы увидеть новые разделы и исправления."
+              action={
+                <Button size="small" type="primary" onClick={() => window.location.reload()}>
+                  Обновить
+                </Button>
               }
             />,
           )}

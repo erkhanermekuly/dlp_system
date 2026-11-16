@@ -218,7 +218,7 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 // Capabilities an agent may report. "file.quarantine": the agent can take a file off a removable medium into its
 // quarantine; what happened to each file is still judged per event (see Ingest).
 var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true, "watch.screen": true,
-	"session.screen": true, "session.terminal": true}
+	"session.screen": true, "session.terminal": true, "live.screen": true}
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {

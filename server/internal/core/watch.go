@@ -4,8 +4,8 @@ import (
 	"strings"
 )
 
-// Special control (specification 7.18): a temporary mode that an authorised officer switches on by hand for
-// one person or one computer, with a reason, a term of at most 30 days and the approval of a second officer.
+// Special control (specification 7.18): a temporary mode that the administrator (the information security
+// officer) switches on by hand for one person or one computer, with a reason and a term of at most 30 days.
 // The kernel holds what other modules need to know about it: which orders are in force for a device or a
 // user, and the installation-wide rules. The register itself lives in the watch module.
 
@@ -43,12 +43,11 @@ type WatchExclusions struct {
 	Titles    []string `json:"titles"`
 }
 
-// WatchRules are the rules of special control approved by the organisation. Until the approving document is
-// entered (Document is empty), no order can be created: recordings made without an approved procedure and
-// the acknowledgement of the staff may be unlawful.
+// WatchRules are the installation-wide settings of screen recording and of the live view: the indicator on the
+// user's screen, the default interval, what is never recorded. No document has to be entered before orders are
+// placed or screens are watched: the requisites of an approved procedure were required until the project owner
+// dropped them (16 Nov 2026); settings saved earlier may still hold them and they are ignored.
 type WatchRules struct {
-	Document        string          `json:"document"`
-	ApprovedOn      string          `json:"approved_on"`
 	ShowIndicator   bool            `json:"show_indicator"`
 	IntervalSeconds int             `json:"interval_seconds"`
 	Exclusions      WatchExclusions `json:"exclusions"`
@@ -56,10 +55,7 @@ type WatchRules struct {
 	RecordedAt      string          `json:"recorded_at"`
 }
 
-// Ready reports whether the approved procedure has been entered.
-func (r *WatchRules) Ready() bool { return strings.TrimSpace(r.Document) != "" }
-
-// WatchProcedure returns the rules in force; before anything is saved the indicator is on and the interval is 15 seconds.
+// WatchProcedure returns the settings in force; before anything is saved the indicator is on and the interval is 15 seconds.
 func WatchProcedure(t *Tx) (WatchRules, error) {
 	rules := WatchRules{ShowIndicator: true, IntervalSeconds: 15}
 	stored, _, err := GetSetting(t, "watch_procedure")
@@ -146,12 +142,11 @@ func WatchFor(t *Tx, endpoint *Endpoint, username string) (*WatchOrder, error) {
 
 // ---- recording of administrators' sessions on servers (specification 7.17) ----
 
-// SessionSettings are the rules of recording administrators' sessions on protected servers. Like special
-// control, the recording is refused until the requisites of the document that provides for it are entered.
+// SessionSettings are the settings of recording administrators' sessions on protected servers. The recording
+// goes on as soon as it is switched on: the requisites of a document that provides for it are no longer asked
+// for (decision of the project owner, 16 Nov 2026); settings saved earlier may still hold them and they are ignored.
 type SessionSettings struct {
 	Enabled         bool   `json:"enabled"`
-	Document        string `json:"document"`
-	ApprovedOn      string `json:"approved_on"`
 	Scope           string `json:"scope"` // all | privileged
 	IntervalSeconds int    `json:"interval_seconds"`
 	RetentionDays   int    `json:"retention_days"`
@@ -161,8 +156,8 @@ type SessionSettings struct {
 	RecordedAt      string `json:"recorded_at"`
 }
 
-// Active reports whether servers are recorded at all: switched on and backed by a document.
-func (s *SessionSettings) Active() bool { return s.Enabled && strings.TrimSpace(s.Document) != "" }
+// Active reports whether servers are recorded at all.
+func (s *SessionSettings) Active() bool { return s.Enabled }
 
 // SessionRecording returns the rules in force; before anything is saved recording is off.
 func SessionRecording(t *Tx) (SessionSettings, error) {

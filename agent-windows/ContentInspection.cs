@@ -15,6 +15,44 @@ static class ContentInspection
     const long MaxInspectBytes = 25L * 1024 * 1024;
     const int MaxTextFileChars = 2 * 1024 * 1024;
 
+    // Pictures are read with the OCR of Windows (ImageText): photos and scans of documents. A document reads at most
+    // a few of its pictures, and reading stops after a few seconds, inside the ten seconds the parser is given.
+    static readonly string[] PictureExtensions = [".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp"];
+    const int PicturesPerDocument = 5;
+    const int SmallPictureBytes = 30 * 1024;
+    static readonly TimeSpan ReadingTime = TimeSpan.FromSeconds(7);
+
+    /// <summary>The first bytes of a file, to tell a picture by its content whatever its name says.</summary>
+    static byte[] Head(string path)
+    {
+        var head = new byte[16];
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        int read = file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+        return head[..read];
+    }
+
+    /// <summary>Reads text on the pictures given, largest first, within the number and the time allowed.</summary>
+    static bool ReadPictures(StringBuilder output, IEnumerable<Func<byte[]?>> pictures, Stopwatch clock)
+    {
+        bool read = false;
+        int count = 0;
+        foreach (var picture in pictures)
+        {
+            if (count >= PicturesPerDocument || clock.Elapsed > ReadingTime || output.Length >= 100000)
+                break;
+            byte[]? bytes = picture();
+            if (bytes == null || !ImageText.IsPicture(bytes))
+                continue;
+            count++;
+            string text = ImageText.Read(bytes);
+            if (text.Length == 0)
+                continue;
+            output.Append('\n').Append(text).Append('\n');
+            read = true;
+        }
+        return read;
+    }
+
     public static object Extract(string path)
     {
         try
@@ -29,7 +67,24 @@ static class ContentInspection
                 };
             string extension = info.Extension.ToLowerInvariant();
             var output = new StringBuilder();
-            if (extension is ".txt" or ".csv" or ".log")
+            var clock = Stopwatch.StartNew();
+            bool ocr = false;
+            bool textFormat = extension is ".txt" or ".csv" or ".log" or ".docx" or ".xlsx" or ".pptx" or ".pdf";
+            if (!textFormat && (PictureExtensions.Contains(extension) || ImageText.IsPicture(Head(path))))
+            {
+                // A photo or a scan: only the OCR of Windows can tell what is written on it.
+                if (!ImageText.Available)
+                    return new
+                    {
+                        status = "not_inspected",
+                        reason = "ocr_unavailable",
+                        text = "",
+                        ocr = false,
+                    };
+                byte[] picture = File.ReadAllBytes(path);
+                ocr = ReadPictures(output, [() => picture], clock);
+            }
+            else if (extension is ".txt" or ".csv" or ".log")
             {
                 using var plain = new StreamReader(path, new UTF8Encoding(false, true));
                 var buffer = new char[MaxTextFileChars];
@@ -68,6 +123,22 @@ static class ContentInspection
                     if (output.Length >= 100000)
                         break;
                 }
+                // Pictures pasted into the document: a photo of an identity card in a letter or a statement.
+                if (ImageText.Available)
+                    ocr = ReadPictures(
+                        output,
+                        archive
+                            .Entries.Where(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase) && e.Length >= SmallPictureBytes && e.Length <= MaxInspectBytes)
+                            .OrderByDescending(e => e.Length)
+                            .Select(e => (Func<byte[]?>)(() =>
+                            {
+                                using var stream = e.Open();
+                                using var copy = new MemoryStream();
+                                stream.CopyTo(copy);
+                                return copy.ToArray();
+                            })),
+                        clock
+                    );
             }
             else if (extension == ".pdf")
             {
@@ -80,6 +151,22 @@ static class ContentInspection
                     if (output.Length >= 100000)
                         break;
                 }
+                // A scan has pictures and next to no text: what is written on the pictures is read instead.
+                if (ImageText.Available && output.ToString().Count(c => !char.IsWhiteSpace(c)) < 40 * pdf.NumberOfPages)
+                    ocr = ReadPictures(
+                        output,
+                        pdf.GetPages()
+                            .Take(10)
+                            .SelectMany(page => page.GetImages())
+                            .Select(image => (Func<byte[]?>)(() =>
+                            {
+                                if (image.TryGetPng(out var png))
+                                    return png;
+                                byte[] raw = image.RawMemory.ToArray();
+                                return ImageText.IsPicture(raw) ? raw : null;
+                            })),
+                        clock
+                    );
             }
             else
                 return new
@@ -95,12 +182,14 @@ static class ContentInspection
                     status = "not_inspected",
                     reason = "no_extractable_text",
                     text = "",
+                    ocr,
                 };
             return new
             {
                 status = "inspected",
                 reason = "",
                 text,
+                ocr,
             };
         }
         catch (Exception ex)
@@ -118,6 +207,7 @@ static class ContentInspection
                 status = "not_inspected",
                 reason = ex.GetType().Name,
                 text = "",
+                ocr = false,
             };
         }
     }
@@ -370,6 +460,21 @@ static class ContentInspection
         }
         var lower = text.ToLowerInvariant();
         Add("kz_iin", Regex.Matches(text, @"(?<![0-9])[0-9]{12}(?![0-9])").Select(m => m.Value).Distinct().Count(ValidIin));
+        // An identity card (9 digits) or a passport (N and 8 digits) shortly after a word that names it, as the server
+        // counts it; each number once. On a photo read by OCR the number may stand on the next line.
+        Add(
+            "kz_id_document",
+            Regex
+                .Matches(
+                    text,
+                    @"(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9]{0,40}?(?:№\s*)?(N?[0-9]{8,9})(?![0-9])",
+                    RegexOptions.IgnoreCase,
+                    TimeSpan.FromMilliseconds(50)
+                )
+                .Select(m => m.Groups[1].Value.ToUpperInvariant())
+                .Distinct()
+                .Count()
+        );
         int iban = 0;
         foreach (
             var value in Regex

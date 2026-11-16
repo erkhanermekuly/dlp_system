@@ -1,0 +1,773 @@
+// Package live implements live control (the «Контроль» page): the information security officer watches the
+// screen of a computer as it is right now.
+//
+// Nothing of what is shown is stored. The agent sends pictures only while somebody watches, the server keeps
+// the last picture of each computer in memory for the viewer to fetch, and forgets it when the viewing ends.
+// What lasts is the list of computers under control (table controlled_endpoints) and the signed audit
+// records: who put a computer under control and why, who watched it, when and with what reason.
+//
+// The user sees the indicator on the screen while it is watched, when the settings of special control ask for
+// it. No document has to be entered first (decision of the project owner, 16 Nov 2026).
+//
+// Exchange with the agent:
+//
+//	GET  /api/v1/agents/live        held up to 50 s; answers at once when somebody starts watching
+//	POST /api/v1/agents/live-frame  the current picture, or the state without one (locked, paused…)
+//
+// Exchange with the console:
+//
+//	GET    /api/v1/control                          computers, their state, the rules
+//	PUT    /api/v1/control/endpoints/{id}           put a computer under control (with the reason)
+//	DELETE /api/v1/control/endpoints/{id}           take it off control (ends its viewings)
+//	POST   /api/v1/control/endpoints/{id}/view      start watching (with the reason)
+//	GET    /api/v1/control/views/{id}/frame?after=N the next picture, held up to 8 s
+//	POST   /api/v1/control/views/{id}/end           stop watching
+//
+// The live state is in the memory of this server process: a deployment with several server processes behind
+// a balancer must send the agents and the console of one installation to the same process.
+package live
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"universitydlp/internal/core"
+)
+
+func init() {
+	core.RegisterModule(core.Module{Name: "live", Routes: register, Background: background})
+}
+
+const (
+	// How long the request of an agent waits for somebody to start watching.
+	agentWait = 50 * time.Second
+	// How long the request of a viewer waits for the next picture.
+	viewerWait = 8 * time.Second
+	// A viewer that has not asked for a picture this long has closed the page: the viewing ends.
+	viewerGone = 30 * time.Second
+	// An agent that has not asked for work this long is not connected to live control.
+	agentGone = agentWait + 20*time.Second
+	// Pause between two pictures the agent aims at.
+	frameIntervalMs = 500
+	maxFrameBytes   = 1536 * 1024
+	// The capability an agent reports when it can show its screen live.
+	Capability = "live.screen"
+	// At most this many computers are listed at once; a search narrows the list on the server.
+	listLimit = 2000
+)
+
+// picture is the last thing an agent sent: a JPEG with what was in front, or only a state.
+type picture struct {
+	seq            int64
+	at, state      string
+	process, title string
+	width, height  int
+	image          []byte
+	received       time.Time
+	monitor        int
+	monitors       int
+}
+
+type view struct {
+	id, endpointID, hostname, viewer, reason string
+	started, polled                          time.Time
+	frames                                   int
+	// ending: somebody is ending this viewing (its audit record is being stored). It shows nothing more and nobody
+	// else ends it; it leaves the hub once the record is durable.
+	ending bool
+}
+
+// channel is what the server knows about one computer right now.
+type channel struct {
+	frame    *picture
+	agentAt  time.Time
+	wake     chan struct{} // closed when somebody starts watching
+	newFrame chan struct{} // closed when a picture arrives
+}
+
+type hub struct {
+	mu       sync.Mutex
+	channels map[string]*channel
+	views    map[string]*view
+	seq      int64
+}
+
+var state = &hub{channels: map[string]*channel{}, views: map[string]*view{}}
+
+// channelOf returns the channel of a computer; the caller holds the lock.
+func (h *hub) channelOf(endpointID string) *channel {
+	ch := h.channels[endpointID]
+	if ch == nil {
+		ch = &channel{wake: make(chan struct{}), newFrame: make(chan struct{})}
+		h.channels[endpointID] = ch
+	}
+	return ch
+}
+
+// watchers counts the viewings of a computer that are still followed; the caller holds the lock.
+func (h *hub) watchers(endpointID string, now time.Time) int {
+	count := 0
+	for _, v := range h.views {
+		if v.endpointID == endpointID && !v.ending && now.Sub(v.polled) < viewerGone {
+			count++
+		}
+	}
+	return count
+}
+
+// claim marks a viewing as being ended and returns a copy for its audit record; false when it is gone, already
+// being ended or not this viewer's (viewer "" matches anyone).
+func claim(id, viewer string) (view, bool) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	v := state.views[id]
+	if v == nil || v.ending || (viewer != "" && v.viewer != viewer) {
+		return view{}, false
+	}
+	v.ending = true
+	return *v, true
+}
+
+// drop takes ended viewings out of the hub once their audit records are stored.
+func drop(ids ...string) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	now := time.Now()
+	for _, id := range ids {
+		if v := state.views[id]; v != nil {
+			delete(state.views, id)
+			state.forget(v.endpointID, now)
+		}
+	}
+}
+
+// unclaim gives back claims whose audit records could not be stored: the viewings go on as before.
+func unclaim(ids ...string) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	for _, id := range ids {
+		if v := state.views[id]; v != nil {
+			v.ending = false
+		}
+	}
+}
+
+// forget drops the picture of a computer nobody watches any more; the caller holds the lock.
+func (h *hub) forget(endpointID string, now time.Time) {
+	if h.watchers(endpointID, now) == 0 {
+		if ch := h.channels[endpointID]; ch != nil {
+			ch.frame = nil
+		}
+	}
+}
+
+func notify(signal *chan struct{}) {
+	close(*signal)
+	*signal = make(chan struct{})
+}
+
+// release ends the request transaction before a long wait: the database (SQLite has a single connection)
+// must never be held by a request that waits. resume opens a fresh one for the rest of the request.
+func release(c *core.Ctx) error {
+	if err := c.Tx.Commit(); err != nil {
+		return err
+	}
+	c.Tx = nil
+	return nil
+}
+
+func resume(c *core.Ctx) error {
+	tx, err := c.App.DB.Begin()
+	if err != nil {
+		return err
+	}
+	c.Tx = tx
+	return nil
+}
+
+func register(app *core.App) {
+	app.Route("GET /api/v1/control", core.Permission("watch"), overview)
+	app.Route("PUT /api/v1/control/endpoints/{endpoint_id}", core.Permission("watch"), putControl)
+	app.Route("DELETE /api/v1/control/endpoints/{endpoint_id}", core.Permission("watch"), removeControl)
+	app.Route("POST /api/v1/control/endpoints/{endpoint_id}/view", core.Permission("watch"), startView)
+	app.Route("GET /api/v1/control/views/{view_id}/frame", core.Permission("watch"), nextFrame)
+	app.Route("POST /api/v1/control/views/{view_id}/end", core.Permission("watch"), endView)
+	app.Route("GET /api/v1/agents/live", core.Agent, agentLive)
+	app.Route("POST /api/v1/agents/live-frame", core.Agent, agentFrame)
+	if app.Cfg.TestHooks {
+		// Ends the viewings whose page stopped asking, as the background work does every ten seconds.
+		app.Route("POST /api/v1/_test/live-sweep", core.Public, func(c *core.Ctx) (any, error) {
+			var body struct {
+				AfterSeconds int `json:"after_seconds"`
+			}
+			_ = c.Bind(&body)
+			ended := abandoned(time.Now().Add(time.Duration(body.AfterSeconds) * time.Second))
+			ids := make([]string, len(ended))
+			for i, v := range ended {
+				ids[i] = v.id
+			}
+			for _, v := range ended {
+				if err := auditEnd(c.Tx, v, "abandoned"); err != nil {
+					unclaim(ids...)
+					return nil, err
+				}
+			}
+			c.AfterCommit(func() { drop(ids...) })
+			return core.M{"ended": len(ended)}, nil
+		})
+	}
+}
+
+// background ends the viewings of pages that were closed without saying so.
+func background(ctx context.Context, app *core.App) {
+	if app.Cfg.TestHooks {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ended := abandoned(time.Now())
+				if len(ended) == 0 {
+					continue
+				}
+				ids := make([]string, len(ended))
+				for i, v := range ended {
+					ids[i] = v.id
+				}
+				if err := app.DB.InTx(func(t *core.Tx) error {
+					for _, v := range ended {
+						if err := auditEnd(t, v, "abandoned"); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); err != nil {
+					// Not recorded: the viewings stay in the hub and the next round tries again.
+					unclaim(ids...)
+					app.Log.Error("live control: closing abandoned viewings failed", "error", err.Error())
+					continue
+				}
+				drop(ids...)
+			}
+		}
+	}()
+}
+
+// abandoned claims the viewings not followed since before the moment and returns copies of them; they leave the
+// hub once their records are stored (drop).
+func abandoned(now time.Time) []view {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	var ended []view
+	for _, v := range state.views {
+		if !v.ending && now.Sub(v.polled) >= viewerGone {
+			v.ending = true
+			ended = append(ended, *v)
+		}
+	}
+	return ended
+}
+
+func auditEnd(t *core.Tx, v view, how string) error {
+	return core.SignedAudit(t, v.viewer, "live.view_ended", v.endpointID, core.M{
+		"hostname": v.hostname, "view_id": v.id, "seconds": int(time.Since(v.started).Seconds()), "frames": v.frames, "how": how,
+	})
+}
+
+// ---- the console ----
+
+type controlRow struct {
+	EndpointID string `db:"endpoint_id"`
+	Comment    string `db:"comment"`
+	AddedBy    string `db:"added_by"`
+	AddedAt    string `db:"added_at"`
+}
+
+func capable(endpoint *core.Endpoint) bool {
+	for _, capability := range endpoint.Capabilities.Strings() {
+		if capability == Capability {
+			return true
+		}
+	}
+	return false
+}
+
+func overview(c *core.Ctx) (any, error) {
+	rules, err := core.WatchProcedure(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	// Computers whose registration was revoked are kept for history but have no agent any more: they are counted,
+	// not listed. The filters are in the query, so they never take places under the limit; a search looks through
+	// every registered computer, not only the ones on the first page.
+	where, args := "WHERE registered=?", []any{true}
+	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 200); q != "" {
+		where += " AND (" + core.Like("hostname", q, &args) + " OR " + core.Like("username", q, &args) + " OR " +
+			core.Like("department", q, &args) + " OR " + core.Like("ip", q, &args) + ")"
+	}
+	endpoints, err := core.LoadEndpoints(c.Tx, where+" ORDER BY hostname LIMIT "+strconv.Itoa(listLimit), args...)
+	if err != nil {
+		return nil, err
+	}
+	unregistered, err := core.Scalar[int](c.Tx, "SELECT count(*) FROM endpoints WHERE registered=?", false)
+	if err != nil {
+		return nil, err
+	}
+	offline, err := core.OfflineSeconds(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := core.Select[controlRow](c.Tx, "SELECT * FROM controlled_endpoints")
+	if err != nil {
+		return nil, err
+	}
+	controlled := map[string]controlRow{}
+	for _, row := range rows {
+		controlled[row.EndpointID] = row
+	}
+	now := time.Now()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	list := []core.M{}
+	for i := range endpoints {
+		endpoint := &endpoints[i]
+		row, under := controlled[endpoint.ID]
+		ready := false
+		if ch := state.channels[endpoint.ID]; ch != nil {
+			ready = now.Sub(ch.agentAt) < agentGone
+		}
+		list = append(list, core.M{
+			"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "department": endpoint.Department,
+			"ip": endpoint.IP, "agent_version": endpoint.AgentVersion, "last_seen": endpoint.LastSeen,
+			"status": core.EndpointStatus(endpoint, offline), "capable": capable(endpoint), "agent_ready": ready,
+			"controlled": under, "comment": row.Comment, "added_by": row.AddedBy, "added_at": row.AddedAt,
+			"watchers": state.watchers(endpoint.ID, now),
+		})
+	}
+	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit}, nil
+}
+
+func endpointOf(c *core.Ctx) (*core.Endpoint, error) {
+	endpoint, err := core.EndpointByID(c.Tx, c.Param("endpoint_id"))
+	if err != nil {
+		return nil, err
+	}
+	if endpoint == nil || !endpoint.Registered {
+		return nil, core.Fail(http.StatusNotFound, "Компьютер не найден")
+	}
+	return endpoint, nil
+}
+
+// usable refuses a computer the administrator switched off: the server does not talk to its agent, so its
+// screen could never be shown.
+func usable(endpoint *core.Endpoint) error {
+	if !endpoint.Enabled {
+		return core.Fail(http.StatusConflict, "Компьютер отключён администратором: включите его в разделе «Устройства»")
+	}
+	return nil
+}
+
+// LiveSince is the first agent version that can show its screen.
+const LiveSince = "0.7.0"
+
+func putControl(c *core.Ctx) (any, error) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	var v core.Check
+	v.Len("reason", body.Reason, 10, 500)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	endpoint, err := endpointOf(c)
+	if err != nil {
+		return nil, err
+	}
+	if err := usable(endpoint); err != nil {
+		return nil, err
+	}
+	known, err := core.Scalar[string](c.Tx, "SELECT endpoint_id FROM controlled_endpoints WHERE endpoint_id=?", endpoint.ID)
+	if err != nil {
+		return nil, err
+	}
+	if known == "" {
+		_, err = c.Tx.Exec("INSERT INTO controlled_endpoints (endpoint_id, comment, added_by, added_at) VALUES (?, ?, ?, ?)", endpoint.ID, body.Reason, c.User.Username, core.Now())
+	} else {
+		_, err = c.Tx.Exec("UPDATE controlled_endpoints SET comment=? WHERE endpoint_id=?", body.Reason, endpoint.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "live.control_on", endpoint.ID, core.M{"hostname": endpoint.Hostname, "reason": body.Reason}); err != nil {
+		return nil, err
+	}
+	return core.M{"endpoint_id": endpoint.ID, "controlled": true, "comment": body.Reason}, nil
+}
+
+func removeControl(c *core.Ctx) (any, error) {
+	endpoint, err := endpointOf(c)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.Tx.Exec("DELETE FROM controlled_endpoints WHERE endpoint_id=?", endpoint.ID); err != nil {
+		return nil, err
+	}
+	// Whoever watches this computer stops: it is no longer under control. A viewing that starts at this very moment
+	// and escapes the list is ended by its next request for a picture (nextFrame checks the control again).
+	state.mu.Lock()
+	var ended []view
+	for _, v := range state.views {
+		if v.endpointID == endpoint.ID && !v.ending {
+			v.ending = true
+			ended = append(ended, *v)
+		}
+	}
+	state.mu.Unlock()
+	ids := make([]string, len(ended))
+	for i, v := range ended {
+		ids[i] = v.id
+	}
+	for _, v := range ended {
+		if err := auditEnd(c.Tx, v, "control_off"); err != nil {
+			unclaim(ids...)
+			return nil, err
+		}
+	}
+	c.AfterCommit(func() { drop(ids...) })
+	if err := c.Audit(c.User.Username, "live.control_off", endpoint.ID, core.M{"hostname": endpoint.Hostname, "viewings_ended": len(ended)}); err != nil {
+		return nil, err
+	}
+	return core.M{"endpoint_id": endpoint.ID, "controlled": false}, nil
+}
+
+func startView(c *core.Ctx) (any, error) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	body.Reason = strings.TrimSpace(body.Reason)
+	var v core.Check
+	v.Len("reason", body.Reason, 10, 1000)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	endpoint, err := endpointOf(c)
+	if err != nil {
+		return nil, err
+	}
+	known, err := core.Scalar[string](c.Tx, "SELECT endpoint_id FROM controlled_endpoints WHERE endpoint_id=?", endpoint.ID)
+	if err != nil {
+		return nil, err
+	}
+	if known == "" {
+		return nil, core.Fail(http.StatusConflict, "Компьютер не на контроле: сначала включите контроль")
+	}
+	if err := usable(endpoint); err != nil {
+		return nil, err
+	}
+	// An agent that cannot show its screen yet does not stop the viewing: the viewer says what to do, and the
+	// picture comes by itself once a new agent of this computer connects.
+	now := time.Now()
+	watching := &view{id: core.UID(), endpointID: endpoint.ID, hostname: endpoint.Hostname, viewer: c.User.Username, reason: body.Reason, started: now, polled: now}
+	if err := c.Audit(c.User.Username, "live.view_started", endpoint.ID, core.M{
+		"hostname": endpoint.Hostname, "username": endpoint.Username, "reason": body.Reason, "view_id": watching.id,
+	}); err != nil {
+		return nil, err
+	}
+	// The viewing counts only once its audit record is stored.
+	c.AfterCommit(func() {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.views[watching.id] = watching
+		notify(&state.channelOf(endpoint.ID).wake)
+	})
+	return core.Created(core.M{"view_id": watching.id, "endpoint_id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username}), nil
+}
+
+var viewingOver = core.Fail(http.StatusNotFound, "Просмотр завершён")
+
+// viewOf returns a viewing of the signed-in officer; another officer's viewing is not found. A viewing being ended,
+// or one its page stopped following (the agent has been told nobody watches), is over: it does not come back.
+func viewOf(c *core.Ctx) (*view, error) {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	v := state.views[c.Param("view_id")]
+	now := time.Now()
+	if v == nil || v.viewer != c.User.Username || v.ending || now.Sub(v.polled) >= viewerGone {
+		return nil, viewingOver
+	}
+	v.polled = now
+	return v, nil
+}
+
+// endNow ends a viewing on the server's own decision (the computer left control, was switched off or unregistered):
+// the record is stored with this request, then the viewing leaves the hub and the page hears that it is over.
+func endNow(c *core.Ctx, id, how string) (any, error) {
+	if snapshot, ok := claim(id, ""); ok {
+		if err := auditEnd(c.Tx, snapshot, how); err != nil {
+			unclaim(id)
+			return nil, err
+		}
+		c.AfterCommit(func() { drop(id) })
+	}
+	return &core.Response{Status: http.StatusNotFound, Body: core.M{"detail": "Просмотр завершён"}}, nil
+}
+
+func nextFrame(c *core.Ctx) (any, error) {
+	after, err := strconv.ParseInt(c.Query("after"), 10, 64)
+	if err != nil {
+		after = 0
+	}
+	watching, err := viewOf(c)
+	if err != nil {
+		return nil, err
+	}
+	// Whether the computer is on line by its heartbeats. Without a live channel the viewer is then told that the
+	// agent is connecting (after a server restart it reconnects within a minute or two), not that the computer is off.
+	online, shows, version := false, true, ""
+	endpoint, err := core.EndpointByID(c.Tx, watching.endpointID)
+	if err != nil {
+		return nil, err
+	}
+	under, err := core.Scalar[string](c.Tx, "SELECT endpoint_id FROM controlled_endpoints WHERE endpoint_id=?", watching.endpointID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case endpoint == nil || !endpoint.Registered:
+		return endNow(c, watching.id, "unregistered")
+	case !endpoint.Enabled:
+		return endNow(c, watching.id, "disabled")
+	case under == "":
+		return endNow(c, watching.id, "control_off")
+	}
+	{
+		shows, version = capable(endpoint), endpoint.AgentVersion
+		offline, err := core.OfflineSeconds(c.Tx)
+		if err != nil {
+			return nil, err
+		}
+		status := core.EndpointStatus(endpoint, offline)
+		online = status == "active" || status == "attention"
+	}
+	if err := release(c); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(viewerWait)
+	var shown *picture
+	ready := false
+	for {
+		state.mu.Lock()
+		ch := state.channelOf(watching.endpointID)
+		ready = time.Since(ch.agentAt) < agentGone
+		if ch.frame != nil && ch.frame.seq > after {
+			shown = ch.frame
+		}
+		arrived := ch.newFrame
+		current, open := state.views[watching.id]
+		open = open && !current.ending
+		if open {
+			watching.polled = time.Now()
+		}
+		state.mu.Unlock()
+		if !open {
+			if err := resume(c); err != nil {
+				return nil, err
+			}
+			return nil, viewingOver
+		}
+		if shown != nil || !time.Now().Before(deadline) {
+			break
+		}
+		timer := time.NewTimer(time.Until(deadline))
+		select {
+		case <-arrived:
+		case <-timer.C:
+		case <-c.R.Context().Done():
+		}
+		timer.Stop()
+		if c.R.Context().Err() != nil {
+			break
+		}
+	}
+	if err := resume(c); err != nil {
+		return nil, err
+	}
+	if shown == nil {
+		waiting := "connecting"
+		switch {
+		case ready:
+		case !shows && core.CompareVersions(version, LiveSince) < 0:
+			waiting = "agent_outdated" // an agent older than the live view: run a new one on the computer
+		case !shows:
+			waiting = "no_live" // a new agent that does not report the capability (a service not running as the system)
+		case online:
+			waiting = "channel_pending"
+		default:
+			waiting = "agent_offline"
+		}
+		return core.M{"seq": after, "state": waiting, "agent_ready": ready, "online": online, "agent_version": version, "image": ""}, nil
+	}
+	// The viewing may have been ended while this request waited for the database: nothing is shown after its end.
+	state.mu.Lock()
+	current, open := state.views[watching.id]
+	if open && !current.ending && len(shown.image) > 0 {
+		current.frames++
+	}
+	state.mu.Unlock()
+	if !open || current.ending {
+		return nil, viewingOver
+	}
+	image := ""
+	if len(shown.image) > 0 {
+		image = base64.StdEncoding.EncodeToString(shown.image)
+	}
+	return core.M{
+		"seq": shown.seq, "state": shown.state, "captured_at": shown.at, "received_at": core.Stamp(shown.received),
+		"process": shown.process, "title": shown.title, "width": shown.width, "height": shown.height, "monitor": shown.monitor, "monitors": shown.monitors,
+		"agent_ready": ready, "image": image,
+	}, nil
+}
+
+func endView(c *core.Ctx) (any, error) {
+	snapshot, ok := claim(c.Param("view_id"), c.User.Username)
+	if !ok {
+		return nil, viewingOver
+	}
+	if err := auditEnd(c.Tx, snapshot, "stopped"); err != nil {
+		unclaim(snapshot.id)
+		return nil, err
+	}
+	c.AfterCommit(func() { drop(snapshot.id) })
+	return core.M{"ended": true, "frames": snapshot.frames}, nil
+}
+
+// ---- the agent ----
+
+func agentLive(c *core.Ctx) (any, error) {
+	wait, err := c.QueryInt("wait", int(agentWait.Seconds()))
+	if err != nil {
+		return nil, err
+	}
+	hold := time.Duration(min(max(wait, 0), int(agentWait.Seconds()))) * time.Second
+	endpointID := c.Endpoint.ID
+	if err := release(c); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(hold)
+	watching := false
+	for {
+		state.mu.Lock()
+		ch := state.channelOf(endpointID)
+		ch.agentAt = time.Now()
+		watching = state.watchers(endpointID, time.Now()) > 0
+		wake := ch.wake
+		state.mu.Unlock()
+		if watching || !time.Now().Before(deadline) {
+			break
+		}
+		timer := time.NewTimer(time.Until(deadline))
+		select {
+		case <-wake:
+		case <-timer.C:
+		case <-c.R.Context().Done():
+		}
+		timer.Stop()
+		if c.R.Context().Err() != nil {
+			break
+		}
+	}
+	if err := resume(c); err != nil {
+		return nil, err
+	}
+	// The settings in force when the answer is given: a change made during the wait is not lost.
+	rules, err := core.WatchProcedure(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"watching": watching, "interval_ms": frameIntervalMs, "show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions}, nil
+}
+
+var frameStates = map[string]bool{"streaming": true, "starting": true, "locked": true, "paused": true, "no_session": true, "failed": true}
+
+func agentFrame(c *core.Ctx) (any, error) {
+	if err := c.R.ParseMultipartForm(2 << 20); err != nil {
+		return nil, core.Invalid("frame", "Кадр передаётся как multipart/form-data")
+	}
+	form := func(name string) string { return strings.TrimSpace(c.R.FormValue(name)) }
+	number := func(name string) int {
+		value, err := strconv.Atoi(form(name))
+		if err != nil {
+			return 0
+		}
+		return value
+	}
+	shown := &picture{state: form("state"), process: core.Truncate(form("process"), 200), title: core.Truncate(form("window_title"), 300),
+		width: number("width"), height: number("height"), monitor: number("monitor"), monitors: number("monitors"), received: time.Now()}
+	captured, timeErr := core.ParseTime(form("captured_at"))
+	var v core.Check
+	v.That(frameStates[shown.state], "state", "Недопустимое значение")
+	v.That(timeErr == nil, "captured_at", "Время кадра должно быть в формате ISO 8601 с часовым поясом")
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	shown.at = core.Stamp(captured)
+	if file, _, err := c.R.FormFile("frame"); err == nil {
+		defer file.Close()
+		image, err := io.ReadAll(io.LimitReader(file, maxFrameBytes+1))
+		if err != nil {
+			return nil, core.Fail(http.StatusBadRequest, "Не удалось прочитать кадр")
+		}
+		if len(image) > maxFrameBytes {
+			return nil, core.Fail(http.StatusRequestEntityTooLarge, "Кадр больше 1,5 МиБ")
+		}
+		if !bytes.HasPrefix(image, []byte{0xFF, 0xD8, 0xFF}) {
+			return nil, core.Invalid("frame", "Кадр должен быть изображением JPEG")
+		}
+		shown.image = image
+	}
+	if shown.state == "streaming" && len(shown.image) == 0 {
+		return nil, core.Invalid("frame", "Поле обязательно")
+	}
+	if shown.state != "streaming" {
+		// Only a picture of the screen in front of the user is shown; with any other state nothing is.
+		shown.image = nil
+	}
+	// Every answer carries the settings: the indicator and the exclusions changed during a viewing reach it at once.
+	rules, err := core.WatchProcedure(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	ch := state.channelOf(c.Endpoint.ID)
+	ch.agentAt = now
+	watching := state.watchers(c.Endpoint.ID, now) > 0
+	// A picture nobody waits for is not kept, not even in memory.
+	if watching {
+		state.seq++
+		shown.seq = state.seq
+		ch.frame = shown
+		notify(&ch.newFrame)
+	}
+	return core.M{"watching": watching, "show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions}, nil
+}

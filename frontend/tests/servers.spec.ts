@@ -78,12 +78,14 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
   await dialog.getByLabel('Учётная запись').fill('ib.aigerim');
   await dialog.getByRole('button', { name: 'Добавить' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: 'ib.aigerim' })).toContainText('своя учётная запись');
-  await page.getByRole('tab', { name: 'Правила' }).click();
-  await expect(page.getByLabel('Документ, которым предусмотрена запись')).toHaveValue(/ДЕМО: приказ/);
+  await page.getByRole('tab', { name: 'Настройки' }).click();
+  await expect(page.getByLabel('Записывать входы на защищаемые серверы')).toBeChecked();
+  await expect(page.getByText('Дата утверждения')).toHaveCount(0);
   await capture(page, 'servers-rules');
 
-  await page.setViewportSize({ width: 390, height: 844 });
+  // On a phone the tabs that do not fit go into the «…» menu: the list is opened first, then the window narrowed.
   await page.getByRole('tab', { name: 'Сеансы' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalScroll(page);
   expect(errors).toEqual([]);
 });

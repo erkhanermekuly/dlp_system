@@ -51,8 +51,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 	}
 	first, second := officers[0].login, officers[1].login
 	now := time.Now()
-	rules := core.WatchRules{Document: "ДЕМО: приказ № 00-Д «О порядке особого контроля»", ApprovedOn: now.AddDate(0, -1, 0).Format("2006-01-02"),
-		ShowIndicator: true, IntervalSeconds: 15, Exclusions: core.WatchExclusions{Processes: []string{"keepass.exe"}, Titles: []string{"интернет-банк"}},
+	rules := core.WatchRules{ShowIndicator: true, IntervalSeconds: 15, Exclusions: core.WatchExclusions{Processes: []string{"keepass.exe"}, Titles: []string{"интернет-банк"}},
 		RecordedBy: second, RecordedAt: core.Stamp(now.AddDate(0, -1, 0))}
 	if err := core.PutSetting(t, "watch_procedure", &rules); err != nil {
 		return err
@@ -65,7 +64,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 		if err != nil {
 			return nil, err
 		}
-		_, err = t.Exec("UPDATE endpoints SET capabilities=? WHERE id=?", core.ToJSON([]string{"usb.audit", "file.audit", "watch.screen"}), endpoint.ID)
+		_, err = t.Exec("UPDATE endpoints SET capabilities=? WHERE id=?", core.ToJSON([]string{"usb.audit", "file.audit", "watch.screen", "live.screen"}), endpoint.ID)
 		return endpoint, err
 	}
 	history := func(entries ...core.M) core.JSON { return core.ToJSON(entries) }
@@ -199,7 +198,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 		actor, action, target string
 		details               core.M
 	}{
-		{second, "watch.procedure_updated", "", core.M{"document": rules.Document, "synthetic": true}},
+		{second, "watch.procedure_updated", "", core.M{"show_indicator": rules.ShowIndicator, "interval_seconds": rules.IntervalSeconds, "synthetic": true}},
 		{first, "watch.requested", active.ID, core.M{"number": active.Number, "username": active.Username, "basis": active.Basis, "days": active.Days, "synthetic": true}},
 		{second, "watch.approved", active.ID, core.M{"number": active.Number, "comment": active.DecisionComment, "expires_at": active.ExpiresAt, "synthetic": true}},
 		{second, "watch.recordings_opened", active.ID, core.M{"number": active.Number, "reason": "ДЕМО: проверка обстоятельств подключения носителя", "synthetic": true}},

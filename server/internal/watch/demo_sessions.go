@@ -20,8 +20,7 @@ func seedSessionsDemo(t *core.Tx, _ *core.App) error {
 	}
 	now := time.Now()
 	officer := "ib.daniyar"
-	settings := core.SessionSettings{Enabled: true, Document: "ДЕМО: приказ № 01-Д «О записи сеансов администрирования серверов»",
-		ApprovedOn: now.AddDate(0, -1, 0).Format("2006-01-02"), Scope: "all", IntervalSeconds: 5, RetentionDays: 90, ShowIndicator: true,
+	settings := core.SessionSettings{Enabled: true, Scope: "all", IntervalSeconds: 5, RetentionDays: 90, ShowIndicator: true,
 		NotifyEmail: true, RecordedBy: officer, RecordedAt: core.Stamp(now.AddDate(0, -1, 0))}
 	if err := core.PutSetting(t, "session_recording", &settings); err != nil {
 		return err
@@ -152,7 +151,7 @@ func seedSessionsDemo(t *core.Tx, _ *core.App) error {
 		actor, action, target string
 		details               core.M
 	}{
-		{officer, "watch.sessions_settings_updated", "", core.M{"enabled": true, "document": settings.Document, "synthetic": true}},
+		{officer, "watch.sessions_settings_updated", "", core.M{"enabled": true, "scope": settings.Scope, "synthetic": true}},
 		{officer, "watch.server_added", ids["DEMO-SRV-AD01"], core.M{"hostname": "DEMO-SRV-AD01", "synthetic": true}},
 		{officer, "watch.server_added", ids["DEMO-SRV-DB01"], core.M{"hostname": "DEMO-SRV-DB01", "synthetic": true}},
 		{"agent:" + ids["DEMO-SRV-AD01"], "watch.session_started", rdp.ID, core.M{"number": rdp.Number, "account": rdp.Account, "protocol": "rdp", "synthetic": true}},

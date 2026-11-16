@@ -87,8 +87,7 @@ var sessionIsOver = core.Fail(http.StatusConflict, "Сеанс не записы
 // ---- rules, servers, privileged accounts ----
 
 func sessionSettingsJSON(s *core.SessionSettings) core.M {
-	return core.M{"enabled": s.Enabled, "document": s.Document, "approved_on": s.ApprovedOn, "scope": s.Scope,
-		"interval_seconds": s.IntervalSeconds, "retention_days": s.RetentionDays, "show_indicator": s.ShowIndicator,
+	return core.M{"enabled": s.Enabled, "scope": s.Scope, "interval_seconds": s.IntervalSeconds, "retention_days": s.RetentionDays, "show_indicator": s.ShowIndicator,
 		"notify_email": s.NotifyEmail, "recorded_by": s.RecordedBy, "recorded_at": s.RecordedAt, "active": s.Active()}
 }
 
@@ -111,30 +110,19 @@ func putSessionSettings(c *core.Ctx) (any, error) {
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
-	body.Document, body.ApprovedOn = strings.TrimSpace(body.Document), strings.TrimSpace(body.ApprovedOn)
 	var v core.Check
 	v.OneOf("scope", body.Scope, "all", "privileged")
 	v.Range("interval_seconds", body.IntervalSeconds, 2, 300)
 	v.Range("retention_days", body.RetentionDays, 7, 365)
-	v.Len("document", body.Document, 0, 300)
-	if body.Enabled {
-		v.Len("document", body.Document, 5, 300)
-		v.Pattern("approved_on", body.ApprovedOn, dateShape)
-	}
 	if err := v.Err(); err != nil {
 		return nil, err
-	}
-	if body.ApprovedOn != "" {
-		if _, err := time.Parse("2006-01-02", body.ApprovedOn); err != nil {
-			return nil, core.Invalid("approved_on", "Укажите дату утверждения")
-		}
 	}
 	body.RecordedBy, body.RecordedAt = c.User.Username, core.Now()
 	if err := core.PutSetting(c.Tx, "session_recording", &body); err != nil {
 		return nil, err
 	}
-	if err := c.Audit(c.User.Username, "watch.sessions_settings_updated", "", core.M{"enabled": body.Enabled, "document": body.Document,
-		"approved_on": body.ApprovedOn, "scope": body.Scope, "interval_seconds": body.IntervalSeconds, "retention_days": body.RetentionDays,
+	if err := c.Audit(c.User.Username, "watch.sessions_settings_updated", "", core.M{"enabled": body.Enabled,
+		"scope": body.Scope, "interval_seconds": body.IntervalSeconds, "retention_days": body.RetentionDays,
 		"show_indicator": body.ShowIndicator, "notify_email": body.NotifyEmail}); err != nil {
 		return nil, err
 	}

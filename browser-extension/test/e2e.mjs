@@ -4,7 +4,8 @@
  *   DLP_AGENT_EXE=…\UniversityDlp.Agent.exe DLP_SERVER_BINARY=…\dlp-server.exe node browser-extension/test/e2e.mjs
  *
  * A throwaway server starts with the ready-made policies, a real agent enrols at it and opens its browser gate
- * (port 47600 must be free: stop the agent of this computer first), Chromium starts with the extension, and a test
+ * (port 47600 must be free: stop the agent of this computer first, or set DLP_E2E_GATE_PORT to another port — the
+ * test then loads a copy of the extension that asks that port), Chromium starts with the extension, and a test
  * page receives files the five ways sites do: an input in the document, an input that is never put into the
  * document (listener and onchange property), a drop, a paste. A file with personal data, a card number or a key of
  * an electronic signature must never reach the page; an ordinary file must.
@@ -12,7 +13,7 @@
  * Run from the frontend folder's dependencies: node resolves @playwright/test from frontend/node_modules.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -56,6 +57,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
   zone.addEventListener('dragover', (e) => e.preventDefault());
   zone.addEventListener('drop', (e) => { e.preventDefault(); window.got.push({ via: 'drop', names: names(e.dataTransfer.files) }); });
   document.getElementById('box').addEventListener('paste', (e) => { if (e.clipboardData.files.length) window.got.push({ via: 'paste', names: names(e.clipboardData.files) }); });
+  // A compose window of web mail: a letter is sent by a POST to the mail server, the way the real one is.
+  window.sent = [];
+  window.dlpSend = async (letter) => {
+    try {
+      const r = await fetch('/api/v1/mail/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(letter) });
+      window.sent.push({ status: r.status, ok: r.ok });
+    } catch (e) { window.sent.push({ status: 0, error: String(e) }); }
+  };
 </script>`;
 
 const IIN = 'Ведомость. Студент Сейткали Алия, ИИН 900515300018\n';
@@ -128,6 +137,8 @@ try {
   delete agentEnv.DLP_USER_NOTICES_ENABLED;
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;
+  const gatePort = process.env.DLP_E2E_GATE_PORT;
+  if (gatePort) agentEnv.DLP_BROWSER_PORT = gatePort;
   mkdirSync(join(work, 'agent'));
   children.push(spawn(agentExe, [], { env: agentEnv, stdio: 'ignore' }));
   let endpoint;
@@ -138,16 +149,55 @@ try {
   if (!endpoint) throw new Error('the agent did not enrol');
   await sleep(7000); // the agent fetches the policies
 
-  // The test site and the browser with the extension.
-  site = createServer((request, response) => response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE));
+  // The test site and the browser with the extension. It serves the compose page and takes the letters that reach it
+  // (the ones not held back), the way a mail server would.
+  const lettersReceived = [];
+  site = createServer((request, response) => {
+    if (request.method === 'POST' && request.url.startsWith('/api/v1/mail/send')) {
+      let body = '';
+      request.on('data', (chunk) => (body += chunk));
+      request.on('end', () => {
+        try {
+          lettersReceived.push(JSON.parse(body));
+        } catch {
+          lettersReceived.push({ unparsed: body });
+        }
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: String(lettersReceived.length) }));
+      });
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE);
+  });
   await new Promise((done) => site.listen(0, '127.0.0.1', done));
   const pageUrl = `http://localhost:${site.address().port}/`;
-  const extension = resolve(here, '..');
+  let extension = resolve(here, '..');
+  if (gatePort) {
+    // The agent of this computer keeps 47600: a copy of the extension asks the test agent on its own port.
+    const copy = join(work, 'extension');
+    cpSync(extension, copy, { recursive: true, filter: (source) => !source.includes(join('browser-extension', 'test')) });
+    const worker = join(copy, 'background.js');
+    writeFileSync(worker, readFileSync(worker, 'utf8').replace('http://127.0.0.1:47600', `http://127.0.0.1:${gatePort}`));
+    extension = copy;
+  }
   context = await chromium.launchPersistentContext(join(work, 'profile'), {
     channel: 'chromium',
     headless: true,
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
   });
+  // Pictures drawn by the browser itself: a sample of an identity card (a number and an IIN that belong to nobody)
+  // and a picture without any text.
+  const draw = async (html, name) => {
+    const canvas = await context.newPage();
+    await canvas.setViewportSize({ width: 1200, height: 700 });
+    await canvas.setContent(html);
+    writeFileSync(path(name), await canvas.screenshot({ type: 'jpeg', quality: 90 }));
+    await canvas.close();
+  };
+  await draw(
+    '<body style="margin:0;padding:40px;background:#eef3f8;font:bold 44px Arial;line-height:1.9">РЕСПУБЛИКА КАЗАХСТАН<br>УДОСТОВЕРЕНИЕ ЛИЧНОСТИ № 012345678<br>ИИН 900515300018<br>ОБРАЗЕЦ ДЛЯ ПРОВЕРКИ</body>',
+    'удостоверение.jpg',
+  );
+  await draw('<body style="margin:0;height:700px;background:linear-gradient(#7fb6d9,#3c8d5a)"></body>', 'пейзаж.jpg');
   const page = await context.newPage();
   await page.goto(pageUrl);
   await sleep(1500); // the service worker greets the agent
@@ -197,6 +247,12 @@ try {
   await page.setInputFiles('#attached', [path('заметка.txt'), path('ведомость.txt')]);
   await expectRefused('two files, one of them with an IIN');
 
+  console.log('Pictures, read by the OCR of Windows:');
+  await page.setInputFiles('#attached', path('удостоверение.jpg'));
+  await expectRefused('photo of an identity card with an IIN');
+  await page.setInputFiles('#attached', path('пейзаж.jpg'));
+  await expectPassed('picture without text', 'attached', 'пейзаж.jpg');
+
   console.log('An input that is never put into the document:');
   await viaChooser('#detached', 'ведомость.txt');
   await expectRefused('listener on the input, file with an IIN');
@@ -217,6 +273,48 @@ try {
   await synthetic('paste', 'заметка.txt', 'Обычная заметка.');
   await expectPassed('pasted ordinary file', 'paste', 'заметка.txt');
 
+  console.log('A letter sent from web mail:');
+  {
+    const before = lettersReceived.length;
+    await page.evaluate(() => window.dlpSend({ to: ['someone@gmail.com'], subject: 'Список группы', text: 'Студент Сейткали Алия, ИИН 900515300018' }));
+    await sleep(3500);
+    const sent = await page.evaluate(() => window.sent.splice(0));
+    check(lettersReceived.length === before && (await refusedNotice()), 'letter with an IIN: held back, the mail server received nothing and the person was told');
+    check(sent.length === 1 && sent[0].status === 422, `the page saw the send fail (${JSON.stringify(sent)})`);
+    await clearNotices();
+  }
+  {
+    const before = lettersReceived.length;
+    await page.evaluate(() => window.dlpSend({ to: ['someone@gmail.com'], subject: 'Встреча', text: 'Встречаемся в 15:00 в аудитории 305.' }));
+    for (let attempt = 0; attempt < 40 && lettersReceived.length === before; attempt++) await sleep(250);
+    const sent = await page.evaluate(() => window.sent.splice(0));
+    check(lettersReceived.length === before + 1 && sent.length === 1 && sent[0].ok && !(await refusedNotice()), `ordinary letter: reached the mail server (${JSON.stringify(sent)})`);
+  }
+  {
+    // The data in the real fields a mailer uses (cc/bcc/html), with an IIN only in the HTML body of the letter.
+    const before = lettersReceived.length;
+    await page.evaluate(() => window.dlpSend({ to: ['a@gmail.com'], cc: ['b@gmail.com'], bcc: ['c@gmail.com'], subject: 'Отчёт', html: '<p>ИИН 900515300018</p>' }));
+    await sleep(3500);
+    const sent = await page.evaluate(() => window.sent.splice(0));
+    check(lettersReceived.length === before && sent.length === 1 && sent[0].status === 422, `letter with an IIN only in the HTML body: held back (${JSON.stringify(sent)})`);
+    await clearNotices();
+  }
+
+  console.log('The scripts put into an open tab once more (as after an update of the extension):');
+  // The extension puts its scripts into tabs that were open before it was installed or updated. A tab that already
+  // has them must not get a second checker: one check per file, one event, one notice.
+  const uploads = async () => (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.upload').length;
+  const [worker] = context.serviceWorkers();
+  if (worker) {
+    await worker.evaluate(() => protectOpenTabs());
+    await sleep(7000); // the events of the earlier steps reach the server
+    const before = await uploads();
+    await page.setInputFiles('#attached', path('ведомость.txt'));
+    await expectRefused('file with an IIN after the scripts were put in again');
+    await sleep(7000);
+    check((await uploads()) - before === 1, `the file was checked once (${(await uploads()) - before} events)`);
+  } else check(false, 'the service worker of the extension was found');
+
   console.log('What the server knows:');
   await sleep(8000);
   const events = (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.upload');
@@ -229,6 +327,21 @@ try {
   check(card.capabilities.includes('web.upload'), 'the device reports the extension');
   const receipts = Object.values(card.policy_state).map((r) => r.status);
   check(receipts.includes('browser') && !receipts.includes('no_browser_extension') && card.status === 'active', `browser policies are in force on the device (${[...new Set(receipts)].join(', ')})`);
+  const messages = (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.message');
+  check(
+    messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Список группы' && (e.details.recipients ?? []).includes('someone@gmail.com')),
+    `the refused letter is recorded as blocked, by its subject and recipient (${messages.length} letter events)`,
+  );
+  check(
+    messages.every((e) => !('text' in e.details) && !('body' in e.details) && !('html_text' in e.details) && !('quoted_text' in e.details)),
+    'the letter text is never in the event',
+  );
+  // A stronger check than the key names: no event carries the IIN digits anywhere (subject and recipients never hold them).
+  check(messages.every((e) => !JSON.stringify(e.details).includes('900515300018')), 'no letter event carries the content of the letter');
+  check(
+    messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Отчёт'),
+    'the letter with an IIN only in its HTML body is blocked',
+  );
   const incidents = (await api('GET', '/incidents')).filter((i) => i.endpoint_id === endpoint.id);
   check(incidents.length >= 3, `incidents were opened (${incidents.length})`);
 } catch (error) {

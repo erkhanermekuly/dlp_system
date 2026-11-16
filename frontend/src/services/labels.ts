@@ -144,6 +144,7 @@ export const eventTypeLabel: Record<string, string> = {
   'file.removable_write': 'Запись на съёмный носитель',
   'web.request_observed': 'Веб-запрос (журнал прокси)',
   'web.upload': 'Отправка файла через браузер',
+  'web.message': 'Отправка письма через браузер',
   'usb.media_blocked': 'Съёмный носитель заблокирован',
   'usb.access_requested': 'Запрошен доступ к носителю',
   'email.delivery_observed': 'Отправка почты (журнал сервера)',
@@ -231,6 +232,10 @@ export const auditActionLabel: Record<string, string> = {
   'watch.incident_attached': 'Особый контроль: привязан инцидент',
   'watch.recordings_opened': 'Особый контроль: открыты записи экрана',
   'watch.recordings_purged': 'Особый контроль: записи удалены по сроку',
+  'live.control_on': 'Контроль: компьютер поставлен на контроль',
+  'live.control_off': 'Контроль: компьютер снят с контроля',
+  'live.view_started': 'Контроль: начат просмотр экрана',
+  'live.view_ended': 'Контроль: просмотр экрана завершён',
   'watch.sessions_settings_updated': 'Сеансы на серверах: изменены правила',
   'watch.server_added': 'Сеансы на серверах: сервер взят под запись',
   'watch.server_removed': 'Сеансы на серверах: сервер снят с записи',
@@ -363,6 +368,11 @@ export const formatBytes = (bytes: number) =>
 
 /** The most telling detail of an event for a one-line summary. */
 export function eventSubject(details: Record<string, unknown>): string {
+  if (typeof details?.subject === 'string' && typeof details?.domain === 'string' && details.domain) {
+    const recipients = Array.isArray(details.recipients) ? (details.recipients as unknown[]).filter((r) => typeof r === 'string') : [];
+    const to = recipients.length ? ` → ${recipients.slice(0, 3).join(', ')}${recipients.length > 3 ? ` +${recipients.length - 3}` : ''}` : ` → ${details.domain}`;
+    return `${details.subject ? `«${details.subject}»` : 'Письмо без темы'}${to}`;
+  }
   if (typeof details?.filename === 'string' && typeof details?.domain === 'string' && details.filename && details.domain) return `${details.filename} → ${details.domain}`;
   for (const key of ['path', 'filename', 'serial', 'model', 'domain', 'reason']) {
     const value = details?.[key];

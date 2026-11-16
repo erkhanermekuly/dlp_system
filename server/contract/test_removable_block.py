@@ -209,3 +209,49 @@ def test_a_file_refused_in_the_browser(client):
         assert r.status_code == 200, r.text
         endpoint = client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()
         assert endpoint["status"] == expected and ("web.upload" in endpoint["capabilities"]) == (status == "browser"), endpoint
+
+
+def test_a_letter_refused_in_web_mail(client):
+    """A letter sent from web mail: the agent reads its subject and text before it leaves the browser. The rules of the
+    channel «web» decide it by content only (a rule on «any file» is about files), and an exception spares a letter
+    only when it spares every recipient."""
+    department = "Почта " + uuid4().hex[:6]
+    identity, headers, _ = make_agent(client, department=department)
+    rule = make_policy(client, name="ИИН наружу " + uuid4().hex[:6], channel="web", condition="classifier", value="kz_iin", mode="block",
+                       inspect_content=True, severity="high", department=department, exceptions=["@kaztbu.edu.kz"])
+    tally = make_policy(client, name="Учёт отправок " + uuid4().hex[:6], channel="web", condition="any", value="", mode="audit", severity="low",
+                        department=department, exceptions=["never-" + uuid4().hex])
+    for p in (rule, tally):
+        r = client.post("/api/v1/policies/" + p["id"] + "/review", json={"version": 1, "comment": "Условие и область действия проверены"})
+        assert r.status_code in (200, 201), r.text
+        assert publish(client, p).status_code == 200
+
+    def letter(recipients, classifications, status, **more):
+        details = {"subject": "Список группы", "domain": "mail.kaztbu.edu.kz", "how": "send", "recipients": recipients, "recipients_count": len(recipients),
+                   "forwarded": False, "size": 2048, "inspection_status": "inspected", "classifications": classifications, "key_containers": [],
+                   "local_rule_matches": [], "enforcement_status": status, "enforcement_mechanism": "browser.extension"} | more
+        return {"event_id": str(uuid4()), "event_type": "web.message", "occurred_at": now(), "details": details}
+
+    outside = letter(["dean@kaztbu.edu.kz", "someone@gmail.com"], [{"id": "kz_iin", "count": 2}], "blocked", blocked_by=[{"policy_id": rule["id"], "version": 1}])
+    inside = letter(["dean@kaztbu.edu.kz", "hr@kaztbu.edu.kz"], [{"id": "kz_iin", "count": 2}], "audit")
+    # The list was cut (too many recipients): an exception must not spare it, even though every address it shows is inside.
+    cut = letter(["dean@kaztbu.edu.kz"], [{"id": "kz_iin", "count": 2}], "blocked", recipients_truncated=True, blocked_by=[{"policy_id": rule["id"], "version": 1}])
+    clean = letter(["someone@gmail.com"], [], "audit")
+    attached = {"event_id": str(uuid4()), "event_type": "web.upload", "occurred_at": now(), "details": {
+        "filename": "заметка.txt", "domain": "mail.kaztbu.edu.kz", "how": "picker", "size": 10, "inspection_status": "inspected", "classifications": [],
+        "key_containers": [], "local_rule_matches": [], "enforcement_status": "audit", "enforcement_mechanism": "browser.extension"}}
+    r = client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [outside, inside, cut, clean, attached]})
+    assert r.status_code == 200, r.text
+
+    ours = {rule["id"], tally["id"]}
+    row = stored(client, identity, outside["event_id"])
+    assert row["outcome"] == "blocked" and row["severity"] == "high" and {m["id"] for m in row["matches"]} & ours == {rule["id"]}, row
+    assert row["details"]["recipients"] == ["dean@kaztbu.edu.kz", "someone@gmail.com"] and row["details"]["subject"] == "Список группы", row
+    row = stored(client, identity, inside["event_id"])
+    assert row["outcome"] == "audit" and not {m["id"] for m in row["matches"]} & ours, row
+    row = stored(client, identity, cut["event_id"])
+    assert row["outcome"] == "blocked" and rule["id"] in {m["id"] for m in row["matches"]}, row
+    assert not {m["id"] for m in stored(client, identity, clean["event_id"])["matches"]} & ours
+    assert tally["id"] in {m["id"] for m in stored(client, identity, attached["event_id"])["matches"]}
+    incidents = [i for i in client.get("/api/v1/incidents").json() if i["policy_id"] == rule["id"]]
+    assert len(incidents) == 1 and incidents[0]["endpoint_id"] == identity["endpoint_id"], incidents

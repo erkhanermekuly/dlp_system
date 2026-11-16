@@ -15,6 +15,7 @@ using System.Windows.Forms;
 sealed class CaptureSession
 {
     const int TickMilliseconds = 500;
+    const int LiveTickMilliseconds = 100;
     const int ReloadMilliseconds = 2000;
     const int SettingsGraceMilliseconds = 30000;
     const int TitleSettleMilliseconds = 1500;
@@ -55,6 +56,11 @@ sealed class CaptureSession
     readonly DateTime stopSignal;
     readonly RecordingIndicator indicator = new();
     WatchOrder[] lastOrders = [];
+    // Live control: the request of the agent while the officer watches, and when the next picture is due.
+    LiveRequest? live;
+    bool sessionActive = true;
+    long liveNextAt;
+    bool liveWritten;
     TimeSpan measuredCpu;
     long measuredAt;
     long settingsReadAt;
@@ -119,14 +125,21 @@ sealed class CaptureSession
                 {
                     Reload(now);
                     reloadAt = now + ReloadMilliseconds;
-                    if (recorders.Count == 0)
-                        break;
                 }
+                // A request that cannot be read this very moment (the agent is renewing it) keeps the one known
+                // until its own term; a missing request means the viewing is over.
+                live = sessionActive ? LiveFiles.ReadRequest(root, DateTimeOffset.UtcNow, live) : null;
+                // On a computer with several sessions only the session the officer watches shows its screen.
+                if (live != null && live.session >= 0 && live.session != session)
+                    live = null;
+                if (recorders.Count == 0 && live == null)
+                    break;
                 var window = Foreground.Probe();
                 foreach (var recorder in recorders.Values)
                     Observe(recorder, window, now);
                 TakeFrames(window, now);
-                if (now >= measureAt)
+                TakeLive(window, now);
+                if (now >= measureAt && recorders.Count > 0)
                 {
                     Throttle();
                     // A period must hold several captures, or the measured share swings with their number.
@@ -135,13 +148,18 @@ sealed class CaptureSession
                 foreach (var recorder in recorders.Values)
                     Keep(recorder, now);
                 // WT-12: shown exactly while pictures of this session are being taken for a unit that asks for it.
-                indicator.Set(recorders.Values.Any(r => r.Unit.ShowIndicator && !r.Paused));
-                Thread.Sleep(TickMilliseconds);
+                // Recording is the stronger statement: while both go on, the sign speaks of the recording.
+                bool recording = recorders.Values.Any(r => r.Unit.ShowIndicator && !r.Paused);
+                bool watched = live?.show_indicator ?? false;
+                indicator.Set(recording || watched, recording ? RecordingIndicator.Caption : RecordingIndicator.LiveCaption);
+                // While the officer watches, the loop turns faster: a picture is due every half second or so.
+                Thread.Sleep(live != null ? LiveTickMilliseconds : TickMilliseconds);
             }
         }
         finally
         {
             indicator.Set(false);
+            LiveFiles.DeleteFrames(root, session);
             foreach (var recorder in recorders.Values.ToList())
                 End(recorder);
         }
@@ -154,7 +172,8 @@ sealed class CaptureSession
         var units = new List<RecordingUnit>();
         // A session the user switched away from or disconnected shows nothing; the agent starts a new helper
         // when it is active again.
-        if (Sessions.Active(session))
+        sessionActive = Sessions.Active(session);
+        if (sessionActive)
         {
             var cached = WatchState.TryLoad(root, clock);
             if (cached != null)
@@ -322,6 +341,74 @@ sealed class CaptureSession
                 recorder.NextFrame = recorder.NextFrame + step > now ? recorder.NextFrame + step : now + step;
             }
         }
+    }
+
+    /// <summary>
+    /// Live control: the newest picture of the whole desktop for the officer who watches now. Nothing is shown
+    /// while another desktop has the input (lock screen, UAC) or a window that must not be recorded is in front;
+    /// the title of such a window is not passed on either. The pause between pictures grows with the time a
+    /// capture takes, so a slow computer is not loaded more than about a fifth of one processor core.
+    /// </summary>
+    void TakeLive(ActiveWindow window, long now)
+    {
+        if (live == null)
+        {
+            if (liveWritten)
+            {
+                LiveFiles.DeleteFrames(root, session);
+                liveWritten = false;
+            }
+            return;
+        }
+        if (now < liveNextAt)
+            return;
+        string moment = DateTimeOffset.UtcNow.ToString("O");
+        string state;
+        CapturedFrame? shot = null;
+        if (!Foreground.UserDesktopShown())
+            state = "locked";
+        else if (window.Handle != IntPtr.Zero && WatchOrders.Excluded(live.exclusions, window.Process, window.Title))
+            state = "paused";
+        else
+        {
+            try
+            {
+                shot = ScreenCapture.CaptureLive(window.Handle);
+                state = "streaming";
+                var after = Foreground.Probe();
+                if (after.Handle != IntPtr.Zero && WatchOrders.Excluded(live.exclusions, after.Process, after.Title))
+                {
+                    shot = null;
+                    state = "paused";
+                }
+            }
+            catch (Exception ex) when (ex is ExternalException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                // The desktop went away between the check and the capture (lock, display change), or the capture
+                // itself failed on a desktop that is shown.
+                state = Foreground.UserDesktopShown() ? "failed" : "locked";
+            }
+        }
+        long took = Environment.TickCount64 - now;
+        liveNextAt = now + Math.Max(live.interval_ms, took * 3);
+        bool shown = state == "streaming";
+        // A picture that could not be written is just one picture fewer; the next one follows in half a second.
+        LiveFiles.WriteFrame(
+            root,
+            session,
+            new LiveFrameInfo(
+                state,
+                moment,
+                state == "paused" ? window.Process : shown ? window.Process : "",
+                shown ? Clip(window.Title) : "",
+                shot?.Width ?? 0,
+                shot?.Height ?? 0,
+                shot?.Monitor ?? 0,
+                shot?.Monitors ?? 0
+            ),
+            shot?.Jpeg
+        );
+        liveWritten = true;
     }
 
     /// <summary>WT-13: measures the processor share of this process since the last call and adjusts the intervals.</summary>

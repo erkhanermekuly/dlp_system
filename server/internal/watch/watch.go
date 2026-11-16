@@ -1,12 +1,11 @@
-// Package watch implements special control (specification 7.18): the rules, the register of orders with the
-// two-person decision, the intake and viewing of screen recordings, and the periodic work that ends orders
-// at their term and deletes recordings when their retention is over.
+// Package watch implements special control (specification 7.18): the settings, the register of orders, the
+// intake and viewing of screen recordings, and the periodic work that ends orders at their term and deletes
+// recordings when their retention is over.
 package watch
 
 import (
 	"context"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -110,9 +109,10 @@ var registerReaders = core.WatchReaders
 
 func rulesJSON(rules *core.WatchRules) core.M {
 	return core.M{
-		"document": rules.Document, "approved_on": rules.ApprovedOn, "show_indicator": rules.ShowIndicator,
-		"interval_seconds": rules.IntervalSeconds, "exclusions": rules.Exclusions,
-		"recorded_by": rules.RecordedBy, "recorded_at": rules.RecordedAt, "ready": rules.Ready(),
+		"show_indicator": rules.ShowIndicator, "interval_seconds": rules.IntervalSeconds, "exclusions": rules.Exclusions,
+		"recorded_by": rules.RecordedBy, "recorded_at": rules.RecordedAt,
+		// Consoles built before the document was dropped (16 Nov 2026) still wait for this before placing an order.
+		"ready": true,
 	}
 }
 
@@ -126,8 +126,6 @@ func getProcedure(c *core.Ctx) (any, error) {
 	}
 	return rulesJSON(&rules), nil
 }
-
-var dateShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 func cleanList(items []string) []string {
 	out := []string{}
@@ -146,11 +144,8 @@ func putProcedure(c *core.Ctx) (any, error) {
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
-	body.Document = strings.TrimSpace(body.Document)
 	body.Exclusions.Processes, body.Exclusions.Titles = cleanList(body.Exclusions.Processes), cleanList(body.Exclusions.Titles)
 	var v core.Check
-	v.Len("document", body.Document, 5, 300)
-	v.Pattern("approved_on", body.ApprovedOn, dateShape)
 	v.Range("interval_seconds", body.IntervalSeconds, 5, 300)
 	v.Max("exclusions", len(body.Exclusions.Processes), 100)
 	v.Max("exclusions", len(body.Exclusions.Titles), 100)
@@ -160,15 +155,12 @@ func putProcedure(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	if _, err := time.Parse("2006-01-02", body.ApprovedOn); err != nil {
-		return nil, core.Invalid("approved_on", "Укажите дату утверждения")
-	}
 	body.RecordedBy, body.RecordedAt = c.User.Username, core.Now()
 	if err := core.PutSetting(c.Tx, "watch_procedure", &body); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "watch.procedure_updated", "", core.M{
-		"document": body.Document, "approved_on": body.ApprovedOn, "show_indicator": body.ShowIndicator, "interval_seconds": body.IntervalSeconds,
+		"show_indicator": body.ShowIndicator, "interval_seconds": body.IntervalSeconds,
 		"excluded_processes": len(body.Exclusions.Processes), "excluded_titles": len(body.Exclusions.Titles),
 	}); err != nil {
 		return nil, err
@@ -320,9 +312,6 @@ func createOrder(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	if !rules.Ready() {
-		return nil, core.Fail(http.StatusConflict, "Сначала внесите реквизиты утверждённого порядка особого контроля в разделе «Правила»: без него режим включать нельзя")
-	}
 	order := core.WatchOrder{ID: core.UID(), Number: "OK-" + strings.ToUpper(core.UID()[:8]), Username: body.Username, ExtendsID: body.ExtendsID,
 		Basis: body.Basis, Reason: body.Reason, Days: body.Days, IntervalSeconds: body.IntervalSeconds, Status: "pending",
 		RequestedBy: c.User.Username, RequestedAt: core.Now()}
@@ -464,13 +453,6 @@ func decideOrder(c *core.Ctx) (any, error) {
 	}
 	action := "watch.rejected"
 	if *body.Approve {
-		rules, err := core.WatchProcedure(c.Tx)
-		if err != nil {
-			return nil, err
-		}
-		if !rules.Ready() {
-			return nil, core.Fail(http.StatusConflict, "Порядок особого контроля не утверждён: постановку нельзя ввести в действие")
-		}
 		action = "watch.approved"
 		if err := activateOrder(c, order, body.Comment); err != nil {
 			return nil, err

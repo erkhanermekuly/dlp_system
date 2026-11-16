@@ -662,7 +662,7 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
   );
 }
 
-/* ------------------------------------------------------------------ the register and the rules */
+/* ------------------------------------------------------------------ the register and the settings */
 
 const orderColumns: Column<Row>[] = [
   {
@@ -710,7 +710,7 @@ const orderColumns: Column<Row>[] = [
   },
 ];
 
-function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => void }) {
+function Orders() {
   const { can, refreshCounters } = useApp();
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
@@ -736,21 +736,6 @@ function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => voi
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      {rules && !rules.ready && (
-        <Note
-          intent="warning"
-          title="Особый контроль выключен: не внесён утверждённый порядок"
-          actions={
-            can('watch_approve') && (
-              <Button size="small" onClick={onRules}>
-                Внести реквизиты
-              </Button>
-            )
-          }
-        >
-          Запись экрана допустима только по порядку, который утвердил университет и с которым работники ознакомлены под подпись. До этого постановки не принимаются.
-        </Note>
-      )}
       <Panel
         flush
         lead={
@@ -771,7 +756,7 @@ function Orders({ rules, onRules }: { rules: Row | undefined; onRules: () => voi
             <Search placeholder="Пользователь, компьютер или номер" value={search} onChange={setSearch} />
             <RefreshButton onClick={reload} />
             {can('watch') && (
-              <Button appearance="primary" icon={<PlusOutlined />} disabled={rules ? !rules.ready : false} onClick={() => setPlace(true)}>
+              <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setPlace(true)}>
                 Поставить под контроль
               </Button>
             )}
@@ -832,11 +817,7 @@ function Rules({ rules }: { rules: Loader<Row> }) {
   }
   return (
     <Stack>
-      <Note intent={data.ready ? 'info' : 'warning'} title={data.ready ? 'Порядок особого контроля внесён' : 'Особый контроль выключен: не внесён утверждённый порядок'}>
-        Запись экрана допустима только по порядку, который утвердил университет и с которым работники ознакомлены под подпись. Пока реквизиты документа не внесены, система не принимает постановки.
-        Клавиатура, звук и веб-камера не записываются ни в каком режиме.
-      </Note>
-      <Panel title="Правила особого контроля" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Ещё не заполнялись'}>
+      <Panel title="Настройки записи экрана" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Действуют настройки по умолчанию'}>
         <form
           className={form}
           key={data.recorded_at}
@@ -846,14 +827,12 @@ function Rules({ rules }: { rules: Loader<Row> }) {
             setBusy(true);
             try {
               await api('/watch/procedure', 'PUT', {
-                document: values.document,
-                approved_on: values.approved_on,
                 interval_seconds: Number(values.interval_seconds),
                 show_indicator: 'show_indicator' in values,
                 exclusions: { processes: lines(values.processes), titles: lines(values.titles) },
               });
               await rules.reload();
-              notify('Правила особого контроля сохранены', 'success');
+              notify('Настройки сохранены', 'success');
             } catch (problem) {
               notify((problem as Error).message, 'error');
             } finally {
@@ -862,12 +841,6 @@ function Rules({ rules }: { rules: Loader<Row> }) {
           }}
         >
           <FormGrid>
-            <Field label="Документ, утвердивший порядок" required hint="Вид, номер и название документа.">
-              <Input name="document" defaultValue={data.document} required minLength={5} maxLength={300} disabled={!editable} />
-            </Field>
-            <Field label="Дата утверждения" required>
-              <Input name="approved_on" type="date" defaultValue={data.approved_on} required disabled={!editable} />
-            </Field>
             <Field label="Интервал снимков по умолчанию, секунд" required hint="От 5 до 300.">
               <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={data.interval_seconds} required disabled={!editable} />
             </Field>
@@ -882,11 +855,11 @@ function Rules({ rules }: { rules: Loader<Row> }) {
           {editable ? (
             <div>
               <Button appearance="primary" type="submit" disabled={busy}>
-                Сохранить правила
+                Сохранить
               </Button>
             </div>
           ) : (
-            <Muted>Правила меняет администратор.</Muted>
+            <Muted>Настройки меняет администратор.</Muted>
           )}
         </form>
       </Panel>
@@ -899,12 +872,12 @@ export function WatchPage() {
   const [tab, setTab] = useState(params.get('tab') === 'rules' ? 'rules' : 'orders');
   const rules = useLoader<Row>(() => api('/watch/procedure'), []);
   return (
-    <Page title="Особый контроль" description="Временное усиленное наблюдение за пользователем или компьютером: постановку подаёт один сотрудник ИБ, утверждает другой.">
+    <Page title="Особый контроль" description="Запись экрана пользователя или компьютера на срок до 30 дней.">
       <TabList selectedValue={tab} onTabSelect={(_, chosen) => setTab(chosen.value)}>
         <Tab value="orders">Постановки</Tab>
-        <Tab value="rules">Правила</Tab>
+        <Tab value="rules">Настройки</Tab>
       </TabList>
-      {tab === 'orders' && <Orders rules={rules.data} onRules={() => setTab('rules')} />}
+      {tab === 'orders' && <Orders />}
       {tab === 'rules' && <Rules rules={rules} />}
     </Page>
   );

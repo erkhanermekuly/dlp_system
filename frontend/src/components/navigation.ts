@@ -22,6 +22,7 @@ import {
   ThunderboltOutlined,
   UsbOutlined,
   UserOutlined,
+  VideoCameraOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 
@@ -56,14 +57,21 @@ export const navigation: NavGroup[] = [
         label: 'Особый контроль',
         icon: EyeOutlined,
         permission: watchPermissions,
-        description: 'Временное усиленное наблюдение по решению двух сотрудников ИБ: постановки, записи экрана, правила.',
+        description: 'Запись экрана пользователя или компьютера на срок до 30 дней: постановки, записи, настройки.',
+      },
+      {
+        id: 'control',
+        label: 'Контроль',
+        icon: VideoCameraOutlined,
+        permission: 'watch',
+        description: 'Экран компьютера сотрудника в реальном времени: включите контроль — откроется трансляция.',
       },
       {
         id: 'servers',
         label: 'Сеансы на серверах',
         icon: CloudServerOutlined,
         permission: watchPermissions,
-        description: 'Входы администраторов на защищаемые серверы по RDP и SSH, их записи и правила записи.',
+        description: 'Входы администраторов на защищаемые серверы по RDP и SSH, их записи и настройки записи.',
       },
     ],
   },
@@ -76,7 +84,7 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
-    title: 'Контроль',
+    title: 'Мониторинг',
     items: [
       { id: 'alerts', label: 'Оперативные тревоги', icon: WarningOutlined, permission: 'read', description: 'Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.' },
       { id: 'coverage', label: 'Покрытие защиты', icon: RadarChartOutlined, permission: 'audit', description: 'Проверяемый снимок: что назначено и что наблюдается по каждому каналу.' },

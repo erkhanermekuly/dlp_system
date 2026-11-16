@@ -12,19 +12,15 @@ export interface WatchPreset {
   incidentId?: string;
 }
 
-/**
- * Placing a user or a computer under special control, or prolonging an order (`extend`).
- * The order only takes effect after another officer approves it.
- */
+/** Placing a user or a computer under special control, or prolonging an order (`extend`). It takes effect at once. */
 export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { preset?: WatchPreset; extend?: Row; onClose: () => void; onSaved?: (order: Row) => void }) {
-  const { can, navigate, notify } = useApp();
+  const { can, notify } = useApp();
   const rules = useLoader<Row>(() => api('/watch/procedure'), []);
   const endpoints = useLoader<Row[]>(() => (can('read') && !extend ? api('/endpoints') : Promise.resolve([])), []);
   const incidents = useLoader<Row[]>(() => (can('read') ? api('/incidents') : Promise.resolve([])), []);
   const [basis, setBasis] = useState(preset.incidentId ? 'open_incident' : 'internal_review');
   const [busy, setBusy] = useState(false);
   const openIncidents = (incidents.data ?? []).filter((incident) => !['closed', 'false_positive'].includes(incident.status) || incident.id === preset.incidentId);
-  const ready = rules.data?.ready === true;
 
   return (
     <Modal
@@ -49,32 +45,13 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
         }
       }}
       actions={
-        <Button appearance="primary" type="submit" disabled={busy || !ready}>
+        <Button appearance="primary" type="submit" disabled={busy}>
           Ввести в действие
         </Button>
       }
     >
       <Stack>
         <ErrorBar message={rules.error} onRetry={rules.reload} />
-        {rules.data && !ready && (
-          <Note
-            intent="warning"
-            title="Особый контроль пока включить нельзя"
-            actions={
-              <Button
-                size="small"
-                onClick={() => {
-                  onClose();
-                  navigate('watch?tab=rules');
-                }}
-              >
-                Открыть правила
-              </Button>
-            }
-          >
-            Сначала внесите реквизиты порядка особого контроля, утверждённого университетом. Без него запись экрана может быть незаконной.
-          </Note>
-        )}
         {extend ? (
           <KeyValues
             items={[

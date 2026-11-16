@@ -197,6 +197,30 @@ type ruleError struct{ reason string }
 
 func (e *ruleError) Error() string { return e.reason }
 
+// LetterEvent is a letter sent from web mail, decided by the agent before it left the browser.
+const LetterEvent = "web.message"
+
+// recipientsExcepted tells whether the exceptions of a rule spare every recipient of a letter: «@kaztbu.edu.kz» lets
+// through a letter written only to addresses of the university, not one that also goes outside. An exception matches
+// the end of the address (its domain), so a crafted «x@kaztbu.edu.kz.evil.com» is not spared by «@kaztbu.edu.kz».
+func recipientsExcepted(value any, exceptions []string) bool {
+	list, _ := value.([]any)
+	if len(list) == 0 || len(exceptions) == 0 {
+		return false
+	}
+	for _, item := range list {
+		address := strings.ToLower(text(item))
+		spared := false
+		for _, exception := range exceptions {
+			spared = spared || strings.HasSuffix(address, exception)
+		}
+		if !spared {
+			return false
+		}
+	}
+	return true
+}
+
 // matches decides whether an event satisfies the rule. localMatch: the agent already matched this
 // keyword or regex rule against content that never leaves the workstation.
 func matches(config *PolicyConfig, eventType string, details M, localMatch bool) (bool, error) {
@@ -212,15 +236,29 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 			return false, nil
 		}
 	}
+	// A letter sent from web mail has no file: it is decided by its content only, never by «any file» or an extension.
+	if eventType == LetterEvent && (config.Condition == "any" || config.Condition == "extension") {
+		return false, nil
+	}
 	parts := make([]string, 0, 6)
 	for _, key := range []string{"path", "filename", "text", "domain", "serial", "device_type"} {
 		parts = append(parts, text(details[key]))
 	}
 	haystack := strings.ToLower(strings.Join(parts, " "))
+	excepted := []string{}
 	for _, exception := range config.Exceptions {
-		if exception != "" && strings.Contains(haystack, strings.ToLower(exception)) {
+		if exception == "" {
+			continue
+		}
+		if strings.Contains(haystack, strings.ToLower(exception)) {
 			return false, nil
 		}
+		excepted = append(excepted, strings.ToLower(exception))
+	}
+	// A letter whose recipient list was cut (too many to send) is never spared by a recipient exception: a dropped
+	// address could be an outside one. The agent decided the same way.
+	if truncated, _ := details["recipients_truncated"].(bool); !truncated && recipientsExcepted(details["recipients"], excepted) {
+		return false, nil
 	}
 	switch config.Condition {
 	case "any":

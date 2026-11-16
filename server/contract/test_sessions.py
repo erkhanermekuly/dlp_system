@@ -24,8 +24,6 @@ from app.database import Session, now
 
 RULES = {
     "enabled": True,
-    "document": "Приказ ректора № 120-ОД «О записи сеансов администрирования серверов»",
-    "approved_on": "2026-10-15",
     "scope": "all",
     "interval_seconds": 5,
     "retention_days": 90,
@@ -107,7 +105,7 @@ def session_row(session_id):
 # ---------- rules and the precondition ----------
 
 
-def test_nothing_is_recorded_until_the_document_is_entered(client, staff):
+def test_nothing_is_recorded_until_switched_on(client, staff):
     with Session() as db:
         db.execute(text("DELETE FROM settings WHERE \"key\"='session_recording'"))
         db.commit()
@@ -118,9 +116,7 @@ def test_nothing_is_recorded_until_the_document_is_entered(client, staff):
     assert client.get("/api/v1/agents/policy", headers=headers).json()["sessions"] is None
     item, answer = logon(client, headers, "KAZUTB\\a.ivanov")
     assert answer == {"accepted": 0, "refused": [item["id"]]}
-    # Switching it on needs the requisites of the document that provides for the recording.
-    assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"document": ""}).status_code == 422
-    assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"approved_on": ""}).status_code == 422
+    # Switching it on needs no document (decision of the project owner, 16 Nov 2026); the values are still checked.
     assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"retention_days": 3}).status_code == 422
     assert staff["first"].put("/api/v1/server-sessions/settings", json=RULES | {"scope": "everyone"}).status_code == 422
     # One role: every administrator, the bootstrap one included, reads the section.

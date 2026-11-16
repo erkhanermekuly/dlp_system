@@ -398,12 +398,12 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
           actions={
             can('watch_approve') && (
               <Button size="small" onClick={onRules}>
-                Открыть правила
+                Открыть настройки
               </Button>
             )
           }
         >
-          Запись включается после того, как внесены реквизиты документа университета, по которому сеансы администрирования записываются, и с которым администраторы ознакомлены под подпись.
+          Входы администраторов на защищаемые серверы фиксируются и записываются, когда запись включена в настройках.
         </Note>
       )}
       <Panel
@@ -718,11 +718,7 @@ function Rules({ settings }: { settings: Loader<Row> }) {
   }
   return (
     <Stack>
-      <Note intent={data.active ? 'info' : 'warning'} title={data.active ? 'Запись сеансов включена' : 'Запись сеансов выключена'}>
-        Запись сеансов администрирования допустима, если она прямо предусмотрена документом университета и администраторы ознакомлены с ним под подпись. Клавиатура не записывается: для SSH сохраняется только
-        то, что показал терминал.
-      </Note>
-      <Panel title="Правила записи сеансов на серверах" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Ещё не заполнялись'}>
+      <Panel title="Настройки записи сеансов на серверах" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Запись выключена: включите её здесь'}>
         <form
           className={form}
           key={data.recorded_at}
@@ -733,8 +729,6 @@ function Rules({ settings }: { settings: Loader<Row> }) {
             try {
               await api('/server-sessions/settings', 'PUT', {
                 enabled: 'enabled' in values,
-                document: values.document,
-                approved_on: values.approved_on,
                 scope: values.scope,
                 interval_seconds: Number(values.interval_seconds),
                 retention_days: Number(values.retention_days),
@@ -742,7 +736,7 @@ function Rules({ settings }: { settings: Loader<Row> }) {
                 notify_email: 'notify_email' in values,
               });
               await settings.reload();
-              notify('Правила записи сеансов сохранены', 'success');
+              notify('Настройки записи сеансов сохранены', 'success');
             } catch (problem) {
               notify((problem as Error).message, 'error');
             } finally {
@@ -752,12 +746,6 @@ function Rules({ settings }: { settings: Loader<Row> }) {
         >
           <Checkbox name="enabled" label="Записывать входы на защищаемые серверы" defaultChecked={data.enabled} disabled={!editable} />
           <FormGrid>
-            <Field label="Документ, которым предусмотрена запись" hint="Вид, номер и название. Без него запись не включается.">
-              <Input name="document" defaultValue={data.document} maxLength={300} disabled={!editable} />
-            </Field>
-            <Field label="Дата утверждения">
-              <Input name="approved_on" type="date" defaultValue={data.approved_on} disabled={!editable} />
-            </Field>
             <Field label="Кого записывать">
               <Select name="scope" defaultValue={data.scope} disabled={!editable}>
                 <option value="all">Всех, кто входит на защищаемые серверы</option>
@@ -776,11 +764,11 @@ function Rules({ settings }: { settings: Loader<Row> }) {
           {editable ? (
             <div>
               <Button appearance="primary" type="submit" disabled={busy}>
-                Сохранить правила
+                Сохранить
               </Button>
             </div>
           ) : (
-            <Muted>Правила меняет администратор.</Muted>
+            <Muted>Настройки меняет администратор.</Muted>
           )}
         </form>
       </Panel>
@@ -798,7 +786,7 @@ export function SessionsPage() {
         <Tab value="sessions">Сеансы</Tab>
         <Tab value="servers">Серверы</Tab>
         <Tab value="accounts">Учётные записи</Tab>
-        <Tab value="rules">Правила</Tab>
+        <Tab value="rules">Настройки</Tab>
       </TabList>
       {tab === 'sessions' && <Sessions settings={settings.data} onRules={() => setTab('rules')} />}
       {tab === 'servers' && <Servers />}

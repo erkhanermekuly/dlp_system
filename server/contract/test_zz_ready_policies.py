@@ -20,8 +20,9 @@ from test_system import client, make_agent  # noqa: F401
 from test_watch import audited
 
 KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "removable_credentials_block", "removable_eds_key_block",
-        "removable_confidential_block", "removable_student_records_alert", "removable_write_audit",
-        "web_iin_block", "web_iban_block", "web_card_block", "web_credentials_block", "web_eds_key_block", "web_confidential_block", "web_upload_audit",
+        "removable_id_document_block", "removable_confidential_block", "removable_student_records_alert", "removable_write_audit",
+        "web_iin_block", "web_iban_block", "web_card_block", "web_credentials_block", "web_eds_key_block", "web_id_document_block",
+        "web_confidential_block", "web_upload_audit",
         "usb_untrusted_alert"]
 
 

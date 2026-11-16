@@ -45,8 +45,8 @@ static class ScreenCapture
     /// </summary>
     public static void UsePhysicalPixels() => Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 
-    public static (int Width, int Height) Fit(int width, int height) =>
-        width <= MaxWidth ? (width, height) : (MaxWidth, Math.Max(1, (int)Math.Round(height * (double)MaxWidth / width)));
+    public static (int Width, int Height) Fit(int width, int height, int maxWidth = MaxWidth) =>
+        width <= maxWidth ? (width, height) : (maxWidth, Math.Max(1, (int)Math.Round(height * (double)maxWidth / width)));
 
     /// <summary>Monitors in a stable order: the primary one is number 0, the others follow from left to right, top to bottom.</summary>
     public static List<Rectangle> Monitors()
@@ -80,12 +80,43 @@ static class ScreenCapture
         return frames;
     }
 
-    /// <summary>Reduces and encodes one picture; null when even the lowest quality does not fit the size limit.</summary>
-    public static (int Width, int Height, byte[] Jpeg)? ToJpeg(Bitmap screen)
+    /// <summary>
+    /// Live control: the monitor the user works on (the one that holds the active window; the primary one when
+    /// there is none), reduced to <see cref="LiveWidth"/> and encoded a little coarser than a recorded frame, so
+    /// that two pictures a second stay light for the computer and the network. Several monitors side by side in
+    /// one picture would be too small to read.
+    /// </summary>
+    public static CapturedFrame CaptureLive(IntPtr window)
     {
-        var (width, height) = Fit(screen.Width, screen.Height);
+        var monitors = Monitors();
+        if (monitors.Count == 0)
+            throw new ArgumentException("no monitors");
+        int number = 0;
+        if (window != IntPtr.Zero)
+        {
+            var bounds = Screen.FromHandle(window).Bounds;
+            int found = monitors.FindIndex(m => m == bounds);
+            if (found < 0)
+                found = monitors.FindIndex(m => m.Contains(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+            number = Math.Max(0, found);
+        }
+        var monitor = monitors[number];
+        using var screen = new Bitmap(monitor.Width, monitor.Height, PixelFormat.Format32bppRgb);
+        using (var graphics = Graphics.FromImage(screen))
+            graphics.CopyFromScreen(monitor.Location, Point.Empty, monitor.Size);
+        var image = ToJpeg(screen, LiveWidth, LiveQualities) ?? throw new ArgumentException("picture too large");
+        return new CapturedFrame(number, monitors.Count, image.Width, image.Height, image.Jpeg);
+    }
+
+    public const int LiveWidth = 1920;
+    static readonly long[] LiveQualities = [50, 35, 20];
+
+    /// <summary>Reduces and encodes one picture; null when even the lowest quality does not fit the size limit.</summary>
+    public static (int Width, int Height, byte[] Jpeg)? ToJpeg(Bitmap screen, int maxWidth = MaxWidth, long[]? qualities = null)
+    {
+        var (width, height) = Fit(screen.Width, screen.Height, maxWidth);
         using var reduced = width == screen.Width ? null : Reduce(screen, width, height);
-        foreach (long quality in Qualities)
+        foreach (long quality in qualities ?? Qualities)
         {
             using var parameters = new EncoderParameters(1);
             parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);

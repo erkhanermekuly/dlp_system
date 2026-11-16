@@ -11,17 +11,26 @@ using System.Text.RegularExpressions;
 /// removable medium, and the policies of the channel «web» decide. A policy in the mode Block refuses the file; the
 /// extension then never hands it to the page.
 ///
+/// A letter sent from web mail comes here too, before it leaves the browser: its subject and text, and the text of a
+/// letter it forwards (its pictures and attachments come as files). The same policies decide it by its content.
+///
 /// Only the extension is answered: the request must carry the Origin of a browser extension, which a web page
-/// cannot forge. Nothing is kept: the bytes live in a temporary file for the time of the inspection.
+/// cannot forge. Nothing is kept: the bytes live in a temporary file for the time of the inspection, a letter only in
+/// memory.
 /// </summary>
 sealed class BrowserGate
 {
     public const int DefaultPort = 47600;
     public const long MaxBody = 26L * 1024 * 1024;
+    /// <summary>The longest text of a letter that is read; a longer one is read by its beginning. Bounded so the content
+    /// detectors stay well within their time limits (a very long text could otherwise make a detector time out).</summary>
+    public const int MaxLetterText = 100_000;
+    const long MaxLetterBody = 12L * 1024 * 1024;
 
     static readonly Dictionary<string, string> ClassifierNames = new()
     {
         ["kz_iin"] = "ИИН",
+        ["kz_id_document"] = "удостоверение личности или паспорт",
         ["iban_kz"] = "банковский счёт (IBAN)",
         ["payment_card"] = "номер платёжной карты",
         ["credentials"] = "пароли или ключи доступа",
@@ -59,23 +68,45 @@ sealed class BrowserGate
     public static bool Blocks(JsonElement policy) => ForWeb(policy) && Text(policy, "mode") == "block";
 
     /// <summary>
-    /// Decides a rule of the channel «web» for a file on its way to a site, as the server decides it for the event:
-    /// exceptions by file name and site, then the condition. <paramref name="content"/> is null when it was not read.
+    /// Decides a rule of the channel «web» for a file on its way to a site, or for a letter sent from web mail, as the
+    /// server decides it for the event: exceptions by file name and site, then the condition. <paramref name="content"/>
+    /// is null when it was not read. A letter has no file name and is decided by its content only: the conditions
+    /// «any file» and «extension» are about files. An exception also spares a letter when every one of its recipients
+    /// matches an exception: «@kaztbu.edu.kz» lets through letters written only to addresses of the university.
     /// </summary>
-    public static bool Matches(JsonElement policy, string filename, string site, IReadOnlyDictionary<string, int> classifications, string? content)
+    public static bool Matches(
+        JsonElement policy,
+        string filename,
+        string site,
+        IReadOnlyDictionary<string, int> classifications,
+        string? content,
+        IReadOnlyList<string>? recipients = null,
+        bool letter = false
+    )
     {
         if (!ForWeb(policy))
             return false;
+        string condition = Text(policy, "condition");
+        if (letter && (condition is "any" or "extension"))
+            return false;
         string haystack = (filename + " " + site).ToLowerInvariant();
+        var excepted = new List<string>();
         if (policy.TryGetProperty("exceptions", out var exceptions) && exceptions.ValueKind == JsonValueKind.Array)
             foreach (var exception in exceptions.EnumerateArray())
             {
                 string value = exception.ValueKind == JsonValueKind.String ? exception.GetString() ?? "" : "";
-                if (value.Length > 0 && haystack.Contains(value.ToLowerInvariant()))
+                if (value.Length == 0)
+                    continue;
+                if (haystack.Contains(value.ToLowerInvariant()))
                     return false;
+                excepted.Add(value.ToLowerInvariant());
             }
+        // A recipient is spared only when an exception matches the end of the address (its domain): «@kaztbu.edu.kz»
+        // spares «dean@kaztbu.edu.kz», not a crafted «x@kaztbu.edu.kz.evil.com».
+        if (recipients is { Count: > 0 } && excepted.Count > 0 && recipients.All(r => excepted.Any(e => r.ToLowerInvariant().EndsWith(e, StringComparison.Ordinal))))
+            return false;
         string rule = Text(policy, "value");
-        switch (Text(policy, "condition"))
+        switch (condition)
         {
             case "any":
                 return true;
@@ -172,6 +203,92 @@ sealed class BrowserGate
         );
     }
 
+    /// <summary>
+    /// Decides a letter sent from web mail: its subject and text — as the person wrote it and as the HTML of the letter
+    /// shows it — and the text of a letter it forwards. Reports the event «web.message» when a rule is concerned; the
+    /// event names the subject, the site, the recipients and what was found, never the text.
+    /// </summary>
+    public Answer DecideMessage(
+        string subject,
+        string text,
+        string htmlText,
+        string quoted,
+        IReadOnlyList<string> recipients,
+        string site,
+        bool recipientsTruncated = false
+    )
+    {
+        var web = policies().Where(ForWeb).ToArray();
+        if (web.Length == 0)
+            return new Answer(true, "off", [], [], "");
+        static string Bounded(string value) => value.Length <= MaxLetterText ? value : value[..MaxLetterText];
+        // The plain text and the HTML of one letter say the same twice: a finding is counted once, by the larger count.
+        // A letter longer than the reader takes is read by its beginning; a reader that runs out of time on an unusual
+        // text does not break the connection — the letter is recorded as not fully checked and, by itself, let through.
+        var counts = new Dictionary<string, int>();
+        bool inspected = true;
+        try
+        {
+            foreach (var (id, count) in ContentInspection.Counts(Bounded(subject + "\n" + text + "\n" + quoted)))
+                counts[id] = count;
+            if (htmlText.Length > 0)
+                foreach (var (id, count) in ContentInspection.Counts(Bounded(subject + "\n" + htmlText + "\n" + quoted)))
+                    counts[id] = Math.Max(counts.GetValueOrDefault(id), count);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            counts.Clear();
+            inspected = false;
+        }
+        string content = Bounded(string.Join("\n", subject, text, htmlText, quoted));
+        // A truncated list of recipients must never spare a letter: a recipient that was dropped could be an outside one.
+        var forSparing = recipientsTruncated ? null : recipients;
+        var matched = inspected ? web.Where(p => Matches(p, "", site, counts, content, forSparing, letter: true)).ToArray() : [];
+        var blocking = matched.Where(Blocks).ToArray();
+        var local = matched
+            .Where(p => Text(p, "condition") is "keyword" or "regex")
+            .Select(p => new { policy_id = Text(p, "id"), version = p.GetProperty("version").GetInt32() })
+            .ToArray();
+        string title = Clean(subject, 150);
+        if (matched.Length > 0 || !inspected)
+            report(
+                "web.message",
+                new Dictionary<string, object?>
+                {
+                    ["subject"] = title,
+                    ["domain"] = site,
+                    ["how"] = "send",
+                    // All of them: the server decides the exceptions by every recipient, as the agent did.
+                    ["recipients"] = recipients.ToArray(),
+                    ["recipients_count"] = recipients.Count,
+                    ["recipients_truncated"] = recipientsTruncated,
+                    ["forwarded"] = quoted.Length > 0,
+                    ["size"] = (long)Encoding.UTF8.GetByteCount(subject + text),
+                    ["inspection_status"] = inspected ? "inspected" : "not_inspected",
+                    ["reason"] = inspected ? "" : "letter_too_complex",
+                    ["classifications"] = counts.Select(c => new { id = c.Key, count = c.Value }).ToArray(),
+                    ["key_containers"] = Array.Empty<string>(),
+                    ["local_rule_matches"] = local,
+                    ["enforcement_status"] = blocking.Length > 0 ? "blocked" : "audit",
+                    ["enforcement_mechanism"] = "browser.extension",
+                    ["blocked_by"] = blocking.Select(p => new { policy_id = Text(p, "id"), version = p.GetProperty("version").GetInt32() }).ToArray(),
+                },
+                2
+            );
+        string[] findings = counts.Keys.Select(id => ClassifierNames.GetValueOrDefault(id, id)).ToArray();
+        if (blocking.Length == 0)
+            return new Answer(true, inspected ? "clean" : "not_inspected", findings, [], "");
+        string what = findings.Length > 0 ? " Найдено: " + string.Join(", ", findings) + "." : "";
+        string named = title.Length > 0 ? $"Письмо «{title}»" : "Письмо без темы";
+        return new Answer(
+            false,
+            "blocked",
+            findings,
+            blocking.Select(p => Text(p, "name")).ToArray(),
+            $"{named} не отправлено: это запрещено политикой «{Text(blocking[0], "name")}».{what} Обратитесь в службу информационной безопасности."
+        );
+    }
+
     public async Task Run(CancellationToken token)
     {
         using var stop = token.Register(listener.Stop);
@@ -213,7 +330,17 @@ sealed class BrowserGate
             Interlocked.Exchange(ref lastSeenTicks, DateTimeOffset.UtcNow.Ticks);
             if (method == "POST" && path == "/v1/hello")
             {
-                await Reply(stream, 200, new { agent = typeof(BrowserGate).Assembly.GetName().Version?.ToString(3), inspect = policies().Any(ForWeb), max_bytes = MaxBody - 1024 * 1024 }, limit.Token);
+                await Reply(
+                    stream,
+                    200,
+                    new { agent = typeof(BrowserGate).Assembly.GetName().Version?.ToString(3), inspect = policies().Any(ForWeb), max_bytes = MaxBody - 1024 * 1024, letters = true },
+                    limit.Token
+                );
+                return;
+            }
+            if (method == "POST" && path == "/v1/message")
+            {
+                await ServeLetter(stream, headers, leftover, limit.Token);
                 return;
             }
             if (method != "POST" || path != "/v1/inspect")
@@ -230,7 +357,10 @@ sealed class BrowserGate
             if (filename.Length == 0)
                 filename = "file";
             string site = Clean(headers.GetValueOrDefault("x-dlp-site", ""), 255).ToLowerInvariant();
-            string how = headers.GetValueOrDefault("x-dlp-how", "") is "drop" or "paste" ? headers["x-dlp-how"] : "picker";
+            // picker, drop, paste: how the page received the file; upload: the file reached the upload of web mail some
+            // other way; inline, forward, attachment: a picture in a letter, an attachment of a letter it forwards, an
+            // attachment the letter carries from earlier.
+            string how = headers.GetValueOrDefault("x-dlp-how", "") is "drop" or "paste" or "upload" or "inline" or "forward" or "attachment" ? headers["x-dlp-how"] : "picker";
             long size = long.TryParse(headers.GetValueOrDefault("x-dlp-size", ""), out long full) && full >= length ? full : length;
             bool truncated = headers.GetValueOrDefault("x-dlp-truncated", "") == "1";
             // The extension of the name tells the parser what the file is; nothing else of the name reaches the disk.
@@ -278,6 +408,58 @@ sealed class BrowserGate
         }
     }
 
+    /// <summary>A letter from web mail: JSON with the subject, the texts, the recipients and the site.</summary>
+    async Task ServeLetter(NetworkStream stream, Dictionary<string, string> headers, byte[] leftover, CancellationToken token)
+    {
+        if (!long.TryParse(headers.GetValueOrDefault("content-length", ""), out long length) || length < 0 || length > MaxLetterBody)
+        {
+            await Reply(stream, 413, new { error = "too_large" }, token);
+            return;
+        }
+        var body = new byte[length];
+        int have = (int)Math.Min(leftover.Length, length);
+        Array.Copy(leftover, body, have);
+        while (have < length)
+        {
+            int read = await stream.ReadAsync(body.AsMemory(have, (int)length - have), token);
+            if (read == 0)
+                return; // the browser went away mid-letter
+            have += read;
+        }
+        var letter = JsonSerializer.Deserialize<JsonElement>(body);
+        if (letter.ValueKind != JsonValueKind.Object)
+        {
+            await Reply(stream, 400, new { error = "not_a_letter" }, token);
+            return;
+        }
+        string Field(string name) => letter.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+        const int recipientCap = 1000;
+        string[] all =
+            letter.TryGetProperty("recipients", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray()
+                    .Where(r => r.ValueKind == JsonValueKind.String)
+                    .Select(r => Clean(r.GetString() ?? "", 320).ToLowerInvariant())
+                    .Where(r => r.Length > 0)
+                    .Distinct()
+                    .ToArray()
+                : [];
+        string[] recipients = all.Take(recipientCap).ToArray();
+        // The extension says it had to drop recipients; the gate also treats its own cap as a drop. A letter whose list
+        // was cut is never spared by a recipient exception — a dropped address could be an outside one.
+        bool truncated = (letter.TryGetProperty("recipients_truncated", out var cut) && cut.ValueKind == JsonValueKind.True) || all.Length > recipientCap;
+        Answer answer;
+        await slots.WaitAsync(token);
+        try
+        {
+            answer = DecideMessage(Field("subject"), Field("text"), Field("html_text"), Field("quoted_text"), recipients, Clean(Field("site"), 255).ToLowerInvariant(), truncated);
+        }
+        finally
+        {
+            slots.Release();
+        }
+        await Reply(stream, 200, new { allowed = answer.Allowed, status = answer.Status, findings = answer.Findings, policies = answer.Policies, message = answer.Message }, token);
+    }
+
     static string Clean(string value, int length)
     {
         var kept = new string(value.Where(c => !char.IsControl(c)).ToArray()).Trim();
@@ -319,6 +501,7 @@ sealed class BrowserGate
         string reason = status switch
         {
             200 => "OK",
+            400 => "Bad Request",
             403 => "Forbidden",
             404 => "Not Found",
             413 => "Payload Too Large",

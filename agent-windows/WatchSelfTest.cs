@@ -30,6 +30,7 @@ static class WatchSelfTest
         SessionPolicies();
         SessionTracking(Dir(folder, "watch-sessions"));
         Spool(Dir(folder, "watch-spool"));
+        Live(Dir(folder, "watch-live"));
         var (picture, summary) = Capture();
         await Upload(Dir(folder, "watch-upload"), picture);
         await Report(Dir(folder, "watch-report"));
@@ -37,6 +38,46 @@ static class WatchSelfTest
     }
 
     static string Dir(string folder, string name) => Directory.CreateDirectory(Path.Combine(folder, name)).FullName;
+
+    /// <summary>
+    /// Live control: the request and the pictures pass between the agent and the helper through protected files,
+    /// a file in use on one side never stops the other, and nothing is left when the viewing ends.
+    /// </summary>
+    static void Live(string root)
+    {
+        _ = new WatchSpool(root);
+        string request = Path.Combine(root, "watch", "live.bin"),
+            pictures = Path.Combine(root, "watch", "live");
+        var now = DateTimeOffset.UtcNow;
+        Check(LiveFiles.ReadRequest(root, now) == null, "A live request was read where none was written");
+        Check(LiveFiles.WriteRequest(root, new LiveRequest(now.AddSeconds(15), 500, true, new WatchExclusions(["keepass.exe"], []))), "The live request could not be written");
+        var known = LiveFiles.ReadRequest(root, now);
+        Check(known is { interval_ms: 500, show_indicator: true } && known.exclusions.processes.SequenceEqual(["keepass.exe"]), "The live request did not survive its file");
+        Check(File.ReadAllBytes(request).AsSpan().IndexOf("keepass"u8) < 0, "The live request is stored in clear");
+        Check(LiveFiles.ReadRequest(root, now.AddSeconds(16)) == null, "A live request stayed in force after its term");
+        using (new FileStream(request, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Check(LiveFiles.ReadRequest(root, now, known) == known, "A live request being replaced ended the viewing");
+        var info = new LiveFrameInfo("streaming", now.ToString("O"), "excel.exe", "Ведомость", 4, 3, 0, 1);
+        byte[] first = [0xFF, 0xD8, 0xFF, 1],
+            second = [0xFF, 0xD8, 0xFF, 2];
+        Check(LiveFiles.WriteFrame(root, 3, info, first), "A live picture could not be written");
+        Thread.Sleep(20);
+        Check(LiveFiles.WriteFrame(root, 3, info, second), "The next live picture could not be written");
+        var newest = LiveFiles.Newest(root);
+        Check(newest is { } shown && shown.Jpeg.SequenceEqual(second) && shown.Info.window_title == "Ведомость", "The newest live picture was not the one read");
+        Check(Directory.GetFiles(pictures).Length == 1, "An older live picture was left on disk");
+        Check(File.ReadAllBytes(Directory.GetFiles(pictures)[0]).AsSpan().IndexOf("excel"u8) < 0, "A live picture is stored in clear");
+        // The agent reading a picture must not stop the helper from writing the next one.
+        using (new FileStream(Directory.GetFiles(pictures)[0], FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        {
+            Thread.Sleep(20);
+            Check(LiveFiles.WriteFrame(root, 3, info, first), "A picture being read stopped the next one");
+        }
+        Check(LiveFiles.Newest(root) is { } latest && latest.Jpeg.SequenceEqual(first), "The picture written while another was read is not the newest");
+        LiveFiles.Clear(root);
+        Check(!File.Exists(request) && Directory.GetFiles(pictures).Length == 0, "Live control left files behind");
+        Check(LiveFiles.ReadRequest(root, now, known) == null, "A deleted live request kept the viewing going");
+    }
 
     static void Check(bool condition, string failure)
     {

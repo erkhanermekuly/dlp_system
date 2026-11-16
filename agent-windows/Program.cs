@@ -302,6 +302,54 @@ if (args.Contains("--self-test"))
                 || seenUploads[0] != "web.upload"
             )
                 throw new Exception("Browser gate: the file with an IIN was not refused, or the clean one was");
+            // Letters from web mail: decided by their content only; an exception spares a letter only when it spares
+            // every recipient.
+            var anyRule = JsonSerializer.SerializeToElement(new { id = "w2", name = "Учёт", version = 1, channel = "web", mode = "audit", condition = "any", value = "" });
+            var insideRule = JsonSerializer.SerializeToElement(
+                new { id = "w3", name = "ИИН наружу", version = 1, channel = "web", mode = "block", condition = "classifier", value = "kz_iin", minimum_matches = 1, exceptions = new[] { "@kaztbu.edu.kz" } }
+            );
+            string[] outside = ["dean@kaztbu.edu.kz", "someone@gmail.com"];
+            string[] inside = ["dean@kaztbu.edu.kz", "hr@kaztbu.edu.kz"];
+            if (
+                !BrowserGate.Matches(webRule, "", "mail.kaztbu.edu.kz", oneIin, "", outside, letter: true)
+                || BrowserGate.Matches(webRule, "", "mail.kaztbu.edu.kz", new Dictionary<string, int>(), "", outside, letter: true)
+                || BrowserGate.Matches(anyRule, "", "mail.kaztbu.edu.kz", oneIin, "", outside, letter: true)
+                || !BrowserGate.Matches(anyRule, "a.pdf", "mail.kaztbu.edu.kz", oneIin, "")
+                || !BrowserGate.Matches(insideRule, "", "mail.kaztbu.edu.kz", oneIin, "", outside, letter: true)
+                || BrowserGate.Matches(insideRule, "", "mail.kaztbu.edu.kz", oneIin, "", inside, letter: true)
+            )
+                throw new Exception("Browser gate: a rule was decided wrongly for a letter");
+            async Task<(int Status, JsonElement Body)> PostLetter(object letter)
+            {
+                var message = new HttpRequestMessage(HttpMethod.Post, "/v1/message") { Content = new StringContent(JsonSerializer.Serialize(letter), Encoding.UTF8, "application/json") };
+                message.Headers.TryAddWithoutValidation("Origin", extensionOrigin);
+                var reply = await browserClient.SendAsync(message);
+                return ((int)reply.StatusCode, JsonSerializer.Deserialize<JsonElement>(await reply.Content.ReadAsStringAsync()));
+            }
+            if (!greeting.Body.TryGetProperty("letters", out var letters) || !letters.GetBoolean())
+                throw new Exception("Browser gate did not say it decides letters");
+            var refusedLetter = await PostLetter(
+                new { subject = "Список", text = "Добрый день.\nСтудент Сейткали Алия\nИИН\n900515300018", html_text = "", quoted_text = "", recipients = new[] { "Someone@Gmail.com" }, site = "mail.kaztbu.edu.kz" }
+            );
+            var forwardedLetter = await PostLetter(
+                new { subject = "Fwd: заявление", text = "Пересылаю.", html_text = "", quoted_text = "ИИН 900515300018", recipients = new[] { "someone@gmail.com" }, site = "mail.kaztbu.edu.kz" }
+            );
+            var cleanLetter = await PostLetter(
+                new { subject = "Встреча", text = "Встречаемся в 15:00 в аудитории 305.", html_text = "<p>Встречаемся в 15:00</p>", quoted_text = "", recipients = new[] { "someone@gmail.com" }, site = "mail.kaztbu.edu.kz" }
+            );
+            var notALetter = await PostLetter(new[] { 1, 2 });
+            if (
+                refusedLetter.Status != 200
+                || refusedLetter.Body.GetProperty("allowed").GetBoolean()
+                || !refusedLetter.Body.GetProperty("message").GetString()!.Contains("Письмо «Список»")
+                || !refusedLetter.Body.GetProperty("message").GetString()!.Contains("ИИН")
+                || forwardedLetter.Body.GetProperty("allowed").GetBoolean()
+                || !cleanLetter.Body.GetProperty("allowed").GetBoolean()
+                || notALetter.Status != 400
+                || seenUploads.Count != 3
+                || seenUploads[1] != "web.message"
+            )
+                throw new Exception("Browser gate: the letter with an IIN was not refused, or the clean one was");
             if (Directory.Exists(Path.Combine(folder, "browser")) && Directory.GetFiles(Path.Combine(folder, "browser")).Length != 0)
                 throw new Exception("Browser gate kept a file after the inspection");
             gateStop.Cancel();
@@ -508,9 +556,12 @@ if (args.Contains("--self-test"))
             Registry.CurrentUser.DeleteSubKeyTree(@"Software\UniversityDlpSelfTest", false);
         }
         string screenCapture = await WatchSelfTest.Run(folder);
+        string pictures = await OcrSelfTest.Run(folder);
         Console.WriteLine(
-            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate; removable media closed by default: unknown, expired and nameless media refused, an allowed one kept until its time; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
+            "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate, a letter from web mail decided by its content and recipients (IIN to outside refused, the same letter to the university kept, a clean letter passed); removable media closed by default: unknown, expired and nameless media refused, an allowed one kept until its time; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); live control: protected request and pictures, a file in use on one side never stops the other, nothing left after the viewing; server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
+                + "; "
+                + pictures
         );
     }
     finally
@@ -666,6 +717,19 @@ sealed class DurableQueue
             t.Commit();
         }
     }
+}
+
+/// <summary>What a failed exchange with the server is logged as: enough to tell a refused connection, a TLS problem or an HTTP status apart.</summary>
+static class Failure
+{
+    public static string Describe(Exception ex) =>
+        ex switch
+        {
+            InvalidOperationException => ex.Message,
+            HttpRequestException http when http.InnerException is { } inner => $"{http.Message} ({inner.GetType().Name}: {inner.Message})",
+            HttpRequestException http => http.Message,
+            _ => ex.GetType().Name,
+        };
 }
 
 sealed class AgentWorker : BackgroundService
@@ -1321,13 +1385,17 @@ sealed class AgentWorker : BackgroundService
         // Recording runs beside the event delivery: uploads have their own connection, helpers their own supervision.
         using var watchClient = ServerTrust.Client(uri, TimeSpan.FromSeconds(30));
         using var sessionClient = ServerTrust.Client(uri, TimeSpan.FromSeconds(30));
+        // Live control holds a request open for up to 50 seconds; it has a connection of its own.
+        using var liveClient = ServerTrust.Client(uri, TimeSpan.FromSeconds(80));
+        var liveChannel = new LiveChannel(liveClient, root, () => identity?.agent_token, log);
         var router = new SpoolRouter(watchState, sessionState);
         var sessionHeartbeat = TimeSpan.FromSeconds(pollSeconds);
         Task[] watchTasks = canWatch
             ?
             [
                 Task.Run(() => new WatchUploader(watchClient, watchSpool, router, () => identity?.agent_token, queue, log).Run(stoppingToken)),
-                Task.Run(() => new WatchSupervisor(root, watchState, sessionState, watchSpool, queue, log).Run(stoppingToken)),
+                Task.Run(() => new WatchSupervisor(root, watchState, sessionState, watchSpool, queue, log, () => liveChannel.WatchedSession).Run(stoppingToken)),
+                Task.Run(() => liveChannel.Run(stoppingToken)),
                 // The login of an administrator reaches the server on its own connection, before any frame of that session.
                 Task.Run(() => new SessionReporter(sessionClient, sessionState, watchSpool, () => identity?.agent_token, log).Run(sessionHeartbeat, stoppingToken)),
             ]
@@ -1373,7 +1441,19 @@ sealed class AgentWorker : BackgroundService
                             },
                             stoppingToken
                         );
-                        enrollment.EnsureSuccessStatusCode();
+                        if (!enrollment.IsSuccessStatusCode)
+                        {
+                            // The server says why (token expired, already used, unknown); the log keeps that, never the token.
+                            string detail = "";
+                            try
+                            {
+                                using var refusal = JsonDocument.Parse(await enrollment.Content.ReadAsStringAsync(stoppingToken));
+                                if (refusal.RootElement.TryGetProperty("detail", out var said) && said.ValueKind == JsonValueKind.String)
+                                    detail = said.GetString() ?? "";
+                            }
+                            catch (JsonException) { }
+                            throw new InvalidOperationException($"Enrollment refused ({(int)enrollment.StatusCode}): {detail}".TrimEnd(' ', ':'));
+                        }
                         identity =
                             await enrollment.Content.ReadFromJsonAsync<AgentIdentity>(stoppingToken)
                             ?? throw new InvalidOperationException("Empty enrollment response");
@@ -1486,6 +1566,7 @@ sealed class AgentWorker : BackgroundService
                     {
                         capabilities.Add("watch.screen");
                         capabilities.Add("session.screen");
+                        capabilities.Add("live.screen");
                     }
                     var heartbeat = await client.PostAsJsonAsync(
                         "api/v1/agents/heartbeat",
@@ -1549,11 +1630,7 @@ sealed class AgentWorker : BackgroundService
                 {
                     // A failed cycle (network, malformed reply, local I/O, missing token) is retried with backoff.
                     // The service never exits because of one bad response; details that could hold secrets are not logged.
-                    log.LogWarning(
-                        "Server sync failed ({Type}); retry in {Seconds}s",
-                        ex is InvalidOperationException ? ex.Message : ex.GetType().Name,
-                        backoff
-                    );
+                    log.LogWarning("Server sync failed ({Type}); retry in {Seconds}s", Failure.Describe(ex), backoff);
                     try
                     {
                         await Task.Delay(TimeSpan.FromSeconds(backoff), stoppingToken);

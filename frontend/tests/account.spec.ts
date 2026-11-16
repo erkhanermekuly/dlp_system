@@ -128,3 +128,13 @@ test('account: the console says so when the server is an older release, and stop
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
 });
+
+test('account: a server newer than the open page does not claim the server needs an update', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/v1/health', (route) => route.fulfill({ json: { status: 'ok', version: '99.0.0' } }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(500);
+  await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
+  // The same build is served: a reload would change nothing, so none is asked for.
+  await expect(page.getByText('Консоль на сервере обновлена.', { exact: true })).toHaveCount(0);
+});

@@ -1612,6 +1612,18 @@ body {
   object-fit: contain;
 }
 
+.dlp-live-stage {
+  min-height: 360px;
+}
+
+.dlp-live-stage img {
+  max-height: 70vh;
+}
+
+.dlp-viewer:fullscreen .dlp-viewer-stage.dlp-live-stage img {
+  max-height: calc(100vh - 120px);
+}
+
 .dlp-viewer:fullscreen .dlp-viewer-stage img {
   max-height: calc(100vh - 330px);
 }

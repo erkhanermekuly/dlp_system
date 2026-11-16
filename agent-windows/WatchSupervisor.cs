@@ -194,6 +194,19 @@ static class Sessions
     /// The logon sessions with a user, and the metadata needed to record and report them. A service sees every
     /// session of the computer; an agent started by a user sees only the session it runs in.
     /// </summary>
+    [DllImport("kernel32.dll")]
+    static extern uint WTSGetActiveConsoleSessionId();
+
+    /// <summary>The session attached to the physical console (keyboard, monitor); -1 while none is (a switch in progress).</summary>
+    public static int ConsoleSession
+    {
+        get
+        {
+            uint id = WTSGetActiveConsoleSessionId();
+            return id == 0xFFFFFFFF ? -1 : (int)id;
+        }
+    }
+
     public static List<LogonSession> Enumerate(bool everySession)
     {
         var sessions = new List<LogonSession>();
@@ -379,9 +392,9 @@ static class CaptureHelper
 /// by itself when to end; the supervisor starts it, notices when it is gone, ends one that does not react, and
 /// keeps the server's view of the open server sessions current.
 /// </summary>
-sealed class WatchSupervisor(string root, WatchState orders, SessionState sessions, WatchSpool spool, DurableQueue queue, ILogger log)
+sealed class WatchSupervisor(string root, WatchState orders, SessionState sessions, WatchSpool spool, DurableQueue queue, ILogger log, Func<int?>? liveSession = null)
 {
-    const int PeriodMilliseconds = 2000;
+    const int PeriodMilliseconds = 1000;
     const int RelaunchMilliseconds = 15000;
     const int StopMilliseconds = 5000;
     const int ReportMilliseconds = 600000;
@@ -440,8 +453,10 @@ sealed class WatchSupervisor(string root, WatchState orders, SessionState sessio
         var inScope = policy == null ? [] : live.Where(l => policy.InScope(l.Username)).ToList();
         sessions.Observe(inScope, now);
         var activeInScope = inScope.Where(l => l.Active).Select(l => l.Wts).ToHashSet();
-        // A session needs a helper when an order covers its user or it is an administrator session of a protected server.
-        var wanted = live.Where(l => l.Active && (WatchOrders.Matching(inForceOrders, l.Username, now).Length > 0 || activeInScope.Contains(l.Wts)))
+        // A session needs a helper when an order covers its user, it is an administrator session of a protected
+        // server, or it is the session the officer watches live (one session: the console one, or the first active).
+        int? watched = liveSession?.Invoke();
+        var wanted = live.Where(l => l.Active && (l.Wts == watched || WatchOrders.Matching(inForceOrders, l.Username, now).Length > 0 || activeInScope.Contains(l.Wts)))
             .Select(l => l.Wts)
             .ToHashSet();
         foreach (var (session, helper) in helpers.ToArray())

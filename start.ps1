@@ -36,6 +36,11 @@ if ($go) {
     try { & $go build -trimpath -o (Split-Path $server) ./cmd/...; if($LASTEXITCODE -ne 0){throw 'Не удалось собрать сервер (go build)'} } finally { Pop-Location }
 } elseif (!(Test-Path $server)) {
     throw 'Нет ни готового сервера (data/bin/dlp-server.exe), ни Go для его сборки. Установите Go с https://go.dev/dl/ или распакуйте его в data/go.'
+} else {
+    # Без Go запускается готовая программа. Если исходники сервера новее её, новые возможности не заработают.
+    $serverBuilt = (Get-Item $server).LastWriteTimeUtc
+    $newer = @(Get-ChildItem (Join-Path $PSScriptRoot 'server') -Recurse -File -Include *.go, *.sql, go.mod, go.sum -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $serverBuilt })
+    if ($newer.Count -gt 0) { Write-Warning 'Сервер устарел: его исходники новее программы data/bin/dlp-server.exe, а Go не найден. Установите Go (https://go.dev/dl/) или распакуйте его в data/go.' }
 }
 
 $credentialPath=Join-Path $PSScriptRoot 'data/local-admin.txt'
@@ -87,10 +92,50 @@ if ($Lan) {
 # База приводится к версии сервера до запуска; перед изменением структуры её копия остаётся в data/backups.
 & $server migrate
 if($LASTEXITCODE -ne 0){throw 'Database migration failed; server was not started'}
-if (!(Test-Path 'frontend/dist/index.html')) {
-    Push-Location frontend
-    try { npm.cmd ci; if($LASTEXITCODE -ne 0){throw 'npm ci failed'}; npm.cmd run build; if($LASTEXITCODE -ne 0){throw 'Frontend build failed'} } finally { Pop-Location }
+# Консоль собирается из frontend/src. Её собирают заново, когда исходники новее сборки (например, после обновления
+# из Git): иначе браузер получал бы прежнюю консоль без новых разделов.
+$consoleBuild = Join-Path $PSScriptRoot 'frontend/dist/index.html'
+$builtAt = if (Test-Path $consoleBuild) { (Get-Item $consoleBuild).LastWriteTimeUtc } else { [DateTime]::MinValue }
+$consoleSources = @(Get-ChildItem (Join-Path $PSScriptRoot 'frontend/src') -Recurse -File -ErrorAction SilentlyContinue) +
+    @('index.html', 'package.json', 'package-lock.json', 'vite.config.ts', 'tsconfig.json' | ForEach-Object { Get-Item (Join-Path $PSScriptRoot "frontend/$_") -ErrorAction SilentlyContinue })
+if (@($consoleSources | Where-Object { $_ -and $_.LastWriteTimeUtc -gt $builtAt }).Count -gt 0) {
+    if (Get-Command npm.cmd -ErrorAction SilentlyContinue) {
+        Write-Host 'Консоль: исходники новее сборки, собираю заново...'
+        Push-Location frontend
+        try {
+            # Зависимости ставятся заново, только когда их ещё нет или изменился package-lock.json.
+            $installed = 'node_modules/.package-lock.json'
+            $ready = $true
+            if (!(Test-Path $installed) -or (Get-Item 'package-lock.json').LastWriteTimeUtc -gt (Get-Item $installed).LastWriteTimeUtc) {
+                npm.cmd ci
+                $ready = $LASTEXITCODE -eq 0
+            }
+            if ($ready) { npm.cmd run build; $ready = $LASTEXITCODE -eq 0 }
+            if (-not $ready) {
+                # Without a network the dependencies cannot be fetched: the server still starts with the previous console.
+                if (Test-Path $consoleBuild) { Write-Warning 'Консоль не собралась: работает прежняя сборка. Ошибки — выше.' }
+                else { throw 'Не удалось собрать консоль (npm ci / npm run build)' }
+            }
+        } finally { Pop-Location }
+    } elseif (Test-Path $consoleBuild) {
+        Write-Warning 'Консоль устарела: её исходники новее сборки, а npm не найден. Установите Node.js (https://nodejs.org/), иначе в браузере будет прежняя консоль.'
+    } else {
+        throw 'Нет собранной консоли (frontend/dist) и нет npm для её сборки. Установите Node.js с https://nodejs.org/.'
+    }
 }
+# Сервер раздаёт копию консоли, снятую при запуске (data/console): пересборка frontend/dist при работающем сервере
+# (разработка, тесты) не ломает открытые вкладки. Файлы прежних сборок остаются для вкладок, открытых до перезапуска
+# (они сами предложат обновить страницу), и удаляются через 30 дней.
+$served = Join-Path $PSScriptRoot 'data/console'
+& robocopy.exe (Join-Path $PSScriptRoot 'frontend/dist') $served /E /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw 'Не удалось подготовить консоль (копирование frontend/dist в data/console)' }
+$builtAssets = @(Get-ChildItem (Join-Path $PSScriptRoot 'frontend/dist/assets') -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+# robocopy keeps the build time of a file. The files of the current build are stamped with this start, so a file of
+# an earlier build keeps the time of the last start it was current at, and the 30 days count from then.
+foreach ($name in $builtAssets) { (Get-Item -LiteralPath (Join-Path $served "assets/$name")).LastWriteTimeUtc = [DateTime]::UtcNow }
+Get-ChildItem (Join-Path $served 'assets') -File -ErrorAction SilentlyContinue |
+    Where-Object { $builtAssets -notcontains $_.Name -and $_.LastWriteTimeUtc -lt [DateTime]::UtcNow.AddDays(-30) } | Remove-Item -Force
+$env:DLP_STATIC_DIR = $served
 if($Demo){ & $server seed-demo; if($LASTEXITCODE -ne 0){throw 'Не удалось создать демонстрационные данные'}; Write-Host 'DEMO: используются синтетические данные.' }
 Write-Host "University DLP: http://127.0.0.1:$Port"
 Write-Host "Логин: admin. Первоначальный пароль находится в $credentialPath (если вы его не меняли)."

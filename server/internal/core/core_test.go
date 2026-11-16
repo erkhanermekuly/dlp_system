@@ -193,6 +193,43 @@ func TestRuleEvaluation(t *testing.T) {
 	}
 }
 
+// A letter from web mail is decided by its content only, and an exception spares it only when it spares every
+// recipient.
+func TestLetterRules(t *testing.T) {
+	found := []any{M{"id": "kz_iin", "count": float64(1)}}
+	letter := func(recipients ...any) M {
+		return M{"subject": "Список", "domain": "mail.kaztbu.edu.kz", "recipients": recipients, "classifications": found}
+	}
+	cut := func(recipients ...any) M {
+		m := letter(recipients...)
+		m["recipients_truncated"] = true
+		return m
+	}
+	rule := DefaultPolicy()
+	rule.Channel, rule.Condition, rule.Value, rule.Exceptions, rule.Mode = "web", "classifier", "kz_iin", []string{"@kaztbu.edu.kz"}, "block"
+	tally := DefaultPolicy()
+	tally.Channel, tally.Condition, tally.Value, tally.Mode = "web", "any", "", "audit"
+	cases := []struct {
+		name    string
+		policy  *PolicyConfig
+		event   string
+		details M
+		want    bool
+	}{
+		{"one recipient outside", &rule, LetterEvent, letter("dean@kaztbu.edu.kz", "someone@gmail.com"), true},
+		{"all recipients inside", &rule, LetterEvent, letter("dean@kaztbu.edu.kz", "HR@KAZTBU.EDU.KZ"), false},
+		{"inside but the list was cut", &rule, LetterEvent, cut("dean@kaztbu.edu.kz"), true},
+		{"no recipients known", &rule, LetterEvent, letter(), true},
+		{"a rule on any file, a letter", &tally, LetterEvent, letter("someone@gmail.com"), false},
+		{"a rule on any file, a file", &tally, "web.upload", M{"filename": "a.pdf", "domain": "mail.kaztbu.edu.kz"}, true},
+	}
+	for _, c := range cases {
+		if got := Evaluate(c.policy, c.event, c.details, false)["matched"]; got != c.want {
+			t.Errorf("%s: matched %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	if CompareVersions("0.2.9", "0.3.0") >= 0 || CompareVersions("0.10.0", "0.9.9") <= 0 || CompareVersions("1.0", "1.0") != 0 {
 		t.Fatal("version order is wrong")
@@ -201,7 +238,7 @@ func TestCompareVersions(t *testing.T) {
 
 func TestReadyMadePolicies(t *testing.T) {
 	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
-	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true}
+	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true, "kz_id_document": true}
 	templates := PolicyTemplates()
 	seen := map[string]bool{}
 	for i := range templates {
