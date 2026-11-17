@@ -147,6 +147,9 @@ func seedDemo(t *core.Tx, app *core.App) error {
 			return err
 		}
 		for _, id := range ids {
+			if err := core.HoldEvent(t, id); err != nil {
+				return err
+			}
 			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, id); err != nil {
 				return err
 			}

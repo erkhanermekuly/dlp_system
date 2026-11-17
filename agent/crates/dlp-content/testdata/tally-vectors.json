@@ -1,0 +1,1060 @@
+{
+ "max_tally_runes": 2000000,
+ "vectors": [
+  {
+   "name": "an empty text",
+   "text": "",
+   "counts": {}
+  },
+  {
+   "name": "a text with nothing to find",
+   "text": "Расписание занятий на осенний семестр: понедельник, среда, пятница. Аудитория 204.",
+   "counts": {}
+  },
+  {
+   "name": "an IIN",
+   "text": "ИИН 900515300018",
+   "counts": {
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "the same IIN twice and another one",
+   "text": "ИИН 900515300018, повторно 900515300018; второй студент: 950201300006.",
+   "counts": {
+    "kz_iin": 2
+   }
+  },
+  {
+   "name": "an IIN that needs the second row of weights",
+   "text": "ЖСН 881130400901",
+   "counts": {
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "an IIN with a wrong control digit",
+   "text": "ИИН 900515300019",
+   "counts": {}
+  },
+  {
+   "name": "twelve digits no control digit fits",
+   "text": "ИИН 900515300910, 900515300915",
+   "counts": {}
+  },
+  {
+   "name": "IINs with month 13, day 32, day 00 and century digit 7",
+   "text": "901315300003 900532300000 900500300006 900515700003",
+   "counts": {}
+  },
+  {
+   "name": "twelve equal digits",
+   "text": "000000000000 111111111111 999999999999",
+   "counts": {}
+  },
+  {
+   "name": "an IIN inside a longer run of digits",
+   "text": "1900515300018 9005153000187 90051530001",
+   "counts": {}
+  },
+  {
+   "name": "an IIN between letters and signs",
+   "text": "ИИН900515300018г., №900515300018/950201300006-A",
+   "counts": {
+    "kz_iin": 2
+   }
+  },
+  {
+   "name": "an IIN after digits of other scripts",
+   "text": "٣900515300018 ๓950201300006 ９００５１５３０００１８",
+   "counts": {
+    "kz_iin": 2
+   }
+  },
+  {
+   "name": "BINs of the three kinds of organisation",
+   "text": "БИН 100540000008; филиал 040351000007; ИП 211263000008",
+   "counts": {
+    "kz_bin": 3
+   }
+  },
+  {
+   "name": "BINs with a wrong kind, attribute and month",
+   "text": "100570000001, 100544000005, 100040000009",
+   "counts": {}
+  },
+  {
+   "name": "an IIN and a BIN side by side",
+   "text": "ИИН/БИН: 900515300018/100540000008",
+   "counts": {
+    "kz_bin": 1,
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "an IBAN",
+   "text": "Счёт KZ86125KZT5004100100 в банке.",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "an IBAN in small letters and the same in capitals",
+   "text": "kz86125kzt5004100100 и KZ86125KZT5004100100",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "an IBAN with a wrong check number",
+   "text": "KZ00125KZT5004100100, KZ99125KZT5004100100",
+   "counts": {}
+  },
+  {
+   "name": "an IBAN glued to letters, digits or an underscore",
+   "text": "XKZ86125KZT5004100100 KZ86125KZT5004100100X 7KZ86125KZT5004100100 KZ86125KZT50041001007 _KZ86125KZT5004100100 KZ86125KZT5004100100_ яKZ86125KZT5004100100",
+   "counts": {}
+  },
+  {
+   "name": "an IBAN between signs",
+   "text": "(KZ86125KZT5004100100); «KZ86125KZT5004100100»: IBAN:KZ86125KZT5004100100.",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "an IBAN written in groups",
+   "text": "KZ86 125K ZT50 0410 0100",
+   "counts": {}
+  },
+  {
+   "name": "an IBAN after a letter outside the basic plane, a Roman numeral and a superscript",
+   "text": "𝐀KZ86125KZT5004100100 ⅧKZ93601A861234567S90 ²KZ86125KZT5004100100",
+   "counts": {
+    "iban_kz": 2
+   }
+  },
+  {
+   "name": "an IBAN with the Kelvin sign for K and a long s for S",
+   "text": "KZ86125KZT5004100100 KZ93601A861234567ſ90",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "a card in groups, with dashes and in one piece",
+   "text": "Карта 4111 1111 1111 1111, ещё раз 4111-1111-1111-1111 и 4111111111111111.",
+   "counts": {
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "cards of the payment systems",
+   "text": "4222222222222; 4111111111111111; 4111111111111111110; 5555555555554444; 2223000048400011; 378282246310005; 2200000000000004; 6200000000000005; 6212345678901234569; 3530111333300000",
+   "counts": {
+    "payment_card": 10
+   }
+  },
+  {
+   "name": "cards that fail the Luhn check or have an unknown prefix",
+   "text": "4111111111111112 1234567812345670 9111111111111111 6011111111111117 5105105105105106",
+   "counts": {}
+  },
+  {
+   "name": "cards of a length their system does not have",
+   "text": "411111111111116 555555555555442 37828224631000518 220000000000004",
+   "counts": {}
+  },
+  {
+   "name": "a card inside a longer run of digits",
+   "text": "41111111111111111111 (20 цифр), 94111111111111111, 41111111111111119",
+   "counts": {}
+  },
+  {
+   "name": "a card with mixed and doubled separators",
+   "text": "4111 1111-1111 1111; 4111  1111 1111 1111; 4111--1111-1111-1111; 4111\t1111\t1111\t1111",
+   "counts": {
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "a card after digits of other scripts and a superscript",
+   "text": "٣4111111111111111; ²5555555555554444; 2200000000000004๓",
+   "counts": {
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "a card after an IIN on the same line",
+   "text": "900515300018 4111111111111111\n900515300018, 5555555555554444",
+   "counts": {
+    "kz_iin": 1,
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "the cards of the self-test of the agent",
+   "text": "Карта 4111 1111 1111 1111 и 5555-5555-5555-4444; не карта: 1234 5678 9012 3456, 41111111111111112",
+   "counts": {
+    "payment_card": 2
+   }
+  },
+  {
+   "name": "phones in their usual forms",
+   "text": "+7 (701) 234-56-78, 8 727 250 10 20, 87051112233, +77471234567, 8-701-123-45-67, +7(778)1234567",
+   "counts": {
+    "kz_phone": 6
+   }
+  },
+  {
+   "name": "the same phone written four ways",
+   "text": "+7 701 123 45 67; 8 (701) 123-45-67; 87011234567; +7\t701\t123\t45\t67",
+   "counts": {
+    "kz_phone": 1
+   }
+  },
+  {
+   "name": "phones of Russia and short numbers",
+   "text": "+7 916 123-45-67, 8 495 123 45 67, +7 701 123 45 6, 8 800 555 35 35",
+   "counts": {}
+  },
+  {
+   "name": "a phone glued to other digits",
+   "text": "187011234567 +7 701 123 45 678 5+77011234567",
+   "counts": {}
+  },
+  {
+   "name": "a phone broken by a line end",
+   "text": "+7 701\n123 45 67; 8 (727)\t250-10-20",
+   "counts": {
+    "kz_phone": 1
+   }
+  },
+  {
+   "name": "the phones of the self-test of the agent",
+   "text": "ИИН 900515300018 и снова 900515300018; 8 (701) 123-45-67; +7 701 123 45 67; телефон России +7 916 123 45 67",
+   "counts": {
+    "kz_iin": 1,
+    "kz_phone": 1
+   }
+  },
+  {
+   "name": "documents named in Russian",
+   "text": "Удостоверение личности № 043512345, удостоверению личности 123456780, уд. личн. 111222333, уд.личн 444555666",
+   "counts": {
+    "kz_id_document": 4
+   }
+  },
+  {
+   "name": "documents named in Kazakh",
+   "text": "Жеке куәлік 012345678. ЖЕКЕ КУӘЛІГІ № 023456789; жеке\tкуәлікті 034567890; төлқұжат N12345678, ТӨЛҚҰЖАТЫ №N23456789",
+   "counts": {
+    "kz_id_document": 5
+   }
+  },
+  {
+   "name": "documents named in English",
+   "text": "Passport n12345678; IDENTITY CARD 123456789; ID card: 234567890; id  card 345678901",
+   "counts": {
+    "kz_id_document": 4
+   }
+  },
+  {
+   "name": "a passport with the number apart from its letter",
+   "text": "паспорт серии N 12345678, паспорта Н12345670, паспорт№N87654321",
+   "counts": {
+    "kz_id_document": 3
+   }
+  },
+  {
+   "name": "the same document twice",
+   "text": "паспорт N12345678 и ещё раз Passport n12345678; уд. личн. 111222333, удостоверение личности 111222333",
+   "counts": {
+    "kz_id_document": 2
+   }
+  },
+  {
+   "name": "a document number on the next line",
+   "text": "Удостоверение личности\n№ 043512345\nпаспорт:\nN12345678",
+   "counts": {
+    "kz_id_document": 2
+   }
+  },
+  {
+   "name": "an identity card as OCR reads it, the number under its name",
+   "text": "ҚАЗАҚСТАН РЕСПУБЛИКАСЫ\r\nЖЕКЕ КУӘЛІК\r\n\r\n№ 012345678\r\nЖСН 900515300018\r\n\r\nРЕСПУБЛИКА КАЗАХСТАН\nУДОСТОВЕРЕНИЕ ЛИЧНОСТИ\nФАМИЛИЯ: ОБРАЗЦОВ\n023456789",
+   "counts": {
+    "kz_id_document": 2,
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "a document number 31 to 40 characters from its name",
+   "text": "паспорт яяяяяяяяяяяяяяяяяяяяяяяяяяяяяя12345678; паспорт жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж23456789; паспорт ююююююююююююююююююююююююююююююююююююююю34567890; id card                                        123456789",
+   "counts": {
+    "kz_id_document": 4
+   }
+  },
+  {
+   "name": "a document number too far from its name",
+   "text": "паспорт яяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяяя12345678; id card                                         987654321; удостоверение личности\n----------------------------------------\n123456780",
+   "counts": {}
+  },
+  {
+   "name": "a document number after other numbers",
+   "text": "паспорт выдан 12.05.2019, номер N12345678; id card of 2 pages 123456789; удостоверение личности, стр. 1234567, № 043512345",
+   "counts": {}
+  },
+  {
+   "name": "a document number of a wrong length",
+   "text": "паспорт 1234567, паспорт 1234567890, паспорт N123456789, удостоверение личности 12345678901",
+   "counts": {
+    "kz_id_document": 1
+   }
+  },
+  {
+   "name": "a document number glued to what follows",
+   "text": "паспорт 12345678abc; паспорт 87654321_x; паспорт 11223344я; паспорт 55667788-1; паспорт 99887766.",
+   "counts": {
+    "kz_id_document": 5
+   }
+  },
+  {
+   "name": "a document number followed by a digit of another script or a superscript",
+   "text": "паспорт 12345678٣; паспорт 87654321²; паспорт 11223344๓ и id card 123456789½",
+   "counts": {
+    "kz_id_document": 2
+   }
+  },
+  {
+   "name": "a number without a word that names a document",
+   "text": "просто число 987654321, N12345678, документ 123456789",
+   "counts": {}
+  },
+  {
+   "name": "words that only begin like a document",
+   "text": "паспортный стол, тел. 25010203; паспортист 123456789; passports 12345678",
+   "counts": {
+    "kz_id_document": 3
+   }
+  },
+  {
+   "name": "a document named with other spaces of Unicode",
+   "text": "удостоверение личности 123456780; жеке  куәлік 012345670; identitycard 345678900; id\u000bcard 456789010; уд.　личн. 567890120",
+   "counts": {
+    "kz_id_document": 5
+   }
+  },
+  {
+   "name": "a passport after a no-break space, with and without its letter",
+   "text": "паспорт N12345678; паспорт N12345678; төлқұжат N12345678; passport: n12345678",
+   "counts": {
+    "kz_id_document": 1
+   }
+  },
+  {
+   "name": "a document named with a space of no width",
+   "text": "удостоверение​личности 123456781; id​card 234567891",
+   "counts": {}
+  },
+  {
+   "name": "a document named with a no-break space",
+   "text": "удостоверение личности 123456789; жеке куәлік 012345678; id card 345678901; паспорт N12345678",
+   "counts": {
+    "kz_id_document": 4
+   }
+  },
+  {
+   "name": "private keys in a text",
+   "text": "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n-----BEGIN RSA PRIVATE KEY-----\n-----BEGIN EC PRIVATE KEY-----\n-----BEGIN OPENSSH PRIVATE KEY-----",
+   "counts": {
+    "credentials": 4
+   }
+  },
+  {
+   "name": "keys the detector of texts does not know",
+   "text": "-----BEGIN DSA PRIVATE KEY----- -----BEGIN ENCRYPTED PRIVATE KEY----- -----BEGIN PUBLIC KEY----- -----begin private key-----",
+   "counts": {}
+  },
+  {
+   "name": "passwords and keys assigned",
+   "text": "password: hunter2secret\nПароль = Секрет123\napi_key=abcdef123456\nAPI-KEY: zyx987654\napikey:qwertyui\nSECRET : s3cr3t!!",
+   "counts": {
+    "credentials": 6
+   }
+  },
+  {
+   "name": "the same assignment twice",
+   "text": "password=abcdef123 password=abcdef123",
+   "counts": {
+    "credentials": 2
+   }
+  },
+  {
+   "name": "assignments too short or not assignments",
+   "text": "secret:12345 password: abc пароль qwerty123 api key: abcdef123 password; abcdef123",
+   "counts": {}
+  },
+  {
+   "name": "an assignment glued to a word",
+   "text": "mypassword: abcdefgh _password: abcdefgh 9secret=abcdefgh мойпароль: abcdefgh x.password: abcdefgh (secret=abcdefgh)",
+   "counts": {
+    "credentials": 2
+   }
+  },
+  {
+   "name": "an assignment across a line end",
+   "text": "password :\n   abcdefgh\nsecret=\n\nzzzzzzzz",
+   "counts": {
+    "credentials": 2
+   }
+  },
+  {
+   "name": "an assignment with no-break spaces",
+   "text": "password: abcdefgh; secret: abc de; пароль : qwerty123",
+   "counts": {
+    "credentials": 2
+   }
+  },
+  {
+   "name": "an assignment with a space of Unicode around its sign",
+   "text": "пароль : qwerty123; password = Secret12345; api_key: abcdef123456; secret　:　zzzzzzzz",
+   "counts": {
+    "credentials": 4
+   }
+  },
+  {
+   "name": "a value of an assignment that ends at a space of Unicode",
+   "text": "secret: abc de; password: abcde f; пароль: abcdef ghijkl",
+   "counts": {
+    "credentials": 1
+   }
+  },
+  {
+   "name": "an IIN and a password",
+   "text": "ИИН 900515300018, пароль: hunter2secret",
+   "counts": {
+    "credentials": 1,
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "academic records in Russian",
+   "text": "Список студентов группы, списком студентов; экзаменационная ведомость; ведомости успеваемости; зачётная книжка, зачетной книжки; журнал успеваемости; транскрипт",
+   "counts": {
+    "student_records": 7
+   }
+  },
+  {
+   "name": "academic records in Kazakh and English",
+   "text": "Студенттер тізімі. Емтихан ведомосі, бағалау ведомосі, сынақ кітапшасы. Student roster; gradebook; Grade Book; grade report; Transcript of Records",
+   "counts": {
+    "student_records": 9
+   }
+  },
+  {
+   "name": "words that are not academic records",
+   "text": "списки студентов, ведомость, книжка, grade, transcript, тізім",
+   "counts": {}
+  },
+  {
+   "name": "confidentiality in Russian",
+   "text": "СТРОГО КОНФИДЕНЦИАЛЬНО. Коммерческая тайна, коммерческой тайны. Для служебного пользования. Не для распространения.",
+   "counts": {
+    "confidential_marker": 5
+   }
+  },
+  {
+   "name": "confidentiality in Kazakh and English",
+   "text": "Құпия. ҚҰПИЯ! Қызметтік пайдалану үшін; таратуға жатпайды. Confidential, CONFIDENTIALITY, internal use only, Not For Distribution, do not distribute",
+   "counts": {
+    "confidential_marker": 9
+   }
+  },
+  {
+   "name": "personal data in three languages",
+   "text": "Персональные данные, персональных данных, персональными данными; дербес деректер, жеке деректерді қорғау; Personal Data, personally identifiable, personal information",
+   "counts": {
+    "personal_data_marker": 8
+   }
+  },
+  {
+   "name": "medical data in three languages",
+   "text": "Медицинская карта, медицинской карты; врачебная тайна; диагноз, диагнозы; медициналық карта; дәрігерлік құпия; medical record, diagnosis, health records",
+   "counts": {
+    "confidential_marker": 1,
+    "medical_data": 10
+   }
+  },
+  {
+   "name": "markers broken by a tab or a line end",
+   "text": "personal\tdata; internal use\nonly; персональные\nданные; для служебного  пользования",
+   "counts": {}
+  },
+  {
+   "name": "markers with a no-break space",
+   "text": "персональные x данные; персональные данные; коммерческая y тайна",
+   "counts": {
+    "confidential_marker": 1,
+    "personal_data_marker": 1
+   }
+  },
+  {
+   "name": "a marker in capitals with a dotted capital I",
+   "text": "CONFİDENTIAL; DİAGNOSIS; İNTERNAL USE ONLY",
+   "counts": {
+    "confidential_marker": 2,
+    "medical_data": 1
+   }
+  },
+  {
+   "name": "markers repeated",
+   "text": "диагноз диагнозы diagnosis диагноз; конфиденциально, конфиденциальный, конфиденциальность",
+   "counts": {
+    "confidential_marker": 3,
+    "medical_data": 4
+   }
+  },
+  {
+   "name": "the text of the detectors test of the server",
+   "text": "Студент: ИИН 950201300006, БИН работодателя 100540000008.\nКарта 4111 1111 1111 1111, ещё раз 4111-1111-1111-1111; и 5555555555554444.\nНе карта: 41111111111111111111 (20 цифр), счёт 1234567812345670.\nТел.: +7 (701) 234-56-78, 8 727 250 10 20; российский +7 916 123-45-67 не считается.\nУдостоверение личности № 043512345, паспорт N12345678; просто число 987654321.\nЖеке куәлік 012345678. Personal data of the student; дербес деректер; персональных данных.\nСТРОГО КОНФИДЕНЦИАЛЬНО. Құпия. Internal use only.\nЗачётная книжка, экзаменационная ведомость, емтихан ведомосі, gradebook.\nМедицинская карта, диагноз; медициналық карта; medical record.",
+   "counts": {
+    "confidential_marker": 3,
+    "kz_bin": 1,
+    "kz_id_document": 3,
+    "kz_iin": 1,
+    "kz_phone": 2,
+    "medical_data": 4,
+    "payment_card": 2,
+    "personal_data_marker": 3,
+    "student_records": 4
+   }
+  },
+  {
+   "name": "a statement with everything at once",
+   "text": "ДЛЯ СЛУЖЕБНОГО ПОЛЬЗОВАНИЯ\r\nСправка. ФИО: Образцов О. О., ИИН 900515300018, удостоверение личности №012345678.\r\nСчёт: KZ86125KZT5004100100, карта 2200000000000004, тел. 8 (701) 123-45-67.\r\nДиагноз: здоров. Обработка персональных данных разрешена.\r\npassword=Qwerty!2345\r\n-----BEGIN PRIVATE KEY-----",
+   "counts": {
+    "confidential_marker": 1,
+    "credentials": 2,
+    "iban_kz": 1,
+    "kz_id_document": 1,
+    "kz_iin": 1,
+    "kz_phone": 1,
+    "medical_data": 1,
+    "payment_card": 1,
+    "personal_data_marker": 1
+   }
+  },
+  {
+   "name": "the requisites of the self-test of the agent",
+   "text": "БИН 100540000008, тел. +7 701 123 45 67. Обработка персональных данных. Диагноз: здоров.",
+   "counts": {
+    "kz_bin": 1,
+    "kz_phone": 1,
+    "medical_data": 1,
+    "personal_data_marker": 1
+   }
+  }
+ ],
+ "long": [
+  {
+   "name": "an IIN that ends just inside the longest text searched",
+   "unit": "яя ",
+   "times": 666662,
+   "tail": " 900515300018 ",
+   "counts": {
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "an IIN cut by the end of the longest text searched",
+   "unit": "яя ",
+   "times": 666664,
+   "tail": " 900515300018 ",
+   "counts": {}
+  },
+  {
+   "name": "a marker past the longest text searched",
+   "unit": "ab ",
+   "times": 666667,
+   "tail": "конфиденциально 900515300018",
+   "counts": {}
+  }
+ ],
+ "sequences": [
+  {
+   "name": "the same values in two documents are counted once, markers every time",
+   "texts": [
+    "ИИН 900515300018, конфиденциально",
+    "снова ИИН 900515300018, тел. +7 701 123 45 67 и 8 (701) 123-45-67; конфиденциально"
+   ],
+   "key_containers": 0,
+   "counts": {
+    "confidential_marker": 2,
+    "kz_iin": 1,
+    "kz_phone": 1
+   }
+  },
+  {
+   "name": "values of several documents add up",
+   "texts": [
+    "ИИН 900515300018",
+    "ИИН 950201300006",
+    "",
+    "карта 4111111111111111, password=abcdef123",
+    "карта 4111-1111-1111-1111, password=abcdef123"
+   ],
+   "key_containers": 0,
+   "counts": {
+    "credentials": 2,
+    "kz_iin": 2,
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "key containers are counted with the documents",
+   "texts": [
+    "обычный текст",
+    "-----BEGIN PRIVATE KEY-----"
+   ],
+   "key_containers": 2,
+   "counts": {
+    "credentials": 1,
+    "eds_key": 2
+   }
+  },
+  {
+   "name": "a key container alone",
+   "texts": [],
+   "key_containers": 1,
+   "counts": {
+    "eds_key": 1
+   }
+  },
+  {
+   "name": "nothing at all",
+   "texts": [
+    "",
+    "   "
+   ],
+   "key_containers": 0,
+   "counts": {}
+  }
+ ],
+ "validators": {
+  "bin": [
+   {
+    "value": "100540000008",
+    "valid": true
+   },
+   {
+    "value": "040351000007",
+    "valid": true
+   },
+   {
+    "value": "211263000008",
+    "valid": true
+   },
+   {
+    "value": "100570000001",
+    "valid": false
+   },
+   {
+    "value": "100544000005",
+    "valid": false
+   },
+   {
+    "value": "100040000009",
+    "valid": false
+   },
+   {
+    "value": "900515300018",
+    "valid": false
+   },
+   {
+    "value": "111111111111",
+    "valid": false
+   },
+   {
+    "value": "10054000000",
+    "valid": false
+   },
+   {
+    "value": "1005400000080",
+    "valid": false
+   },
+   {
+    "value": "",
+    "valid": false
+   }
+  ],
+  "card": [
+   {
+    "value": "4222222222222",
+    "valid": true
+   },
+   {
+    "value": "4111111111111111",
+    "valid": true
+   },
+   {
+    "value": "4111111111111111110",
+    "valid": true
+   },
+   {
+    "value": "5555555555554444",
+    "valid": true
+   },
+   {
+    "value": "2223000048400011",
+    "valid": true
+   },
+   {
+    "value": "378282246310005",
+    "valid": true
+   },
+   {
+    "value": "2200000000000004",
+    "valid": true
+   },
+   {
+    "value": "6200000000000005",
+    "valid": true
+   },
+   {
+    "value": "6212345678901234569",
+    "valid": true
+   },
+   {
+    "value": "3530111333300000",
+    "valid": true
+   },
+   {
+    "value": "4111111111111112",
+    "valid": false
+   },
+   {
+    "value": "1234567812345670",
+    "valid": false
+   },
+   {
+    "value": "9111111111111111",
+    "valid": false
+   },
+   {
+    "value": "6011111111111117",
+    "valid": false
+   },
+   {
+    "value": "411111111111116",
+    "valid": false
+   },
+   {
+    "value": "555555555555442",
+    "valid": false
+   },
+   {
+    "value": "37828224631000518",
+    "valid": false
+   },
+   {
+    "value": "220000000000004",
+    "valid": false
+   },
+   {
+    "value": "4111 1111 1111 1111",
+    "valid": false
+   },
+   {
+    "value": "411111111111",
+    "valid": false
+   },
+   {
+    "value": "41111111111111111115",
+    "valid": false
+   },
+   {
+    "value": "",
+    "valid": false
+   },
+   {
+    "value": "4",
+    "valid": false
+   },
+   {
+    "value": "4111a11111111111",
+    "valid": false
+   }
+  ],
+  "iban": [
+   {
+    "value": "KZ86125KZT5004100100",
+    "valid": true
+   },
+   {
+    "value": "KZ93601A861234567S90",
+    "valid": true
+   },
+   {
+    "value": "kz86125kzt5004100100",
+    "valid": true
+   },
+   {
+    "value": "KZ00125KZT5004100100",
+    "valid": false
+   },
+   {
+    "value": "KZ99125KZT5004100100",
+    "valid": false
+   },
+   {
+    "value": "KZ86125KZT500410010",
+    "valid": false
+   },
+   {
+    "value": "KZ86125KZT50041001000",
+    "valid": false
+   },
+   {
+    "value": "KZ86 125K ZT50 0410 0100",
+    "valid": true
+   },
+   {
+    "value": " KZ86125KZT5004100100\n",
+    "valid": true
+   },
+   {
+    "value": "RU86125KZT5004100100",
+    "valid": false
+   },
+   {
+    "value": "KZ86125KZT5004100100",
+    "valid": false
+   },
+   {
+    "value": "KZ93601A861234567ſ90",
+    "valid": true
+   },
+   {
+    "value": "KZ86-125K-ZT50-0410-0100",
+    "valid": false
+   },
+   {
+    "value": "",
+    "valid": false
+   }
+  ],
+  "iin": [
+   {
+    "value": "900515300018",
+    "valid": true
+   },
+   {
+    "value": "950201300006",
+    "valid": true
+   },
+   {
+    "value": "881130400901",
+    "valid": true
+   },
+   {
+    "value": "900515300019",
+    "valid": false
+   },
+   {
+    "value": "901315300003",
+    "valid": false
+   },
+   {
+    "value": "900532300000",
+    "valid": false
+   },
+   {
+    "value": "900500300006",
+    "valid": false
+   },
+   {
+    "value": "900515700003",
+    "valid": false
+   },
+   {
+    "value": "900515300910",
+    "valid": false
+   },
+   {
+    "value": "000000000000",
+    "valid": false
+   },
+   {
+    "value": "100540000008",
+    "valid": false
+   },
+   {
+    "value": "90051530001",
+    "valid": false
+   },
+   {
+    "value": "9005153000180",
+    "valid": false
+   },
+   {
+    "value": "90051530001a",
+    "valid": false
+   },
+   {
+    "value": "",
+    "valid": false
+   },
+   {
+    "value": " 900515300018",
+    "valid": false
+   },
+   {
+    "value": "９００５１５３０００１８",
+    "valid": false
+   }
+  ]
+ },
+ "key_containers": [
+  {
+   "name": "a PFX with definite lengths",
+   "head": "MIIKEAIBAzCCCdYGCSqGSIb3DQEHAaCCCcc=",
+   "kinds": [
+    "pkcs12"
+   ]
+  },
+  {
+   "name": "a PFX with indefinite lengths",
+   "head": "MIACAQMwgAYJKoZIhvcNAQcBoIAkgASCA+g=",
+   "kinds": [
+    "pkcs12"
+   ]
+  },
+  {
+   "name": "a short PFX",
+   "head": "MH4CAQMwSAYJKoZIhvcNAQcBoDsEOTA3MDU=",
+   "kinds": [
+    "pkcs12"
+   ]
+  },
+  {
+   "name": "a PFX with signed data",
+   "head": "MIIKEAIBAzCCCdYGCSqGSIb3DQEHAqCCCcc=",
+   "kinds": [
+    "pkcs12"
+   ]
+  },
+  {
+   "name": "a PFX with a length of four octets",
+   "head": "MIQAAAoQAgEDMIQAAAnWBgkqhkiG9w0BBwGggg==",
+   "kinds": [
+    "pkcs12"
+   ]
+  },
+  {
+   "name": "a length of five octets",
+   "head": "MIUAAAAKEAIBAzCCCdYGCSqGSIb3DQEHAaA=",
+   "kinds": []
+  },
+  {
+   "name": "a PFX cut after its object identifier",
+   "head": "MIIKEAIBAzCCCdYGCSqGSIb3DQEHAAAA",
+   "kinds": []
+  },
+  {
+   "name": "a certificate, not a key",
+   "head": "MIIDSjCCAjKgAwIBAgIIESIzRFVmd4gwDQY=",
+   "kinds": []
+  },
+  {
+   "name": "a PKCS#7 signature",
+   "head": "MIIFAAYJKoZIhvcNAQcCoIIE8TCCBO0CAQE=",
+   "kinds": []
+  },
+  {
+   "name": "version 3 of something else",
+   "head": "MIIKEAIBAzCCCdYGCSqGSIb3DQEBAaCCCcc=",
+   "kinds": []
+  },
+  {
+   "name": "a PDF",
+   "head": "JVBERi0xLjcKMSAwIG9iaiA8PCAvVHlwZSAvQ2F0YWxvZyA+PiBlbmRvYmo=",
+   "kinds": []
+  },
+  {
+   "name": "a public key",
+   "head": "LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQgotLS0tLUVORCBQVUJMSUMgS0VZLS0tLS0K",
+   "kinds": []
+  },
+  {
+   "name": "a truncated file",
+   "head": "MII=",
+   "kinds": []
+  },
+  {
+   "name": "nothing",
+   "head": "",
+   "kinds": []
+  },
+  {
+   "name": "a Java key store",
+   "head": "/u3+7QAAAAIAAAAB",
+   "kinds": [
+    "jks"
+   ]
+  },
+  {
+   "name": "a Java key store of the newer kind",
+   "head": "zs7OzgAAAAI=",
+   "kinds": [
+    "jceks"
+   ]
+  },
+  {
+   "name": "an encrypted PEM key after its attributes",
+   "head": "QmFnIEF0dHJpYnV0ZXMKLS0tLS1CRUdJTiBFTkNSWVBURUQgUFJJVkFURSBLRVktLS0tLQpNSUlGSERCTwotLS0tLUVORCBFTkNSWVBURUQgUFJJVkFURSBLRVktLS0tLQo=",
+   "kinds": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "name": "PEM keys of every kind",
+   "head": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCi0tLS0tQkVHSU4gUlNBIFBSSVZBVEUgS0VZLS0tLS0KLS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCi0tLS0tQkVHSU4gRFNBIFBSSVZBVEUgS0VZLS0tLS0KLS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0K",
+   "kinds": [
+    "pem_private_key"
+   ]
+  },
+  {
+   "name": "a PEM key in small letters",
+   "head": "LS0tLS1iZWdpbiBwcml2YXRlIGtleS0tLS0t",
+   "kinds": []
+  },
+  {
+   "name": "a PuTTY key",
+   "head": "UHVUVFktVXNlci1LZXktRmlsZS0zOiBzc2gtZWQyNTUxOQpFbmNyeXB0aW9uOiBhZXMyNTYtY2JjCg==",
+   "kinds": [
+    "putty_private_key"
+   ]
+  },
+  {
+   "name": "a PuTTY key not at the start",
+   "head": "IFB1VFRZLVVzZXItS2V5LUZpbGUtMzogc3NoLWVkMjU1MTkK",
+   "kinds": []
+  },
+  {
+   "name": "a Java key store that holds a PEM key",
+   "head": "/u3+7QAAAAItLS0tLUJFR0lOIFJTQSBQUklWQVRFIEtFWS0tLS0t",
+   "kinds": [
+    "jks",
+    "pem_private_key"
+   ]
+  },
+  {
+   "name": "a PEM key among bytes that are not text",
+   "head": "//4AgMMtLS0tLUJFR0lOIEVDIFBSSVZBVEUgS0VZLS0tLS3/AA==",
+   "kinds": [
+    "pem_private_key"
+   ]
+  }
+ ]
+}

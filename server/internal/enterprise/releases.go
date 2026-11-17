@@ -22,20 +22,72 @@ import (
 // An agent release is a package with a manifest {version, sha256, size, platform, ...} signed by the
 // release key (ECDSA P-256 over the canonical JSON of the manifest). The server checks the signature
 // against DLP_RELEASE_PUBLIC_KEY when the release is uploaded; every agent checks it again before installing.
+//
+// The rollout goes by stages (AG-07): the officer names the device groups a release is offered to and widens the
+// list; the agents report what became of the update, and a rollout that fails on failure_threshold computers is
+// stopped by the server itself (core.RecordUpdateReport) until the officer starts it again.
 
 const releaseLimit = 96 << 20
 
-// A release without its package: the package is read only when it is sent to an agent.
-const releaseColumns = "SELECT id, version, sha256, manifest, signature, enabled FROM agent_releases"
+// defaultFailureThreshold is how many computers with a failed or rolled back update stop a rollout, until the
+// officer sets another number for the release.
+const defaultFailureThreshold = 3
 
+// A release without its package: the package is read only when it is sent to an agent.
+const releaseColumns = "SELECT id, version, sha256, manifest, signature, enabled, rollout_groups, failure_threshold, paused_at FROM agent_releases"
+
+// releases lists the releases with the state of their rollout: how many computers a release is meant for, how many
+// run it, and on which the update failed or was rolled back.
 func releases(c *core.Ctx) (any, error) {
 	rows, err := core.Select[core.AgentRelease](c.Tx, releaseColumns)
 	if err != nil {
 		return nil, err
 	}
+	// The computers a rollout can reach: registered and not switched off.
+	endpoints, err := core.LoadEndpoints(c.Tx, "WHERE registered=? AND enabled=?", true, true)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]*core.Endpoint{}
+	for i := range endpoints {
+		known[endpoints[i].ID] = &endpoints[i]
+	}
+	reports, err := core.Select[core.UpdateReport](c.Tx, "SELECT * FROM agent_update_reports WHERE status IN ('failed','rolled_back') ORDER BY reported_at DESC")
+	if err != nil {
+		return nil, err
+	}
 	out := []core.M{}
-	for _, row := range rows {
-		out = append(out, core.M{"id": row.ID, "version": row.Version, "sha256": row.SHA256, "manifest": row.Manifest, "signature": row.Signature, "enabled": row.Enabled})
+	for i := range rows {
+		row := &rows[i]
+		inScope, installed := 0, 0
+		for j := range endpoints {
+			if scoped(row, &endpoints[j]) {
+				inScope++
+				if endpoints[j].AgentVersion == row.Version {
+					installed++
+				}
+			}
+		}
+		failed, rolledBack := 0, 0
+		problems := []core.M{}
+		for _, report := range reports {
+			endpoint := known[report.EndpointID]
+			// A computer that runs the release after all is no failure any more.
+			if report.ReleaseID != row.ID || endpoint == nil || endpoint.AgentVersion == row.Version {
+				continue
+			}
+			if report.Status == "rolled_back" {
+				rolledBack++
+			} else {
+				failed++
+			}
+			if len(problems) < 50 {
+				problems = append(problems, core.M{"endpoint_id": endpoint.ID, "hostname": endpoint.Hostname, "status": report.Status, "message": report.Message, "reported_at": report.ReportedAt})
+			}
+		}
+		out = append(out, core.M{"id": row.ID, "version": row.Version, "sha256": row.SHA256, "manifest": row.Manifest, "signature": row.Signature, "enabled": row.Enabled,
+			"groups": row.Groups.Strings(), "failure_threshold": row.FailureThreshold, "paused_at": row.PausedAt,
+			"rollout": core.M{"in_scope": inScope, "installed": installed, "failed": failed, "rolled_back": rolledBack}, "problems": problems})
 	}
 	return out, nil
 }
@@ -120,7 +172,8 @@ func uploadRelease(c *core.Ctx) (any, error) {
 	if known != "" {
 		return nil, core.Fail(http.StatusConflict, "Версия уже существует")
 	}
-	release := core.AgentRelease{ID: core.UID(), Version: version, SHA256: digest, Manifest: core.ToJSON(payload), Signature: signature, Package: data}
+	release := core.AgentRelease{ID: core.UID(), Version: version, SHA256: digest, Manifest: core.ToJSON(payload), Signature: signature, Package: data,
+		Groups: core.ToJSON([]string{}), FailureThreshold: defaultFailureThreshold}
 	if err := core.Insert(c.Tx, "agent_releases", &release); err != nil {
 		return nil, err
 	}
@@ -133,20 +186,73 @@ func uploadRelease(c *core.Ctx) (any, error) {
 	return core.Created(core.M{"id": release.ID}), nil
 }
 
-// publishRelease starts or stops the rollout of a release.
+// publishRelease changes the rollout of a release: starts or stops it, names the device groups it is offered to
+// (an empty list is every computer) and sets how many failing computers stop it. Only what is sent is changed.
 func publishRelease(c *core.Ctx) (any, error) {
-	enabled, err := bindEnabled(c)
+	var body struct {
+		Enabled          *bool     `json:"enabled"`
+		Groups           *[]string `json:"groups"`
+		FailureThreshold *int      `json:"failure_threshold"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	var v core.Check
+	v.That(body.Enabled != nil || body.Groups != nil || body.FailureThreshold != nil, "enabled", "Поле обязательно")
+	if body.Groups != nil {
+		v.Max("groups", len(*body.Groups), 100)
+	}
+	if body.FailureThreshold != nil {
+		v.Range("failure_threshold", *body.FailureThreshold, 1, 1000)
+	}
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	t := c.Tx
+	release, err := core.Get[core.AgentRelease](t, releaseColumns+" WHERE id=?"+t.ForUpdate(), c.Param("release_id"))
 	if err != nil {
 		return nil, err
 	}
-	changed, err := c.Tx.Exec("UPDATE agent_releases SET enabled=? WHERE id=?", enabled, c.Param("release_id"))
-	if err != nil {
-		return nil, err
-	}
-	if changed == 0 {
+	if release == nil {
 		return nil, core.NotFound()
 	}
-	if err := c.Audit(c.User.Username, "release.rollout_changed", c.Param("release_id"), core.M{"enabled": enabled}); err != nil {
+	changes := core.M{}
+	if body.Groups != nil {
+		existing, err := core.Column[string](t, "SELECT name FROM endpoint_groups")
+		if err != nil {
+			return nil, err
+		}
+		groups := []string{}
+		for _, name := range *body.Groups {
+			// A misspelt group would quietly offer the release to nobody.
+			if !slices.Contains(existing, name) {
+				return nil, core.Invalid("groups", "В списке есть неизвестная группа устройств")
+			}
+			if !slices.Contains(groups, name) {
+				groups = append(groups, name)
+			}
+		}
+		release.Groups, changes["groups"] = core.ToJSON(groups), groups
+	}
+	if body.FailureThreshold != nil {
+		release.FailureThreshold, changes["failure_threshold"] = *body.FailureThreshold, *body.FailureThreshold
+	}
+	if body.Enabled != nil {
+		// A rollout that starts forgets the failures of its earlier run: they are counted anew, and the computers
+		// that rolled the release back are offered it once more. Whatever the officer decides, a pause made by the
+		// server is over.
+		if *body.Enabled && !release.Enabled {
+			if _, err := t.Exec("DELETE FROM agent_update_reports WHERE release_id=? AND status IN ('failed','rolled_back')", release.ID); err != nil {
+				return nil, err
+			}
+		}
+		release.Enabled, release.PausedAt, changes["enabled"] = *body.Enabled, "", *body.Enabled
+	}
+	if _, err := t.Exec("UPDATE agent_releases SET enabled=?, rollout_groups=?, failure_threshold=?, paused_at=? WHERE id=?",
+		release.Enabled, release.Groups, release.FailureThreshold, release.PausedAt, release.ID); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "release.rollout_changed", release.ID, changes); err != nil {
 		return nil, err
 	}
 	return core.M{"ok": true}, nil
@@ -171,12 +277,10 @@ func unset(value any) bool {
 	return false
 }
 
-// assigned reports whether a release is rolled out to the device: the manifest may limit it to listed
-// devices and to one group (the primary group label of the device).
-func assigned(release *core.AgentRelease, endpoint *core.Endpoint) bool {
-	if !release.Enabled {
-		return false
-	}
+// scoped reports whether a release is meant for the device. The signed manifest may limit it to listed devices and
+// to one group (the primary group label of the device); within that the officer names the device groups of the
+// current stage of the rollout, any of which admits the device.
+func scoped(release *core.AgentRelease, endpoint *core.Endpoint) bool {
 	manifest := release.Manifest.Map()
 	if ids := manifest["endpoint_ids"]; !unset(ids) {
 		if list, _ := ids.([]any); !slices.Contains(list, any(endpoint.ID)) {
@@ -186,7 +290,13 @@ func assigned(release *core.AgentRelease, endpoint *core.Endpoint) bool {
 	if group := manifest["group"]; !unset(group) && group != endpoint.Group {
 		return false
 	}
-	return true
+	groups := release.Groups.Strings()
+	return len(groups) == 0 || slices.ContainsFunc(groups, endpoint.InGroup)
+}
+
+// assigned reports whether a release is rolled out to the device now.
+func assigned(release *core.AgentRelease, endpoint *core.Endpoint) bool {
+	return release.Enabled && scoped(release, endpoint)
 }
 
 // agentUpdate offers an agent the highest release assigned to its device that is newer than what it
@@ -196,10 +306,21 @@ func agentUpdate(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A release that did not start on this computer and was rolled back is not offered to it again: it would fail
+	// the same way. When the officer starts the rollout anew, it is.
+	var rolledBack []string
+	if len(rows) > 0 {
+		if rolledBack, err = core.Column[string](c.Tx, "SELECT release_id FROM agent_update_reports WHERE endpoint_id=? AND status='rolled_back'", c.Endpoint.ID); err != nil {
+			return nil, err
+		}
+	}
 	running := c.Endpoint.AgentVersion
 	var offer *core.AgentRelease
 	for i := range rows {
 		release := &rows[i]
+		if slices.Contains(rolledBack, release.ID) {
+			continue
+		}
 		newer := core.CompareVersions(release.Version, running) > 0
 		downgrade := release.Manifest.Map()["allow_downgrade"] == true && release.Version != running
 		if assigned(release, c.Endpoint) && (newer || downgrade) && (offer == nil || core.CompareVersions(release.Version, offer.Version) > 0) {

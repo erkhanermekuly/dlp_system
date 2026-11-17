@@ -1,0 +1,375 @@
+﻿# Приёмочная проверка агента на этом компьютере с правами администратора (ТЗ 2.1: AG-08, SP-01 … SP-04, MS-03,
+# испытания 2 и 11). Запускается из PowerShell «от имени администратора»:
+#
+#   powershell -ExecutionPolicy Bypass -File agent\acceptance\run-elevated.ps1
+#
+# Что делает: поднимает отдельный проверочный сервер на 127.0.0.1 со своей пустой базой (рабочий сервер и его база
+# не затрагиваются), тихо ставит агент из MSI, проверяет службы и их защиту, пробует остановить, убить, испортить
+# и удалить агент без пароля, проверяет удаление с паролем и по разрешению из консоли, убирает за собой.
+# Протокол пишется в output\acceptance. Ничего, кроме служб агента, на компьютере не меняется; параметры проверки
+# задаются на время через HKLM\SOFTWARE\Policies\UniversityDlp\Agent и удаляются в конце.
+#
+# Перед запуском (без прав администратора): agent\acceptance\prepare.ps1 — собирает MSI и проверочный сервер.
+param(
+    [string]$Msi = '',
+    [string]$ServerExe = '',
+    [switch]$IncludeScreenRecording,
+    [switch]$KeepInstalled
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Запустите PowerShell от имени администратора.'
+}
+$out = Join-Path $root 'output\acceptance'
+if (-not $Msi) { $Msi = (Get-ChildItem (Join-Path $root 'output\agent') -Filter 'UniversityDlpAgent-*.msi' | Sort-Object LastWriteTime | Select-Object -Last 1).FullName }
+if (-not $ServerExe) { $ServerExe = Join-Path $out 'dlp-server.exe' }
+if (-not $Msi -or -not (Test-Path $Msi)) { throw 'Нет пакета MSI: сначала выполните agent\acceptance\prepare.ps1' }
+if (-not (Test-Path $ServerExe)) { throw 'Нет проверочного сервера: сначала выполните agent\acceptance\prepare.ps1' }
+foreach ($service in 'UniversityDlpAgent', 'UniversityDlpGuard') {
+    if (Get-Service $service -ErrorAction SilentlyContinue) { throw "Служба $service уже установлена на этом компьютере. Проверка ставит и удаляет агент сама; на компьютере с рабочим агентом её не запускают." }
+}
+
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$work = Join-Path $env:ProgramData 'UniversityDlpAcceptance'
+$agentData = Join-Path $work 'agent-data'
+$installFolder = Join-Path $env:ProgramFiles 'UniversityDlp'
+$agentExe = Join-Path $installFolder 'dlp-agent.exe'
+$policyKey = 'HKLM:\SOFTWARE\Policies\UniversityDlp\Agent'
+$protocol = Join-Path $out "agent-acceptance-$stamp.md"
+$results = New-Object System.Collections.ArrayList
+$started = Get-Date
+
+function Free-Port {
+    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop(); $port
+}
+
+function Note([string]$name, [bool]$passed, [string]$detail = '') {
+    [void]$results.Add([pscustomobject]@{ Name = $name; Passed = $passed; Detail = $detail; At = (Get-Date) })
+    $mark = if ($passed) { 'ПРОЙДЕНО ' } else { 'НЕ ПРОЙДЕНО' }
+    Write-Host ("[{0}] {1}{2}" -f $mark, $name, $(if ($detail) { " — $detail" } else { '' })) -ForegroundColor $(if ($passed) { 'Green' } else { 'Red' })
+}
+
+# Одна проверка: блок возвращает строку с подробностями или бросает исключение с причиной отказа.
+function Check([string]$name, [scriptblock]$body) {
+    try { Note $name $true ([string](& $body)) }
+    catch { Note $name $false $_.Exception.Message }
+}
+
+function Wait-Until([scriptblock]$probe, [int]$seconds, [string]$what) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ($true) {
+        $found = & $probe
+        if ($found) { return $found }
+        if ((Get-Date) -gt $deadline) { throw "за $seconds с не дождались: $what" }
+        Start-Sleep -Milliseconds 700
+    }
+}
+
+# --- проверочный сервер ---
+New-Item -ItemType Directory -Force $out, $work, (Join-Path $work 'server') | Out-Null
+$port = Free-Port
+$adminPassword = 'Acceptance-' + [guid]::NewGuid().ToString('N')
+$serverFolder = Join-Path $work 'server'
+$environment = @{
+    DATABASE_URL = 'sqlite:///' + ((Join-Path $serverFolder 'acceptance.db') -replace '\\', '/')
+    DLP_ADMIN_PASSWORD = $adminPassword; DLP_LISTEN = "127.0.0.1:$port"; REQUIRE_MFA = 'false'; DLP_DEFAULT_POLICIES = 'off'
+    DLP_KEY_FILE = (Join-Path $serverFolder 'mfa.key'); DLP_AUDIT_KEY_FILE = (Join-Path $serverFolder 'audit.key'); DLP_EVIDENCE_KEY_FILE = (Join-Path $serverFolder 'evidence.key')
+}
+foreach ($name in $environment.Keys) { Set-Item "env:$name" $environment[$name] }
+$server = Start-Process -FilePath $ServerExe -WorkingDirectory $serverFolder -WindowStyle Hidden -PassThru `
+    -RedirectStandardOutput (Join-Path $out "server-$stamp.log") -RedirectStandardError (Join-Path $out "server-$stamp.err.log")
+foreach ($name in $environment.Keys) { Remove-Item "env:$name" }
+$base = "http://127.0.0.1:$port"
+$session = $null
+
+function Api([string]$method, [string]$path, $body = $null) {
+    $arguments = @{ Uri = $base + $path; Method = $method; UseBasicParsing = $true; TimeoutSec = 60 }
+    if ($script:session) { $arguments.WebSession = $script:session } else { $arguments.SessionVariable = 'made' }
+    if ($null -ne $body) {
+        $arguments.Body = [Text.Encoding]::UTF8.GetBytes(($body | ConvertTo-Json -Depth 8 -Compress))
+        $arguments.ContentType = 'application/json; charset=utf-8'
+    }
+    $response = Invoke-WebRequest @arguments
+    if (-not $script:session) { $script:session = $made }
+    # Ответы сервера — UTF-8; Windows PowerShell 5.1 без этого читает кириллицу неверно.
+    $text = [Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
+    if ($text) { $text | ConvertFrom-Json }
+}
+
+function Incident([string]$title) {
+    @(Api GET '/api/v1/incidents') | Where-Object { $_.endpoint_id -eq $script:endpointId -and $_.title -eq $title } | Select-Object -First 1
+}
+
+# Инцидент должен появиться не позднее чем через 5 минут (испытание 11); обычно — за секунды.
+function Wait-Incident([string]$title, [int]$seconds = 300) {
+    $since = Get-Date
+    Wait-Until { Incident $title } $seconds "инцидент «$title»" | Out-Null
+    'инцидент «{0}» через {1:N0} с' -f $title, ((Get-Date) - $since).TotalSeconds
+}
+
+function Service-State([string]$name) { (Get-Service $name -ErrorAction SilentlyContinue).Status }
+function Service-Pid([string]$name) { (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId }
+
+function Run-Msi([string]$arguments, [string]$log) {
+    (Start-Process msiexec.exe -ArgumentList ($arguments + " /qn /norestart /l*v `"$log`"") -Wait -PassThru).ExitCode
+}
+
+# Режим командной строки агента (--unlock, --stop): нужен только код возврата. Отказ программа пишет в поток ошибок,
+# а Windows PowerShell 5.1 при $ErrorActionPreference = 'Stop' превращает такую строку в исключение — поэтому
+# программа запускается отдельным процессом, а не оператором вызова.
+function Agent-Code([string[]]$arguments) {
+    $process = Start-Process -FilePath $agentExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+    $null = $process.Handle
+    $process.WaitForExit()
+    $process.ExitCode
+}
+
+# Кэш пароля удаления и разрешения из консоли у агента обновлён после указанного момента.
+function Wait-Protection([datetime]$since, [string]$what) {
+    Wait-Until { $kept = Get-Item (Join-Path $agentData 'protection.bin') -ErrorAction SilentlyContinue; $kept -and $kept.LastWriteTime -gt $since } 60 $what | Out-Null
+}
+
+$uninstallPassword = 'Acceptance-Password-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$hadPolicyKey = Test-Path $policyKey
+try {
+    Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер' | Out-Null
+    Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
+    $token = (Api POST '/api/v1/enrollment-tokens' @{ department = 'Приёмка' }).token
+
+    # Параметры только на время проверки: свой каталог данных, частый опрос, свободный порт шлюза браузера.
+    New-Item -Path $policyKey -Force | Out-Null
+    Set-ItemProperty $policyKey -Name 'DLP_AGENT_DATA' -Value $agentData
+    Set-ItemProperty $policyKey -Name 'DLP_POLL_SECONDS' -Value '5'
+    Set-ItemProperty $policyKey -Name 'DLP_BROWSER_PORT' -Value ([string](Free-Port))
+
+    # Папку данных заранее «готовит» обычный пользователь (в ProgramData папку может создать любой): владелец — он,
+    # доступ открыт всем, внутри ссылка, уводящая карантин наружу. Служба при первом запуске должна забрать папку
+    # себе (AG-04) — это проверяется ниже, после установки.
+    $leakTarget = Join-Path $work 'leak-target'
+    New-Item -ItemType Directory -Force $agentData, $leakTarget | Out-Null
+    Set-Content -Path (Join-Path $leakTarget 'outside.txt') -Value 'outside'
+    & cmd.exe /c mklink /J (Join-Path $agentData 'quarantine') $leakTarget | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'не удалось создать ссылку для проверки папки данных' }
+    & icacls.exe $agentData /inheritance:r /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'не удалось открыть папку данных всем для проверки' }
+    & icacls.exe $agentData /setowner $identity.Name | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'не удалось назначить владельца папки данных для проверки' }
+
+    # --- испытание 2: тихая установка без участия пользователя ---
+    Check 'Тихая установка MSI (msiexec /qn) завершилась успешно' {
+        $code = Run-Msi "/i `"$Msi`" SERVERURL=$base ENROLLMENTTOKEN=$token" (Join-Path $out "msi-install-$stamp.log")
+        if ($code -ne 0) { throw "msiexec вернул $code, журнал msi-install-$stamp.log" }
+        'код возврата 0'
+    }
+    Check 'Службы агента и наблюдателя установлены, запущены, запуск автоматический (AG-01, SP-01, SP-02)' {
+        foreach ($name in 'UniversityDlpAgent', 'UniversityDlpGuard') {
+            Wait-Until { (Service-State $name) -eq 'Running' } 60 "служба $name запущена" | Out-Null
+            $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+            if ($service.StartMode -ne 'Auto') { throw "${name}: тип запуска $($service.StartMode)" }
+            if ($service.StartName -ne 'LocalSystem') { throw "${name}: учётная запись $($service.StartName)" }
+        }
+        'обе службы Running, Auto, LocalSystem'
+    }
+    Check 'Компьютер зарегистрирован на сервере и на связи (испытание 1)' {
+        $script:endpointId = Wait-Until { (@(Api GET '/api/v1/endpoints') | Where-Object { $_.hostname -eq $env:COMPUTERNAME -and $_.status -eq 'active' } | Select-Object -First 1).id } 90 'устройство в реестре'
+        $endpoint = Wait-Until { $e = Api GET "/api/v1/endpoints/$script:endpointId"; if ($e.capabilities -contains 'selfprotect.guard') { $e } } 90 'возможности агента'
+        'версия агента ' + $endpoint.agent_version + '; возможности: ' + ($endpoint.capabilities -join ', ')
+    }
+    Check 'Токен регистрации после регистрации убран из реестра' {
+        Wait-Until { -not (Get-ItemProperty 'HKLM:\SOFTWARE\UniversityDlp\Agent' -ErrorAction SilentlyContinue).DLP_ENROLLMENT_TOKEN } 30 'удаление токена' | Out-Null
+        'значение DLP_ENROLLMENT_TOKEN отсутствует'
+    }
+    Check 'Обычный пользователь не может остановить, запустить или удалить службу (SP-01)' {
+        foreach ($name in 'UniversityDlpAgent', 'UniversityDlpGuard') {
+            $sddl = ((& sc.exe sdshow $name) -join '').Trim()
+            foreach ($ace in [regex]::Matches($sddl, '\(A;;([A-Z]+);;;(IU|AU|BU|WD)\)')) {
+                # Права в дескрипторе записаны парами букв: сравниваются пары, а не подстроки.
+                $rights = [regex]::Matches($ace.Groups[1].Value, '..') | ForEach-Object { $_.Value }
+                if ($rights | Where-Object { $_ -in 'RP', 'WP', 'DT', 'DC', 'SD', 'WD', 'WO' }) { throw "${name}: у $($ace.Groups[2].Value) есть права $($ace.Groups[1].Value)" }
+            }
+            if ($sddl -notmatch ';;;SY\)' -or $sddl -notmatch ';;;BA\)') { throw "${name}: неожиданный дескриптор $sddl" }
+        }
+        'дескрипторы служб: пользователям — только запрос состояния'
+    }
+    Check 'Данные и настройки агента закрыты от обычных пользователей; папка, созданная заранее пользователем, взята под контроль (AG-04)' {
+        # Система и администраторы компьютера. Правила читаются сразу идентификаторами: имена некоторых записей
+        # Windows (пакеты приложений) обратно в идентификатор не переводятся.
+        $computer = 'S-1-5-18', 'S-1-5-32-544'
+        $sid = [Security.Principal.SecurityIdentifier]
+        function Closed([string]$path, [bool]$own) {
+            # Раздел реестра Windows PowerShell 5.1 находит только через -Path; у файлов имя берётся буквально.
+            $acl = if ($path -like 'HKLM:*') { Get-Acl -Path $path } else { Get-Acl -LiteralPath $path }
+            $owner = $acl.GetOwner($sid).Value
+            if ($owner -notin $computer) { throw "${path}: владелец $owner — не система и не администраторы" }
+            if ($own -and -not $acl.AreAccessRulesProtected) { throw "${path}: действуют правила папки выше" }
+            $others = @($acl.GetAccessRules($true, $true, $sid) | Where-Object { $_.IdentityReference.Value -notin $computer })
+            if ($others) { throw "${path} доступен: " + (($others | ForEach-Object { $_.IdentityReference.Value } | Select-Object -Unique) -join ', ') }
+        }
+        foreach ($path in $agentData, (Join-Path $env:ProgramData 'UniversityDlp'), 'HKLM:\SOFTWARE\UniversityDlp\Agent') { Closed $path $true }
+        $inside = @(Get-ChildItem -LiteralPath $agentData -Recurse -Force)
+        foreach ($entry in $inside) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$($entry.FullName): в папке данных осталась ссылка" }
+            Closed $entry.FullName $false
+        }
+        if (-not (Test-Path (Join-Path $agentData 'identity.bin'))) { throw 'регистрация агента лежит не в папке данных проверки' }
+        if (-not (Test-Path (Join-Path $leakTarget 'outside.txt'))) { throw 'вместе со ссылкой удалено то, на что она вела' }
+        "владелец — администраторы, доступ только у системы и администраторов (папка данных и $($inside.Count) объектов в ней, папка установщика, раздел реестра); подложенная ссылка убрана"
+    }
+
+    # --- испытание 11: остановить и удалить без пароля нельзя, либо инцидент за 5 минут ---
+    Check 'Остановка службы администратором без пароля не проходит и создаёт инцидент (SP-01, SP-04)' {
+        & sc.exe stop UniversityDlpAgent | Out-Null
+        Start-Sleep -Seconds 12
+        if ((Service-State 'UniversityDlpAgent') -ne 'Running') { Wait-Until { (Service-State 'UniversityDlpAgent') -eq 'Running' } 60 'служба снова запущена' | Out-Null }
+        'служба работает; ' + (Wait-Incident 'Самозащита агента: попытка остановить службу агента')
+    }
+    Check 'Завершённый процесс агента перезапускается наблюдателем, создаётся инцидент (SP-02)' {
+        $before = Service-Pid 'UniversityDlpAgent'
+        Stop-Process -Id $before -Force
+        $since = Get-Date
+        $after = Wait-Until { $now = Service-Pid 'UniversityDlpAgent'; if ($now -and $now -ne $before -and (Service-State 'UniversityDlpAgent') -eq 'Running') { $now } } 90 'перезапуск агента'
+        ('перезапущен через {0:N0} с; ' -f ((Get-Date) - $since).TotalSeconds) + (Wait-Incident 'Самозащита агента: процесс агента был завершён')
+    }
+    Check 'Завершённый наблюдатель перезапускается агентом, создаётся инцидент (SP-02)' {
+        $before = Service-Pid 'UniversityDlpGuard'
+        Stop-Process -Id $before -Force
+        Wait-Until { $now = Service-Pid 'UniversityDlpGuard'; $now -and $now -ne $before } 120 'перезапуск наблюдателя' | Out-Null
+        Wait-Incident 'Самозащита агента: вмешательство в работу службы-наблюдателя'
+    }
+    Check 'Изменение параметров службы администратором без пароля отклонено (SP-01)' {
+        & sc.exe config UniversityDlpAgent start= disabled | Out-Null
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { throw 'sc config выполнился без пароля' }
+        if ((Get-CimInstance Win32_Service -Filter "Name='UniversityDlpAgent'").StartMode -ne 'Auto') { throw 'тип запуска изменён' }
+        "sc config отклонён (код $code)"
+    }
+    Check 'Параметры службы, изменённые в реестре, возвращаются, создаётся инцидент (SP-01, SP-03)' {
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\UniversityDlpAgent'
+        Set-ItemProperty $key -Name Start -Value 4
+        Wait-Until { (Get-ItemProperty $key).Start -eq 2 } 120 'тип запуска снова автоматический' | Out-Null
+        Wait-Incident 'Самозащита агента: изменены параметры службы'
+    }
+    Check 'Подмена файлов агента обнаруживается (SP-03)' {
+        $foreign = Join-Path $installFolder 'acceptance-foreign.dll'
+        Set-Content -Path $foreign -Value 'not a library'
+        try { Wait-Incident 'Самозащита агента: изменены файлы агента' } finally { Remove-Item $foreign -Force -ErrorAction SilentlyContinue }
+    }
+    Check 'Правило брандмауэра против агента обнаруживается (SP-04)' {
+        & netsh.exe advfirewall firewall add rule name='University DLP acceptance' dir=out action=block program="$agentExe" enable=yes | Out-Null
+        try { Wait-Incident 'Самозащита агента: брандмауэр блокирует связь агента' } finally { & netsh.exe advfirewall firewall delete rule name='University DLP acceptance' | Out-Null }
+    }
+
+    # --- MS-03: запрет запуска программы политикой ---
+    Check 'Программа, запрещённая политикой, закрывается (MS-03)' {
+        $probe = Join-Path $work 'dlp-acceptance-probe.exe'
+        Copy-Item (Join-Path $env:WINDIR 'System32\PING.EXE') $probe -Force
+        $policy = Api POST '/api/v1/policies' @{ name = 'Приёмка: запрет программы'; channel = 'app'; condition = 'application'; value = 'dlp-acceptance-probe.exe'; mode = 'block'; severity = 'high'; department = 'Приёмка' }
+        Api POST "/api/v1/policies/$($policy.id)/review" @{ version = $policy.version; comment = 'Приёмочная проверка' } | Out-Null
+        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
+        Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").policy_state.($policy.id) } 60 'доставка политики' | Out-Null
+        # Программу запускает человек в своей сессии, а не эта проверка от имени администратора.
+        $process = Start-Process $probe -ArgumentList '-n 120 127.0.0.1' -WindowStyle Hidden -PassThru
+        $since = Get-Date
+        try { Wait-Until { $process.HasExited } 30 'закрытие запрещённой программы' | Out-Null } finally { if (-not $process.HasExited) { $process.Kill() } }
+        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
+        'закрыта через {0:N1} с' -f ((Get-Date) - $since).TotalSeconds
+    }
+
+    # --- AG-08: удаление только с паролем администратора DLP или по разрешению из консоли ---
+    $passwordSetAt = Get-Date
+    Api PUT '/api/v1/settings/agent-protection' @{ password = $uninstallPassword } | Out-Null
+    Check 'Агент получил пароль удаления и отказывает при неверном' {
+        Wait-Protection $passwordSetAt 'пароль у агента'
+        $code = Agent-Code '--unlock', 'wrong-password'
+        if ($code -ne 1) { throw "dlp-agent --unlock с неверным паролем вернул $code, ожидался отказ (1)" }
+        Wait-Incident 'Самозащита агента: неверный пароль администратора DLP'
+    }
+    Check 'Удаление без пароля отклонено, агент работает, создан инцидент (AG-08)' {
+        $code = Run-Msi "/x `"$Msi`"" (Join-Path $out "msi-remove-nopassword-$stamp.log")
+        if ($code -eq 0) { throw 'msiexec /x без пароля завершился успешно' }
+        if ((Service-State 'UniversityDlpAgent') -ne 'Running' -or (Service-State 'UniversityDlpGuard') -ne 'Running') { throw 'службы остановлены' }
+        "msiexec вернул $code; " + (Wait-Incident 'Самозащита агента: попытка удалить агент без пароля')
+    }
+    Check 'Удаление с неверным паролем отклонено (AG-08)' {
+        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=wrong-password" (Join-Path $out "msi-remove-wrongpassword-$stamp.log")
+        if ($code -eq 0) { throw 'msiexec /x с неверным паролем завершился успешно' }
+        if ((Service-State 'UniversityDlpAgent') -ne 'Running') { throw 'служба остановлена' }
+        "msiexec вернул $code"
+    }
+    Check 'Удаление с паролем администратора DLP проходит тихо (AG-08)' {
+        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-remove-password-$stamp.log")
+        if ($code -ne 0) { throw "msiexec вернул $code, журнал msi-remove-password-$stamp.log" }
+        foreach ($name in 'UniversityDlpAgent', 'UniversityDlpGuard') { if (Get-Service $name -ErrorAction SilentlyContinue) { throw "служба $name осталась" } }
+        if (Test-Path $agentExe) { throw 'программа агента осталась' }
+        'службы и программа удалены, пароль в журнале установщика не записан: ' + (-not (Select-String -Path (Join-Path $out "msi-remove-password-$stamp.log") -Pattern $uninstallPassword -SimpleMatch -Quiet))
+    }
+    Check 'Повторная установка сохраняет регистрацию компьютера' {
+        $code = Run-Msi "/i `"$Msi`" SERVERURL=$base" (Join-Path $out "msi-reinstall-$stamp.log")
+        if ($code -ne 0) { throw "msiexec вернул $code" }
+        Wait-Until { (Service-State 'UniversityDlpAgent') -eq 'Running' } 60 'служба запущена' | Out-Null
+        $seen = (Api GET "/api/v1/endpoints/$script:endpointId").last_seen
+        Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").last_seen -ne $seen } 90 'обмен с сервером после переустановки' | Out-Null
+        if (@(Api GET '/api/v1/endpoints' | Where-Object { $_.hostname -eq $env:COMPUTERNAME }).Count -ne 1) { throw 'компьютер зарегистрирован дважды' }
+        'то же устройство на связи'
+    }
+    if ($IncludeScreenRecording) {
+        Check 'Особый контроль: запись экрана ведётся из службы (7.18)' {
+            $user = (Get-CimInstance Win32_ComputerSystem).UserName -replace '^.*\\', ''
+            $order = Api POST '/api/v1/watch/orders' @{ username = $user; endpoint_id = $script:endpointId; basis = 'internal_review'; reason = 'Приёмочная проверка записи экрана'; days = 1; interval_seconds = 5 }
+            Wait-Until { (Api GET "/api/v1/watch/orders/$($order.id)").frames -gt 0 } 120 'первые кадры записи' | Out-Null
+            Api POST "/api/v1/watch/orders/$($order.id)/end" @{ outcome = 'Приёмочная проверка окончена' } | Out-Null
+            'кадры получены сервером; постановка снята'
+        }
+    }
+    if (-not $KeepInstalled) {
+        Check 'Удаление по разрешению из консоли проходит без пароля (AG-08)' {
+            $allowedAt = Get-Date
+            Api POST "/api/v1/endpoints/$script:endpointId/allow-uninstall" @{ minutes = 10 } | Out-Null
+            Wait-Protection $allowedAt 'разрешение у агента'
+            $code = Agent-Code '--unlock'
+            if ($code -ne 0) { throw "dlp-agent --unlock по разрешению из консоли вернул $code" }
+            $code = Run-Msi "/x `"$Msi`"" (Join-Path $out "msi-remove-permission-$stamp.log")
+            if ($code -ne 0) { throw "msiexec вернул $code" }
+            if (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue) { throw 'служба осталась' }
+            'удалён без пароля по разрешению'
+        }
+    }
+}
+catch {
+    Note 'Проверка прервана' $false $_.Exception.Message
+}
+finally {
+    # Уборка: параметры проверки, правило брандмауэра, проверочный сервер, каталог проверки.
+    & netsh.exe advfirewall firewall delete rule name='University DLP acceptance' 2>$null | Out-Null
+    if (-not $KeepInstalled -and (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue)) {
+        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-cleanup-$stamp.log")
+        if ($code -ne 0) { Note 'Уборка: агент не удалён' $false "msiexec вернул $code; пароль удаления этой проверки: $uninstallPassword" }
+    }
+    if ($hadPolicyKey) { 'DLP_AGENT_DATA', 'DLP_POLL_SECONDS', 'DLP_BROWSER_PORT' | ForEach-Object { Remove-ItemProperty $policyKey -Name $_ -ErrorAction SilentlyContinue } }
+    elseif (-not $KeepInstalled) { Remove-Item $policyKey -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($server -and -not $server.HasExited) { $server.Kill() }
+    if (-not $KeepInstalled) { Start-Sleep -Seconds 2; Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# --- протокол ---
+$failed = @($results | Where-Object { -not $_.Passed })
+$lines = @(
+    '# Протокол приёмочной проверки агента University DLP', '',
+    ('Дата: {0:dd.MM.yyyy HH:mm}. Компьютер: {1}. Система: {2}.' -f $started, $env:COMPUTERNAME, (Get-CimInstance Win32_OperatingSystem).Caption),
+    ('Пакет: {0} (SHA-256 {1}).' -f (Split-Path -Leaf $Msi), (Get-FileHash $Msi -Algorithm SHA256).Hash.ToLower()),
+    ('Итог: пройдено {0} из {1}.' -f ($results.Count - $failed.Count), $results.Count), '',
+    '| № | Проверка | Итог | Подробности |', '|---|---|---|---|'
+)
+$number = 0
+foreach ($result in $results) {
+    $number++
+    $lines += ('| {0} | {1} | {2} | {3} |' -f $number, $result.Name, $(if ($result.Passed) { 'пройдено' } else { '**не пройдено**' }), ($result.Detail -replace '\|', '/' -replace '\r?\n', ' '))
+}
+[IO.File]::WriteAllLines($protocol, $lines, (New-Object Text.UTF8Encoding($false)))
+Write-Host ''
+Write-Host "Протокол: $protocol"
+Write-Host ('Итог: пройдено {0} из {1}.' -f ($results.Count - $failed.Count), $results.Count) -ForegroundColor $(if ($failed.Count) { 'Red' } else { 'Green' })
+exit $(if ($failed.Count) { 1 } else { 0 })

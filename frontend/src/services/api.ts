@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 /** Thin client for the DLP server API. Session cookies are same-origin; nothing is stored in the browser. */
 
 // The API returns loosely shaped JSON documents; pages read the fields they need.
@@ -18,17 +19,18 @@ export class ApiError extends Error {
 
 /** FastAPI reports validation problems as a list; show the first one in plain words. */
 function describe(detail: unknown, status: number): string {
-  if (typeof detail === 'string') return detail;
+  // The server answers in Russian; a message the dictionaries know is shown in the language of the console.
+  if (typeof detail === 'string') return tr(detail);
   if (Array.isArray(detail) && detail.length) {
     const first = detail[0] as Row;
     const field = Array.isArray(first.loc) ? first.loc.filter((part: unknown) => part !== 'body').join('.') : '';
-    const message = String(first.msg ?? '').replace(/^Value error, /, '');
-    return field && !message.includes(' ') ? `${field}: ${message}` : message || 'Проверьте заполнение полей';
+    const message = tr(String(first.msg ?? '').replace(/^Value error, /, ''));
+    return field && !message.includes(' ') ? `${field}: ${message}` : message || tr("Проверьте заполнение полей");
   }
-  if (status === 403) return 'Недостаточно полномочий';
-  if (status === 404) return 'Запись не найдена';
-  if (status === 413) return 'Файл или запрос слишком большой';
-  return 'Не удалось выполнить запрос';
+  if (status === 403) return tr("Недостаточно полномочий");
+  if (status === 404) return tr("Запись не найдена");
+  if (status === 413) return tr("Файл или запрос слишком большой");
+  return tr("Не удалось выполнить запрос");
 }
 
 export async function api<T = Row>(path: string, method = 'GET', body?: unknown): Promise<T> {

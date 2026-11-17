@@ -1,0 +1,10 @@
+# Managed by the University DLP installation (deployment/ansible).
+[Unit]
+Description=University DLP nightly retention maintenance
+
+[Timer]
+OnCalendar={{ dlp_maintenance_on_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

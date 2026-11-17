@@ -1,0 +1,18 @@
+# Managed by the University DLP installation (deployment/ansible).
+# Brings the schema up to date as the owner role, makes the first administrator on an empty database and gives the
+# runtime role dlp_runtime exactly its rights ("dlp-server grants"). Runs before every start of university-dlp.
+[Unit]
+Description=University DLP database schema and runtime grants
+After={{ dlp_postgresql_service }}.service
+Requires={{ dlp_postgresql_service }}.service
+
+[Service]
+Type=oneshot
+User={{ dlp_user }}
+Group={{ dlp_user }}
+WorkingDirectory={{ dlp_state_dir }}
+EnvironmentFile={{ dlp_etc_dir }}/migrate.env
+{% include 'credentials.j2' %}
+ExecStart={{ dlp_bin_dir }}/dlp-server grants
+TimeoutStartSec=30min
+{% include 'hardening.j2' %}

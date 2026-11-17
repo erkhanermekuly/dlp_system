@@ -5,11 +5,12 @@ import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Busy, DataTable, ErrorBar, FileField, KeyValues, Note, Page, Panel, PlainList, SeverityBadge, StatCard, useFormStyles, RefreshButton, Button } from '../components/ui';
+import { tr } from '../services/i18n';
 
 const stateLabel: Record<string, string> = {
-  unknown: 'Устройств пока нет: состояние защиты не установлено',
-  requires_attention: 'Есть условия, требующие внимания',
-  checks_passed_with_external_acceptance_pending: 'Автоматические проверки пройдены; внешние испытания ещё впереди',
+  unknown: tr("Устройств пока нет: состояние защиты не установлено"),
+  requires_attention: tr("Есть условия, требующие внимания"),
+  checks_passed_with_external_acceptance_pending: tr("Автоматические проверки пройдены; внешние испытания ещё впереди"),
 };
 
 /** Verifiable snapshot of what is assigned and what is actually observed, per channel. */
@@ -21,13 +22,14 @@ export function CoveragePage() {
   const data = snapshot.data;
   return (
     <Page
-      title="Покрытие защиты"
-      description="Проверяемый снимок: что назначено и что наблюдается по каждому каналу."
+      title={tr("Покрытие защиты")}
+      description={tr("Проверяемый снимок: что назначено и что наблюдается по каждому каналу.")}
       actions={
         <>
           {can('export') && (
             <Button as="a" href={fileUrl('/operations/readiness/download')} icon={<DownloadOutlined />}>
-              Скачать проверяемый отчёт
+              
+              {tr("Скачать проверяемый отчёт")}
             </Button>
           )}
           <RefreshButton onClick={snapshot.reload} />
@@ -39,56 +41,56 @@ export function CoveragePage() {
       {data && (
         <>
           <Note intent={data.state === 'requires_attention' ? 'warning' : 'info'}>
-            {stateLabel[data.state] ?? data.state}. Наличие политики и запись события не доказывают предотвращение передачи.
+            {stateLabel[data.state] ?? data.state}{tr(". Наличие политики и запись события не доказывают предотвращение передачи.")}
           </Note>
           <div className="dlp-stats">
-            <StatCard title="Включённых агентов" value={data.fleet.enabled} hint={`зарегистрировано: ${data.fleet.registered}`} />
-            <StatCard title="На связи" value={data.fleet.online} />
-            <StatCard title="Без связи" value={data.fleet.offline} />
-            <StatCard title="Условий для проверки" value={data.operational_findings_total} />
+            <StatCard title={tr("Включённых агентов")} value={data.fleet.enabled} hint={tr("зарегистрировано: {0}", data.fleet.registered)} />
+            <StatCard title={tr("На связи")} value={data.fleet.online} />
+            <StatCard title={tr("Без связи")} value={data.fleet.offline} />
+            <StatCard title={tr("Условий для проверки")} value={data.operational_findings_total} />
           </div>
-          <Panel flush title="Каналы контроля" description={`Снимок от ${formatDateTime(data.generated_at)} · сервер ${data.server_version}`}>
+          <Panel flush title={tr("Каналы контроля")} description={tr("Снимок от {0} · сервер {1}", formatDateTime(data.generated_at), data.server_version)}>
             <DataTable
-              label="Покрытие по каналам"
+              label={tr("Покрытие по каналам")}
               columns={[
-                { key: 'channel', title: 'Канал', render: (r: Row) => channelLabel[r.channel] ?? r.channel },
-                { key: 'policies', title: 'Политик опубликовано', render: (r: Row) => r.published_policies },
-                { key: 'targeted', title: 'Устройств в области', render: (r: Row) => r.targeted_endpoints },
-                { key: 'observers', title: 'Агентов наблюдает', render: (r: Row) => r.online_agent_observers },
-                { key: 'sources', title: 'Источников журналов', render: (r: Row) => r.enabled_integrations },
-                { key: 'last', title: 'Последнее событие', render: (r: Row) => formatDateTime(r.last_event_received) },
+                { key: 'channel', title: tr("Канал"), render: (r: Row) => channelLabel[r.channel] ?? r.channel },
+                { key: 'policies', title: tr("Политик опубликовано"), render: (r: Row) => r.published_policies },
+                { key: 'targeted', title: tr("Устройств в области"), render: (r: Row) => r.targeted_endpoints },
+                { key: 'observers', title: tr("Агентов наблюдает"), render: (r: Row) => r.online_agent_observers },
+                { key: 'sources', title: tr("Источников журналов"), render: (r: Row) => r.enabled_integrations },
+                { key: 'last', title: tr("Последнее событие"), render: (r: Row) => formatDateTime(r.last_event_received) },
               ]}
               rows={data.coverage}
               rowKey={(row) => row.channel}
             />
           </Panel>
-          <Panel title="Безопасность доступа">
+          <Panel title={tr("Безопасность доступа")}>
             <KeyValues
               items={[
-                ['Двухфакторная аутентификация', data.security.mfa_mode === 'off' ? 'Выключена на этом сервере' : data.security.mfa_enforced ? 'Обязательна для администраторов' : 'Не обязательна'],
-                ['Привилегированных учётных записей', data.security.enabled_privileged_accounts],
-                ...(data.security.mfa_mode === 'off' ? [] : ([['Из них без настроенной MFA', data.security.privileged_without_mfa]] as Array<[string, number]>)),
-                ['Защищённые cookie', data.security.secure_cookies ? 'Включены' : 'Выключены (локальный HTTP)'],
-                ['Цепочка аудита', data.audit.valid ? `Подписи проверены: ${data.audit.sealed}` : 'НАРУШЕНИЕ ЦЕЛОСТНОСТИ'],
+                [tr("Двухфакторная аутентификация"), data.security.mfa_mode === 'off' ? tr("Выключена на этом сервере") : data.security.mfa_enforced ? tr("Обязательна для администраторов") : tr("Не обязательна")],
+                [tr("Привилегированных учётных записей"), data.security.enabled_privileged_accounts],
+                ...(data.security.mfa_mode === 'off' ? [] : ([[tr("Из них без настроенной MFA"), data.security.privileged_without_mfa]] as Array<[string, number]>)),
+                [tr("Защищённые cookie"), data.security.secure_cookies ? tr("Включены") : tr("Выключены (локальный HTTP)")],
+                [tr("Цепочка аудита"), data.audit.valid ? tr("Подписи проверены: {0}", data.audit.sealed) : tr("НАРУШЕНИЕ ЦЕЛОСТНОСТИ")],
               ]}
             />
           </Panel>
-          <Panel flush title="Что требует внимания" count={data.operational_findings_total}>
+          <Panel flush title={tr("Что требует внимания")} count={data.operational_findings_total}>
             <DataTable
-              label="Условия, требующие внимания"
+              label={tr("Условия, требующие внимания")}
               pageSize={10}
               columns={[
-                { key: 'title', title: 'Условие', render: (f: Row) => f.title },
-                { key: 'severity', title: 'Важность', render: (f: Row) => <SeverityBadge value={f.severity} />, width: '140px' },
+                { key: 'title', title: tr("Условие"), render: (f: Row) => f.title },
+                { key: 'severity', title: tr("Важность"), render: (f: Row) => <SeverityBadge value={f.severity} />, width: '140px' },
               ]}
               rows={data.operational_findings}
               rowKey={(row) => row.title + row.kind}
             />
           </Panel>
-          <Panel title="Внешние испытания, которые ещё не проводились">
+          <Panel title={tr("Внешние испытания, которые ещё не проводились")}>
             <PlainList items={data.external_acceptance_pending as string[]} />
           </Panel>
-          <Panel title="Проверить ранее выгруженный отчёт" description="Подпись подтверждает, что файл не менялся; она не говорит, что снимок актуален">
+          <Panel title={tr("Проверить ранее выгруженный отчёт")} description={tr("Подпись подтверждает, что файл не менялся; она не говорит, что снимок актуален")}>
             <form
               className={form}
               onSubmit={async (event) => {
@@ -97,17 +99,17 @@ export function CoveragePage() {
                 try {
                   setVerified((await api<Row>('/operations/readiness/verify', 'POST', JSON.parse(await file.text()))).valid);
                 } catch (problem) {
-                  notify(problem instanceof SyntaxError ? 'Файл не является отчётом в формате JSON' : (problem as Error).message, 'error');
+                  notify(problem instanceof SyntaxError ? tr("Файл не является отчётом в формате JSON") : (problem as Error).message, 'error');
                 }
               }}
             >
-              <FileField label="Файл отчёта JSON" name="report" accept="application/json,.json" required onSelect={() => setVerified(null)} />
+              <FileField label={tr("Файл отчёта JSON")} name="report" accept="application/json,.json" required onSelect={() => setVerified(null)} />
               <div>
-                <Button type="submit">Проверить целостность</Button>
+                <Button type="submit">{tr("Проверить целостность")}</Button>
               </div>
               {verified !== null && (
                 <Note intent={verified ? 'success' : 'warning'}>
-                  {verified ? 'Целостность отчёта подтверждена. Снимок может быть устаревшим.' : 'Подпись не совпадает: файл изменён или подписан другим ключом.'}
+                  {verified ? tr("Целостность отчёта подтверждена. Снимок может быть устаревшим.") : tr("Подпись не совпадает: файл изменён или подписан другим ключом.")}
                 </Note>
               )}
             </form>

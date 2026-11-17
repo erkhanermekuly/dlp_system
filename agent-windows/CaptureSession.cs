@@ -30,6 +30,9 @@ sealed class CaptureSession
     {
         public RecordingUnit Unit = unit;
         public int Interval = unit.IntervalSeconds;
+
+        /// <summary>WT-14: the hash of the last picture of each monitor; a picture taken by the pace that shows the same is not kept again.</summary>
+        public readonly Dictionary<int, string> LastPicture = [];
         public long NextFrame = now;
         public long LastWindowFrame = now;
         public bool WindowFramePending;
@@ -312,6 +315,14 @@ sealed class CaptureSession
             if (after.Handle != IntPtr.Zero && WatchOrders.Excluded(recorder.Unit.Exclusions, after.Process, after.Title))
                 continue;
             foreach (var frame in frames)
+            {
+                // A screen that did not change since the last picture is not kept again (continuous recording at a
+                // picture a second would otherwise fill the spool with copies); the player shows the previous one.
+                string picture = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(frame.Jpeg));
+                bool same = recorder.LastPicture.TryGetValue(frame.Monitor, out var last) && last == picture;
+                recorder.LastPicture[frame.Monitor] = picture;
+                if (same && trigger == "interval")
+                    continue;
                 spool.AddFrame(
                     recorder.Unit.Ref,
                     new FrameInfo(
@@ -328,6 +339,7 @@ sealed class CaptureSession
                     ),
                     frame.Jpeg
                 );
+            }
             if (recorder.WindowFramePending)
             {
                 recorder.WindowFramePending = false;

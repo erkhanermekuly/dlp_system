@@ -359,7 +359,7 @@ func summary(c *core.Ctx) (any, error) {
 		}
 	}
 	channels := core.M{}
-	for _, channel := range []string{"usb", "file", "web", "email", "print"} {
+	for _, channel := range []string{"usb", "file", "web", "email", "print", "app"} {
 		total := 0
 		for kind, count := range byType {
 			if strings.HasPrefix(kind, channel+".") {
@@ -374,7 +374,7 @@ func summary(c *core.Ctx) (any, error) {
 	}
 	return core.M{
 		"days": days, "endpoints": len(endpoints),
-		"active": states["active"], "offline": states["offline"], "attention": states["attention"], "disabled": states["disabled"], "unregistered": states["unregistered"],
+		"active": states["active"], "offline": states["offline"], "agent_stopped": states["agent_stopped"], "attention": states["attention"], "disabled": states["disabled"], "unregistered": states["unregistered"],
 		"outdated": outdated, "agent_target_version": target,
 		"events": totalEvents, "incidents": len(recent), "open_incidents": openIncidents,
 		"severity": severity, "trend": trend, "channels": channels, "departments": departmentRows,

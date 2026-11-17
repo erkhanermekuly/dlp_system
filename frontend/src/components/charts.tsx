@@ -5,6 +5,7 @@ import type { Row } from '../services/api';
 import { formatNumber, severityLabel } from '../services/labels';
 import { chartColors } from '../theme';
 import { EmptyState, FilterSelect, Muted, ProgressBar } from './ui';
+import { tr } from '../services/i18n';
 
 /** Class names of the page grids (see app.css). */
 export const grid = { stats: 'dlp-stats', two: 'dlp-grid-two', halves: 'dlp-grid-halves', thirds: 'dlp-grid-thirds', list: 'dlp-rows', row: 'dlp-row' };
@@ -39,8 +40,8 @@ export function TrendChart({ trend }: { trend: Row[] }) {
   return (
     <div className="dlp-trend">
       <div className="dlp-row">
-        <b>События</b>
-        <Muted>всего {formatNumber(total('events'))}</Muted>
+        <b>{tr("События")}</b>
+        <Muted>{tr("всего")} {formatNumber(total('events'))}</Muted>
       </div>
       <div className="dlp-chart" style={{ height: 170 }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -55,13 +56,13 @@ export function TrendChart({ trend }: { trend: Row[] }) {
             <XAxis dataKey="date" hide />
             <YAxis width={36} allowDecimals={false} {...axis} />
             <Tooltip content={<ChartHint />} cursor={{ stroke: 'var(--dlp-border)' }} />
-            <Area isAnimationActive={false} type="monotone" name="События" dataKey="events" stroke={chartColors.line} strokeWidth={2} fill={`url(#${gradient})`} dot={trend.length <= 31 ? { r: 2.5, fill: chartColors.line, strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
+            <Area isAnimationActive={false} type="monotone" name={tr("События")} dataKey="events" stroke={chartColors.line} strokeWidth={2} fill={`url(#${gradient})`} dot={trend.length <= 31 ? { r: 2.5, fill: chartColors.line, strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
       <div className="dlp-row">
-        <b>Новые инциденты</b>
-        <Muted>всего {formatNumber(total('incidents'))}</Muted>
+        <b>{tr("Новые инциденты")}</b>
+        <Muted>{tr("всего")} {formatNumber(total('incidents'))}</Muted>
       </div>
       <div className="dlp-chart" style={{ height: 104 }}>
         <ResponsiveContainer width="100%" height="100%">
@@ -70,7 +71,7 @@ export function TrendChart({ trend }: { trend: Row[] }) {
             <XAxis dataKey="date" tickFormatter={shortDay} minTickGap={16} {...axis} />
             <YAxis width={36} allowDecimals={false} {...axis} />
             <Tooltip content={<ChartHint />} cursor={{ fill: 'var(--dlp-surface-2)' }} />
-            <Bar isAnimationActive={false} name="Новые инциденты" dataKey="incidents" fill={chartColors.severity.high} radius={[3, 3, 0, 0]} maxBarSize={28} />
+            <Bar isAnimationActive={false} name={tr("Новые инциденты")} dataKey="incidents" fill={chartColors.severity.high} radius={[3, 3, 0, 0]} maxBarSize={28} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -96,12 +97,12 @@ export function SeverityChart({ severity, total }: { severity: Record<string, nu
             </PieChart>
           </ResponsiveContainer>
         ) : (
-          <EmptyState title="Инцидентов за период нет" />
+          <EmptyState title={tr("Инцидентов за период нет")} />
         )}
         {total > 0 && (
           <div className="dlp-donut-center">
             <b>{formatNumber(total)}</b>
-            <Muted>всего</Muted>
+            <Muted>{tr("всего")}</Muted>
           </div>
         )}
       </div>
@@ -140,7 +141,7 @@ export function ShareRow({ label, value, top, onClick }: { label: string; value:
 
 export function TopPolicies({ policies, limit }: { policies: Row[]; limit: number }) {
   const matched = policies.filter((policy) => policy.matches > 0).slice(0, limit);
-  if (!matched.length) return <Muted>За период срабатываний нет.</Muted>;
+  if (!matched.length) return <Muted>{tr("За период срабатываний нет.")}</Muted>;
   return (
     <div className="dlp-rows">
       {matched.map((policy) => (
@@ -152,11 +153,11 @@ export function TopPolicies({ policies, limit }: { policies: Row[]; limit: numbe
 
 export function PeriodSelect({ days, onChange }: { days: number; onChange: (days: number) => void }) {
   return (
-    <FilterSelect emphasize={false} aria-label="Период" value={String(days)} onChange={(_, data) => onChange(Number(data.value))}>
-      <option value="1">Последние 24 часа</option>
-      <option value="7">Последние 7 дней</option>
-      <option value="30">Последние 30 дней</option>
-      <option value="90">Последние 90 дней</option>
+    <FilterSelect emphasize={false} aria-label={tr("Период")} value={String(days)} onChange={(_, data) => onChange(Number(data.value))}>
+      <option value="1">{tr("Последние 24 часа")}</option>
+      <option value="7">{tr("Последние 7 дней")}</option>
+      <option value="30">{tr("Последние 30 дней")}</option>
+      <option value="90">{tr("Последние 90 дней")}</option>
     </FilterSelect>
   );
 }

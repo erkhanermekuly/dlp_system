@@ -2,24 +2,32 @@ using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 
 /// <summary>
-/// Whom the agent believes to be its server. With DLP_SERVER_CA_FILE the agent trusts exactly the certificate
-/// authority in that file (the authority of the installation, made by «dlp-server tls-init») and nobody else — not
-/// even the authorities Windows trusts — so nothing has to be installed into the certificate store of the computer.
-/// Without it the usual Windows trust applies. The name in the certificate must match the address in either case.
+/// Whom the agent believes to be its server, and how it proves who it is. With DLP_SERVER_CA_FILE the agent trusts
+/// exactly the certificate authority in that file (the authority of the installation, made by «dlp-server tls-init»)
+/// and nobody else — not even the authorities Windows trusts — so nothing has to be installed into the certificate
+/// store of the computer. Without it the usual Windows trust applies. The name in the certificate must match the
+/// address in either case. Every TLS connection presents the client certificate of the agent once it has one
+/// (mutual TLS, AG-03; <see cref="AgentCertificate"/>).
 /// </summary>
 static class ServerTrust
 {
     public static HttpClient Client(Uri server, TimeSpan timeout)
     {
+        var handler = new SocketsHttpHandler
+        {
+            // A connection made before the certificate was issued (or renewed) is not kept for long.
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        };
+        handler.SslOptions.LocalCertificateSelectionCallback = (_, _, _, _, _) => AgentCertificate.Current!;
         string? file = Environment.GetEnvironmentVariable("DLP_SERVER_CA_FILE");
-        if (string.IsNullOrWhiteSpace(file))
-            return new HttpClient { BaseAddress = server, Timeout = timeout };
-        var roots = new X509Certificate2Collection();
-        roots.ImportFromPemFile(file);
-        if (roots.Count == 0)
-            throw new InvalidOperationException("DLP_SERVER_CA_FILE holds no certificate");
-        var handler = new SocketsHttpHandler();
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) => Valid(roots, certificate, chain, errors);
+        if (!string.IsNullOrWhiteSpace(file))
+        {
+            var roots = new X509Certificate2Collection();
+            roots.ImportFromPemFile(file);
+            if (roots.Count == 0)
+                throw new InvalidOperationException("DLP_SERVER_CA_FILE holds no certificate");
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) => Valid(roots, certificate, chain, errors);
+        }
         return new HttpClient(handler) { BaseAddress = server, Timeout = timeout };
     }
 

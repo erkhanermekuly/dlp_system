@@ -1,1789 +1,2431 @@
 {
-  "bomFormat": "CycloneDX",
-  "specVersion": "1.7",
-  "serialNumber": "urn:uuid:e6385f77-873e-457e-bebe-73ce5baff005",
-  "version": 1,
-  "metadata": {
-    "timestamp": "2026-11-12T07:15:01Z",
-    "tools": {
-      "components": [
-        {
-          "type": "application",
-          "authors": [
-            {
-              "name": "CycloneDX"
-            }
-          ],
-          "name": "CycloneDX module for .NET",
-          "version": "6.3.1.0",
-          "externalReferences": [
-            {
-              "url": "https://github.com/CycloneDX/cyclonedx-dotnet",
-              "type": "website"
-            }
-          ]
-        }
-      ]
-    },
-    "component": {
-      "type": "application",
-      "bom-ref": "UniversityDlp.Agent@0.5.0",
-      "name": "UniversityDlp.Agent",
-      "version": "0.5.0"
-    }
-  },
-  "components": [
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Data.Sqlite@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Data.Sqlite",
-      "version": "10.0.14",
-      "description": "Microsoft.Data.Sqlite is a lightweight ADO.NET provider for SQLite.\n\nCommonly Used Types:\nMicrosoft.Data.Sqlite.SqliteCommand\nMicrosoft.Data.Sqlite.SqliteConnection\nMicrosoft.Data.Sqlite.SqliteConnectionStringBuilder\nMicrosoft.Data.Sqlite.SqliteDataReader\nMicrosoft.Data.Sqlite.SqliteException\nMicrosoft.Data.Sqlite.SqliteFactory\nMicrosoft.Data.Sqlite.SqliteParameter\nMicrosoft.Data.Sqlite.SqliteTransaction",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "2B7EEE7505367688D866E0944FD17C4E5653031CC4D173A4A947E020CDBED8B8FBC899DFA0D8692E6C40A7A7922F6F3547A9DC738BA1200BD3C52A6FD6A8E054"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Data.Sqlite@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Data.Sqlite.Core",
-      "version": "10.0.14",
-      "description": "Microsoft.Data.Sqlite is a lightweight ADO.NET provider for SQLite. This package does not include a copy of the native SQLite library.\n\nCommonly Used Types:\nMicrosoft.Data.Sqlite.SqliteCommand\nMicrosoft.Data.Sqlite.SqliteConnection\nMicrosoft.Data.Sqlite.SqliteConnectionStringBuilder\nMicrosoft.Data.Sqlite.SqliteDataReader\nMicrosoft.Data.Sqlite.SqliteException\nMicrosoft.Data.Sqlite.SqliteFactory\nMicrosoft.Data.Sqlite.SqliteParameter\nMicrosoft.Data.Sqlite.SqliteTransaction",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "FC38CF6D151D909BCD2964797FE3A68F13778D3DD606535CFD3970257564834081A4A72859946B259486B1D98C811D20DE735043D7B5090740AD7EA3AE1C627C"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration",
-      "version": "10.0.14",
-      "description": "Implementation of key-value pair based configuration for Microsoft.Extensions.Configuration. Includes the memory configuration provider.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "6CE73C51E7120DDD3D4B6A4EB2BB338940AEC5F64B18DDF7BEF5202EB4A70BEE86F7A0A951C8BAA18160E1D1950F562ADF79E97085E593ACEF8EF9C009ED4CC6"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.Abstractions",
-      "version": "10.0.14",
-      "description": "Provides abstractions of key-value pair based configuration. Interfaces defined in this package are implemented by classes in Microsoft.Extensions.Configuration and other configuration packages.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "05984C9263D2DCCAD09CA14B5C69834BF81E89478B5B6A4DF6C75188B02CC5FDA0CA799242DA95AE43DB0AD019B50FC6F6A239D2BF734EB874A1F245FAB61BDB"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.Binder",
-      "version": "10.0.14",
-      "description": "Provides the functionality to bind an object to data in configuration providers for Microsoft.Extensions.Configuration. This package enables you to represent the configuration data as strongly-typed classes defined in the application code. To bind a configuration, use the Microsoft.Extensions.Configuration.ConfigurationBinder.Get extension method on the IConfiguration object. To use this package, you also need to install a package for the configuration provider, for example, Microsoft.Extensions.Configuration.Json for the JSON provider.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "90A0FA89E93AA5EA8FF7789FE2219515AB92B752E4FE248F80AC029A353C0DD97A1D878C9AEDE138DDD0A39554D9A06BF12EFB79C224ED3D728DF4EB36514B26"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.CommandLine@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.CommandLine",
-      "version": "10.0.14",
-      "description": "Command line configuration provider implementation for Microsoft.Extensions.Configuration. This package enables you to read configuration parameters from the command line arguments of your application. You can use CommandLineConfigurationExtensions.AddCommandLine extension method on IConfigurationBuilder to add the command line configuration provider to the configuration builder.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "6BB84AE7FA2EB48118D05E70505CAB0D3DFD2970A04ADFC031ADE3979AE516F285CC4CD9C32B76A2145C31287BBFD55463CC19C49CF8CA3F811268F2F174D346"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.CommandLine@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.EnvironmentVariables",
-      "version": "10.0.14",
-      "description": "Environment variables configuration provider implementation for Microsoft.Extensions.Configuration. This package enables you to read configuration parameters from environment variables. You can use EnvironmentVariablesExtensions.AddEnvironmentVariables extension method on IConfigurationBuilder to add the environment variables configuration provider to the configuration builder.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "B122BB690C262C6513F737A8A13EEE8F71B8918C308A8AC549F15A5F57C0124ABA657A716C2DE9D67598FB80D16316B780C1FB3192807AA4F86483F33C9E2E94"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.FileExtensions",
-      "version": "10.0.14",
-      "description": "Provides a base class for file-based configuration providers used with Microsoft.Extensions.Configuration and extension methods for configuring them.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "BA17E610D69AF6784096EF2BA886E1EEAD1BED33DBD4C7B09E4C5C07D45C8BFC781C3DD221442FC71C927DCA47B538C8F4695F18B83BBCD5B87A13B6818A87CF"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.Json@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.Json",
-      "version": "10.0.14",
-      "description": "JSON configuration provider implementation for Microsoft.Extensions.Configuration. This package enables you to read your application\u0027s settings from a JSON file. You can use JsonConfigurationExtensions.AddJsonFile extension method on IConfigurationBuilder to add the JSON configuration provider to the configuration builder.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "7BAB3E9AC4DBADF65396A91BBF0CA343093D7E04DD9D1457C3010B96BCA038EEF93E9BE4E6E03C6119DB2C61EF09C6D693771DC18D5C3FC6CF6188797F0752B2"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.Json@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Configuration.UserSecrets@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Configuration.UserSecrets",
-      "version": "10.0.14",
-      "description": "User secrets configuration provider implementation for Microsoft.Extensions.Configuration. User secrets mechanism enables you to override application configuration settings with values stored in the local secrets file. You can use UserSecretsConfigurationExtensions.AddUserSecrets extension method on IConfigurationBuilder to add user secrets provider to the configuration builder.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "D9C38F7A96B123BBF7131179D1D8ED08DD01A6E50158C8E94B7E5D3B116DA93E1FA2F253F126700F471BB26F11A79A4490DCB495E84977B619E39B97046D07F7"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Configuration.UserSecrets@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.DependencyInjection@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.DependencyInjection",
-      "version": "10.0.14",
-      "description": "Default implementation of dependency injection for Microsoft.Extensions.DependencyInjection.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "D7EFCD3DFBBD74C81884D96776328CC660B27274F6F712D4C1BD0B46A6AE5D74AD562E14D05A92065AAA47ABD7B632F46A5CCB0D23120A9BEBA376A49EABFF44"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.DependencyInjection@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.DependencyInjection.Abstractions",
-      "version": "10.0.14",
-      "description": "Abstractions for dependency injection.\n\nCommonly Used Types:\nMicrosoft.Extensions.DependencyInjection.IServiceCollection",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "0E2F0F1718E9D3CBCACA89E9DA96EBD85D12BE4589B7707DBFB1FFE4D11235479BBD026B138BAC4957524CCEA754842BEDC17AA1BA529B98570CC537F97E743A"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Diagnostics@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Diagnostics",
-      "version": "10.0.14",
-      "description": "This package includes the default implementation of IMeterFactory and additional extension methods to easily register it with the Dependency Injection framework.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "D45D6E3923726B5146DD1C8DC2B9C57B03673378E9743C6BB8BC2EC65D45F3EF2D5AC348EE7828FBDECB37F321580427FF481660E75E965E2C68111053FEBC9A"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Diagnostics@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Diagnostics.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Diagnostics.Abstractions",
-      "version": "10.0.14",
-      "description": "Diagnostic abstractions for Microsoft.Extensions.Diagnostics.\n\nCommonly Used Types:\nMicrosoft.Extensions.Diagnostics.Metrics.IMetricsBuilder\nMicrosoft.Extensions.Diagnostics.Metrics.IMetricsListener\nMicrosoft.Extensions.Diagnostics.Metrics.InstrumentRule\nMicrosoft.Extensions.Diagnostics.Metrics.MeterScope\nMicrosoft.Extensions.Diagnostics.Metrics.MetricsBuilderExtensions\nMicrosoft.Extensions.Diagnostics.Metrics.MetricsOptions",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "C8D7CCA68B9D69246E46224C06EBDEA15B6FE0756ABEAD95B0805D9C82647D9CBE6E9218D1C38BB7A65695307F6CB5A49C2480FBF09FAEDE1208338F563145B0"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Diagnostics.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.FileProviders.Abstractions",
-      "version": "10.0.14",
-      "description": "Abstractions of files and directories.\n\nCommonly Used Types:\nMicrosoft.Extensions.FileProviders.IDirectoryContents\nMicrosoft.Extensions.FileProviders.IFileInfo\nMicrosoft.Extensions.FileProviders.IFileProvider",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "FFFFA38FABA057224BD84498042239E0FECF58C8E78420483A97F99D288FE35F3BD0A40152C231D154BE61A118F194C324EF78AD6A9E0049137FC523EEA0DCA5"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.FileProviders.Physical",
-      "version": "10.0.14",
-      "description": "File provider for physical files for Microsoft.Extensions.FileProviders.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "88D3A72957468D1B55AA42CC1882A068FDC460EEDB5F0B12D2CF5F20249E79843BD31AABADD8E1F5E803D4B4DC2109D3D375EF64A1065E11DAD287D99CCAF789"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.FileSystemGlobbing@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.FileSystemGlobbing",
-      "version": "10.0.14",
-      "description": "File system globbing to find files matching a specified pattern.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "8D7AEEE240053B18FB25E77650CB186F641E548A8E3C6CF44A9EFB72B94D3A95626CCCEB6B28B072C27C4E97FCF588B0C56890E1B07CF6294CAC7AFECD010243"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.FileSystemGlobbing@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Hosting@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Hosting",
-      "version": "10.0.14",
-      "description": "Hosting and startup infrastructures for applications.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "338F85B36A130F080AA2A18A856D74727E2785D052A673925A774003A55A83F71F788131949D01131BFFA27CB6742E8781ECD8DB7B8D3975E866EC72E97026A5"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Hosting@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Hosting.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Hosting.Abstractions",
-      "version": "10.0.14",
-      "description": "Hosting and startup abstractions for applications.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "9C19830AC4FA0763568F0E97967C42EFE8AA43D02C909C6CA99E4033C5460179D1317298A6A8F9BCDCEF8E47D55ACC5272E64F54D6EF6679D629F450883AD860"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Hosting.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Hosting.WindowsServices@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Hosting.WindowsServices",
-      "version": "10.0.14",
-      "description": ".NET hosting infrastructure for Windows Services.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "3BD3B42C2789912A7624C58AFA086F83AE626D24C6ACE90E6FF0537710AF2108EA5237511EBD1603BA11E24CFACDE3B8FC9085EB88CF60AE0F3005552DDB9C97"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Hosting.WindowsServices@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging",
-      "version": "10.0.14",
-      "description": "Logging infrastructure default implementation for Microsoft.Extensions.Logging.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "4AEEF54A8B42625EAC1D45E06BC22B9069071ABF8D7A4A8F9D77771BE6EA0CE16E699B37D54A6BA98A27CB8B44AF859C40EAA2B8C5EC57E54BA436B08BA6D049"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.Abstractions",
-      "version": "10.0.14",
-      "description": "Logging abstractions for Microsoft.Extensions.Logging.\n\nCommonly Used Types:\nMicrosoft.Extensions.Logging.ILogger\nMicrosoft.Extensions.Logging.ILoggerFactory\nMicrosoft.Extensions.Logging.ILogger\u003CTCategoryName\u003E\nMicrosoft.Extensions.Logging.LogLevel\nMicrosoft.Extensions.Logging.Logger\u003CT\u003E\nMicrosoft.Extensions.Logging.LoggerMessage\nMicrosoft.Extensions.Logging.Abstractions.NullLogger",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "031410D6907366EAF84A4462C504A45E96CCDCFFE4047F414BE5EF3AC860923C346E16BEF7CD57EB647DCEFB35183E56DC054240D11F9B923CFE189C0D24E8B9"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.Configuration@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.Configuration",
-      "version": "10.0.14",
-      "description": "Configuration support for Microsoft.Extensions.Logging.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "1CBDF8329CB928D05BFD0B0C7DDED6448478A55A41F870D7E4493CCC4B8E2AFA8F8FFABFB071A35B37EE75B884F4928C8B5B094F2FECF30E87CA34DDCD008AA4"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.Configuration@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.Console@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.Console",
-      "version": "10.0.14",
-      "description": "Console logger provider implementation for Microsoft.Extensions.Logging.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "3F1DECF62A56BC89D75C069934F1AD82C38544C4DF1552E0CC4B377181A3AFAD96F78C495166C1B8C4F373EF51AF866187FDBD4082F7C402F9C29847CD406CA1"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.Console@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.Debug@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.Debug",
-      "version": "10.0.14",
-      "description": "Debug output logger provider implementation for Microsoft.Extensions.Logging. This logger logs messages to a debugger monitor by writing messages with System.Diagnostics.Debug.WriteLine().",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "DE45DAFA1E8F0BFA88386D73474DC385390C9EAB25C3C961E70DCE44C0B2E8222E56A1C6B4BC0B63A911EEF62B34FDD440007ADDE22B8E6A94270802F7F0F18A"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.Debug@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.EventLog@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.EventLog",
-      "version": "10.0.14",
-      "description": "Windows Event Log logger provider implementation for Microsoft.Extensions.Logging.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "BA68F49F647FE961D5FC943D868A2FF532AD4119BC20590599BA1199B50BE066C9789C798D001703D0506B5AC00A635F825890E339D4DBF8404B76A8A40E8951"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.EventLog@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Logging.EventSource@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Logging.EventSource",
-      "version": "10.0.14",
-      "description": "EventSource/EventListener logger provider implementation for Microsoft.Extensions.Logging.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "427950CCB5473ED7E7271085E4B754F2CEDF5184AFD746D5CB037B561017DCE527D2DD327F8C6C2E97AA56DED627A3640D9BE0B7FF716ABA047A5FFF7A98508E"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Logging.EventSource@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Options",
-      "version": "10.0.14",
-      "description": "Provides a strongly typed way of specifying and accessing settings using dependency injection.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "350265139E5AA1EB4425D7181E3D09333C3E3FD6FA4E80F259DDC49F5AA74E0DF7710A66031D0F4AA71DA392A8A49CDF1D69D4D2C253469ED18985D22BB5BD28"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Options.ConfigurationExtensions@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Options.ConfigurationExtensions",
-      "version": "10.0.14",
-      "description": "Provides additional configuration specific functionality related to Options.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "2AE0A265850CC236C29987A09FAC2017926449BE1238316CF74445D08AB652597B6FF44A67796FDD527C1E3B1C5FD665573CF65DC588059AD7FAE32C7A489F17"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Options.ConfigurationExtensions@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "Microsoft.Extensions.Primitives",
-      "version": "10.0.14",
-      "description": "Primitives shared by framework extensions. Commonly used types include:\n\nCommonly Used Types:\nMicrosoft.Extensions.Primitives.IChangeToken\nMicrosoft.Extensions.Primitives.StringValues\nMicrosoft.Extensions.Primitives.StringSegment",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "89300B96490FB223AD78C32FB6008D617E5D2D20610FD23FE686B9D196CA23D57B9DDC29F49FE408A192743D1611EC45766FAF733314741758D9638BAC697C98"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/PdfPig@0.1.16",
-      "authors": [
-        {
-          "name": "UglyToad"
-        }
-      ],
-      "name": "PdfPig",
-      "version": "0.1.16",
-      "description": "Reads text content from PDF documents and supports document creation. Apache 2.0 licensed.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "7253C047AEB4BBBA063063B4F88E0902ADE896BB1B21C28EDA6DC9B40B8EA30F886D2EB63F27E1D341859C6D743609769E2CD34B9F83B024A59DD5BAB0BBCD05"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "purl": "pkg:nuget/PdfPig@0.1.16",
-      "externalReferences": [
-        {
-          "url": "https://github.com/UglyToad/PdfPig",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/UglyToad/PdfPig",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLite@3.53.4",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLite",
-      "version": "3.53.4",
-      "description": "This package contains builds of the native SQLite code for various platforms.  \n    These builds have \u0022e_sqlite3\u0022 as the base name.  The first three numbers in the version number of this package indicate the version of SQLite that was used to build it.  The fourth number, if there is one, is incremented as needed for packaging-specific changes.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "81D145648BACFF3B4C8CD1794DF9956C47B229264467AA7001EA9A306E429CEB2855EC9296509541C82FC3C9BCFF04617AB3E86169932700BDAD5B0C03C482EF"
-        }
-      ],
-      "copyright": "Copyright 2014-2026 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLite@3.53.4",
-      "externalReferences": [
-        {
-          "url": "https://sqlite.org/",
-          "type": "website"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLitePCLRaw.bundle_e_sqlite3",
-      "version": "3.0.5",
-      "description": "This \u0027batteries-included\u0027 bundle brings in SQLitePCLRaw.core and the necessary stuff for certain common use cases.  Call SQLitePCL.Batteries.Init().",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "12F980014C25F0C3E20C7B331418933FC84C7635B65597CEAB09C20EA00C055043C866BEF8614EA6BC38D7A484D8FF339D4387BBE760BC892F4E2702CD23AB2F"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "copyright": "Copyright 2014-2026 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
-      "externalReferences": [
-        {
-          "url": "https://github.com/ericsink/SQLitePCL.raw",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLitePCLRaw.config.e_sqlite3",
-      "version": "3.0.5",
-      "description": "This package sets the configuration for using e_sqlite3 but does not bring in that native library itself.  It\u0027s like bundle_e_sqlite3, except it\u0027s hollow.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "0A25E95EE323DDFEB8FC920D26551B4AFED854A3D9DDA833C3507331AB2043E0C9F16D62C2100560373AFC20E54D3F69F42ABDD6DA6E75EF7DCC0EA861B5AF12"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "copyright": "Copyright 2014-2026 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5",
-      "externalReferences": [
-        {
-          "url": "https://github.com/ericsink/SQLitePCL.raw",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLitePCLRaw.core@3.0.5",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLitePCLRaw.core",
-      "version": "3.0.5",
-      "description": "SQLitePCLRaw is a Portable Class Library (PCL) for low-level (raw) access to SQLite.  This package does not provide an API which is friendly to app developers.  Rather, it provides an API which handles platform and configuration issues, upon which a friendlier API can be built.  In order to use this package, you will need to also add one of the SQLitePCLRaw.provider.* packages and call raw.SetProvider().",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "24209D65527E0F82BB4E151B610195D39CB4732891CE1F0E2BA0965371DA381F1E636CD9256AE7DC5B76C604E36D33B7CA63AFDE09E6A8A40A9B2FCB5F01AA03"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "copyright": "Copyright 2014-2025 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLitePCLRaw.core@3.0.5",
-      "externalReferences": [
-        {
-          "url": "https://github.com/ericsink/SQLitePCL.raw",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLitePCLRaw.lib.e_sqlite3@3.53.3",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLitePCLRaw.lib.e_sqlite3",
-      "version": "3.53.3",
-      "description": "This package contains builds of the native SQLite code for various platforms.  \n    These builds have \u0022e_sqlite3\u0022 as the base name.  The first three numbers in the version number of this package indicate the version of SQLite that was used to build it.  The fourth number, if there is one, is incremented as needed for packaging-specific changes.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "2F6B8C9C423466170C61214D19119DE9AC5E464479F0D89ADE08DAFFA4B2BCB4CD25EB316B66107F64D921E663223D8C158B05AE15F6A53962362DCE8F64F840"
-        }
-      ],
-      "copyright": "Copyright 2014-2026 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLitePCLRaw.lib.e_sqlite3@3.53.3",
-      "externalReferences": [
-        {
-          "url": "https://sqlite.org/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/sourcegear/sqlite-builds",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5",
-      "authors": [
-        {
-          "name": "Eric Sink"
-        }
-      ],
-      "name": "SQLitePCLRaw.provider.e_sqlite3",
-      "version": "3.0.5",
-      "description": "SQLitePCLRaw is a Portable Class Library (PCL) for low-level (raw) access to SQLite.  Packages named \u0027SQLitePCLRaw.provider.*\u0027 (like this one) are \u0027plugins\u0027 that allow SQLitePCLRaw.core to access the native SQLite library.  This provider does DllImport of \u0027e_sqlite3\u0027, the SQLite builds provided with SQLitePCLRaw.",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "716EE95A124695CE5B2E2C834509E66991585B5AD1843B4CC6D135FE078DFE2D2E867A2E83978DEF09B8691833370803251F792537E59203455054AC24F82CC9"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "Apache-2.0"
-          }
-        }
-      ],
-      "copyright": "Copyright 2014-2025 SourceGear, LLC",
-      "purl": "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5",
-      "externalReferences": [
-        {
-          "url": "https://github.com/ericsink/SQLitePCL.raw",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/System.Management@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "System.Management",
-      "version": "10.0.14",
-      "description": "Provides access to a rich set of management information and management events about the system, devices, and applications instrumented to the Windows Management Instrumentation (WMI) infrastructure.\n\nCommonly Used Types:\nSystem.Management.ManagementClass\nSystem.Management.ManagementObject\nSystem.Management.SelectQuery",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "3E1973C620866089AC4D1838A88CDC4A3DA6309A01D7623CD89B24C8032F7CD853C6B05E4ED770B40A2FC61630BCB3F78F2067C30205DF1435FE84BDCFB186E5"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/System.Management@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/System.ServiceProcess.ServiceController@10.0.14",
-      "authors": [
-        {
-          "name": "Microsoft"
-        }
-      ],
-      "name": "System.ServiceProcess.ServiceController",
-      "version": "10.0.14",
-      "description": "Provides the System.ServiceProcess.ServiceController class, which allows you to connect to a Windows service, manipulate it, or get information about it.\n\nCommonly Used Types:\nSystem.ServiceProcess.ServiceController\nSystem.ServiceProcess.ServiceControllerStatus\nSystem.ServiceProcess.ServiceType",
-      "scope": "required",
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "793616E1132D7076DF93027CE2076F448A475FEC706F958361203DAD65D10DD11527BA690514E4142B2205F127DF1C5181D7299FE1C704DD3CEFB558C7BB5C41"
-        }
-      ],
-      "licenses": [
-        {
-          "license": {
-            "id": "MIT"
-          }
-        }
-      ],
-      "copyright": "\u00A9 Microsoft Corporation. All rights reserved.",
-      "purl": "pkg:nuget/System.ServiceProcess.ServiceController@10.0.14",
-      "externalReferences": [
-        {
-          "url": "https://dot.net/",
-          "type": "website"
-        },
-        {
-          "url": "https://github.com/dotnet/dotnet",
-          "type": "vcs"
-        }
-      ]
-    }
-  ],
-  "dependencies": [
-    {
-      "ref": "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/SQLitePCLRaw.core@3.0.5"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Data.Sqlite@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.14",
-        "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
-        "pkg:nuget/SQLitePCLRaw.core@3.0.5"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.CommandLine@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.Json@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration.UserSecrets@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Json@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.DependencyInjection@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Diagnostics.Abstractions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Diagnostics@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Diagnostics.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options.ConfigurationExtensions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileSystemGlobbing@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.FileSystemGlobbing@10.0.14",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Hosting.Abstractions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Diagnostics.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Hosting.WindowsServices@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Hosting@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.EventLog@10.0.14",
-        "pkg:nuget/System.ServiceProcess.ServiceController@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Hosting@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.CommandLine@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.EnvironmentVariables@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.FileExtensions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Json@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.UserSecrets@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Diagnostics@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.FileProviders.Physical@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Hosting.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Console@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Debug@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.EventLog@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.EventSource@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.Configuration@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options.ConfigurationExtensions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.Console@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Configuration@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.Debug@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.EventLog@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging.EventSource@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Logging@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Logging.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Options.ConfigurationExtensions@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.Configuration.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Configuration.Binder@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Options@10.0.14",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Extensions.DependencyInjection.Abstractions@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/Microsoft.Extensions.Primitives@10.0.14",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/PdfPig@0.1.16",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/SQLite@3.53.4",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
-      "dependsOn": [
-        "pkg:nuget/SQLite@3.53.4",
-        "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5",
-      "dependsOn": [
-        "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/SQLitePCLRaw.core@3.0.5",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/SQLitePCLRaw.lib.e_sqlite3@3.53.3",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5",
-      "dependsOn": [
-        "pkg:nuget/SQLitePCLRaw.core@3.0.5"
-      ]
-    },
-    {
-      "ref": "pkg:nuget/System.Management@10.0.14",
-      "dependsOn": []
-    },
-    {
-      "ref": "pkg:nuget/System.ServiceProcess.ServiceController@10.0.14",
-      "dependsOn": []
-    },
-    {
-      "ref": "UniversityDlp.Agent@0.5.0",
-      "dependsOn": [
-        "pkg:nuget/Microsoft.Data.Sqlite@10.0.14",
-        "pkg:nuget/Microsoft.Extensions.Hosting.WindowsServices@10.0.14",
-        "pkg:nuget/PdfPig@0.1.16",
-        "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
-        "pkg:nuget/SQLitePCLRaw.lib.e_sqlite3@3.53.3",
-        "pkg:nuget/System.Management@10.0.14"
-      ]
-    }
-  ]
+    "bomFormat":  "CycloneDX",
+    "specVersion":  "1.6",
+    "serialNumber":  "urn:uuid:2aa2088e-ed63-457c-b565-4d3239464dcf",
+    "version":  1,
+    "metadata":  {
+                     "timestamp":  "2026-11-17T11:26:06Z",
+                     "component":  {
+                                       "type":  "application",
+                                       "name":  "dlp-agent",
+                                       "version":  "0.9.0",
+                                       "description":  "University DLP agent for Windows (Rust)"
+                                   }
+                 },
+    "components":  [
+                       {
+                           "type":  "library",
+                           "name":  "ahash",
+                           "version":  "0.8.12",
+                           "purl":  "pkg:cargo/ahash@0.8.12",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/tkaitchuck/ahash"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "aho-corasick",
+                           "version":  "1.1.5",
+                           "purl":  "pkg:cargo/aho-corasick@1.1.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unlicense OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/BurntSushi/aho-corasick"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "asn1-rs",
+                           "version":  "0.6.2",
+                           "purl":  "pkg:cargo/asn1-rs@0.6.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/asn1-rs.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "asn1-rs-derive",
+                           "version":  "0.5.1",
+                           "purl":  "pkg:cargo/asn1-rs-derive@0.5.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/asn1-rs.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "asn1-rs-impl",
+                           "version":  "0.2.0",
+                           "purl":  "pkg:cargo/asn1-rs-impl@0.2.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/asn1-rs.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "autocfg",
+                           "version":  "1.5.1",
+                           "purl":  "pkg:cargo/autocfg@1.5.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/cuviper/autocfg"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "base64",
+                           "version":  "0.22.1",
+                           "purl":  "pkg:cargo/base64@0.22.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/marshallpierce/rust-base64"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "bitflags",
+                           "version":  "2.13.2",
+                           "purl":  "pkg:cargo/bitflags@2.13.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/bitflags/bitflags"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "cc",
+                           "version":  "1.11.2",
+                           "purl":  "pkg:cargo/cc@1.11.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/cc-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "cfg-if",
+                           "version":  "1.0.5",
+                           "purl":  "pkg:cargo/cfg-if@1.0.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/cfg-if"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "chrono",
+                           "version":  "0.4.45",
+                           "purl":  "pkg:cargo/chrono@0.4.45",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/chronotope/chrono"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "data-encoding",
+                           "version":  "2.11.1",
+                           "purl":  "pkg:cargo/data-encoding@2.11.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/ia0/data-encoding"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "deranged",
+                           "version":  "0.5.9",
+                           "purl":  "pkg:cargo/deranged@0.5.9",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/jhpratt/deranged"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "der-parser",
+                           "version":  "9.0.0",
+                           "purl":  "pkg:cargo/der-parser@9.0.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/der-parser.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "displaydoc",
+                           "version":  "0.2.7",
+                           "purl":  "pkg:cargo/displaydoc@0.2.7",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/yaahc/displaydoc"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "equivalent",
+                           "version":  "1.0.3",
+                           "purl":  "pkg:cargo/equivalent@1.0.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/indexmap-rs/equivalent"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "fallible-iterator",
+                           "version":  "0.3.0",
+                           "purl":  "pkg:cargo/fallible-iterator@0.3.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/sfackler/rust-fallible-iterator"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "fallible-streaming-iterator",
+                           "version":  "0.1.9",
+                           "purl":  "pkg:cargo/fallible-streaming-iterator@0.1.9",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/sfackler/fallible-streaming-iterator"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "find-msvc-tools",
+                           "version":  "0.1.15",
+                           "purl":  "pkg:cargo/find-msvc-tools@0.1.15",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/cc-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "foldhash",
+                           "version":  "0.2.0",
+                           "purl":  "pkg:cargo/foldhash@0.2.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Zlib"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/orlp/foldhash"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "form_urlencoded",
+                           "version":  "1.2.2",
+                           "purl":  "pkg:cargo/form_urlencoded@1.2.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/servo/rust-url"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-channel",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-channel@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-core",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-core@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-executor",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-executor@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-io",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-io@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-macro",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-macro@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-sink",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-sink@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-task",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-task@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "futures-util",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/futures-util@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/futures-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "getrandom",
+                           "version":  "0.2.17",
+                           "purl":  "pkg:cargo/getrandom@0.2.17",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-random/getrandom"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "getrandom",
+                           "version":  "0.4.3",
+                           "purl":  "pkg:cargo/getrandom@0.4.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-random/getrandom"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "hashbrown",
+                           "version":  "0.14.5",
+                           "purl":  "pkg:cargo/hashbrown@0.14.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/hashbrown"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "hashbrown",
+                           "version":  "0.17.1",
+                           "purl":  "pkg:cargo/hashbrown@0.17.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/hashbrown"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "hashlink",
+                           "version":  "0.9.1",
+                           "purl":  "pkg:cargo/hashlink@0.9.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/kyren/hashlink"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_collections",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_collections@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_locale_core",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_locale_core@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_normalizer",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_normalizer@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_normalizer_data",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_normalizer_data@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_properties",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_properties@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_properties_data",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_properties_data@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "icu_provider",
+                           "version":  "2.4.0",
+                           "purl":  "pkg:cargo/icu_provider@2.4.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "idna",
+                           "version":  "1.1.0",
+                           "purl":  "pkg:cargo/idna@1.1.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/servo/rust-url/"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "idna_adapter",
+                           "version":  "1.2.2",
+                           "purl":  "pkg:cargo/idna_adapter@1.2.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/hsivonen/idna_adapter"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "indexmap",
+                           "version":  "2.14.2",
+                           "purl":  "pkg:cargo/indexmap@2.14.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/indexmap-rs/indexmap"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "itoa",
+                           "version":  "1.0.19",
+                           "purl":  "pkg:cargo/itoa@1.0.19",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/itoa"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "jpeg-encoder",
+                           "version":  "0.6.1",
+                           "purl":  "pkg:cargo/jpeg-encoder@0.6.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "(MIT OR Apache-2.0) AND IJG"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/vstroebel/jpeg-encoder"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "lazy_static",
+                           "version":  "1.5.1",
+                           "purl":  "pkg:cargo/lazy_static@1.5.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang-nursery/lazy-static.rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "libsqlite3-sys",
+                           "version":  "0.30.1",
+                           "purl":  "pkg:cargo/libsqlite3-sys@0.30.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusqlite/rusqlite"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "litemap",
+                           "version":  "0.8.3",
+                           "purl":  "pkg:cargo/litemap@0.8.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "log",
+                           "version":  "0.4.35",
+                           "purl":  "pkg:cargo/log@0.4.35",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/log"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "memchr",
+                           "version":  "2.8.3",
+                           "purl":  "pkg:cargo/memchr@2.8.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unlicense OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/BurntSushi/memchr"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "minimal-lexical",
+                           "version":  "0.2.1",
+                           "purl":  "pkg:cargo/minimal-lexical@0.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/Alexhuszagh/minimal-lexical"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "nom",
+                           "version":  "7.1.3",
+                           "purl":  "pkg:cargo/nom@7.1.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/Geal/nom"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "num-bigint",
+                           "version":  "0.4.8",
+                           "purl":  "pkg:cargo/num-bigint@0.4.8",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-num/num-bigint"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "num-conv",
+                           "version":  "0.2.2",
+                           "purl":  "pkg:cargo/num-conv@0.2.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/jhpratt/num-conv"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "num-integer",
+                           "version":  "0.1.47",
+                           "purl":  "pkg:cargo/num-integer@0.1.47",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-num/num-integer"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "num-traits",
+                           "version":  "0.2.19",
+                           "purl":  "pkg:cargo/num-traits@0.2.19",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-num/num-traits"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "oid-registry",
+                           "version":  "0.7.1",
+                           "purl":  "pkg:cargo/oid-registry@0.7.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/oid-registry.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "once_cell",
+                           "version":  "1.21.4",
+                           "purl":  "pkg:cargo/once_cell@1.21.4",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/matklad/once_cell"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "percent-encoding",
+                           "version":  "2.3.2",
+                           "purl":  "pkg:cargo/percent-encoding@2.3.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/servo/rust-url/"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "pin-project-lite",
+                           "version":  "0.2.17",
+                           "purl":  "pkg:cargo/pin-project-lite@0.2.17",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/taiki-e/pin-project-lite"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "pkg-config",
+                           "version":  "0.3.34",
+                           "purl":  "pkg:cargo/pkg-config@0.3.34",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/pkg-config-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "potential_utf",
+                           "version":  "0.1.6",
+                           "purl":  "pkg:cargo/potential_utf@0.1.6",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "powerfmt",
+                           "version":  "0.2.1",
+                           "purl":  "pkg:cargo/powerfmt@0.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/jhpratt/powerfmt"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "proc-macro2",
+                           "version":  "1.0.107",
+                           "purl":  "pkg:cargo/proc-macro2@1.0.107",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/proc-macro2"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "quote",
+                           "version":  "1.0.47",
+                           "purl":  "pkg:cargo/quote@1.0.47",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/quote"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "regex",
+                           "version":  "1.13.1",
+                           "purl":  "pkg:cargo/regex@1.13.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/regex"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "regex-automata",
+                           "version":  "0.4.18",
+                           "purl":  "pkg:cargo/regex-automata@0.4.18",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/regex"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "regex-syntax",
+                           "version":  "0.8.11",
+                           "purl":  "pkg:cargo/regex-syntax@0.8.11",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rust-lang/regex"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "ring",
+                           "version":  "0.17.14",
+                           "purl":  "pkg:cargo/ring@0.17.14",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 AND ISC"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/briansmith/ring"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rusqlite",
+                           "version":  "0.32.1",
+                           "purl":  "pkg:cargo/rusqlite@0.32.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusqlite/rusqlite"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rusticata-macros",
+                           "version":  "4.1.0",
+                           "purl":  "pkg:cargo/rusticata-macros@4.1.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/rusticata-macros.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rustls",
+                           "version":  "0.23.46",
+                           "purl":  "pkg:cargo/rustls@0.23.46",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR ISC OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/rustls"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rustls-native-certs",
+                           "version":  "0.8.5",
+                           "purl":  "pkg:cargo/rustls-native-certs@0.8.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR ISC OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/rustls-native-certs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rustls-pki-types",
+                           "version":  "1.16.0",
+                           "purl":  "pkg:cargo/rustls-pki-types@1.16.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/pki-types"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "rustls-webpki",
+                           "version":  "0.103.17",
+                           "purl":  "pkg:cargo/rustls-webpki@0.103.17",
+                           "licenses":  [
+                                            {
+                                                "expression":  "ISC"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/webpki"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "schannel",
+                           "version":  "0.1.30",
+                           "purl":  "pkg:cargo/schannel@0.1.30",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/steffengy/schannel-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "serde",
+                           "version":  "1.0.229",
+                           "purl":  "pkg:cargo/serde@1.0.229",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/serde-rs/serde"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "serde_core",
+                           "version":  "1.0.229",
+                           "purl":  "pkg:cargo/serde_core@1.0.229",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/serde-rs/serde"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "serde_derive",
+                           "version":  "1.0.229",
+                           "purl":  "pkg:cargo/serde_derive@1.0.229",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/serde-rs/serde"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "serde_json",
+                           "version":  "1.0.154",
+                           "purl":  "pkg:cargo/serde_json@1.0.154",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/serde-rs/json"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "shlex",
+                           "version":  "2.0.1",
+                           "purl":  "pkg:cargo/shlex@2.0.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/comex/rust-shlex"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "slab",
+                           "version":  "0.4.12",
+                           "purl":  "pkg:cargo/slab@0.4.12",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/tokio-rs/slab"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "smallvec",
+                           "version":  "1.16.5",
+                           "purl":  "pkg:cargo/smallvec@1.16.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/servo/rust-smallvec"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "stable_deref_trait",
+                           "version":  "1.2.1",
+                           "purl":  "pkg:cargo/stable_deref_trait@1.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/storyyeller/stable_deref_trait"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "subtle",
+                           "version":  "2.6.1",
+                           "purl":  "pkg:cargo/subtle@2.6.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "BSD-3-Clause"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dalek-cryptography/subtle"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "syn",
+                           "version":  "2.0.119",
+                           "purl":  "pkg:cargo/syn@2.0.119",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/syn"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "syn",
+                           "version":  "3.0.10",
+                           "purl":  "pkg:cargo/syn@3.0.10",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/syn"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "synstructure",
+                           "version":  "0.13.2",
+                           "purl":  "pkg:cargo/synstructure@0.13.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/mystor/synstructure"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "synstructure",
+                           "version":  "0.14.0",
+                           "purl":  "pkg:cargo/synstructure@0.14.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/mystor/synstructure"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "thiserror",
+                           "version":  "1.0.69",
+                           "purl":  "pkg:cargo/thiserror@1.0.69",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/thiserror"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "thiserror",
+                           "version":  "2.0.21",
+                           "purl":  "pkg:cargo/thiserror@2.0.21",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/thiserror"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "thiserror-impl",
+                           "version":  "1.0.69",
+                           "purl":  "pkg:cargo/thiserror-impl@1.0.69",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/thiserror"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "thiserror-impl",
+                           "version":  "2.0.21",
+                           "purl":  "pkg:cargo/thiserror-impl@2.0.21",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/thiserror"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "time",
+                           "version":  "0.3.55",
+                           "purl":  "pkg:cargo/time@0.3.55",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/time-rs/time"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "time-core",
+                           "version":  "0.1.9",
+                           "purl":  "pkg:cargo/time-core@0.1.9",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/time-rs/time"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "time-macros",
+                           "version":  "0.2.32",
+                           "purl":  "pkg:cargo/time-macros@0.2.32",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/time-rs/time"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "tinystr",
+                           "version":  "0.8.5",
+                           "purl":  "pkg:cargo/tinystr@0.8.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "unicode-ident",
+                           "version":  "1.0.27",
+                           "purl":  "pkg:cargo/unicode-ident@1.0.27",
+                           "licenses":  [
+                                            {
+                                                "expression":  "(MIT OR Apache-2.0) AND Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/unicode-ident"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "untrusted",
+                           "version":  "0.9.0",
+                           "purl":  "pkg:cargo/untrusted@0.9.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "ISC"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/briansmith/untrusted"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "ureq",
+                           "version":  "2.12.1",
+                           "purl":  "pkg:cargo/ureq@2.12.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/algesten/ureq"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "url",
+                           "version":  "2.5.8",
+                           "purl":  "pkg:cargo/url@2.5.8",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/servo/rust-url"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "utf_types",
+                           "version":  "1.0.0",
+                           "purl":  "pkg:cargo/utf_types@1.0.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/hsivonen/utf_types"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "utf8_iter",
+                           "version":  "1.1.0",
+                           "purl":  "pkg:cargo/utf8_iter@1.1.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/hsivonen/utf8_iter"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "uuid",
+                           "version":  "1.29.3",
+                           "purl":  "pkg:cargo/uuid@1.29.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/uuid-rs/uuid"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "vcpkg",
+                           "version":  "0.2.15",
+                           "purl":  "pkg:cargo/vcpkg@0.2.15",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/mcgoo/vcpkg-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "version_check",
+                           "version":  "0.9.5",
+                           "purl":  "pkg:cargo/version_check@0.9.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT/Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/SergioBenitez/version_check"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "webpki-roots",
+                           "version":  "0.26.11",
+                           "purl":  "pkg:cargo/webpki-roots@0.26.11",
+                           "licenses":  [
+                                            {
+                                                "expression":  "CDLA-Permissive-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/webpki-roots"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "webpki-roots",
+                           "version":  "1.0.12",
+                           "purl":  "pkg:cargo/webpki-roots@1.0.12",
+                           "licenses":  [
+                                            {
+                                                "expression":  "CDLA-Permissive-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rustls/webpki-roots"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "widestring",
+                           "version":  "1.2.1",
+                           "purl":  "pkg:cargo/widestring@1.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/VoidStarKat/widestring-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows",
+                           "version":  "0.61.3",
+                           "purl":  "pkg:cargo/windows@0.61.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows_x86_64_msvc",
+                           "version":  "0.52.6",
+                           "purl":  "pkg:cargo/windows_x86_64_msvc@0.52.6",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-collections",
+                           "version":  "0.2.0",
+                           "purl":  "pkg:cargo/windows-collections@0.2.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-core",
+                           "version":  "0.61.2",
+                           "purl":  "pkg:cargo/windows-core@0.61.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-future",
+                           "version":  "0.2.1",
+                           "purl":  "pkg:cargo/windows-future@0.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-implement",
+                           "version":  "0.60.2",
+                           "purl":  "pkg:cargo/windows-implement@0.60.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-interface",
+                           "version":  "0.59.3",
+                           "purl":  "pkg:cargo/windows-interface@0.59.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-link",
+                           "version":  "0.1.3",
+                           "purl":  "pkg:cargo/windows-link@0.1.3",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-link",
+                           "version":  "0.2.1",
+                           "purl":  "pkg:cargo/windows-link@0.2.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-numerics",
+                           "version":  "0.2.0",
+                           "purl":  "pkg:cargo/windows-numerics@0.2.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-result",
+                           "version":  "0.3.4",
+                           "purl":  "pkg:cargo/windows-result@0.3.4",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-service",
+                           "version":  "0.8.1",
+                           "purl":  "pkg:cargo/windows-service@0.8.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/mullvad/windows-service-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-strings",
+                           "version":  "0.4.2",
+                           "purl":  "pkg:cargo/windows-strings@0.4.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-sys",
+                           "version":  "0.59.0",
+                           "purl":  "pkg:cargo/windows-sys@0.59.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-sys",
+                           "version":  "0.61.2",
+                           "purl":  "pkg:cargo/windows-sys@0.61.2",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-targets",
+                           "version":  "0.52.6",
+                           "purl":  "pkg:cargo/windows-targets@0.52.6",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "windows-threading",
+                           "version":  "0.1.0",
+                           "purl":  "pkg:cargo/windows-threading@0.1.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/microsoft/windows-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "winreg",
+                           "version":  "0.55.0",
+                           "purl":  "pkg:cargo/winreg@0.55.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/gentoo90/winreg-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "wmi",
+                           "version":  "0.16.0",
+                           "purl":  "pkg:cargo/wmi@0.16.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/ohadravid/wmi-rs"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "writeable",
+                           "version":  "0.6.4",
+                           "purl":  "pkg:cargo/writeable@0.6.4",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "x509-parser",
+                           "version":  "0.16.0",
+                           "purl":  "pkg:cargo/x509-parser@0.16.0",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT OR Apache-2.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/rusticata/x509-parser.git"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "yoke",
+                           "version":  "0.8.4",
+                           "purl":  "pkg:cargo/yoke@0.8.4",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "yoke-derive",
+                           "version":  "0.8.4",
+                           "purl":  "pkg:cargo/yoke-derive@0.8.4",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerocopy",
+                           "version":  "0.8.63",
+                           "purl":  "pkg:cargo/zerocopy@0.8.63",
+                           "licenses":  [
+                                            {
+                                                "expression":  "BSD-2-Clause OR Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/google/zerocopy"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerofrom",
+                           "version":  "0.1.8",
+                           "purl":  "pkg:cargo/zerofrom@0.1.8",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerofrom-derive",
+                           "version":  "0.1.8",
+                           "purl":  "pkg:cargo/zerofrom-derive@0.1.8",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zeroize",
+                           "version":  "1.9.1",
+                           "purl":  "pkg:cargo/zeroize@1.9.1",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Apache-2.0 OR MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/RustCrypto/utils"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerotrie",
+                           "version":  "0.2.5",
+                           "purl":  "pkg:cargo/zerotrie@0.2.5",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerovec",
+                           "version":  "0.11.9",
+                           "purl":  "pkg:cargo/zerovec@0.11.9",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zerovec-derive",
+                           "version":  "0.11.7",
+                           "purl":  "pkg:cargo/zerovec-derive@0.11.7",
+                           "licenses":  [
+                                            {
+                                                "expression":  "Unicode-3.0"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/unicode-org/icu4x"
+                                                      }
+                                                  ]
+                       },
+                       {
+                           "type":  "library",
+                           "name":  "zmij",
+                           "version":  "1.0.23",
+                           "purl":  "pkg:cargo/zmij@1.0.23",
+                           "licenses":  [
+                                            {
+                                                "expression":  "MIT"
+                                            }
+                                        ],
+                           "externalReferences":  [
+                                                      {
+                                                          "type":  "vcs",
+                                                          "url":  "https://github.com/dtolnay/zmij"
+                                                      }
+                                                  ]
+                       }
+                   ]
 }

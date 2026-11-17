@@ -45,5 +45,11 @@ New-ItemProperty -Path $serviceKey -Name Environment -PropertyType MultiString -
 # Ordinary Windows service recovery: restart after 1 min, 1 min, then every 5 min; the failure counter resets daily.
 & sc.exe failure UniversityDlpAgent reset= 86400 actions= restart/60000/restart/60000/restart/300000 | Out-Null
 if($LASTEXITCODE -ne 0){throw 'Failed to configure service recovery'}
+# Self-protection (ТЗ 2.1, SP-02): a hardened service descriptor so a standard user cannot stop, start or delete the
+# service. SYSTEM and the local Administrators keep full control, so the SCM recovery and the verified update workflow
+# still manage it; the agent sets the same descriptor itself at runtime, this makes it so from the first start.
+$hardenedSddl='D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCLCSWRPWPDTLOCRRC;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;AU)'
+& sc.exe sdset UniversityDlpAgent $hardenedSddl | Out-Null
+if($LASTEXITCODE -ne 0){Write-Warning 'Could not harden the service descriptor; the agent will try again at runtime'}
 Start-Service UniversityDlpAgent
 Write-Host 'Service installed. Verify enrollment, then remove DLP_ENROLLMENT_TOKEN from the service Environment registry value.'

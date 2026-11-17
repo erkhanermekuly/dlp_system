@@ -1,0 +1,16 @@
+[package]
+name = "dlp-gate"
+description = "The gate of the University DLP agent for the browser extension: files and letters are checked on this computer before a browser sends them to a site (WB-02 … WB-05, MS-01, EM-04)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlp-core.workspace = true
+dlp-media.workspace = true
+serde_json.workspace = true
+log.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+ureq.workspace = true

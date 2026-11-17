@@ -1,0 +1,10 @@
+#!/bin/sh
+# ExecStartPost of university-dlp.service: the start succeeds only when the server answers /api/v1/health
+# (dlp-server healthcheck asks DLP_LISTEN). Up to a minute.
+i=0
+while [ "$i" -lt 120 ]; do
+    {{ dlp_bin_dir }}/dlp-server healthcheck 2>/dev/null && exit 0
+    i=$((i + 1))
+    sleep 0.5
+done
+exec {{ dlp_bin_dir }}/dlp-server healthcheck

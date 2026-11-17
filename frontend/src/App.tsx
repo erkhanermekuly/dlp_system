@@ -1,6 +1,9 @@
+import { language, tr } from './services/i18n';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type LazyExoticComponent, type ReactNode } from 'react';
 import { Alert, App as AntApp, Button, ConfigProvider, Spin, theme as antdTheme } from 'antd';
 import ruRU from 'antd/locale/ru_RU';
+import kkKZ from 'antd/locale/kk_KZ';
+import enUS from 'antd/locale/en_US';
 import { api, type Row } from './services/api';
 import { beforeSigningOut, clearRouteParams, useHashRoute, useStored } from './services/hooks';
 import { publishVariables, themes } from './theme';
@@ -18,11 +21,12 @@ function SectionUnavailable() {
     <Alert
       type="warning"
       showIcon
-      title="Консоль на сервере обновлена."
-      description="Этот раздел не загрузился: обновите страницу."
+      title={tr("Консоль на сервере обновлена.")}
+      description={tr("Этот раздел не загрузился: обновите страницу.")}
       action={
         <Button size="small" type="primary" onClick={() => window.location.reload()}>
-          Обновить
+          
+          {tr("Обновить")}
         </Button>
       }
     />
@@ -60,6 +64,8 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   control: section(async () => ({ ControlPage: (await import('./modules/control')).ControlPage }), 'ControlPage'),
   servers: section(async () => ({ SessionsPage: (await import('./modules/sessions')).SessionsPage }), 'SessionsPage'),
   policies: section(async () => ({ PoliciesPage: (await import('./pages/PoliciesPage')).PoliciesPage }), 'PoliciesPage'),
+  content: section(async () => ({ ContentSetsPage: (await import('./modules/content')).ContentSetsPage }), 'ContentSetsPage'),
+  discovery: section(async () => ({ DiscoveryPage: (await import('./modules/discovery')).DiscoveryPage }), 'DiscoveryPage'),
   endpoints: section(async () => ({ EndpointsPage: (await import('./pages/EndpointsPage')).EndpointsPage }), 'EndpointsPage'),
   media: section(async () => ({ MediaPage: (await import('./modules/media')).MediaPage }), 'MediaPage'),
   alerts: section(async () => ({ AlertsPage: (await import('./modules/alerts')).AlertsPage }), 'AlertsPage'),
@@ -153,7 +159,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
           const requests = notifications.filter((notification) => notification.kind === 'media_request');
           // Somebody is waiting at a computer: say so at once, wherever in the console the officer is.
           const told = toldRequests.current;
-          if (told) for (const request of requests) if (!told.has(request.id)) notification.open({ type: 'warning', title: String(request.title), description: 'Решение: «Съёмные носители» → «Доступ к носителям»', placement: 'bottomRight', duration: 15 });
+          if (told) for (const request of requests) if (!told.has(request.id)) notification.open({ type: 'warning', title: String(request.title), description: tr("Решение: «Съёмные носители» → «Доступ к носителям»"), placement: 'bottomRight', duration: 15 });
           toldRequests.current = new Set(requests.map((request) => String(request.id)));
           setCounters((now) => ({
             ...now,
@@ -258,11 +264,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
             <Alert
               type="error"
               showIcon
-              title="Сервер не обновлён."
+              title={tr("Сервер не обновлён.")}
               description={
                 <>
-                  Консоль версии {__CONSOLE_VERSION__}, а сервер отвечает как версия {version}. Часть разделов не будет работать, пока сервер не перезапущен: запустите <code>start.cmd</code> — он остановит
-                  прежний сервер, обновит базу и запустит новый.
+                  
+                  {tr("Консоль версии")} {__CONSOLE_VERSION__}{tr(", а сервер отвечает как версия")} {version}{tr(". Часть разделов не будет работать, пока сервер не перезапущен: запустите")} <code>start.cmd</code> {tr("— он остановит прежний сервер, обновит базу и запустит новый.")}
                 </>
               }
             />,
@@ -272,11 +278,12 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
             <Alert
               type="info"
               showIcon
-              title="Консоль на сервере обновлена."
-              description="Обновите страницу, чтобы увидеть новые разделы и исправления."
+              title={tr("Консоль на сервере обновлена.")}
+              description={tr("Обновите страницу, чтобы увидеть новые разделы и исправления.")}
               action={
                 <Button size="small" type="primary" onClick={() => window.location.reload()}>
-                  Обновить
+                  
+                  {tr("Обновить")}
                 </Button>
               }
             />,
@@ -288,10 +295,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
             <Alert
               type="info"
               showIcon
-              title="Раздел недоступен для вашей роли. Показан доступный раздел."
+              title={tr("Раздел недоступен для вашей роли. Показан доступный раздел.")}
               action={
                 <Button size="small" onClick={() => navigate(current)}>
-                  Понятно
+                  
+                  {tr("Понятно")}
                 </Button>
               }
             />,
@@ -314,7 +322,7 @@ export function App() {
   const [stored, setTheme] = useStored('dlp-theme', 'dark');
   const theme = stored === 'light' ? 'light' : 'dark';
   return (
-    <ConfigProvider theme={themes[theme]} locale={ruRU}>
+    <ConfigProvider theme={themes[theme]} locale={language === 'kk' ? kkKZ : language === 'en' ? enUS : ruRU}>
       <ThemeVariables name={theme} />
       <AntApp notification={{ maxCount: 3 }} style={{ height: '100%' }}>
         <Console theme={theme} setTheme={setTheme} />

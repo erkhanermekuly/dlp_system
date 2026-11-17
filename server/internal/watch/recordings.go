@@ -174,7 +174,8 @@ func storeFrame(t *core.Tx, f picture, image []byte) error {
 	return err
 }
 
-var activityKinds = map[string]bool{"started": true, "stopped": true, "app": true, "window": true, "paused": true, "resumed": true, "throttled": true}
+// url: a page opened in a browser (WT-04), its address without the query and its title.
+var activityKinds = map[string]bool{"started": true, "stopped": true, "app": true, "window": true, "paused": true, "resumed": true, "throttled": true, "url": true}
 
 func uploadActivity(c *core.Ctx) (any, error) {
 	var body struct {
@@ -524,7 +525,7 @@ func runOrders(t *core.Tx, clock time.Time) (core.M, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, table := range []string{"recording_frames", "session_recordings", "watch_activity"} {
+		for _, table := range []string{"recording_frames", "session_recordings", "watch_activity", "watch_shadow_copies"} {
 			if _, err := t.Exec("DELETE FROM "+table+" WHERE order_id=?", order.ID); err != nil {
 				return nil, err
 			}

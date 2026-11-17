@@ -1,0 +1,170 @@
+---
+# dlp-server: its own unprivileged account, the programs, the console, the configuration and two systemd units
+# (the migration step and the hardened service).
+- name: Was the server running before this run
+  ansible.builtin.command: systemctl is-active university-dlp.service
+  register: dlp_server_state
+  changed_when: false
+  failed_when: false
+
+- name: Group of the server account
+  ansible.builtin.group:
+    name: "{{ dlp_user }}"
+    system: true
+
+- name: Server account (no login shell, no home of its own)
+  ansible.builtin.user:
+    name: "{{ dlp_user }}"
+    group: "{{ dlp_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ dlp_state_dir }}"
+    create_home: false
+    comment: University DLP server
+
+- name: Data folders (the only ones the service may write)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ dlp_user }}"
+    group: "{{ dlp_user }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ dlp_state_dir }}", mode: "0750"}
+    - {path: "{{ dlp_recordings_dir }}", mode: "0700"}
+
+- name: Program folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ dlp_console_dest | dirname }}"
+    - "{{ dlp_console_dest }}"
+    - "{{ dlp_libexec_dir }}"
+
+- name: Programs
+  ansible.builtin.copy:
+    src: "{{ dlp_binaries_dir }}/{{ item }}"
+    dest: "{{ dlp_bin_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ ['dlp-server', 'dlp-backup-report'] + (['dlp-collector'] if (dlp_binaries_dir ~ '/dlp-collector') is file else []) }}"
+  notify: Restart the server
+
+- name: Console
+  ansible.builtin.copy:
+    src: "{{ dlp_console_dir }}/"
+    dest: "{{ dlp_console_dest }}/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
+  notify: Restart the server
+
+- name: Tesseract OCR (own build with permissive licences; read-only to the service)
+  when: dlp_ocr | bool
+  block:
+    - name: Folder of Tesseract
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ dlp_ocr_dir | dirname }}"
+        - "{{ dlp_ocr_dir }}"
+
+    - name: Language data, licences and manifest of Tesseract
+      ansible.builtin.copy:
+        src: "{{ dlp_ocr_source }}/{{ item }}"
+        dest: "{{ dlp_ocr_dir }}/"
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+      loop: [tessdata, LICENSES, MANIFEST.txt]
+      notify: Restart the server
+
+    - name: Tesseract
+      ansible.builtin.copy:
+        src: "{{ dlp_ocr_source }}/tesseract"
+        dest: "{{ dlp_ocr_dir }}/tesseract"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart the server
+
+- name: Readiness probe of the service
+  ansible.builtin.template:
+    src: wait-ready.j2
+    dest: "{{ dlp_libexec_dir }}/wait-ready"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart the server
+
+- name: Password of the mail account (handed to the service as a credential)
+  ansible.builtin.copy:
+    content: "{{ dlp_smtp_password }}"
+    dest: "{{ dlp_secrets_dir }}/smtp.password"
+    owner: root
+    group: root
+    mode: "0600"
+  when: dlp_smtp_password | length > 0
+  no_log: true
+  notify: Restart the server
+
+- name: Configuration of the server and of the migration step (root only; contents not shown)
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ dlp_etc_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [server.env, migrate.env]
+  no_log: true
+  notify: Restart the server
+
+- name: systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [university-dlp-migrate.service, university-dlp.service]
+  notify: Restart the server
+
+- name: The server runs and starts with the system (the migration step runs first)
+  ansible.builtin.systemd:
+    name: university-dlp.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# An updated server is restarted here, not at the end: the restart runs the migration step, and the gateway role
+# below already talks to the database with the new program (dlp-server agent-ca).
+- name: Restart the server now if its programs or settings changed
+  ansible.builtin.meta: flush_handlers
+
+- name: Retention maintenance service and its timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [university-dlp-maintenance.service, university-dlp-maintenance.timer]
+  register: dlp_maintenance_units
+
+- name: Nightly retention maintenance (dlp_maintenance_timer_enabled)
+  ansible.builtin.systemd:
+    name: university-dlp-maintenance.timer
+    enabled: "{{ dlp_maintenance_timer_enabled | bool }}"
+    state: "{{ ('restarted' if dlp_maintenance_units is changed else 'started') if dlp_maintenance_timer_enabled | bool else 'stopped' }}"
+    daemon_reload: "{{ dlp_maintenance_units is changed }}"

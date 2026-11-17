@@ -1,0 +1,51 @@
+# The agent of University DLP in Rust (ТЗ 2.1, section 6: «Агент — Rust, служба Windows»).
+# Build with agent\cargo.ps1 (the toolchain of the project); see agent\README.md.
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.9.0"
+edition = "2021"
+publish = false
+
+# One version of every dependency for all crates. Licences: MIT, Apache-2.0, ISC, BSD, public domain (LC-01).
+[workspace.dependencies]
+dlp-core = { path = "crates/dlp-core" }
+dlp-content = { path = "crates/dlp-content" }
+dlp-identity = { path = "crates/dlp-identity" }
+dlp-media = { path = "crates/dlp-media" }
+dlp-gate = { path = "crates/dlp-gate" }
+dlp-watch = { path = "crates/dlp-watch" }
+dlp-discovery = { path = "crates/dlp-discovery" }
+dlp-protect = { path = "crates/dlp-protect" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+log = { version = "0.4", features = ["std"] }
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+regex = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pki-types = "1"
+rustls-native-certs = "0.8"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+winreg = "0.55"
+windows-service = "0.8"
+wmi = "0.16"
+x509-parser = "0.16"
+jpeg-encoder = "0.6"
+windows = "0.61"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+debug = false
+
+[profile.dev]
+debug = "line-tables-only"

@@ -60,11 +60,18 @@ sealed record FrameInfo(
 sealed record ActivityItem(string id, string at, string kind, string process, string title);
 
 /// <summary>
+/// A copy of a file that left by a controlled channel while a person was under special control (WT-04): written to
+/// a removable medium (channel usb) or sent to a site (channel web). destination: the medium or the site.
+/// </summary>
+sealed record ShadowInfo(string id, string at, string channel, string filename, string destination, string username, string sha256, long size, bool truncated);
+
+/// <summary>
 /// The folder through which the capture helper in a user session and the agent exchange everything
 /// (the "watch" folder in the agent data directory). Nothing else connects the two processes.
 ///
 ///   spool\{kind}-{id}\{ticks}-{frame}.frame     one frame: its fields and the JPEG, DPAPI-protected; written by the helper
 ///   spool\{kind}-{id}\{ticks}-{uuid}.activity   up to 200 journal entries, DPAPI-protected; written by the helper
+///   spool\{kind}-{id}\{ticks}-{uuid}.shadow     a copy of a file that left (WT-04), DPAPI-protected; written by the agent
 ///   active\{kind}-{id}.{session}                "this session is recording this unit", refreshed by the helper
 ///   signal-{kind}                               touched by the agent: take a frame now (policy, media) or stop
 ///
@@ -79,7 +86,13 @@ sealed class WatchSpool
     public static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
     public const int ActivityBatch = 200;
 
-    public sealed record Entry(string Path, RecordingRef Ref, bool Frame, long Ticks, long Length);
+    public sealed record Entry(string Path, RecordingRef Ref, bool Frame, long Ticks, long Length)
+    {
+        public bool Shadow => Path.EndsWith(".shadow", StringComparison.Ordinal);
+    }
+
+    /// <summary>The largest copy of a file kept (WT-04): what is larger is copied up to this size and marked cut.</summary>
+    public const int MaxShadowBytes = 25 * 1024 * 1024;
 
     readonly string root,
         spool,
@@ -160,6 +173,27 @@ sealed class WatchSpool
         }
     }
 
+    public void AddShadow(RecordingRef unit, ShadowInfo info, byte[] content)
+    {
+        byte[] fields = JsonSerializer.SerializeToUtf8Bytes(info);
+        byte[] clear = new byte[4 + fields.Length + content.Length];
+        BitConverter.TryWriteBytes(clear, fields.Length);
+        fields.CopyTo(clear, 4);
+        content.CopyTo(clear, 4 + fields.Length);
+        long ticks = DateTimeOffset.Parse(info.at, CultureInfo.InvariantCulture).UtcTicks;
+        Write(unit, $"{ticks:D19}-{info.id}.shadow", clear);
+    }
+
+    public (ShadowInfo Info, byte[] Content) ReadShadow(string path)
+    {
+        byte[] clear = Open(path);
+        int length = clear.Length >= 4 ? BitConverter.ToInt32(clear, 0) : -1;
+        if (length <= 0 || length > clear.Length - 4)
+            throw new InvalidDataException("shadow_layout");
+        var info = JsonSerializer.Deserialize<ShadowInfo>(clear.AsSpan(4, length)) ?? throw new InvalidDataException("shadow_fields");
+        return (info, clear[(4 + length)..]);
+    }
+
     public ActivityItem[] ReadActivity(string path) =>
         JsonSerializer.Deserialize<ActivityItem[]>(Open(path)) ?? throw new InvalidDataException("activity_entries");
 
@@ -173,7 +207,7 @@ sealed class WatchSpool
                 continue;
             foreach (var file in directory.EnumerateFiles())
                 if (
-                    file.Extension is ".frame" or ".activity"
+                    file.Extension is ".frame" or ".activity" or ".shadow"
                     && file.Name.Length > 19
                     && long.TryParse(file.Name.AsSpan(0, 19), NumberStyles.None, CultureInfo.InvariantCulture, out long ticks)
                 )
@@ -187,7 +221,7 @@ sealed class WatchSpool
     public bool HasPending(RecordingRef unit)
     {
         var directory = new DirectoryInfo(Path.Combine(spool, unit.Folder));
-        return directory.Exists && directory.EnumerateFiles().Any(f => f.Extension is ".frame" or ".activity");
+        return directory.Exists && directory.EnumerateFiles().Any(f => f.Extension is ".frame" or ".activity" or ".shadow");
     }
 
     /// <summary>

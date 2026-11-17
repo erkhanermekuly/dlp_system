@@ -1,0 +1,328 @@
+"""What the agent does on a computer, seen from the console of the officer (ТЗ 2.1: AG-01…AG-06, AR-02, US-05,
+CI-01…CI-08, WB-03, MS-01, MS-03, SP-01, SP-04, AG-08, DS-01, acceptance tests 1, 3, 4, 6)."""
+
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+import httpx
+
+from conftest import DEPARTMENT, TLS, harness, wait_for
+
+IIN = "900515300018"
+EXTENSION = {"Origin": "chrome-extension://e2e"}
+
+
+def delivered(agent, policy, timeout=60):
+    """Waits until the agent has confirmed the version of a policy to the server (PL-08)."""
+    def confirmed():
+        state = (agent.console.endpoint(agent.endpoint_id) or {}).get("policy_state") or {}
+        return state.get(policy["id"], {}).get("version") == policy["version"] and state[policy["id"]]
+    try:
+        return wait_for(confirmed, timeout, what=f"the agent to confirm the policy «{policy['name']}»")
+    except AssertionError as problem:
+        raise AssertionError(f"{problem}\n{agent.output()}") from None
+
+
+def classifiers(event):
+    return {item["id"]: item["count"] for item in event["details"].get("classifications", [])}
+
+
+def test_the_agent_registers_once_and_says_what_it_can_do(agent, console):
+    endpoint = wait_for(lambda: (lambda e: e if e and e["capabilities"] else None)(console.endpoint(agent.endpoint_id)), what="the first heartbeat")
+    assert endpoint["agent_version"].startswith("0.9."), endpoint
+    assert endpoint["status"] == "active", endpoint
+    assert endpoint["department"] == DEPARTMENT
+    for capability in ("file.audit", "file.classification", "removable.write.audit", "file.quarantine", "discovery.scan", "selfprotect",
+                       "app.control", "intercept.standard"):
+        assert capability in endpoint["capabilities"], (capability, endpoint["capabilities"])
+    # The registration is kept under the protection of the computer; the token it came with is of no use any more.
+    assert (agent.data / "identity.bin").exists() and not (agent.data / "pending-enrollment.bin").exists()
+    assert b"agent_token" not in (agent.data / "identity.bin").read_bytes()
+    # A restart keeps the same registration and asks for no token.
+    agent.stop()
+    before = len(console.http.get("/api/v1/endpoints").json())
+    agent.start()
+    time.sleep(8)
+    assert agent.alive(), agent.output()
+    assert len(console.http.get("/api/v1/endpoints").json()) == before
+
+
+def test_a_file_with_personal_data_in_a_watched_folder_is_found_and_its_text_stays_on_the_computer(agent, console):
+    policy = console.policy(name="ИИН в документах " + os.urandom(2).hex())
+    delivered(agent, policy)
+    (agent.documents / "ведомость.txt").write_text(f"Студент Иванов И. И., ИИН {IIN}, отчислен приказом № 17.", encoding="utf-8")
+    event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("ведомость.txt") and classifiers(e).get("kz_iin"))
+    assert event["details"]["inspection_status"] == "inspected"
+    assert policy["id"] in [match["id"] for match in event["matches"]], event
+    assert "text" not in event["details"] and IIN not in json.dumps(event, ensure_ascii=False)
+    wait_for(lambda: [i for i in console.incidents(agent.endpoint_id) if i["policy_id"] == policy["id"]], what="the incident of the policy")
+    console.retire(policy)
+
+
+def test_a_file_with_personal_data_is_taken_off_the_flash_drive_and_a_clean_one_stays(agent, console):
+    policy = console.policy(name="ИИН на носителях " + os.urandom(2).hex(), mode="block", location="removable", severity="high")
+    receipt = delivered(agent, policy)
+    assert receipt["status"] == "quarantine", receipt
+    secret, clean = agent.stick / "список.txt", agent.stick / "расписание.txt"
+    clean.write_text("Расписание занятий на осенний семестр.", encoding="utf-8")
+    secret.write_text(f"Петров П. П. — ИИН {IIN}", encoding="utf-8")
+    event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("список.txt") and e["details"].get("enforcement_status") == "quarantined")
+    assert event["outcome"] == "blocked", event
+    assert event["details"]["serial"] == agent.serial and event["details"].get("quarantine_id") and len(event["details"].get("sha256", "")) == 64
+    assert not secret.exists(), "the file is still on the medium"
+    assert clean.exists()
+    assert any((agent.data / "quarantine").iterdir())
+    agent.wait_event("file.removable_write", lambda e: e["details"].get("path", "").endswith("расписание.txt"))
+    console.retire(policy)
+
+
+def gate(agent, path, **request):
+    return httpx.post(f"http://127.0.0.1:{agent.gate_port}{path}", timeout=60, **request)
+
+
+def test_the_browser_gate_answers_extensions_only_and_refuses_what_a_policy_forbids(agent, console):
+    policy = console.policy(name="ИИН в браузере " + os.urandom(2).hex(), channel="web", mode="block", severity="high")
+    delivered(agent, policy)
+    assert gate(agent, "/v1/hello", json={}).status_code == 403  # a web page cannot give itself the Origin of an extension
+    hello = gate(agent, "/v1/hello", headers=EXTENSION, json={})
+    assert hello.status_code == 200 and hello.json()["inspect"] is True and hello.json()["letters"] is True, hello.text
+    headers = EXTENSION | {"X-DLP-Name": quote("список группы.txt"), "X-DLP-Site": "web.telegram.org", "X-DLP-How": "drop"}
+    refused = gate(agent, "/v1/inspect", headers=headers, content=f"Сидоров С. С., ИИН {IIN}".encode()).json()
+    assert refused["allowed"] is False and policy["name"] in refused["message"], refused
+    passed = gate(agent, "/v1/inspect", headers=headers | {"X-DLP-Name": quote("меню.txt")}, content="Меню столовой на неделю".encode()).json()
+    assert passed["allowed"] is True, passed
+    blocked = agent.wait_event("web.upload", lambda e: e["details"].get("domain") == "web.telegram.org" and e["details"].get("enforcement_status") == "blocked")
+    assert classifiers(blocked).get("kz_iin") and IIN not in json.dumps(blocked, ensure_ascii=False)
+    # A letter of web mail is decided by its text and its recipients; the text is never kept.
+    letter = {"subject": "Список", "text": f"Во вложении нет, но ИИН {IIN}", "html_text": "", "quoted_text": "", "site": "mail.kaztbu.edu.kz",
+              "recipients": ["someone@gmail.com"]}
+    outside = gate(agent, "/v1/message", headers=EXTENSION, json=letter).json()
+    assert outside["allowed"] is False, outside
+    harmless = gate(agent, "/v1/message", headers=EXTENSION, json=letter | {"text": "Добрый день, встреча в 15:00."}).json()
+    assert harmless["allowed"] is True, harmless
+    message = agent.wait_event("web.message")
+    assert IIN not in json.dumps(message, ensure_ascii=False) and "text" not in message["details"]
+    assert not any((agent.data / "browser").iterdir()), "a file handed to the gate was left on the disk"
+    # The server learns that the extension greeted the agent.
+    wait_for(lambda: "web.upload" in (console.endpoint(agent.endpoint_id) or {}).get("capabilities", []), what="the capability web.upload")
+    console.retire(policy)
+
+
+def incident_titles(console, agent):
+    return [incident["title"] for incident in console.incidents(agent.endpoint_id)]
+
+
+def test_stopping_or_removing_the_agent_needs_the_password_or_a_permission_from_the_console(agent, console):
+    password = "Пароль-Удаления-" + os.urandom(3).hex()
+    assert console.http.put("/api/v1/settings/agent-protection", json={"password": password}).status_code == 200
+    # Until the agent has the hash, nothing is asked; then a wrong password is refused and reported at once.
+    denied = wait_for(lambda: (lambda run: run if run.returncode == 1 else None)(agent.run("--unlock", "не тот пароль")), 60,
+                      what="the agent to learn the uninstall password")
+    assert b"DENIED" in denied.stderr, denied
+    wait_for(lambda: "Самозащита агента: неверный пароль администратора DLP" in incident_titles(console, agent), 60,
+             what="the incident about the wrong password")
+    refused = agent.run("--stop")
+    assert refused.returncode == 1 and agent.alive(), refused
+    wait_for(lambda: "Самозащита агента: попытка удалить агент без пароля" in incident_titles(console, agent), 60,
+             what="the incident about the removal without the password")
+    event = agent.wait_event("agent.tamper.uninstall_denied")
+    assert event["severity"] == "high" and password not in json.dumps(event, ensure_ascii=False)
+    allowed = agent.run("--unlock", password)
+    assert allowed.returncode == 0 and b"AUTHORIZED" in allowed.stdout, allowed
+    # The officer may let this one computer go without the password, for a time.
+    other = "ещё один неверный"
+    assert agent.run("--unlock", other).returncode == 1
+    assert console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/allow-uninstall", json={"minutes": 5}).status_code == 200
+    wait_for(lambda: agent.run("--unlock").returncode == 0, 60, what="the agent to learn the permission from the console")
+    assert console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/allow-uninstall", json={"minutes": 0}).status_code == 200
+
+
+class Link:
+    """A connection between the agent and the server that the test can cut and restore."""
+
+    def __init__(self, target_port):
+        self.target_port = target_port
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(50)
+        self.port = self.listener.getsockname()[1]
+        self.up = True
+        self.open = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            if not self.up:
+                client.close()
+                continue
+            try:
+                server = socket.create_connection(("127.0.0.1", self.target_port), timeout=10)
+            except OSError:
+                client.close()
+                continue
+            self.open += [client, server]
+            for source, sink in ((client, server), (server, client)):
+                threading.Thread(target=self._pump, args=(source, sink), daemon=True).start()
+
+    @staticmethod
+    def _pump(source, sink):
+        try:
+            while data := source.recv(65536):
+                sink.sendall(data)
+        except OSError:
+            pass
+        for end in (source, sink):
+            try:
+                end.close()
+            except OSError:
+                pass
+
+    def cut(self):
+        self.up = False
+        for end in self.open:
+            try:
+                end.close()
+            except OSError:
+                pass
+        self.open = []
+
+    def restore(self):
+        self.up = True
+
+
+def test_without_the_server_the_agent_goes_on_blocking_and_delivers_everything_once_afterwards(agent_factory, console):
+    link = Link(int(harness.start().rsplit(":", 1)[1]))
+    agent = agent_factory(DLP_SERVER_URL=f"http://127.0.0.1:{link.port}").enroll()
+    policy = console.policy(name="ИИН на носителях без связи " + os.urandom(2).hex(), mode="block", location="removable", severity="high")
+    delivered(agent, policy)
+    link.cut()
+    time.sleep(6)
+    secret = agent.stick / "без связи.txt"
+    secret.write_text(f"ИИН {IIN}", encoding="utf-8")
+    wait_for(lambda: not secret.exists(), 40, what="the file to be taken off the medium without the server")
+    assert not [e for e in agent.events("file.inspected") if e["details"].get("path", "").endswith("без связи.txt")]
+    assert agent.alive(), agent.output()
+    # The agent survives a restart without the server too: the cached policy still applies.
+    agent.stop()
+    agent.start()
+    second = agent.stick / "после перезапуска.txt"
+    time.sleep(5)
+    second.write_text(f"ИИН {IIN}", encoding="utf-8")
+    wait_for(lambda: not second.exists(), 40, what="the cached policy to apply after a restart without the server")
+    link.restore()
+    for name in ("без связи.txt", "после перезапуска.txt"):
+        agent.wait_event("file.inspected", lambda e, name=name: e["details"].get("path", "").endswith(name) and e["details"].get("enforcement_status") == "quarantined", 90)
+    time.sleep(8)  # two more exchanges: nothing may arrive twice
+    for name in ("без связи.txt", "после перезапуска.txt"):
+        assert len([e for e in agent.events("file.inspected") if e["details"].get("path", "").endswith(name)]) == 1
+    console.retire(policy)
+
+
+def test_a_program_forbidden_by_a_policy_is_closed(agent, console):
+    probe = agent.base / "dlp-e2e-probe.exe"
+    shutil.copyfile(Path(os.environ["WINDIR"]) / "System32" / "PING.EXE", probe)
+    policy = console.policy(name="Запрет программы " + os.urandom(2).hex(), channel="app", condition="application", value="dlp-e2e-probe.exe",
+                            mode="block", severity="high", inspect_content=False)
+    delivered(agent, policy)
+    running = subprocess.Popen([str(probe), "-n", "120", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_for(lambda: running.poll() is not None, 30, what="the forbidden program to be closed")
+    finally:
+        if running.poll() is None:
+            running.kill()
+    event = agent.wait_event("app.launch_blocked", lambda e: e["details"].get("program", "").lower() == "dlp-e2e-probe.exe")
+    assert event["details"]["enforcement_status"] == "terminated" and event["outcome"] == "blocked", event
+    assert policy["id"] in [match["id"] for match in event["matches"]], event
+    console.retire(policy)
+    # Withdrawn, the rule no longer applies.
+    time.sleep(12)
+    again = subprocess.Popen([str(probe), "-n", "8", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(5)
+    still_running = again.poll() is None
+    again.kill()
+    assert still_running, "the program was closed after the policy was withdrawn"
+
+
+def test_rows_of_an_export_of_exact_data_are_found_by_their_hashes(agent, console):
+    from test_content_sets import keyed
+
+    key = base64.b64decode(console.http.get("/api/v1/content-sets/edm-key").json()["key"])
+    created = console.http.post("/api/v1/content-sets/edm", json={
+        "name": "Студенты " + os.urandom(3).hex(), "columns": [{"name": "ИИН", "type": "iin"}, {"name": "Фамилия", "type": "text"}], "minimum_fields": 2,
+        "rows": [[keyed(key, "iin", IIN), keyed(key, "text", "Иванов")]]})
+    assert created.status_code == 201, created.text
+    export = created.json()
+    policy = console.policy(name="Выгрузка студентов " + os.urandom(2).hex(), condition="edm", value=export["id"], mode="audit", location="any")
+    delivered(agent, policy)
+    wait_for(lambda: (agent.data / "content-sets.bin").exists(), 40, what="the agent to fetch the reference sets")
+    (agent.documents / "приказ.txt").write_text(f"Отчислить: Иванов, ИИН {IIN}. Петрова — оставить.", encoding="utf-8")
+    event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("приказ.txt"))
+    assert classifiers(event).get("edm:" + export["id"]) == 1, event
+    assert policy["id"] in [match["id"] for match in event["matches"]], event
+    console.retire(policy)
+    console.http.post(f"/api/v1/content-sets/{export['id']}/archive")
+
+
+def test_protected_data_at_rest_are_found_with_their_owner(agent_factory, console):
+    department = "Кафедра " + os.urandom(3).hex()
+    agent = agent_factory()
+    agent.start(console.token(department=department))
+    agent.endpoint_id = wait_for(lambda: (console.endpoint(agent.hostname) or {}).get("id"), what="the agent in the registry")
+    archive = agent.base / "archive"
+    (archive / "node_modules").mkdir(parents=True)
+    (archive / "личные дела.txt").write_text(f"Иванов И. И., ИИН {IIN}", encoding="utf-8")
+    (archive / "node_modules" / "skip.txt").write_text(f"ИИН {IIN}", encoding="utf-8")
+    (archive / "план.txt").write_text("План работы кафедры", encoding="utf-8")
+    created = console.http.post("/api/v1/discovery/tasks", json={"name": "Архив кафедры " + os.urandom(2).hex(), "scope": {"department": department},
+                                                               "paths": [str(archive)], "idle_minutes": 0})
+    assert created.status_code == 201, created.text
+    task = created.json()
+    assert console.http.post(f"/api/v1/discovery/tasks/{task['id']}/run-now").status_code == 200
+
+    def report():
+        found = console.http.get(f"/api/v1/discovery/findings?task_id={task['id']}").json()
+        return found if found["total"] else None
+    try:
+        found = wait_for(report, 120, what="the findings of the search")
+    except AssertionError as problem:
+        raise AssertionError(f"{problem}\n{agent.output()}") from None
+    assert found["total"] == 1, found
+    finding = found["items"][0]
+    assert finding["path"].endswith("личные дела.txt") and finding["owner"], finding
+    assert {c["id"] for c in finding["classifications"]} == {"kz_iin"}, finding
+
+
+def test_over_https_the_agent_trusts_only_its_server_and_proves_itself_with_a_certificate(agent_factory, console):
+    if not TLS:
+        import pytest
+        pytest.skip("the server of this run has no encrypted address")
+    assert console.http.put("/api/v1/settings/agent-mtls", json={"mode": "required"}).status_code == 200
+    try:
+        agent = agent_factory(DLP_SERVER_URL=TLS["url"], DLP_SERVER_CA_FILE=TLS["ca"]).enroll()
+        endpoint = wait_for(lambda: (lambda e: e if e and e["certificate"]["issued"] else None)(console.endpoint(agent.endpoint_id)), 60,
+                            what="the certificate of the agent")
+        assert "mtls.software" in wait_for(lambda: (console.endpoint(agent.endpoint_id) or {}).get("capabilities"), what="capabilities")
+        assert (agent.data / "client-cert.pem").exists() and (agent.data / "client-key.bin").exists()
+        assert endpoint["status"] == "active"
+        # With the certificate required, the exchange goes on: a heartbeat after the certificate was issued.
+        seen = endpoint["last_seen"]
+        wait_for(lambda: console.endpoint(agent.endpoint_id)["last_seen"] != seen, 40, what="an exchange that presents the certificate")
+        # An agent that does not know the authority of the installation does not talk to the server at all.
+        stranger = agent_factory(DLP_SERVER_URL=TLS["url"])
+        stranger.start(console.token())
+        time.sleep(12)
+        assert console.endpoint(stranger.hostname) is None
+    finally:
+        assert console.http.put("/api/v1/settings/agent-mtls", json={"mode": "optional"}).status_code == 200

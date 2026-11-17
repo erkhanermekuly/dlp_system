@@ -1,0 +1,5 @@
+---
+- name: Reload the gateway
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded

@@ -5,6 +5,7 @@ import { useDebounced, useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column, FilterSelect, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
+import { tr } from '../services/i18n';
 
 /** Form shared by "add a trusted medium" and "trust a medium seen by an agent". */
 function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: string; name?: string; onClose: () => void; onSaved: () => void }) {
@@ -12,14 +13,14 @@ function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: st
   const [busy, setBusy] = useState(false);
   return (
     <Modal
-      title="Разрешение для носителя"
+      title={tr("Разрешение для носителя")}
       onClose={onClose}
       onSubmit={async (target) => {
         const values = formValues(target);
         setBusy(true);
         try {
           await api('/trusted-devices', 'POST', { ...values, expires_at: localToIso(values.expires_at) });
-          notify('Носитель добавлен в доверенные', 'success');
+          notify(tr("Носитель добавлен в доверенные"), 'success');
           onSaved();
           onClose();
         } catch (problem) {
@@ -30,29 +31,30 @@ function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: st
       }}
       actions={
         <Button appearance="primary" type="submit" disabled={busy}>
-          Сохранить разрешение
+          
+          {tr("Сохранить разрешение")}
         </Button>
       }
     >
       <Stack>
         <FormGrid>
-          <Field label="Серийный номер" required>
+          <Field label={tr("Серийный номер")} required>
             <Input name="serial" defaultValue={serial} minLength={2} required />
           </Field>
-          <Field label="Название носителя" required>
+          <Field label={tr("Название носителя")} required>
             <Input name="name" defaultValue={name} minLength={2} required />
           </Field>
-          <Field label="Подразделение" hint="Пусто — все подразделения.">
+          <Field label={tr("Подразделение")} hint={tr("Пусто — все подразделения.")}>
             <Input name="department" />
           </Field>
-          <Field label="Группа устройств" hint="Пусто — все группы.">
+          <Field label={tr("Группа устройств")} hint={tr("Пусто — все группы.")}>
             <Input name="group" />
           </Field>
-          <Field label="Разрешён до" required hint="Не более одного года.">
+          <Field label={tr("Разрешён до")} required hint={tr("Не более одного года.")}>
             <Input name="expires_at" type="datetime-local" required />
           </Field>
         </FormGrid>
-        <Field label="Основание" required>
+        <Field label={tr("Основание")} required>
           <Textarea name="reason" required minLength={5} resize="vertical" />
         </Field>
       </Stack>
@@ -65,14 +67,14 @@ function Trusted() {
   const list = useLoader<Row[]>(() => api('/trusted-devices'), []);
   const [add, setAdd] = useState(false);
   const columns: Column<Row>[] = [
-    { key: 'name', title: 'Носитель', render: (d) => <Cell primary={d.name} secondary={<Mono>{d.serial}</Mono>} />, sort: (d) => d.name },
-    { key: 'scope', title: 'Где действует', render: (d) => [d.department || 'все подразделения', d.group ? 'группа ' + d.group : ''].filter(Boolean).join(' · ') },
-    { key: 'expires', title: 'Разрешён до', render: (d) => formatDateTime(d.expires_at), sort: (d) => d.expires_at },
-    { key: 'reason', title: 'Основание', render: (d) => <Cell primary={d.reason} secondary={'согласовал ' + d.approved_by} /> },
+    { key: 'name', title: tr("Носитель"), render: (d) => <Cell primary={d.name} secondary={<Mono>{d.serial}</Mono>} />, sort: (d) => d.name },
+    { key: 'scope', title: tr("Где действует"), render: (d) => [d.department || tr("все подразделения"), d.group ? tr("группа ") + d.group : ''].filter(Boolean).join(' · ') },
+    { key: 'expires', title: tr("Разрешён до"), render: (d) => formatDateTime(d.expires_at), sort: (d) => d.expires_at },
+    { key: 'reason', title: tr("Основание"), render: (d) => <Cell primary={d.reason} secondary={tr("согласовал ") + d.approved_by} /> },
     {
       key: 'state',
-      title: 'Состояние',
-      render: (d) => <ToneBadge tone={d.expired ? 'warning' : d.enabled ? 'success' : 'subtle'}>{d.expired ? 'Истёк' : d.enabled ? 'Доверенный' : 'Отозван'}</ToneBadge>,
+      title: tr("Состояние"),
+      render: (d) => <ToneBadge tone={d.expired ? 'warning' : d.enabled ? 'success' : 'subtle'}>{d.expired ? tr("Истёк") : d.enabled ? tr("Доверенный") : tr("Отозван")}</ToneBadge>,
       width: '130px',
     },
     {
@@ -92,7 +94,7 @@ function Trusted() {
               }
             }}
           >
-            {d.enabled ? 'Отозвать' : 'Включить'}
+            {d.enabled ? tr("Отозвать") : tr("Включить")}
           </Button>
         ),
     },
@@ -100,20 +102,21 @@ function Trusted() {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <Note>Разрешение привязано к серийному номеру, сроку и области. Оно учитывается правилами DLP и не отменяет запреты сторонних политик Windows.</Note>
+      <Note>{tr("Разрешение привязано к серийному номеру, сроку и области. Оно учитывается правилами DLP и не отменяет запреты сторонних политик Windows.")}</Note>
       <Panel
         flush
-        title="Доверенные носители"
+        title={tr("Доверенные носители")}
         count={list.data?.length}
         actions={
           can('devices') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
-              Добавить разрешение
+              
+              {tr("Добавить разрешение")}
             </Button>
           )
         }
       >
-        <DataTable label="Доверенные носители" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Доверенных носителей пока нет" />} />
+        <DataTable label={tr("Доверенные носители")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Доверенных носителей пока нет")} />} />
       </Panel>
       {add && <TrustDialog onClose={() => setAdd(false)} onSaved={list.reload} />}
     </Stack>
@@ -128,12 +131,12 @@ function Inventory() {
   const q = useDebounced(search);
   const list = useLoader<Row[]>(() => api('/device-inventory' + query({ q, trusted })), [q, trusted], 60);
   const columns: Column<Row>[] = [
-    { key: 'device', title: 'Носитель', render: (d) => <Cell primary={d.model || 'Модель неизвестна'} secondary={<Mono>{d.serial || d.pnp_device_id}</Mono>} />, sort: (d) => d.model },
-    { key: 'host', title: 'Компьютер', render: (d) => <Cell primary={d.hostname} secondary={d.department} />, sort: (d) => d.hostname },
-    { key: 'count', title: 'Подключений', render: (d) => d.connections, sort: (d) => d.connections, width: '130px' },
-    { key: 'first', title: 'Впервые', render: (d) => formatDateTime(d.first_seen, true), sort: (d) => d.first_seen, width: '130px' },
-    { key: 'last', title: 'Последнее', render: (d) => formatDateTime(d.last_seen, true), sort: (d) => d.last_seen, width: '130px' },
-    { key: 'trust', title: 'Доверие', render: (d) => <ToneBadge tone={d.trusted ? 'success' : 'warning'}>{d.trusted ? 'Доверенный' : 'Не в списке доверенных'}</ToneBadge>, width: '200px' },
+    { key: 'device', title: tr("Носитель"), render: (d) => <Cell primary={d.model || tr("Модель неизвестна")} secondary={<Mono>{d.serial || d.pnp_device_id}</Mono>} />, sort: (d) => d.model },
+    { key: 'host', title: tr("Компьютер"), render: (d) => <Cell primary={d.hostname} secondary={d.department} />, sort: (d) => d.hostname },
+    { key: 'count', title: tr("Подключений"), render: (d) => d.connections, sort: (d) => d.connections, width: '130px' },
+    { key: 'first', title: tr("Впервые"), render: (d) => formatDateTime(d.first_seen, true), sort: (d) => d.first_seen, width: '130px' },
+    { key: 'last', title: tr("Последнее"), render: (d) => formatDateTime(d.last_seen, true), sort: (d) => d.last_seen, width: '130px' },
+    { key: 'trust', title: tr("Доверие"), render: (d) => <ToneBadge tone={d.trusted ? 'success' : 'warning'}>{d.trusted ? tr("Доверенный") : tr("Не в списке доверенных")}</ToneBadge>, width: '200px' },
     {
       key: 'actions',
       title: '',
@@ -143,7 +146,8 @@ function Inventory() {
         !d.trusted &&
         d.serial && (
           <Button size="small" onClick={() => setTrust(d)}>
-            Доверить…
+            
+            {tr("Доверить…")}
           </Button>
         ),
     },
@@ -151,29 +155,29 @@ function Inventory() {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <Note>Реестр пополняется событиями подключения от агентов. Носитель без серийного номера и PnP-идентификатора сюда не попадает и считается недоверенным.</Note>
+      <Note>{tr("Реестр пополняется событиями подключения от агентов. Носитель без серийного номера и PnP-идентификатора сюда не попадает и считается недоверенным.")}</Note>
       <Panel
         flush
-        title="Обнаруженные съёмные носители"
+        title={tr("Обнаруженные съёмные носители")}
         count={list.data?.length}
         actions={
           <Filters>
-            <Search placeholder="Серийный номер, модель, компьютер" value={search} onChange={setSearch} />
-            <FilterSelect aria-label="Доверие" value={trusted} onChange={(_, data) => setTrusted(data.value)}>
-              <option value="">Все носители</option>
-              <option value="false">Не в списке доверенных</option>
-              <option value="true">Доверенные</option>
+            <Search placeholder={tr("Серийный номер, модель, компьютер")} value={search} onChange={setSearch} />
+            <FilterSelect aria-label={tr("Доверие")} value={trusted} onChange={(_, data) => setTrusted(data.value)}>
+              <option value="">{tr("Все носители")}</option>
+              <option value="false">{tr("Не в списке доверенных")}</option>
+              <option value="true">{tr("Доверенные")}</option>
             </FilterSelect>
           </Filters>
         }
       >
         <DataTable
-          label="Обнаруженные съёмные носители"
+          label={tr("Обнаруженные съёмные носители")}
           columns={columns}
           rows={list.data ?? []}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState title="Подключений съёмных носителей не зафиксировано" />}
+          empty={<EmptyState title={tr("Подключений съёмных носителей не зафиксировано")} />}
         />
       </Panel>
       {trust && <TrustDialog serial={trust.serial} name={trust.model} onClose={() => setTrust(null)} onSaved={list.reload} />}
@@ -202,15 +206,15 @@ function Approvals() {
     }
   };
   const columns: Column<Row>[] = [
-    { key: 'serial', title: 'Носитель', render: (a) => <Cell primary={<Mono>{a.serial}</Mono>} secondary={a.department || 'все подразделения'} /> },
-    { key: 'reason', title: 'Обоснование', render: (a) => <Cell primary={a.reason} secondary={`запросил ${a.requester} · ${formatDateTime(a.created_at, true)}`} /> },
-    { key: 'expires', title: 'Срок до', render: (a) => formatDateTime(a.expires_at), sort: (a) => a.expires_at },
+    { key: 'serial', title: tr("Носитель"), render: (a) => <Cell primary={<Mono>{a.serial}</Mono>} secondary={a.department || tr("все подразделения")} /> },
+    { key: 'reason', title: tr("Обоснование"), render: (a) => <Cell primary={a.reason} secondary={tr("запросил {0} · {1}", a.requester, formatDateTime(a.created_at, true))} /> },
+    { key: 'expires', title: tr("Срок до"), render: (a) => formatDateTime(a.expires_at), sort: (a) => a.expires_at },
     {
       key: 'status',
-      title: 'Решение',
+      title: tr("Решение"),
       render: (a) => (
         <Cell
-          primary={<ToneBadge tone={a.status === 'approved' ? 'success' : a.status === 'rejected' ? 'danger' : 'warning'}>{{ pending: 'Ожидает', approved: 'Согласован', rejected: 'Отклонён' }[a.status as string] ?? a.status}</ToneBadge>}
+          primary={<ToneBadge tone={a.status === 'approved' ? 'success' : a.status === 'rejected' ? 'danger' : 'warning'}>{{ pending: tr("Ожидает"), approved: tr("Согласован"), rejected: tr("Отклонён") }[a.status as string] ?? a.status}</ToneBadge>}
           secondary={a.decision?.by ? `${a.decision.by}: ${a.decision.comment}` : ''}
         />
       ),
@@ -223,7 +227,8 @@ function Approvals() {
         a.status === 'pending' &&
         can('devices') && (
           <Button size="small" onClick={() => setDecide(a)}>
-            Принять решение
+            
+            {tr("Принять решение")}
           </Button>
         ),
     },
@@ -231,46 +236,48 @@ function Approvals() {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <Note>Согласование добавляет носитель в доверенные для подразделения на запрошенный срок. Доступ для одного компьютера открывается на вкладке «Доступ к носителям».</Note>
+      <Note>{tr("Согласование добавляет носитель в доверенные для подразделения на запрошенный срок. Доступ для одного компьютера открывается на вкладке «Доступ к носителям».")}</Note>
       <Panel
         flush
-        title="Запросы временного разрешения"
+        title={tr("Запросы временного разрешения")}
         count={list.data?.length}
         actions={
           <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setRequest(true)}>
-            Новый запрос
+            
+            {tr("Новый запрос")}
           </Button>
         }
       >
-        <DataTable label="Запросы временного разрешения" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Запросов нет" />} />
+        <DataTable label={tr("Запросы временного разрешения")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Запросов нет")} />} />
       </Panel>
       {request && (
         <Modal
-          title="Запрос разрешения носителя"
+          title={tr("Запрос разрешения носителя")}
           onClose={() => setRequest(false)}
           onSubmit={(target) => {
             const values = formValues(target);
-            void submit(() => api('/approvals', 'POST', { ...values, expires_at: localToIso(values.expires_at) }), 'Запрос отправлен на согласование', () => setRequest(false));
+            void submit(() => api('/approvals', 'POST', { ...values, expires_at: localToIso(values.expires_at) }), tr("Запрос отправлен на согласование"), () => setRequest(false));
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Отправить на согласование
+              
+              {tr("Отправить на согласование")}
             </Button>
           }
         >
           <Stack>
             <FormGrid>
-              <Field label="Серийный номер" required>
+              <Field label={tr("Серийный номер")} required>
                 <Input name="serial" required minLength={2} />
               </Field>
-              <Field label="Подразделение">
+              <Field label={tr("Подразделение")}>
                 <Input name="department" />
               </Field>
-              <Field label="Запрашиваемый срок" required>
+              <Field label={tr("Запрашиваемый срок")} required>
                 <Input name="expires_at" type="datetime-local" required />
               </Field>
             </FormGrid>
-            <Field label="Обоснование" required>
+            <Field label={tr("Обоснование")} required>
               <Textarea name="reason" required minLength={5} resize="vertical" />
             </Field>
           </Stack>
@@ -278,23 +285,24 @@ function Approvals() {
       )}
       {decide && (
         <Modal
-          title={`Решение по носителю ${decide.serial}`}
+          title={tr("Решение по носителю {0}", decide.serial)}
           onClose={() => setDecide(null)}
-          onSubmit={(target) => void submit(() => api('/approvals/' + decide.id + '/decision', 'POST', formValues(target)), 'Решение записано', () => setDecide(null))}
+          onSubmit={(target) => void submit(() => api('/approvals/' + decide.id + '/decision', 'POST', formValues(target)), tr("Решение записано"), () => setDecide(null))}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Записать решение
+              
+              {tr("Записать решение")}
             </Button>
           }
         >
           <Stack>
-            <Field label="Решение">
+            <Field label={tr("Решение")}>
               <Select name="decision">
-                <option value="approved">Разрешить</option>
-                <option value="rejected">Отклонить</option>
+                <option value="approved">{tr("Разрешить")}</option>
+                <option value="rejected">{tr("Отклонить")}</option>
               </Select>
             </Field>
-            <Field label="Основание решения" required>
+            <Field label={tr("Основание решения")} required>
               <Input name="comment" required minLength={5} />
             </Field>
           </Stack>
@@ -305,12 +313,12 @@ function Approvals() {
 }
 
 const accessTerms: [number, string][] = [
-  [15, '15 минут'],
-  [30, '30 минут'],
-  [60, '1 час'],
-  [240, '4 часа'],
-  [480, 'до конца рабочего дня (8 часов)'],
-  [1440, 'сутки'],
+  [15, tr("15 минут")],
+  [30, tr("30 минут")],
+  [60, tr("1 час")],
+  [240, tr("4 часа")],
+  [480, tr("до конца рабочего дня (8 часов)")],
+  [1440, tr("сутки")],
 ];
 
 /** The term of access in minutes: one of the usual terms, or any number of minutes. */
@@ -318,18 +326,18 @@ function TermField() {
   const [choice, setChoice] = useState('30');
   return (
     <>
-      <Field label="На какой срок" hint="По истечении срока носитель снова блокируется">
+      <Field label={tr("На какой срок")} hint={tr("По истечении срока носитель снова блокируется")}>
         <Select name="term" value={choice} onChange={(_, data) => setChoice(data.value)}>
           {accessTerms.map(([minutes, label]) => (
             <option key={minutes} value={minutes}>
               {label}
             </option>
           ))}
-          <option value="other">Другой срок…</option>
+          <option value="other">{tr("Другой срок…")}</option>
         </Select>
       </Field>
       {choice === 'other' && (
-        <Field label="Сколько минут" required>
+        <Field label={tr("Сколько минут")} required>
           <Input name="term_minutes" type="number" min={1} max={527040} defaultValue="10" required />
         </Field>
       )}
@@ -369,16 +377,16 @@ function Access() {
   const fromComputers = (requests.data ?? []).filter((r) => r.endpoint_id);
   const waiting = fromComputers.filter((r) => r.status === 'pending').length;
   const requestColumns: Column<Row>[] = [
-    { key: 'serial', title: 'Носитель', render: (r) => <Cell primary={r.model || 'Модель неизвестна'} secondary={<Mono>{r.serial}</Mono>} /> },
-    { key: 'computer', title: 'Компьютер', render: (r) => <Cell primary={r.hostname || '—'} secondary={`${r.requester} · ${r.department || 'без подразделения'}`} /> },
-    { key: 'created', title: 'Запрошен', render: (r) => formatDateTime(r.created_at, true), sort: (r) => r.created_at },
+    { key: 'serial', title: tr("Носитель"), render: (r) => <Cell primary={r.model || tr("Модель неизвестна")} secondary={<Mono>{r.serial}</Mono>} /> },
+    { key: 'computer', title: tr("Компьютер"), render: (r) => <Cell primary={r.hostname || '—'} secondary={`${r.requester} · ${r.department || tr("без подразделения")}`} /> },
+    { key: 'created', title: tr("Запрошен"), render: (r) => formatDateTime(r.created_at, true), sort: (r) => r.created_at },
     {
       key: 'status',
-      title: 'Решение',
+      title: tr("Решение"),
       render: (r) => (
         <Cell
-          primary={<ToneBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{{ pending: 'Ждёт решения', approved: 'Доступ открыт', rejected: 'Отклонён' }[r.status as string] ?? r.status}</ToneBadge>}
-          secondary={r.decision?.by ? `${r.decision.by}${r.decision.until ? ' · до ' + formatDateTime(r.decision.until, true) : ''}: ${r.decision.comment}` : ''}
+          primary={<ToneBadge tone={r.status === 'approved' ? 'success' : r.status === 'rejected' ? 'danger' : 'warning'}>{{ pending: tr("Ждёт решения"), approved: tr("Доступ открыт"), rejected: tr("Отклонён") }[r.status as string] ?? r.status}</ToneBadge>}
+          secondary={r.decision?.by ? `${r.decision.by}${r.decision.until ? tr(" · до ") + formatDateTime(r.decision.until, true) : ''}: ${r.decision.comment}` : ''}
         />
       ),
     },
@@ -391,24 +399,26 @@ function Access() {
         can('devices') && (
           <Actions>
             <Button size="small" appearance="primary" onClick={() => setDecide({ request: r, decision: 'approved' })}>
-              Открыть доступ
+              
+              {tr("Открыть доступ")}
             </Button>
             <Button size="small" onClick={() => setDecide({ request: r, decision: 'rejected' })}>
-              Отклонить
+              
+              {tr("Отклонить")}
             </Button>
           </Actions>
         ),
     },
   ];
   const grantColumns: Column<Row>[] = [
-    { key: 'serial', title: 'Носитель', render: (g) => <Mono>{g.serial}</Mono> },
-    { key: 'computer', title: 'Компьютер', render: (g) => g.hostname || '—' },
-    { key: 'until', title: 'Открыт до', render: (g) => formatDateTime(g.expires_at, true), sort: (g) => g.expires_at },
-    { key: 'by', title: 'Кто открыл', render: (g) => <Cell primary={g.granted_by} secondary={g.reason} /> },
+    { key: 'serial', title: tr("Носитель"), render: (g) => <Mono>{g.serial}</Mono> },
+    { key: 'computer', title: tr("Компьютер"), render: (g) => g.hostname || '—' },
+    { key: 'until', title: tr("Открыт до"), render: (g) => formatDateTime(g.expires_at, true), sort: (g) => g.expires_at },
+    { key: 'by', title: tr("Кто открыл"), render: (g) => <Cell primary={g.granted_by} secondary={g.reason} /> },
     {
       key: 'state',
-      title: 'Состояние',
-      render: (g) => <ToneBadge tone={g.state === 'active' ? 'success' : 'subtle'}>{{ active: 'Открыт', expired: 'Срок истёк', revoked: 'Закрыт досрочно' }[g.state as string] ?? g.state}</ToneBadge>,
+      title: tr("Состояние"),
+      render: (g) => <ToneBadge tone={g.state === 'active' ? 'success' : 'subtle'}>{{ active: tr("Открыт"), expired: tr("Срок истёк"), revoked: tr("Закрыт досрочно") }[g.state as string] ?? g.state}</ToneBadge>,
     },
     {
       key: 'actions',
@@ -417,8 +427,9 @@ function Access() {
       render: (g) =>
         g.state === 'active' &&
         can('devices') && (
-          <Button size="small" disabled={busy} onClick={() => void submit(() => api('/media-grants/' + g.id + '/revoke', 'POST'), 'Доступ закрыт', () => undefined)}>
-            Закрыть доступ
+          <Button size="small" disabled={busy} onClick={() => void submit(() => api('/media-grants/' + g.id + '/revoke', 'POST'), tr("Доступ закрыт"), () => undefined)}>
+            
+            {tr("Закрыть доступ")}
           </Button>
         ),
     },
@@ -428,79 +439,81 @@ function Access() {
     <Stack>
       <ErrorBar message={requests.error ?? grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
       <Note>
-        Съёмные носители закрыты по умолчанию: агент извлекает носитель, не разрешённый на компьютере, и предлагает человеку запросить доступ. Доступ открывается для одного носителя на одном
-        компьютере на срок. Файлы, которые записывают на открытый носитель, по-прежнему проверяются: документ с ИИН, ключом ЭЦП, номером карты или счётом на носителе не останется.
+        
+        {tr("Съёмные носители закрыты по умолчанию: агент извлекает носитель, не разрешённый на компьютере, и предлагает человеку запросить доступ. Доступ открывается для одного носителя на одном компьютере на срок. Файлы, которые записывают на открытый носитель, по-прежнему проверяются: документ с ИИН, ключом ЭЦП, номером карты или счётом на носителе не останется.")}
       </Note>
-      <Panel flush title="Запросы с компьютеров" count={waiting || undefined}>
+      <Panel flush title={tr("Запросы с компьютеров")} count={waiting || undefined}>
         <DataTable
-          label="Запросы доступа к носителям"
+          label={tr("Запросы доступа к носителям")}
           columns={requestColumns}
           rows={fromComputers}
           rowKey={(row) => row.id}
           loading={requests.loading}
-          empty={<EmptyState title="Запросов нет" hint="Запрос появится, когда человек вставит носитель и попросит доступ." />}
+          empty={<EmptyState title={tr("Запросов нет")} hint={tr("Запрос появится, когда человек вставит носитель и попросит доступ.")} />}
         />
       </Panel>
       <Panel
         flush
-        title="Открытый доступ"
+        title={tr("Открытый доступ")}
         actions={
           can('devices') && (
             <Button icon={<PlusOutlined />} onClick={() => setOpen(true)}>
-              Открыть без запроса
+              
+              {tr("Открыть без запроса")}
             </Button>
           )
         }
       >
-        <DataTable label="Открытый доступ к носителям" columns={grantColumns} rows={grants.data ?? []} rowKey={(row) => row.id} loading={grants.loading} empty={<EmptyState title="Доступ никому не открыт" />} />
+        <DataTable label={tr("Открытый доступ к носителям")} columns={grantColumns} rows={grants.data ?? []} rowKey={(row) => row.id} loading={grants.loading} empty={<EmptyState title={tr("Доступ никому не открыт")} />} />
       </Panel>
       {decide && (
         <Modal
-          title={decide.decision === 'approved' ? `Открыть носитель на ${decide.request.hostname}` : `Отклонить запрос с ${decide.request.hostname}`}
+          title={decide.decision === 'approved' ? tr("Открыть носитель на {0}", decide.request.hostname) : tr("Отклонить запрос с {0}", decide.request.hostname)}
           onClose={() => setDecide(null)}
           onSubmit={(target) => {
             const values = formValues(target);
             void submit(
               () => api('/approvals/' + decide.request.id + '/decision', 'POST', { decision: decide.decision, comment: values.comment, minutes: decide.decision === 'approved' ? termOf(values) : undefined }),
-              decide.decision === 'approved' ? 'Доступ открыт: человеку нужно вставить носитель заново' : 'Запрос отклонён',
+              decide.decision === 'approved' ? tr("Доступ открыт: человеку нужно вставить носитель заново") : tr("Запрос отклонён"),
               () => setDecide(null),
             );
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              {decide.decision === 'approved' ? 'Открыть доступ' : 'Отклонить'}
+              {decide.decision === 'approved' ? tr("Открыть доступ") : tr("Отклонить")}
             </Button>
           }
         >
           <Stack>
-            <Cell primary={decide.request.model || 'Съёмный носитель'} secondary={<Mono>{decide.request.serial}</Mono>} />
+            <Cell primary={decide.request.model || tr("Съёмный носитель")} secondary={<Mono>{decide.request.serial}</Mono>} />
             {decide.decision === 'approved' && term}
-            <Field label={decide.decision === 'approved' ? 'Для чего открывается' : 'Причина отказа'} required>
-              <Input name="comment" required minLength={5} defaultValue={decide.decision === 'approved' ? 'По запросу пользователя' : ''} />
+            <Field label={decide.decision === 'approved' ? tr("Для чего открывается") : tr("Причина отказа")} required>
+              <Input name="comment" required minLength={5} defaultValue={decide.decision === 'approved' ? tr("По запросу пользователя") : ''} />
             </Field>
           </Stack>
         </Modal>
       )}
       {open && (
         <Modal
-          title="Открыть носитель на компьютере"
+          title={tr("Открыть носитель на компьютере")}
           onClose={() => setOpen(false)}
           onSubmit={(target) => {
             const values = formValues(target);
-            void submit(() => api('/media-grants', 'POST', { serial: values.serial, endpoint_id: values.endpoint_id, minutes: termOf(values), reason: values.reason }), 'Доступ открыт', () => setOpen(false));
+            void submit(() => api('/media-grants', 'POST', { serial: values.serial, endpoint_id: values.endpoint_id, minutes: termOf(values), reason: values.reason }), tr("Доступ открыт"), () => setOpen(false));
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Открыть доступ
+              
+              {tr("Открыть доступ")}
             </Button>
           }
         >
           <Stack>
             <FormGrid>
-              <Field label="Серийный номер носителя" required hint="Виден в разделе «Обнаруженные» и в событиях">
+              <Field label={tr("Серийный номер носителя")} required hint={tr("Виден в разделе «Обнаруженные» и в событиях")}>
                 <Input name="serial" required minLength={2} />
               </Field>
-              <Field label="Компьютер" required>
+              <Field label={tr("Компьютер")} required>
                 <Select name="endpoint_id" required>
                   {(endpoints.data ?? []).map((e) => (
                     <option key={e.id} value={e.id}>
@@ -511,7 +524,7 @@ function Access() {
               </Field>
               {term}
             </FormGrid>
-            <Field label="Для чего открывается" required>
+            <Field label={tr("Для чего открывается")} required>
               <Input name="reason" required minLength={5} />
             </Field>
           </Stack>
@@ -524,12 +537,12 @@ function Access() {
 export function MediaPage() {
   const [tab, setTab] = useState('access');
   return (
-    <Page title="Съёмные носители" description="Доступ к носителям на компьютерах, доверенные носители, обнаруженные подключения.">
+    <Page title={tr("Съёмные носители")} description={tr("Доступ к носителям на компьютерах, доверенные носители, обнаруженные подключения.")}>
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
-        <Tab value="access">Доступ к носителям</Tab>
-        <Tab value="trusted">Доверенные</Tab>
-        <Tab value="inventory">Обнаруженные</Tab>
-        <Tab value="approvals">Согласования</Tab>
+        <Tab value="access">{tr("Доступ к носителям")}</Tab>
+        <Tab value="trusted">{tr("Доверенные")}</Tab>
+        <Tab value="inventory">{tr("Обнаруженные")}</Tab>
+        <Tab value="approvals">{tr("Согласования")}</Tab>
       </TabList>
       {tab === 'access' && <Access />}
       {tab === 'trusted' && <Trusted />}

@@ -1,0 +1,79 @@
+---
+# AlmaLinux: firewalld, permanent configuration of the default zone. Every change is first queried, so a repeated
+# run changes nothing.
+- name: firewalld runs and starts with the system
+  ansible.builtin.systemd:
+    name: firewalld
+    enabled: true
+    state: started
+
+- name: Default zone
+  ansible.builtin.command: firewall-cmd --get-default-zone
+  register: dlp_fw_zone
+  changed_when: false
+
+- name: Rules wanted for the listed networks
+  ansible.builtin.set_fact:
+    dlp_fw_rich_rules: >-
+      {%- set rules = [] -%}
+      {%- for spec in [{'sources': dlp_firewall_https_sources, 'port': dlp_https_port},
+                       {'sources': dlp_firewall_ssh_sources, 'port': dlp_firewall_ssh_port}] -%}
+      {%- for source in spec.sources -%}
+      {%- set _ = rules.append('rule family="ipv' ~ ('6' if ':' in source else '4') ~ '" source address="' ~ source
+                               ~ '" port port="' ~ spec.port ~ '" protocol="tcp" accept') -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ rules }}
+
+- name: Is the gateway port open to everyone
+  ansible.builtin.command: >-
+    firewall-cmd --permanent --zone={{ dlp_fw_zone.stdout }} --query-port={{ dlp_https_port }}/tcp
+  register: dlp_fw_port
+  changed_when: false
+  failed_when: false
+
+- name: Open the gateway port to everyone
+  ansible.builtin.command: >-
+    firewall-cmd --permanent --zone={{ dlp_fw_zone.stdout }} --add-port={{ dlp_https_port }}/tcp
+  when: not dlp_firewall_https_sources and dlp_fw_port.rc != 0
+  notify: Reload firewalld
+
+- name: Close the gateway port to everyone (only the listed networks get it)
+  ansible.builtin.command: >-
+    firewall-cmd --permanent --zone={{ dlp_fw_zone.stdout }} --remove-port={{ dlp_https_port }}/tcp
+  when: dlp_firewall_https_sources and dlp_fw_port.rc == 0
+  notify: Reload firewalld
+
+- name: Services of the zone that would let in more than HTTPS
+  ansible.builtin.command: >-
+    firewall-cmd --permanent --zone={{ dlp_fw_zone.stdout }} --query-service={{ item }}
+  loop: "{{ dlp_firewalld_closed_services }}"
+  register: dlp_fw_services
+  changed_when: false
+  failed_when: false
+
+- name: Close them
+  ansible.builtin.command: >-
+    firewall-cmd --permanent --zone={{ dlp_fw_zone.stdout }} --remove-service={{ item.item }}
+  loop: "{{ dlp_fw_services.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc == 0
+  notify: Reload firewalld
+
+- name: Are the rules for the listed networks there
+  ansible.builtin.command:
+    argv: [firewall-cmd, --permanent, "--zone={{ dlp_fw_zone.stdout }}", "--query-rich-rule={{ item }}"]
+  loop: "{{ dlp_fw_rich_rules }}"
+  register: dlp_fw_rich
+  changed_when: false
+  failed_when: false
+
+- name: Rules for the listed networks
+  ansible.builtin.command:
+    argv: [firewall-cmd, --permanent, "--zone={{ dlp_fw_zone.stdout }}", "--add-rich-rule={{ item.item }}"]
+  loop: "{{ dlp_fw_rich.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: item.rc != 0
+  notify: Reload firewalld

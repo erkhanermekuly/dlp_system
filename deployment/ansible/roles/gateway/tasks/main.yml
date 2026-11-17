@@ -1,0 +1,156 @@
+---
+# nginx as the TLS gateway. Its configuration is made from deployment/nginx.conf, the gateway of the Docker
+# installation, so that both installations keep the same limits and timeouts; only the upstream (dlp-server on the
+# loopback instead of the "app" container), the certificate paths and the port differ.
+- name: Folder of the TLS files (root only)
+  ansible.builtin.file:
+    path: "{{ dlp_tls_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Your certificate and key
+  when: dlp_tls_certificate | length > 0
+  block:
+    - name: Certificate chain
+      ansible.builtin.copy:
+        src: "{{ dlp_tls_certificate }}"
+        dest: "{{ dlp_tls_dir }}/fullchain.pem"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload the gateway
+
+    - name: Private key (not shown)
+      ansible.builtin.copy:
+        src: "{{ dlp_tls_private_key }}"
+        dest: "{{ dlp_tls_dir }}/privkey.pem"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Reload the gateway
+
+- name: Certificate authority of the installation and the server certificate (dlp-server tls-init)
+  ansible.builtin.command:
+    argv: "{{ [dlp_bin_dir ~ '/dlp-server', 'tls-init', dlp_tls_dir] + dlp_server_names }}"
+  register: dlp_tls_init
+  changed_when: "'Создан' in dlp_tls_init.stdout or 'Выпущен' in dlp_tls_init.stdout"
+  when: dlp_tls_certificate | length == 0
+  notify: Reload the gateway
+
+# Mutual TLS of the agents (TZ 2.1, AG-03): nginx asks for a client certificate signed by the authority of the
+# agents and hands the verified one on to dlp-server. The authority lives in the database (made at the first call,
+# its key sealed with the evidence key); "dlp-server agent-ca" prints its certificate. It runs with the environment
+# of the service, after the migration step (the server role above has started or restarted the server).
+- name: Certificate of the authority of the agents (dlp-server agent-ca)
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      set -a; . {{ dlp_etc_dir }}/server.env; set +a
+      export DLP_KEY_FILE={{ dlp_keys_dir }}/mfa.key DLP_EVIDENCE_KEY_FILE={{ dlp_keys_dir }}/evidence.key
+      export DLP_AUDIT_KEY_FILE={{ dlp_keys_dir }}/audit.key DLP_RECORDING_KEY_FILE={{ dlp_keys_dir }}/recordings.key
+      export DLP_METRICS_TOKEN_FILE={{ dlp_secrets_dir }}/metrics.token
+      export DLP_BACKUP_REPORT_TOKEN_FILE={{ dlp_secrets_dir }}/backup-report.token
+      cd {{ dlp_state_dir }}
+      exec {{ dlp_bin_dir }}/dlp-server agent-ca
+    executable: /bin/bash
+  register: dlp_agent_ca
+  changed_when: false
+
+- name: Certificate of the authority of the agents, for the gateway (public data)
+  ansible.builtin.copy:
+    content: "{{ dlp_agent_ca.stdout | regex_search('-----BEGIN CERTIFICATE-----[\\s\\S]+?-----END CERTIFICATE-----') }}\n"
+    dest: "{{ dlp_tls_dir }}/agent-ca.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload the gateway
+
+- name: Gateway configuration made from deployment/nginx.conf
+  ansible.builtin.set_fact:
+    dlp_nginx_source_text: "{{ lookup('ansible.builtin.file', dlp_nginx_source) }}"
+    dlp_nginx_config: "{{ lookup('ansible.builtin.file', dlp_nginx_source)
+      | replace('server app:8000;', 'server 127.0.0.1:' ~ dlp_app_port ~ ';')
+      | replace('/etc/nginx/tls/fullchain.pem', dlp_tls_dir ~ ('/fullchain.pem' if dlp_tls_certificate else '/server.pem'))
+      | replace('/etc/nginx/tls/privkey.pem', dlp_tls_dir ~ ('/privkey.pem' if dlp_tls_certificate else '/server.key'))
+      | replace('/etc/nginx/tls/agent-ca.pem', dlp_tls_dir ~ '/agent-ca.pem')
+      | replace('listen 443 ssl;', 'listen ' ~ dlp_https_port ~ ' ssl;') }}"
+
+- name: Every container path and the upstream were replaced
+  ansible.builtin.assert:
+    that:
+      - "'server app:8000;' in dlp_nginx_source_text"
+      - "'listen 443 ssl;' in dlp_nginx_source_text"
+      - "'/etc/nginx/' not in dlp_nginx_config"
+      - "'app:8000' not in dlp_nginx_config"
+    fail_msg: >-
+      {{ dlp_nginx_source }} изменился: в нём нет «server app:8000;» или «listen 443 ssl;», или появился путь
+      /etc/nginx/…, для которого нет замены. Обновите замены в deployment/ansible/roles/gateway/tasks/main.yml.
+    quiet: true
+
+- name: nginx configuration
+  ansible.builtin.copy:
+    dest: /etc/nginx/nginx.conf
+    content: |
+      # Managed by the University DLP installation (deployment/ansible), made from deployment/nginx.conf.
+      # Changes here are overwritten; change deployment/nginx.conf instead.
+      user {{ dlp_nginx_user }};
+      worker_processes auto;
+      pid /run/nginx.pid;
+      error_log /var/log/nginx/error.log;
+      {{ dlp_nginx_config }}
+    owner: root
+    group: root
+    mode: "0644"
+    # The previous file is kept next to it (nginx.conf.<number>.<date>~), the distribution's one the first time.
+    backup: true
+  notify: Reload the gateway
+
+# Checked in place rather than with "validate": nginx started from a service runs confined by SELinux (httpd_t)
+# and may not read Ansible's temporary copy. A broken file stops the play before the gateway is reloaded.
+- name: The gateway configuration is valid
+  ansible.builtin.command: nginx -t -q
+  changed_when: false
+
+- name: SELinux on this server
+  ansible.builtin.stat:
+    path: /sys/fs/selinux/enforce
+  register: dlp_selinux
+
+- name: SELinux labels of the gateway ports
+  when: ansible_os_family == 'RedHat' and dlp_selinux.stat.exists
+  block:
+    - name: Which ports nginx may use
+      ansible.builtin.shell: "semanage port -l | grep -qE '^http_port_t +tcp +(.*[ ,])?{{ item }}(,|$)'"
+      loop: ["{{ dlp_app_port }}", "{{ dlp_https_port }}"]
+      register: dlp_selinux_ports
+      changed_when: false
+      failed_when: false
+
+    - name: Let nginx reach dlp-server and listen on the gateway port (http_port_t)
+      ansible.builtin.shell: >-
+        semanage port -a -t http_port_t -p tcp {{ item.item }} 2>/dev/null
+        || semanage port -m -t http_port_t -p tcp {{ item.item }}
+      loop: "{{ dlp_selinux_ports.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.rc != 0
+
+    # httpd_t may listen on http_port_t but connects to it only with this boolean. It is narrower than
+    # httpd_can_network_connect: web and proxy ports only, not any port.
+    - name: May nginx pass requests on to a web port
+      ansible.builtin.command: getsebool httpd_can_network_relay
+      register: dlp_selinux_relay
+      changed_when: false
+
+    - name: Let nginx pass requests on to dlp-server (httpd_can_network_relay, persistent)
+      ansible.builtin.command: setsebool -P httpd_can_network_relay 1
+      when: "'--> on' not in dlp_selinux_relay.stdout"
+
+- name: The gateway runs and starts with the system
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started

@@ -2,6 +2,7 @@ import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { useApp } from '../components/app-context';
 import { Cell, DataTable, EmptyState, ErrorBar, Page, Panel, useFormStyles, Button, Field, Input } from '../components/ui';
+import { tr } from '../services/i18n';
 
 /** Reference lists used by policy scope, reports and access of department heads. */
 export function DirectoriesPage() {
@@ -24,64 +25,66 @@ export function DirectoriesPage() {
   };
 
   return (
-    <Page title="Подразделения и группы" description="Справочники для области политик, отчётов и доступа. Записи также появляются сами при выпуске токена регистрации.">
+    <Page title={tr("Подразделения и группы")} description={tr("Справочники для области политик, отчётов и доступа. Записи также появляются сами при выпуске токена регистрации.")}>
       <ErrorBar message={departments.error || groups.error} />
       <div className="dlp-grid-cards">
-        <Panel flush title="Подразделения университета" count={departments.data?.length}>
+        <Panel flush title={tr("Подразделения университета")} count={departments.data?.length}>
           <DataTable
-            label="Подразделения"
+            label={tr("Подразделения")}
             pageSize={15}
             columns={[
-              { key: 'name', title: 'Подразделение', render: (d: Row) => d.name, sort: (d: Row) => d.name },
-              { key: 'endpoints', title: 'Устройств', render: (d: Row) => d.endpoints, sort: (d: Row) => d.endpoints },
-              { key: 'users', title: 'Пользователей', render: (d: Row) => d.users, sort: (d: Row) => d.users },
+              { key: 'name', title: tr("Подразделение"), render: (d: Row) => d.name, sort: (d: Row) => d.name },
+              { key: 'endpoints', title: tr("Устройств"), render: (d: Row) => d.endpoints, sort: (d: Row) => d.endpoints },
+              { key: 'users', title: tr("Пользователей"), render: (d: Row) => d.users, sort: (d: Row) => d.users },
             ]}
             rows={departments.data ?? []}
             rowKey={(row) => row.id}
             loading={departments.loading}
-            empty={<EmptyState title="Подразделений пока нет" />}
+            empty={<EmptyState title={tr("Подразделений пока нет")} />}
           />
         </Panel>
-        <Panel flush title="Группы устройств" count={groups.data?.length} description="Устройство может входить в несколько групп; состав меняется в карточке устройства">
+        <Panel flush title={tr("Группы устройств")} count={groups.data?.length} description={tr("Устройство может входить в несколько групп; состав меняется в карточке устройства")}>
           <DataTable
-            label="Группы устройств"
+            label={tr("Группы устройств")}
             pageSize={15}
             columns={[
-              { key: 'name', title: 'Группа', render: (g: Row) => <Cell primary={g.name} secondary={g.description} />, sort: (g: Row) => g.name },
-              { key: 'endpoints', title: 'Устройств', render: (g: Row) => g.endpoints, sort: (g: Row) => g.endpoints },
+              { key: 'name', title: tr("Группа"), render: (g: Row) => <Cell primary={g.name} secondary={g.description} />, sort: (g: Row) => g.name },
+              { key: 'endpoints', title: tr("Устройств"), render: (g: Row) => g.endpoints, sort: (g: Row) => g.endpoints },
             ]}
             rows={groups.data ?? []}
             rowKey={(row) => row.id}
             loading={groups.loading}
-            empty={<EmptyState title="Групп пока нет" />}
+            empty={<EmptyState title={tr("Групп пока нет")} />}
           />
         </Panel>
       </div>
       {can('devices') && (
         <div className="dlp-grid-cards">
-          <Panel title="Добавить подразделение">
-            <form className={form} onSubmit={add('/departments', departments.reload, 'Подразделение добавлено')}>
-              <Field label="Новое подразделение" required>
+          <Panel title={tr("Добавить подразделение")}>
+            <form className={form} onSubmit={add('/departments', departments.reload, tr("Подразделение добавлено"))}>
+              <Field label={tr("Новое подразделение")} required>
                 <Input name="name" required maxLength={200} />
               </Field>
               <div>
                 <Button appearance="primary" type="submit">
-                  Добавить подразделение
+                  
+                  {tr("Добавить подразделение")}
                 </Button>
               </div>
             </form>
           </Panel>
-          <Panel title="Добавить группу устройств">
-            <form className={form} onSubmit={add('/endpoint-groups', groups.reload, 'Группа добавлена')}>
-              <Field label="Новая группа" required>
+          <Panel title={tr("Добавить группу устройств")}>
+            <form className={form} onSubmit={add('/endpoint-groups', groups.reload, tr("Группа добавлена"))}>
+              <Field label={tr("Новая группа")} required>
                 <Input name="name" required maxLength={200} />
               </Field>
-              <Field label="Назначение группы">
+              <Field label={tr("Назначение группы")}>
                 <Input name="description" maxLength={2000} />
               </Field>
               <div>
                 <Button appearance="primary" type="submit">
-                  Добавить группу
+                  
+                  {tr("Добавить группу")}
                 </Button>
               </div>
             </form>

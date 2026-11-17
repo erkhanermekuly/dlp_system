@@ -1,6 +1,7 @@
 package enterprise
 
 import (
+	"context"
 	"time"
 
 	"universitydlp/internal/core"
@@ -36,8 +37,8 @@ func retentionRules(t *core.Tx) (core.M, []expired, error) {
 	}
 	return config, []expired{
 		// Events linked to an incident stay as long as the investigation record exists.
-		{"events", "dlp_events", "received_at < ? AND NOT EXISTS (SELECT 1 FROM incident_events WHERE incident_events.event_id = dlp_events.id)",
-			[]any{cutoff("events_days")}},
+		{"events", "dlp_events", "received_at < ? AND held = ? AND NOT EXISTS (SELECT 1 FROM incident_events WHERE incident_events.event_id = dlp_events.id)",
+			[]any{cutoff("events_days"), false}},
 		// Evidence goes only after its incident is closed, never under legal hold and never while it is the protocol of an enforcement test.
 		{"evidence", "evidence", "created_at < ? AND legal_hold = ? AND incident_id IN (SELECT id FROM incidents WHERE status IN ('closed', 'false_positive'))" +
 			" AND id NOT IN (SELECT evidence_id FROM enforcement_tests)", []any{cutoff("evidence_days"), false}},
@@ -78,6 +79,13 @@ func purgeExpired(t *core.Tx) (core.M, error) {
 		return nil, err
 	}
 	events, evidence, notifications := rules[0], rules[1], rules[2]
+	// DT-01: on PostgreSQL whole months of events past their term are dropped at once; the rows of the month the
+	// term falls in are deleted one by one below. Events linked to an incident live in a partition never dropped.
+	if t.Postgres() {
+		if _, err := t.Exec("SELECT dlp_event_partitions(?)", events.args[0]); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := t.Exec("DELETE FROM notification_reads WHERE notification_id IN (SELECT id FROM notifications WHERE "+notifications.where+")", notifications.args...); err != nil {
 		return nil, err
 	}
@@ -152,4 +160,27 @@ func purgeRetention(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	return counts, nil
+}
+
+// keepEventMonths makes the coming months of the partitioned table of events ahead of time (DT-01), once at the
+// start and then daily, so that events never fall into the default partition. Only PostgreSQL has partitions.
+func keepEventMonths(ctx context.Context, app *core.App) {
+	if app.DB.Dialect != "postgres" {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			_ = app.DB.InTx(func(t *core.Tx) error {
+				_, err := t.Exec("SELECT dlp_event_partitions(NULL)")
+				return err
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 }

@@ -6,6 +6,7 @@ import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { OutboundPanel } from './outbound';
 import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column, Button, Field, Input, Select } from '../components/ui';
+import { tr } from '../services/i18n';
 
 /** Log sources for mail, web and print. They observe existing logs and never intercept a transfer. */
 export function IntegrationsPage() {
@@ -16,11 +17,11 @@ export function IntegrationsPage() {
   const [token, setToken] = useState('');
 
   const columns: Column<Row>[] = [
-    { key: 'name', title: 'Источник', render: (i) => <Cell primary={i.name} secondary={formatDateTime(i.created_at)} />, sort: (i) => i.name },
-    { key: 'channel', title: 'Канал', render: (i) => channelLabel[i.channel] ?? i.channel },
-    { key: 'scope', title: 'Устройств в области', render: (i) => i.endpoint_ids.length },
-    { key: 'address', title: 'Адрес приёма событий', render: (i) => <Mono>/api/v1/integrations/{i.id}/events/&#123;endpoint_id&#125;</Mono> },
-    { key: 'state', title: 'Состояние', render: (i) => <ToneBadge tone={i.enabled ? 'success' : 'subtle'}>{i.enabled ? 'Включён' : 'Отключён'}</ToneBadge> },
+    { key: 'name', title: tr("Источник"), render: (i) => <Cell primary={i.name} secondary={formatDateTime(i.created_at)} />, sort: (i) => i.name },
+    { key: 'channel', title: tr("Канал"), render: (i) => channelLabel[i.channel] ?? i.channel },
+    { key: 'scope', title: tr("Устройств в области"), render: (i) => i.endpoint_ids.length },
+    { key: 'address', title: tr("Адрес приёма событий"), render: (i) => <Mono>/api/v1/integrations/{i.id}/events/&#123;endpoint_id&#125;</Mono> },
+    { key: 'state', title: tr("Состояние"), render: (i) => <ToneBadge tone={i.enabled ? 'success' : 'subtle'}>{i.enabled ? tr("Включён") : tr("Отключён")}</ToneBadge> },
     {
       key: 'actions',
       title: '',
@@ -37,7 +38,7 @@ export function IntegrationsPage() {
             }
           }}
         >
-          {i.enabled ? 'Отключить' : 'Включить'}
+          {i.enabled ? tr("Отключить") : tr("Включить")}
         </Button>
       ),
     },
@@ -45,23 +46,24 @@ export function IntegrationsPage() {
 
   return (
     <Page
-      title="Интеграции"
-      description="Источники событий почты, веба и печати; получатели — SIEM, веб-хуки, Telegram."
+      title={tr("Интеграции")}
+      description={tr("Источники событий почты, веба и печати; получатели — SIEM, веб-хуки, Telegram.")}
       actions={
         <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setCreate(true)}>
-          Подключить источник
+          
+          {tr("Подключить источник")}
         </Button>
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <Note>У каждого источника отдельный отзываемый токен, один канал и список устройств. Журнальные интеграции показывают события, но не подтверждают блокировку передачи.</Note>
-      <Panel flush title="Подключённые источники" count={list.data?.length}>
-        <DataTable label="Интеграции" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Источников пока нет" />} />
+      <Note>{tr("У каждого источника отдельный отзываемый токен, один канал и список устройств. Журнальные интеграции показывают события, но не подтверждают блокировку передачи.")}</Note>
+      <Panel flush title={tr("Подключённые источники")} count={list.data?.length}>
+        <DataTable label={tr("Интеграции")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Источников пока нет")} />} />
       </Panel>
       <OutboundPanel />
       {create && !token && (
         <Modal
-          title="Подключить источник"
+          title={tr("Подключить источник")}
           onClose={() => setCreate(false)}
           onSubmit={async (target) => {
             const values = formValues(target);
@@ -75,24 +77,25 @@ export function IntegrationsPage() {
           }}
           actions={
             <Button appearance="primary" type="submit">
-              Выдать токен
+              
+              {tr("Выдать токен")}
             </Button>
           }
         >
           <Stack>
-            <Field label="Название" required>
+            <Field label={tr("Название")} required>
               <Input name="name" required minLength={3} />
             </Field>
-            <Field label="Канал">
+            <Field label={tr("Канал")}>
               <Select name="channel">
-                <option value="email">Почта</option>
-                <option value="web">Веб / прокси</option>
-                <option value="print">Печать</option>
+                <option value="email">{tr("Почта")}</option>
+                <option value="web">{tr("Веб / прокси")}</option>
+                <option value="print">{tr("Печать")}</option>
               </Select>
             </Field>
-            <Field label="Устройство, от имени которого принимаются события" required>
+            <Field label={tr("Устройство, от имени которого принимаются события")} required>
               <Select name="endpoint_id" required defaultValue="">
-                <option value="">Выберите устройство</option>
+                <option value="">{tr("Выберите устройство")}</option>
                 {(endpoints.data ?? []).map((endpoint) => (
                   <option key={endpoint.id} value={endpoint.id}>
                     {endpoint.hostname}
@@ -105,17 +108,17 @@ export function IntegrationsPage() {
       )}
       {token && (
         <Modal
-          title="Токен источника"
+          title={tr("Токен источника")}
           onClose={() => {
             setToken('');
             setCreate(false);
           }}
-          actions={<CopyButton value={token} label="Копировать токен" />}
+          actions={<CopyButton value={token} label={tr("Копировать токен")} />}
         >
           <Stack>
-            <Note intent="warning">Сохраните токен сейчас: сервер хранит только его хеш и больше его не покажет.</Note>
+            <Note intent="warning">{tr("Сохраните токен сейчас: сервер хранит только его хеш и больше его не покажет.")}</Note>
             <Secret>{token}</Secret>
-            <Muted>Настройка сборщика журналов описана в docs/integrations.md.</Muted>
+            <Muted>{tr("Настройка сборщика журналов описана в docs/integrations.md.")}</Muted>
           </Stack>
         </Modal>
       )}

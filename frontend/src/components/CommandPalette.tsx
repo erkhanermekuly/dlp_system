@@ -6,6 +6,7 @@ import { api, query, type Row } from '../services/api';
 import { useDebounced } from '../services/hooks';
 import { useApp } from './app-context';
 import { allSections } from './navigation';
+import { tr } from '../services/i18n';
 
 interface Command {
   id: string;
@@ -44,7 +45,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
         setFound([
           ...incidents.slice(0, 5).map((incident) => ({
             id: 'incident-' + incident.id,
-            group: 'Инциденты',
+            group: tr("Инциденты"),
             title: incident.title,
             hint: `${incident.number} · ${incident.hostname}`,
             icon: <AlertOutlined />,
@@ -52,7 +53,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
           })),
           ...endpoints.slice(0, 5).map((endpoint) => ({
             id: 'endpoint-' + endpoint.id,
-            group: 'Устройства',
+            group: tr("Устройства"),
             title: endpoint.hostname,
             hint: [endpoint.department, endpoint.username].filter(Boolean).join(' · '),
             icon: <DesktopOutlined />,
@@ -63,7 +64,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
             .slice(0, 5)
             .map((policy) => ({
               id: 'policy-' + policy.id,
-              group: 'Политики',
+              group: tr("Политики"),
               title: policy.name,
               hint: policy.description,
               icon: <SafetyCertificateOutlined />,
@@ -84,19 +85,19 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
       .filter((section) => can(section.permission) && (!typed || matches(section.label, typed) || matches(section.description, typed)))
       .map((section) => {
         const Icon = section.icon;
-        return { id: 'go-' + section.id, group: 'Разделы', title: section.label, hint: section.description, icon: <Icon />, run: () => navigate(section.id) };
+        return { id: 'go-' + section.id, group: tr("Разделы"), title: section.label, hint: section.description, icon: <Icon />, run: () => navigate(section.id) };
       });
     const actions: Command[] = [
-      ...(can('policies') && !locked ? [{ id: 'new-policy', group: 'Действия', title: 'Создать политику', icon: <PlusOutlined />, run: () => navigate('policies?new=1') }] : []),
-      ...(can('devices') && !locked ? [{ id: 'enroll', group: 'Действия', title: 'Подключить устройство', icon: <PlusOutlined />, run: () => navigate('endpoints?enroll=1') }] : []),
+      ...(can('policies') && !locked ? [{ id: 'new-policy', group: tr("Действия"), title: tr("Создать политику"), icon: <PlusOutlined />, run: () => navigate('policies?new=1') }] : []),
+      ...(can('devices') && !locked ? [{ id: 'enroll', group: tr("Действия"), title: tr("Подключить устройство"), icon: <PlusOutlined />, run: () => navigate('endpoints?enroll=1') }] : []),
       {
         id: 'theme',
-        group: 'Действия',
-        title: dark ? 'Включить светлую тему' : 'Включить тёмную тему',
+        group: tr("Действия"),
+        title: dark ? tr("Включить светлую тему") : tr("Включить тёмную тему"),
         icon: dark ? <SunOutlined /> : <MoonOutlined />,
         run: () => onTheme(dark ? 'light' : 'dark'),
       },
-      { id: 'sign-out', group: 'Действия', title: 'Выйти', icon: <LogoutOutlined />, run: signOut },
+      { id: 'sign-out', group: tr("Действия"), title: tr("Выйти"), icon: <LogoutOutlined />, run: signOut },
     ].filter((action) => !typed || matches(action.title, typed));
     // What was typed is most often a record: records come first once there are any.
     return [...found, ...sections, ...actions];
@@ -114,7 +115,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
   };
 
   return (
-    <Modal open className="dlp-palette" width={640} style={{ top: '10vh' }} footer={null} closable={false} onCancel={onClose} aria-label="Поиск и команды">
+    <Modal open className="dlp-palette" width={640} style={{ top: '10vh' }} footer={null} closable={false} onCancel={onClose} aria-label={tr("Поиск и команды")}>
       <div className="dlp-palette-field">
         {searching ? <Spin size="small" /> : <SearchOutlined />}
         <input
@@ -123,8 +124,8 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
           aria-expanded
           aria-controls="command-results"
           aria-activedescendant={commands[active] ? 'command-' + commands[active].id : undefined}
-          aria-label="Поиск и команды"
-          placeholder={searchable ? 'Раздел, инцидент, компьютер, политика…' : 'Раздел или команда…'}
+          aria-label={tr("Поиск и команды")}
+          placeholder={searchable ? tr("Раздел, инцидент, компьютер, политика…") : tr("Раздел или команда…")}
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
@@ -141,7 +142,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
           }}
         />
       </div>
-      <div ref={list} className="dlp-palette-list" id="command-results" role="listbox" aria-label="Результаты">
+      <div ref={list} className="dlp-palette-list" id="command-results" role="listbox" aria-label={tr("Результаты")}>
         {commands.map((command, index) => (
           <div key={command.id} role="presentation">
             {command.group !== commands[index - 1]?.group && <div className="dlp-palette-group">{command.group}</div>}
@@ -161,17 +162,17 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
             </div>
           </div>
         ))}
-        {!commands.length && !searching && <div className="dlp-flyout-none">Ничего не найдено</div>}
+        {!commands.length && !searching && <div className="dlp-flyout-none">{tr("Ничего не найдено")}</div>}
       </div>
       <div className="dlp-palette-foot">
         <span>
-          <kbd className="dlp-kbd">↑↓</kbd> выбрать
+          <kbd className="dlp-kbd">↑↓</kbd> {tr("выбрать")}
         </span>
         <span>
-          <kbd className="dlp-kbd">Enter</kbd> открыть
+          <kbd className="dlp-kbd">Enter</kbd> {tr("открыть")}
         </span>
         <span>
-          <kbd className="dlp-kbd">Esc</kbd> закрыть
+          <kbd className="dlp-kbd">Esc</kbd> {tr("закрыть")}
         </span>
       </div>
     </Modal>

@@ -78,6 +78,13 @@ class Enrollment(Base):
     group: Mapped[str] = mapped_column(String(200), default="Общая")
     expires: Mapped[int] = mapped_column(Integer)
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A token for mass installation registers max_uses computers; uses counts the registrations made with it.
+    id: Mapped[str] = mapped_column(String(36), default="")
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+    uses: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[str] = mapped_column(String(40), default="")
+    created_by: Mapped[str] = mapped_column(String(100), default="")
+    revoked_at: Mapped[str] = mapped_column(String(40), default="")
 
 
 class Endpoint(Base):
@@ -100,6 +107,10 @@ class Endpoint(Base):
     registered: Mapped[bool] = mapped_column(Boolean, default=True)
     # Last update report of the agent on this device: {version, status, message, at}.
     update_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The latest event the agent itself sent: its type, its own time and when the server received it.
+    last_event_type: Mapped[str] = mapped_column(String(100), default="")
+    last_event_at: Mapped[str] = mapped_column(String(40), default="")
+    last_event_received: Mapped[str] = mapped_column(String(40), default="")
     groups = relationship(
         "EndpointGroup", secondary="endpoint_group_members", lazy="selectin", order_by="EndpointGroup.name"
     )

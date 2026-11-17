@@ -76,6 +76,18 @@ func sameVersion(reported any, version int) bool {
 
 var foldCase = cases.Fold()
 
+// observer is the capability with which an agent says it watches a channel itself: removable media, files, programs.
+// The other channels are fed by collectors of logs, and their name is "".
+func observer(channel string) string {
+	switch channel {
+	case "usb", "file":
+		return channel + ".audit"
+	case "app":
+		return "app.control"
+	}
+	return ""
+}
+
 // conditions returns everything that needs attention at the moment clock. format writes the moments
 // that are compared with stored text.
 func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*findings, error) {
@@ -182,7 +194,10 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		state := e.PolicyState.Map()
 		for _, p := range scoped {
 			block := p.Config.Mode == "block"
-			if block {
+			// A block the agent carries out itself (quarantine, browser, ejection, closing a program) is confirmed by
+			// the agent with a status of its own; only the Windows prohibition is admitted by a tested protocol.
+			own := core.AgentReceipt(&p.Config)
+			if block && own == "" {
 				test := latestTests[tested{e.ID, core.EnforcementMechanism(&p.Config)}]
 				proven := test != nil && test.OS == e.OS && test.AgentVersion == e.AgentVersion && capabilities["usb.policy"]
 				if test != nil {
@@ -213,14 +228,17 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 				}
 				receipt, object := reported.(core.M)
 				status := "audit"
-				if block {
+				switch {
+				case own != "":
+					status = own
+				case block:
 					status = "configured_pending_test"
 				}
 				if !object || !sameVersion(receipt["version"], p.Version) || receipt["status"] != status {
 					found.add(finding{key: "policy:" + e.ID + ":" + p.ID, kind: "policy_delivery", title: "Нет подтверждения актуальной политики: " + e.Hostname, severity: "high", endpointID: &e.ID,
 						details: core.M{"policy_id": p.ID, "expected_version": p.Version, "reported": reported}})
 				}
-				if (channel == "usb" || channel == "file") && !capabilities[channel+".audit"] {
+				if watcher := observer(channel); watcher != "" && !capabilities[watcher] {
 					found.add(finding{key: "observer:" + e.ID + ":" + channel, kind: "observation_missing", title: "Агент не подтвердил наблюдение " + channel + ": " + e.Hostname, severity: "high", endpointID: &e.ID,
 						details: core.M{"channel": channel, "note": "Получение политики не означает, что соответствующий наблюдатель работает"}})
 				}
@@ -294,6 +312,18 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		}
 		found.add(finding{key: key, kind: "agent_error", title: "Запись экрана не ведётся: " + e.Hostname, severity: "high", endpointID: &e.ID,
 			details: core.M{"event_type": event.EventType, "reason": report["reason"], "event_id": event.ID, "received_at": event.ReceivedAt}})
+	}
+	// A rollout of an agent release the server stopped by itself (AG-07): too many computers reported a failed or
+	// rolled back update. It stays an alert until the officer starts the rollout again or ends it.
+	paused, err := core.Select[core.AgentRelease](t, "SELECT id, version, failure_threshold, paused_at FROM agent_releases WHERE paused_at<>'' ORDER BY paused_at")
+	if err != nil {
+		return nil, err
+	}
+	for i := range paused {
+		release := &paused[i]
+		found.add(finding{key: "release:" + release.ID, kind: "release_paused", title: "Раскатка обновления агента остановлена: версия " + release.Version, severity: "high",
+			details: core.M{"release_id": release.ID, "version": release.Version, "paused_at": release.PausedAt, "threshold": release.FailureThreshold,
+				"action": "Проверьте отчёты компьютеров в разделе «Агент → Релизы», затем возобновите выдачу или оставьте её остановленной"}})
 	}
 	// Backups are an assertion of the backup service or the operator. No report means "unknown", never a successful backup.
 	if len(endpoints) > 0 {

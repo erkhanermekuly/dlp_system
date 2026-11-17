@@ -1,0 +1,127 @@
+//! The gate of the University DLP agent for the browser extension (ТЗ 2.1, WB-02 … WB-05, MS-01, EM-04).
+//!
+//! The gate is for files a browser is about to send to a site (web messengers, web mail, cloud storage, AI
+//! chats). The browser extension of University DLP holds every file a page receives from a file dialog, a drop
+//! or a paste, and asks this gate first: the file comes here over the loopback address, is inspected like a file
+//! written to a removable medium, and the policies of the channel «web» decide. A policy in the mode Block
+//! refuses the file; the extension then never hands it to the page.
+//!
+//! A letter sent from web mail comes here too, before it leaves the browser: its subject and text, and the text
+//! of a letter it forwards (its pictures and attachments come as files). The same policies decide it by its
+//! content.
+//!
+//! Only the extension is answered: the request must carry the Origin of a browser extension, which a web page
+//! cannot forge. Nothing is kept: the bytes live in a temporary file for the time of the inspection, a letter
+//! only in memory.
+//!
+//! * [`rules`] — whether a file or a letter matches a policy of the channel «web», decided as the server decides;
+//! * [`BrowserGate::decide_file`], [`BrowserGate::decide_letter`] — the inspection, the event, the answer;
+//! * [`BrowserGate::run`] — the exchange with the extension;
+//! * [`text`] — bounding and cleaning what a browser sends.
+//!
+//! The exchange is written over the sockets of the standard library, not over an HTTP library: a request is
+//! refused by its head alone and its body is never read, never buffered and never waited for, so nothing a page
+//! or a program of this computer sends can make the agent allocate or wait beyond the bounds named here.
+
+mod decide;
+pub mod rules;
+mod server;
+pub mod text;
+
+use std::io;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use dlp_core::content::ContentAnalysis;
+use dlp_core::policy::Policies;
+use dlp_core::Emit;
+
+pub use decide::{Answer, Letter, Upload};
+
+/// The port the extension asks on the loopback address.
+pub const DEFAULT_PORT: u16 = 47600;
+/// Another port is chosen at installation with this variable (the extension must then ask it too).
+pub const PORT_SWITCH: &str = "DLP_BROWSER_PORT";
+/// The largest body of a file that is taken; the extension is told to send a megabyte less.
+pub const MAX_BODY: u64 = 26 * 1024 * 1024;
+/// The longest text of a letter that is read, in characters as the browser counts them; a longer one is read by
+/// its beginning. Bounded so the detectors answer at once whatever is written.
+pub const MAX_LETTER_TEXT: usize = 100_000;
+/// The largest body of a letter.
+const MAX_LETTER_BODY: u64 = 12 * 1024 * 1024;
+/// The largest body of a page visit.
+const MAX_VISIT_BODY: u64 = 16 * 1024;
+/// How long after its last request the extension counts as present.
+const PRESENCE: Duration = Duration::from_secs(5 * 60);
+/// How many files and letters are inspected at the same moment.
+const INSPECTIONS: usize = 3;
+
+type Shadow = Box<dyn Fn(&Path, &str, &str, bool) + Send + Sync>;
+type Visit = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// The port of the gate on this computer: `DLP_BROWSER_PORT`, otherwise 47600.
+pub fn configured_port() -> u16 {
+    std::env::var(PORT_SWITCH).ok().and_then(|port| port.trim().parse().ok()).unwrap_or(DEFAULT_PORT)
+}
+
+pub struct BrowserGate {
+    listener: TcpListener,
+    port: u16,
+    root: PathBuf,
+    policies: Policies,
+    emit: Emit,
+    content: Arc<dyn ContentAnalysis>,
+    slots: server::Slots,
+    last_seen: Mutex<Option<Instant>>,
+    shadow: Option<Shadow>,
+    visit: Option<Visit>,
+}
+
+impl BrowserGate {
+    /// Opens the gate on the loopback address. `port` 0 takes any free port (tests); `data_root` is where the
+    /// agent keeps its data — files being inspected live in its folder «browser». An error means the port is
+    /// taken: files sent through browsers are then not inspected, and the caller reports it
+    /// («agent.capability_error», channel «web», reason «browser_gate_port_busy»).
+    pub fn bind(port: u16, data_root: &Path, policies: Policies, emit: Emit, content: Arc<dyn ContentAnalysis>) -> io::Result<BrowserGate> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let port = listener.local_addr()?.port();
+        Ok(BrowserGate {
+            listener,
+            port,
+            root: data_root.to_path_buf(),
+            policies,
+            emit,
+            content,
+            slots: server::Slots::new(INSPECTIONS),
+            last_seen: Mutex::new(None),
+            shadow: None,
+            visit: None,
+        })
+    }
+
+    /// The port the gate listens on.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Special control (WT-04): called with a copy of every file on its way to a site — the kept file, its name,
+    /// the site, and whether only the beginning of the file came. The file is removed when the call returns.
+    pub fn on_shadow(&mut self, shadow: impl Fn(&Path, &str, &str, bool) + Send + Sync + 'static) {
+        self.shadow = Some(Box::new(shadow));
+    }
+
+    /// Special control (WT-04): called with a page the person opened — its address without the query, its title.
+    pub fn on_visit(&mut self, visit: impl Fn(&str, &str) + Send + Sync + 'static) {
+        self.visit = Some(Box::new(visit));
+    }
+
+    /// The extension of a browser on this computer talked to the gate within the last minutes.
+    pub fn extension_present(&self) -> bool {
+        self.last_seen.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|seen| seen.elapsed() < PRESENCE)
+    }
+}
+
+#[cfg(test)]
+mod tests;

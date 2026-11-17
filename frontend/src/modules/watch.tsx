@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { CaretRightOutlined, ExpandOutlined, EyeOutlined, PauseOutlined, PlusOutlined, StepBackwardOutlined, StepForwardOutlined } from '@ant-design/icons';
+import { CaretRightOutlined, DownloadOutlined, ExpandOutlined, EyeOutlined, PauseOutlined, PlusOutlined, StepBackwardOutlined, StepForwardOutlined } from '@ant-design/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, type Loader } from '../services/hooks';
 import {
   eventSubject,
   eventTypeName,
+  formatBytes,
   formatDateTime,
   formatNumber,
   incidentStatusLabel,
@@ -59,14 +60,15 @@ import {
   type SheetStepper,
 } from '../components/ui';
 import { PlaceWatchDialog } from './watch-place';
+import { locale, tr } from '../services/i18n';
 
 const isOver = (order: Row) => ['ended', 'expired', 'rejected', 'cancelled'].includes(order.status);
-const subjectOf = (order: Row) => [order.username || 'любой пользователь', order.hostname || 'любой компьютер'].join(' · ');
+const subjectOf = (order: Row) => [order.username || tr("любой пользователь"), order.hostname || tr("любой компьютер")].join(' · ');
 const daysLeft = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
 
-const clock = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const stamp = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const dayName = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
+const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const stamp = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const dayName = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long' });
 const timeOf = (iso: string) => clock.format(new Date(iso));
 const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
@@ -172,7 +174,7 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
       key: 'i' + incident.id,
       kind: 'incident',
       time: incident.created_at,
-      label: `Инцидент ${incident.number}: ${incident.title}`,
+      label: tr("Инцидент {0}: {1}", incident.number, incident.title),
       ...place(incident.created_at),
     }));
     const events: Mark[] = (data.data.events as Row[]).map((event) => ({
@@ -236,13 +238,13 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
 
   const activity = (data.data?.activity ?? []) as Row[];
   return (
-    <div className="dlp-viewer" ref={stage} tabIndex={0} onKeyDown={onKey} role="group" aria-label="Просмотр записей экрана">
+    <div className="dlp-viewer" ref={stage} tabIndex={0} onKeyDown={onKey} role="group" aria-label={tr("Просмотр записей экрана")}>
       <ErrorBar message={data.error} onRetry={data.reload} />
       <div className="dlp-viewer-bar">
         <span className="dlp-viewer-days">
           <Filters>
-            <FilterSelect aria-label="Период записи" emphasize={false} value={day} onChange={(_, chosen) => setDay(chosen.value)}>
-              <option value="">Последние сутки записи</option>
+            <FilterSelect aria-label={tr("Период записи")} emphasize={false} value={day} onChange={(_, chosen) => setDay(chosen.value)}>
+              <option value="">{tr("Последние сутки записи")}</option>
               {days.map((value) => (
                 <option key={value} value={value}>
                   {dayName.format(new Date(value + 'T00:00:00'))}
@@ -261,12 +263,13 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
             else void stage.current?.requestFullscreen?.();
           }}
         >
-          На весь экран
+          
+          {tr("На весь экран")}
         </Button>
       </div>
-      {data.data?.truncated && <Note intent="warning">За этот период снимков больше, чем помещается в один просмотр. Показаны первые {formatNumber(moments.length)} моментов — выберите отдельный день.</Note>}
+      {data.data?.truncated && <Note intent="warning">{tr("За этот период снимков больше, чем помещается в один просмотр. Показаны первые")} {formatNumber(moments.length)} {tr("моментов — выберите отдельный день.")}</Note>}
       {!data.data && !data.error && <Busy />}
-      {data.data && !current && <EmptyState title="За этот период снимков нет" hint="Выберите другой день: запись ведётся только пока пользователь работает в сеансе." />}
+      {data.data && !current && <EmptyState title={tr("За этот период снимков нет")} hint={tr("Выберите другой день: запись ведётся только пока пользователь работает в сеансе.")} />}
       {current && (
         <>
           <div className="dlp-viewer-stage">
@@ -274,7 +277,7 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
               <img
                 key={monitor}
                 src={fileUrl(source.picture(frame.id) + query({ access }))}
-                alt={`Снимок экрана ${stamp.format(new Date(current.at))}${current.frames.length > 1 ? `, монитор ${Number(frame.monitor) + 1}` : ''}`}
+                alt={tr("Снимок экрана {0}{1}", stamp.format(new Date(current.at)), current.frames.length > 1 ? `, монитор ${Number(frame.monitor) + 1}` : '')}
                 onLoad={monitor === 0 ? () => setReady(position) : undefined}
                 onError={
                   monitor === 0
@@ -288,16 +291,16 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
               />
             ))}
           </div>
-          {missing === position && <Note intent="warning">Снимок недоступен: файл записи отсутствует или повреждён.</Note>}
+          {missing === position && <Note intent="warning">{tr("Снимок недоступен: файл записи отсутствует или повреждён.")}</Note>}
           <div className="dlp-viewer-caption">
             <b>{stamp.format(new Date(current.at))}</b>
             <span>
-              {current.process || 'программа не определена'}
+              {current.process || tr("программа не определена")}
               {current.title ? ' — ' + current.title : ''}
             </span>
             <Muted>
               {current.hostname} · {watchTriggerLabel[current.trigger] ?? current.trigger}
-              {current.frames.length > 1 ? ` · мониторов: ${current.frames.length}` : ''}
+              {current.frames.length > 1 ? tr(" · мониторов: {0}", current.frames.length) : ''}
             </Muted>
           </div>
           <div className="dlp-viewer-scale">
@@ -316,51 +319,53 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
                   />
                 ))}
             </div>
-            <Scrubber label="Положение в записи" value={position} max={moments.length - 1} text={stamp.format(new Date(current.at))} onChange={jump} />
+            <Scrubber label={tr("Положение в записи")} value={position} max={moments.length - 1} text={stamp.format(new Date(current.at))} onChange={jump} />
             <div className="dlp-viewer-ends">
               <span>{timeOf(moments[0].at)}</span>
               <span>
-                Снимок {position + 1} из {moments.length}
+                
+                {tr("Снимок")} {position + 1} {tr("из")} {moments.length}
               </span>
               <span>{timeOf(moments[moments.length - 1].at)}</span>
             </div>
           </div>
           <div className="dlp-viewer-controls">
-            <Button aria-label="Предыдущий снимок" icon={<StepBackwardOutlined />} disabled={position === 0} onClick={() => jump(position - 1)} />
+            <Button aria-label={tr("Предыдущий снимок")} icon={<StepBackwardOutlined />} disabled={position === 0} onClick={() => jump(position - 1)} />
             <Button appearance="primary" icon={playing ? <PauseOutlined /> : <CaretRightOutlined />} onClick={() => setPlaying(!playing)}>
-              {playing ? 'Пауза' : 'Воспроизвести'}
+              {playing ? tr("Пауза") : tr("Воспроизвести")}
             </Button>
-            <Button aria-label="Следующий снимок" icon={<StepForwardOutlined />} disabled={position >= moments.length - 1} onClick={() => jump(position + 1)} />
-            <Button title="Сменить скорость воспроизведения" onClick={() => setSpeed(speed >= 8 ? 1 : speed * 2)}>
-              Скорость: {speed} в секунду
+            <Button aria-label={tr("Следующий снимок")} icon={<StepForwardOutlined />} disabled={position >= moments.length - 1} onClick={() => jump(position + 1)} />
+            <Button title={tr("Сменить скорость воспроизведения")} onClick={() => setSpeed(speed >= 8 ? 1 : speed * 2)}>
+              
+              {tr("Скорость:")} {speed} {tr("в секунду")}
             </Button>
-            <Muted>← → листать, пробел — пуск и пауза</Muted>
+            <Muted>{tr("← → листать, пробел — пуск и пауза")}</Muted>
           </div>
           <div className="dlp-viewer-lists">
             <div>
-              <SectionTitle>События и инциденты ({marks.length})</SectionTitle>
+              <SectionTitle>{tr("События и инциденты (")}{marks.length})</SectionTitle>
               {marks.length ? (
-                <ul className="dlp-viewer-list" aria-label="События и инциденты за период">
+                <ul className="dlp-viewer-list" aria-label={tr("События и инциденты за период")}>
                   {marks.map((mark) => (
                     <li key={mark.key}>
                       <button type="button" className={mark.recorded && mark.index === position ? 'is-current' : undefined} onClick={() => jump(mark.index)}>
                         <Mono>{timeOf(mark.time)}</Mono>
                         <span>
                           {mark.label}
-                          {!mark.recorded && <Muted> · записи в этот момент нет</Muted>}
+                          {!mark.recorded && <Muted> {tr("· записи в этот момент нет")}</Muted>}
                         </span>
                       </button>
                     </li>
                   ))}
                 </ul>
               ) : (
-                <Muted>За этот период правила ничего не зафиксировали.</Muted>
+                <Muted>{tr("За этот период правила ничего не зафиксировали.")}</Muted>
               )}
             </div>
             <div>
-              <SectionTitle>Программы и окна ({activity.length})</SectionTitle>
+              <SectionTitle>{tr("Программы и окна (")}{activity.length})</SectionTitle>
               {activity.length ? (
-                <ul className="dlp-viewer-list" aria-label="Журнал программ и окон">
+                <ul className="dlp-viewer-list" aria-label={tr("Журнал программ и окон")}>
                   {activity.map((entry, row) => (
                     <li key={row}>
                       <button type="button" onClick={() => jump(indexAt(entry.at))}>
@@ -374,7 +379,7 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
                   ))}
                 </ul>
               ) : (
-                <Muted>Журнал за этот период пуст.</Muted>
+                <Muted>{tr("Журнал за этот период пуст.")}</Muted>
               )}
             </div>
           </div>
@@ -390,25 +395,28 @@ function Recordings({ order }: { order: Row }) {
   const { notify } = useApp();
   const [access, setAccess] = useState('');
   const [busy, setBusy] = useState(false);
-  if (order.purged_at) return <EmptyState title="Записи удалены" hint={`Срок хранения истёк: записи удалены ${formatDateTime(order.purged_at)}. Запись в реестре сохраняется.`} />;
+  if (order.purged_at) return <EmptyState title={tr("Записи удалены")} hint={tr("Срок хранения истёк: записи удалены {0}. Запись в реестре сохраняется.", formatDateTime(order.purged_at))} />;
   if (!order.frames) {
     return (
       <EmptyState
-        title="Записей пока нет"
-        hint={order.status === 'active' ? 'Агент присылает снимки, пока контролируемый пользователь работает в сеансе. Убедитесь, что на компьютере установлен агент с записью экрана.' : 'По этой постановке запись не велась.'}
+        title={tr("Записей пока нет")}
+        hint={order.status === 'active' ? tr("Агент присылает снимки, пока контролируемый пользователь работает в сеансе. Убедитесь, что на компьютере установлен агент с записью экрана.") : tr("По этой постановке запись не велась.")}
       />
     );
   }
   if (access) {
     return (
-      <Viewer
-        source={{ id: order.id, timeline: `/watch/orders/${order.id}/timeline`, picture: (frame) => '/watch/frames/' + frame, totalLabel: 'Всего снимков по постановке', total: order.frames }}
-        access={access}
-        onExpired={() => {
-          setAccess('');
-          notify('Время просмотра истекло. Укажите основание ещё раз.', 'warning');
-        }}
-      />
+      <Stack>
+        <Viewer
+          source={{ id: order.id, timeline: `/watch/orders/${order.id}/timeline`, picture: (frame) => '/watch/frames/' + frame, totalLabel: tr("Всего снимков по постановке"), total: order.frames }}
+          access={access}
+          onExpired={() => {
+            setAccess('');
+            notify(tr("Время просмотра истекло. Укажите основание ещё раз."), 'warning');
+          }}
+        />
+        <ShadowCopies orderId={order.id} access={access} />
+      </Stack>
     );
   }
   return (
@@ -427,38 +435,84 @@ function Recordings({ order }: { order: Row }) {
         }
       }}
     >
-      <Note intent="warning" title="Просмотр записей экрана фиксируется">
-        Укажите, зачем вы открываете записи. Ваше имя, основание и число просмотренных снимков попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.
+      <Note intent="warning" title={tr("Просмотр записей экрана фиксируется")}>
+        
+        {tr("Укажите, зачем вы открываете записи. Ваше имя, основание и число просмотренных снимков попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.")}
       </Note>
-      <Field label="Основание просмотра" required>
-        <Textarea name="reason" required minLength={10} maxLength={1000} placeholder="Например: проверка обстоятельств инцидента по поручению руководителя службы ИБ" />
+      <Field label={tr("Основание просмотра")} required>
+        <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка обстоятельств инцидента по поручению руководителя службы ИБ")} />
       </Field>
       <div>
         <Button appearance="primary" type="submit" icon={<EyeOutlined />} disabled={busy}>
-          Открыть записи
+          
+          {tr("Открыть записи")}
         </Button>
       </div>
     </form>
   );
 }
 
+/** WT-04: copies of the files that left by a removable medium or to a site while the order was in force. */
+function ShadowCopies({ orderId, access }: { orderId: string; access: string }) {
+  const copies = useLoader<Row[]>(() => api(`/watch/orders/${orderId}/shadow-copies` + query({ access })), [orderId, access]);
+  const columns: Column<Row>[] = [
+    { key: 'file', title: tr("Файл"), render: (c) => <Cell primary={c.filename} secondary={`${formatDateTime(c.at)} · ${c.hostname}`} truncate /> },
+    {
+      key: 'where',
+      title: tr("Куда"),
+      render: (c) => <Cell primary={c.channel === 'usb' ? tr("Съёмный носитель") : tr("Сайт")} secondary={c.destination} />,
+      width: '220px',
+    },
+    {
+      key: 'size',
+      title: tr("Размер"),
+      render: (c) => <Cell primary={formatBytes(c.size)} secondary={c.truncated ? tr("сохранено начало: {0}", formatBytes(c.stored)) : undefined} />,
+      width: '150px',
+    },
+    {
+      key: 'open',
+      title: '',
+      render: (c) => (
+        <Button size="small" icon={<DownloadOutlined />} onClick={() => window.open(fileUrl(`/watch/shadow-copies/${c.id}` + query({ access })), '_blank')}>
+          
+          {tr("Скачать")}
+        </Button>
+      ),
+      width: '130px',
+    },
+  ];
+  return (
+    <Panel title={tr("Копии файлов, ушедших на носители и сайты")} count={copies.data?.length} flush>
+      <ErrorBar message={copies.error} onRetry={copies.reload} />
+      <DataTable
+        label={tr("Копии файлов")}
+        columns={columns}
+        rows={copies.data ?? []}
+        rowKey={(c) => c.id}
+        loading={copies.loading && !copies.data}
+        empty={<EmptyState title={tr("Копий нет")} hint={tr("Файлы, записанные на флешку или отправленные на сайт под этой постановкой, появятся здесь. Скачивание записывается в аудит.")} />}
+      />
+    </Panel>
+  );
+}
+
 function AccessLog({ orderId }: { orderId: string }) {
   const log = useLoader<Row[]>(() => api(`/watch/orders/${orderId}/access-log`), [orderId]);
   const columns: Column<Row>[] = [
-    { key: 'viewer', title: 'Кто открывал', render: (entry) => <Cell primary={entry.viewer} secondary={formatDateTime(entry.opened_at)} />, width: '200px' },
-    { key: 'reason', title: 'Основание', render: (entry) => entry.reason },
-    { key: 'frames', title: 'Снимков просмотрено', render: (entry) => formatNumber(entry.frames_viewed), width: '170px' },
+    { key: 'viewer', title: tr("Кто открывал"), render: (entry) => <Cell primary={entry.viewer} secondary={formatDateTime(entry.opened_at)} />, width: '200px' },
+    { key: 'reason', title: tr("Основание"), render: (entry) => entry.reason },
+    { key: 'frames', title: tr("Снимков просмотрено"), render: (entry) => formatNumber(entry.frames_viewed), width: '170px' },
   ];
   return (
     <Stack>
       <ErrorBar message={log.error} onRetry={log.reload} />
       <DataTable
-        label="Журнал просмотров записей"
+        label={tr("Журнал просмотров записей")}
         columns={columns}
         rows={log.data ?? []}
         rowKey={(row) => row.id}
         loading={log.loading}
-        empty={<EmptyState title="Записи никто не открывал" hint="Каждое открытие записей с основанием появится здесь." />}
+        empty={<EmptyState title={tr("Записи никто не открывал")} hint={tr("Каждое открытие записей с основанием появится здесь.")} />}
       />
     </Stack>
   );
@@ -499,14 +553,14 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
   };
   const decide = (approve: boolean) => {
     if (comment.trim().length < 5) {
-      notify('Напишите основание решения — не короче пяти знаков', 'warning');
+      notify(tr("Напишите основание решения — не короче пяти знаков"), 'warning');
       return;
     }
-    void act(() => api(`/watch/orders/${orderId}/decision`, 'POST', { approve, comment }), approve ? 'Постановка утверждена: особый контроль действует' : 'Постановка отклонена');
+    void act(() => api(`/watch/orders/${orderId}/decision`, 'POST', { approve, comment }), approve ? tr("Постановка утверждена: особый контроль действует") : tr("Постановка отклонена"));
   };
 
   return (
-    <SideSheet title={data ? `${data.number} · ${subjectOf(data)}` : 'Постановка'} size="large" onClose={onClose} step={step}>
+    <SideSheet title={data ? `${data.number} · ${subjectOf(data)}` : tr("Постановка")} size="large" onClose={onClose} step={step}>
       <ErrorBar message={order.error} onRetry={order.reload} />
       {!data && !order.error && <Busy />}
       {data && (
@@ -514,57 +568,60 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
           <div className="dlp-sheet-head">
             <Actions>
               <StatusBadge value={data.status} labels={watchStatusLabel} tones={watchStatusTone} />
-              {data.expiring && <ToneBadge tone="warning">Осталось {daysLeft(data.expires_at)} дн.</ToneBadge>}
+              {data.expiring && <ToneBadge tone="warning">{tr("Осталось")} {daysLeft(data.expires_at)} {tr("дн.")}</ToneBadge>}
             </Actions>
             {can('watch') && (
               <Actions>
-                {data.status === 'active' && <Button onClick={() => setDialog('extend')}>Продлить…</Button>}
+                {data.status === 'active' && <Button onClick={() => setDialog('extend')}>{tr("Продлить…")}</Button>}
                 {!isOver(data) && (
                   <Button appearance={data.status === 'active' ? 'danger' : 'secondary'} onClick={() => setDialog('end')}>
-                    {data.status === 'active' ? 'Снять досрочно…' : 'Отозвать…'}
+                    {data.status === 'active' ? tr("Снять досрочно…") : tr("Отозвать…")}
                   </Button>
                 )}
               </Actions>
             )}
           </div>
           <TabList selectedValue={tab} onTabSelect={(_, chosen) => setTab(chosen.value)}>
-            <Tab value="order">Постановка</Tab>
-            {can('recordings') && <Tab value="recordings">Записи экрана</Tab>}
-            <Tab value="log">Журнал просмотров</Tab>
+            <Tab value="order">{tr("Постановка")}</Tab>
+            {can('recordings') && <Tab value="recordings">{tr("Записи экрана")}</Tab>}
+            <Tab value="log">{tr("Журнал просмотров")}</Tab>
           </TabList>
           {tab === 'order' && (
             <Stack>
               {data.status === 'pending' &&
                 (can('watch_approve') ? (
                   <div className={form}>
-                    <Note intent="warning" title="Нужно ваше решение">
-                      Постановка подана до того, как постановки стали вступать в силу сразу ({data.requested_by}). Проверьте основание и срок: после утверждения агент начнёт запись экрана пользователя.
+                    <Note intent="warning" title={tr("Нужно ваше решение")}>
+                      
+                      {tr("Постановка подана до того, как постановки стали вступать в силу сразу (")}{data.requested_by}{tr("). Проверьте основание и срок: после утверждения агент начнёт запись экрана пользователя.")}
                     </Note>
-                    <Field label="Основание решения" required>
-                      <Textarea value={comment} onChange={(_, typed) => setComment(typed.value)} maxLength={1000} placeholder="Что проверено и почему решение такое" />
+                    <Field label={tr("Основание решения")} required>
+                      <Textarea value={comment} onChange={(_, typed) => setComment(typed.value)} maxLength={1000} placeholder={tr("Что проверено и почему решение такое")} />
                     </Field>
                     <Actions>
                       <Button appearance="primary" disabled={busy} onClick={() => decide(true)}>
-                        Утвердить
+                        
+                        {tr("Утвердить")}
                       </Button>
                       <Button disabled={busy} onClick={() => decide(false)}>
-                        Отклонить
+                        
+                        {tr("Отклонить")}
                       </Button>
                     </Actions>
                   </div>
                 ) : (
-                  <Note>Постановка ждёт решения администратора.</Note>
+                  <Note>{tr("Постановка ждёт решения администратора.")}</Note>
                 ))}
               <KeyValues
                 // What has not happened yet (a decision, an end) is left out instead of shown as a dash.
                 items={(
                   [
-                  ['Пользователь', data.username || 'любой пользователь компьютера'],
-                  ['Компьютер', data.hostname ? `${data.hostname}${data.department ? ' · ' + data.department : ''}` : 'любой, где работает пользователь'],
-                  ['Основание', watchBasisLabel[data.basis] ?? data.basis],
-                  ['Обоснование', data.reason],
+                  [tr("Пользователь"), data.username || tr("любой пользователь компьютера")],
+                  [tr("Компьютер"), data.hostname ? `${data.hostname}${data.department ? ' · ' + data.department : ''}` : tr("любой, где работает пользователь")],
+                  [tr("Основание"), watchBasisLabel[data.basis] ?? data.basis],
+                  [tr("Обоснование"), data.reason],
                   [
-                    'Инцидент',
+                    tr("Инцидент"),
                     data.incident_id ? (
                       <Link key="incident" href={'#/incidents?open=' + data.incident_id}>
                         {data.incident_number} · {incidentStatusLabel[data.incident_status] ?? data.incident_status}
@@ -573,28 +630,28 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
                       ''
                     ),
                   ],
-                  ['Срок', `${data.days} дн.`],
-                  ['Интервал снимков', `${data.interval_seconds} с`],
-                  ['Подал', `${data.requested_by} · ${formatDateTime(data.requested_at)}`],
-                  ['Решение', data.approver ? `${data.approver} · ${formatDateTime(data.decided_at)} · ${data.decision_comment}` : ''],
-                  ['Действует', data.starts_at ? `${formatDateTime(data.starts_at)} — ${formatDateTime(data.expires_at)}` : ''],
-                  ['Завершён', data.ended_at ? `${formatDateTime(data.ended_at)} · ${data.ended_by === 'system' ? 'автоматически' : data.ended_by} · ${data.outcome}` : ''],
-                  ['Записи', data.purged_at ? `удалены ${formatDateTime(data.purged_at)}` : data.starts_at ? `${formatNumber(data.frames)} снимков` : ''],
+                  [tr("Срок"), tr("{0} дн.", data.days)],
+                  [tr("Интервал снимков"), tr("{0} с", data.interval_seconds)],
+                  [tr("Подал"), `${data.requested_by} · ${formatDateTime(data.requested_at)}`],
+                  [tr("Решение"), data.approver ? `${data.approver} · ${formatDateTime(data.decided_at)} · ${data.decision_comment}` : ''],
+                  [tr("Действует"), data.starts_at ? `${formatDateTime(data.starts_at)} — ${formatDateTime(data.expires_at)}` : ''],
+                  [tr("Завершён"), data.ended_at ? `${formatDateTime(data.ended_at)} · ${data.ended_by === 'system' ? tr("автоматически") : data.ended_by} · ${data.outcome}` : ''],
+                  [tr("Записи"), data.purged_at ? tr("удалены {0}", formatDateTime(data.purged_at)) : data.starts_at ? tr("{0} снимков", formatNumber(data.frames)) : ''],
                   ] as Array<[string, ReactNode]>
                 ).filter(([, value]) => value !== '')}
               />
               {can('watch') && data.status !== 'pending' && data.status !== 'rejected' && data.status !== 'cancelled' && (
                 <div>
-                  <Button onClick={() => setDialog('incident')}>{data.incident_id ? 'Сменить инцидент…' : 'Привязать инцидент…'}</Button>{' '}
-                  <Caption1>Записи постановки, привязанной к подтверждённому инциденту, хранятся вместе с ним.</Caption1>
+                  <Button onClick={() => setDialog('incident')}>{data.incident_id ? tr("Сменить инцидент…") : tr("Привязать инцидент…")}</Button>{' '}
+                  <Caption1>{tr("Записи постановки, привязанной к подтверждённому инциденту, хранятся вместе с ним.")}</Caption1>
                 </div>
               )}
-              <SectionTitle>История</SectionTitle>
+              <SectionTitle>{tr("История")}</SectionTitle>
               <Timeline
                 items={(data.history as Row[]).map((entry, row) => ({
                   key: String(row),
                   title: watchHistoryLabel[entry.action] ?? entry.action,
-                  meta: `${formatDateTime(entry.at)} · ${entry.actor === 'system' ? 'система' : entry.actor}`,
+                  meta: `${formatDateTime(entry.at)} · ${entry.actor === 'system' ? tr("система") : entry.actor}`,
                   body: <Caption1>{entry.comment}</Caption1>,
                 }))}
               />
@@ -606,39 +663,40 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
       )}
       {data && dialog === 'end' && (
         <Modal
-          title={data.status === 'active' ? `Снять особый контроль ${data.number}` : `Отозвать постановку ${data.number}`}
+          title={data.status === 'active' ? tr("Снять особый контроль {0}", data.number) : tr("Отозвать постановку {0}", data.number)}
           onClose={() => setDialog('')}
           onSubmit={(target) =>
-            void act(() => api(`/watch/orders/${orderId}/end`, 'POST', { outcome: formValues(target).outcome }), data.status === 'active' ? 'Особый контроль снят' : 'Постановка отозвана')
+            void act(() => api(`/watch/orders/${orderId}/end`, 'POST', { outcome: formValues(target).outcome }), data.status === 'active' ? tr("Особый контроль снят") : tr("Постановка отозвана"))
           }
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              {data.status === 'active' ? 'Снять контроль' : 'Отозвать'}
+              {data.status === 'active' ? tr("Снять контроль") : tr("Отозвать")}
             </Button>
           }
         >
           <Stack>
-            {data.status === 'active' && <Note>Агент прекратит запись при следующем обращении к серверу. Записи хранятся ещё 30 дней, если постановка не привязана к подтверждённому инциденту.</Note>}
-            <Field label={data.status === 'active' ? 'Итог' : 'Причина'} required>
-              <Textarea name="outcome" required minLength={5} maxLength={2000} placeholder={data.status === 'active' ? 'Что установлено проверкой' : 'Почему постановка отзывается'} />
+            {data.status === 'active' && <Note>{tr("Агент прекратит запись при следующем обращении к серверу. Записи хранятся ещё 30 дней, если постановка не привязана к подтверждённому инциденту.")}</Note>}
+            <Field label={data.status === 'active' ? tr("Итог") : tr("Причина")} required>
+              <Textarea name="outcome" required minLength={5} maxLength={2000} placeholder={data.status === 'active' ? tr("Что установлено проверкой") : tr("Почему постановка отзывается")} />
             </Field>
           </Stack>
         </Modal>
       )}
       {data && dialog === 'incident' && (
         <Modal
-          title="Инцидент постановки"
+          title={tr("Инцидент постановки")}
           onClose={() => setDialog('')}
-          onSubmit={(target) => void act(() => api(`/watch/orders/${orderId}/incident`, 'POST', { incident_id: formValues(target).incident_id }), 'Инцидент привязан к постановке')}
+          onSubmit={(target) => void act(() => api(`/watch/orders/${orderId}/incident`, 'POST', { incident_id: formValues(target).incident_id }), tr("Инцидент привязан к постановке"))}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Привязать
+              
+              {tr("Привязать")}
             </Button>
           }
         >
-          <Field label="Инцидент" required>
+          <Field label={tr("Инцидент")} required>
             <Select name="incident_id" required defaultValue={data.incident_id ?? ''} key={incidents.data?.length ?? 0}>
-              <option value="">Выберите инцидент</option>
+              <option value="">{tr("Выберите инцидент")}</option>
               {(incidents.data ?? []).map((incident) => (
                 <option key={incident.id} value={incident.id}>
                   {incident.number} · {incident.title} · {incident.hostname}
@@ -667,44 +725,44 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
 const orderColumns: Column<Row>[] = [
   {
     key: 'subject',
-    title: 'Кого контролируют',
+    title: tr("Кого контролируют"),
     render: (order) => <Cell primary={subjectOf(order)} secondary={`${order.number} · ${watchBasisLabel[order.basis] ?? order.basis}`} />,
     sort: (order) => subjectOf(order),
   },
   {
     key: 'status',
-    title: 'Состояние',
+    title: tr("Состояние"),
     render: (order) => <StatusBadge value={order.status} labels={watchStatusLabel} tones={watchStatusTone} />,
     sort: (order) => order.status,
     width: '180px',
   },
   {
     key: 'term',
-    title: 'Срок',
+    title: tr("Срок"),
     render: (order) =>
       order.status === 'active' ? (
-        <Cell primary={'до ' + formatDateTime(order.expires_at, true)} secondary={`осталось ${daysLeft(order.expires_at)} дн.`} />
+        <Cell primary={tr("до ") + formatDateTime(order.expires_at, true)} secondary={tr("осталось {0} дн.", daysLeft(order.expires_at))} />
       ) : order.status === 'pending' ? (
-        `${order.days} дн.`
+        tr("{0} дн.", order.days)
       ) : order.ended_at ? (
-        <Cell primary={formatDateTime(order.ended_at, true)} secondary={`${order.days} дн.`} />
+        <Cell primary={formatDateTime(order.ended_at, true)} secondary={tr("{0} дн.", order.days)} />
       ) : (
-        `${order.days} дн.`
+        tr("{0} дн.", order.days)
       ),
     sort: (order) => order.expires_at || order.requested_at,
     width: '190px',
   },
   {
     key: 'officers',
-    title: 'Подал и утвердил',
-    render: (order) => <Cell primary={order.requested_by} secondary={order.approver ? (order.status === 'rejected' ? 'отклонил ' : 'утвердил ') + order.approver : 'решения нет'} />,
+    title: tr("Подал и утвердил"),
+    render: (order) => <Cell primary={order.requested_by} secondary={order.approver ? (order.status === 'rejected' ? tr("отклонил ") : tr("утвердил ")) + order.approver : tr("решения нет")} />,
     sort: (order) => order.requested_by,
     width: '190px',
   },
   {
     key: 'frames',
-    title: 'Записи',
-    render: (order) => (order.purged_at ? <Muted>удалены</Muted> : order.frames ? formatNumber(order.frames) : '—'),
+    title: tr("Записи"),
+    render: (order) => (order.purged_at ? <Muted>{tr("удалены")}</Muted> : order.frames ? formatNumber(order.frames) : '—'),
     sort: (order) => order.frames,
     width: '110px',
   },
@@ -740,31 +798,32 @@ function Orders() {
         flush
         lead={
           <QuickFilters
-            label="Вид реестра"
+            label={tr("Вид реестра")}
             value={view}
             onChange={setView}
             options={[
-              { value: 'current', label: 'Текущие', count: views.current.length },
-              ...(can('watch_approve') ? [{ value: 'mine', label: 'Ждут решения', count: views.mine.length }] : []),
-              { value: 'over', label: 'Завершённые', count: views.over.length },
-              { value: 'all', label: 'Все', count: views.all.length },
+              { value: 'current', label: tr("Текущие"), count: views.current.length },
+              ...(can('watch_approve') ? [{ value: 'mine', label: tr("Ждут решения"), count: views.mine.length }] : []),
+              { value: 'over', label: tr("Завершённые"), count: views.over.length },
+              { value: 'all', label: tr("Все"), count: views.all.length },
             ]}
           />
         }
         actions={
           <Filters>
-            <Search placeholder="Пользователь, компьютер или номер" value={search} onChange={setSearch} />
+            <Search placeholder={tr("Пользователь, компьютер или номер")} value={search} onChange={setSearch} />
             <RefreshButton onClick={reload} />
             {can('watch') && (
               <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setPlace(true)}>
-                Поставить под контроль
+                
+                {tr("Поставить под контроль")}
               </Button>
             )}
           </Filters>
         }
       >
         <DataTable
-          label="Реестр особого контроля"
+          label={tr("Реестр особого контроля")}
           columns={orderColumns}
           rows={views[view] ?? views.all}
           rowKey={(row) => row.id}
@@ -774,8 +833,8 @@ function Orders() {
           loading={list.loading}
           empty={
             <EmptyState
-              title={list.data?.length ? 'В этом виде постановок нет' : 'Под особым контролем никого нет'}
-              hint={list.data?.length ? 'Выберите другой вид реестра.' : 'Постановку вводит администратор с основанием и сроком до 30 дней; она действует сразу.'}
+              title={list.data?.length ? tr("В этом виде постановок нет") : tr("Под особым контролем никого нет")}
+              hint={list.data?.length ? tr("Выберите другой вид реестра.") : tr("Постановку вводит администратор с основанием и сроком до 30 дней; она действует сразу.")}
             />
           }
         />
@@ -817,7 +876,7 @@ function Rules({ rules }: { rules: Loader<Row> }) {
   }
   return (
     <Stack>
-      <Panel title="Настройки записи экрана" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Действуют настройки по умолчанию'}>
+      <Panel title={tr("Настройки записи экрана")} description={data.recorded_by ? tr("Изменил {0} · {1}", data.recorded_by, formatDateTime(data.recorded_at)) : tr("Действуют настройки по умолчанию")}>
         <form
           className={form}
           key={data.recorded_at}
@@ -832,7 +891,7 @@ function Rules({ rules }: { rules: Loader<Row> }) {
                 exclusions: { processes: lines(values.processes), titles: lines(values.titles) },
               });
               await rules.reload();
-              notify('Настройки сохранены', 'success');
+              notify(tr("Настройки сохранены"), 'success');
             } catch (problem) {
               notify((problem as Error).message, 'error');
             } finally {
@@ -841,25 +900,26 @@ function Rules({ rules }: { rules: Loader<Row> }) {
           }}
         >
           <FormGrid>
-            <Field label="Интервал снимков по умолчанию, секунд" required hint="От 5 до 300.">
+            <Field label={tr("Интервал снимков по умолчанию, секунд")} required hint={tr("От 5 до 300.")}>
               <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={data.interval_seconds} required disabled={!editable} />
             </Field>
           </FormGrid>
-          <Checkbox name="show_indicator" label="Показывать пользователю признак записи экрана" defaultChecked={data.show_indicator} disabled={!editable} />
-          <Field label="Программы, которые не записываются" hint="Имена исполняемых файлов, по одному в строке. Пока такая программа активна, снимки не делаются.">
+          <Checkbox name="show_indicator" label={tr("Показывать пользователю признак записи экрана")} defaultChecked={data.show_indicator} disabled={!editable} />
+          <Field label={tr("Программы, которые не записываются")} hint={tr("Имена исполняемых файлов, по одному в строке. Пока такая программа активна, снимки не делаются.")}>
             <Textarea name="processes" defaultValue={(data.exclusions?.processes ?? []).join('\n')} disabled={!editable} placeholder="keepass.exe" />
           </Field>
-          <Field label="Слова в заголовке окна, при которых запись приостанавливается" hint="По одному в строке: например, «интернет-банк».">
-            <Textarea name="titles" defaultValue={(data.exclusions?.titles ?? []).join('\n')} disabled={!editable} placeholder="интернет-банк" />
+          <Field label={tr("Слова в заголовке окна, при которых запись приостанавливается")} hint={tr("По одному в строке: например, «интернет-банк».")}>
+            <Textarea name="titles" defaultValue={(data.exclusions?.titles ?? []).join('\n')} disabled={!editable} placeholder={tr("интернет-банк")} />
           </Field>
           {editable ? (
             <div>
               <Button appearance="primary" type="submit" disabled={busy}>
-                Сохранить
+                
+                {tr("Сохранить")}
               </Button>
             </div>
           ) : (
-            <Muted>Настройки меняет администратор.</Muted>
+            <Muted>{tr("Настройки меняет администратор.")}</Muted>
           )}
         </form>
       </Panel>
@@ -872,10 +932,10 @@ export function WatchPage() {
   const [tab, setTab] = useState(params.get('tab') === 'rules' ? 'rules' : 'orders');
   const rules = useLoader<Row>(() => api('/watch/procedure'), []);
   return (
-    <Page title="Особый контроль" description="Запись экрана пользователя или компьютера на срок до 30 дней.">
+    <Page title={tr("Особый контроль")} description={tr("Запись экрана пользователя или компьютера на срок до 30 дней.")}>
       <TabList selectedValue={tab} onTabSelect={(_, chosen) => setTab(chosen.value)}>
-        <Tab value="orders">Постановки</Tab>
-        <Tab value="rules">Настройки</Tab>
+        <Tab value="orders">{tr("Постановки")}</Tab>
+        <Tab value="rules">{tr("Настройки")}</Tab>
       </TabList>
       {tab === 'orders' && <Orders />}
       {tab === 'rules' && <Rules rules={rules} />}

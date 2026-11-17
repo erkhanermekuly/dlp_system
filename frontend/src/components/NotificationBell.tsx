@@ -6,12 +6,13 @@ import { api, type Row } from '../services/api';
 import { relativeTime } from '../services/labels';
 import { useApp } from './app-context';
 import { SeverityBadge } from './ui';
+import { tr } from '../services/i18n';
 
 export function NotificationBell() {
   const { counters, navigate, notify, refreshCounters } = useApp();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Row[] | null>(null);
-  const label = counters.unread ? `Непрочитанные уведомления: ${counters.unread}` : 'Уведомления';
+  const label = counters.unread ? tr("Непрочитанные уведомления: {0}", counters.unread) : tr("Уведомления");
 
   const load = () =>
     api<Row[]>('/notifications')
@@ -32,10 +33,11 @@ export function NotificationBell() {
   };
 
   const flyout = (
-    <div className="dlp-flyout" aria-label="Уведомления">
+    <div className="dlp-flyout" aria-label={tr("Уведомления")}>
       <div className="dlp-flyout-head">
-        Уведомления
-        {counters.unread > 0 && <span className="dlp-muted">Новых: {counters.unread}</span>}
+        
+        {tr("Уведомления")}
+        {counters.unread > 0 && <span className="dlp-muted">{tr("Новых:")} {counters.unread}</span>}
       </div>
       <div className="dlp-flyout-list">
         {items === null && (
@@ -43,7 +45,7 @@ export function NotificationBell() {
             <Spin size="small" />
           </div>
         )}
-        {items?.length === 0 && <div className="dlp-flyout-none">Уведомлений нет</div>}
+        {items?.length === 0 && <div className="dlp-flyout-none">{tr("Уведомлений нет")}</div>}
         {items?.map((item) => (
           <div key={item.id} className="dlp-flyout-row">
             <button
@@ -62,8 +64,8 @@ export function NotificationBell() {
               </span>
             </button>
             {!item.read && (
-              <Tooltip title="Отметить прочитанным">
-                <Button type="text" size="small" aria-label="Отметить прочитанным" icon={<CheckOutlined />} onClick={() => void markRead(item.id)} />
+              <Tooltip title={tr("Отметить прочитанным")}>
+                <Button type="text" size="small" aria-label={tr("Отметить прочитанным")} icon={<CheckOutlined />} onClick={() => void markRead(item.id)} />
               </Tooltip>
             )}
           </div>
@@ -78,7 +80,8 @@ export function NotificationBell() {
             navigate('notifications');
           }}
         >
-          Все уведомления
+          
+          {tr("Все уведомления")}
         </Button>
       </div>
     </div>

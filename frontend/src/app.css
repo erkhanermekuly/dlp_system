@@ -1838,6 +1838,10 @@ body {
     display: inline-flex !important;
   }
 
+  .dlp-hide-phone {
+    display: none;
+  }
+
   .dlp-content {
     padding: 16px 12px 32px;
   }

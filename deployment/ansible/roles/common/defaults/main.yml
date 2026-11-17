@@ -1,0 +1,112 @@
+---
+# Variables of the University DLP installation. Every role of site.yml reads them from here.
+# Change them in inventory/group_vars/all.yml (or as host variables in the inventory), not in this file.
+
+# ---- Where the programs come from ----------------------------------------------------------------------------
+# Folder of the unpacked offline bundle on the machine that runs Ansible. install.sh sets it. When it is set,
+# the operating system packages come from the bundle and the network is not used at all; when it is empty,
+# packages come from the configured repositories of the distribution (internet or a local mirror).
+dlp_offline_bundle: ""
+# Linux builds of dlp-server, dlp-backup-report, dlp-collector, dlp-session-recorder (folder on the controller).
+dlp_binaries_dir: "{{ (dlp_offline_bundle ~ '/bin') if dlp_offline_bundle else '' }}"
+# The built console (frontend/dist).
+dlp_console_dir: "{{ (dlp_offline_bundle ~ '/console') if dlp_offline_bundle else (playbook_dir ~ '/../../frontend/dist') }}"
+# The gateway configuration of the Docker installation; the native gateway is made from it (local upstream).
+dlp_nginx_source: "{{ (dlp_offline_bundle ~ '/nginx.conf') if dlp_offline_bundle else (playbook_dir ~ '/../nginx.conf') }}"
+# Tesseract built from source with permissive licences only (deployment/ocr/build-tesseract.sh): the program,
+# tessdata/{kaz,rus,eng}.traineddata, LICENSES/, MANIFEST.txt. Not the distribution packages: they pull in
+# libtiff -> libjbig (GPL-2.0), which TZ LC-01 forbids.
+dlp_ocr_source: "{{ (dlp_offline_bundle ~ '/ocr') if dlp_offline_bundle else (playbook_dir ~ '/../../output/ocr/linux-x64') }}"
+
+# ---- Names and addresses ---------------------------------------------------------------------------------------
+# Every DNS name and IP address the agents and the administrators use for this server. The certificate is issued
+# for these names; the first one is the address of the console in letters and links.
+dlp_server_names:
+  - "{{ ansible_hostname }}"
+dlp_public_url: "https://{{ dlp_server_names[0] }}{{ '' if (dlp_https_port | int) == 443 else ':' ~ dlp_https_port }}"
+# Port of the gateway (HTTPS). The only port the firewall opens to the network.
+dlp_https_port: 443
+# Port of dlp-server on the loopback interface, behind the gateway; never reachable from the network.
+dlp_app_port: 8000
+
+# ---- TLS -----------------------------------------------------------------------------------------------------------
+# A certificate trusted by the workstations: the full chain and its private key in PEM (files on the controller).
+# Empty: the installation makes its own certificate authority ("dlp-server tls-init") and a server certificate for
+# dlp_server_names; give the agents /etc/university-dlp/tls/ca.pem.
+dlp_tls_certificate: ""
+dlp_tls_private_key: ""
+
+# ---- Database ----------------------------------------------------------------------------------------------------
+# PostgreSQL on this host. The owner role holds the schema and runs the migrations; the server works as the
+# separate role dlp_runtime, which gets only the rights it needs ("dlp-server grants"; audit tables append-only).
+dlp_db_name: university_dlp
+dlp_db_owner: dlp
+# Major version on AlmaLinux 9 (module stream of AppStream; the offline bundle carries 16). Ubuntu 24.04 has 16.
+dlp_postgresql_stream: "16"
+dlp_nginx_stream: "1.24"
+
+# ---- Server settings ---------------------------------------------------------------------------------------------
+# Two-factor authentication: required (recommended), optional or off.
+dlp_mfa: required
+dlp_monitor_enabled: true
+dlp_monitor_interval_seconds: 60
+# Ready-made policies: "" (only on an installation without policies), recommended or off.
+dlp_default_policies: ""
+# Public key (ECDSA P-256, PEM) that signs agent releases; empty = uploading releases is closed.
+dlp_release_public_key: ""
+# E-mail warnings about incidents; without a host they stay in the console.
+dlp_smtp_host: ""
+dlp_smtp_port: 587
+dlp_smtp_starttls: true
+dlp_smtp_username: ""
+dlp_smtp_password: ""
+dlp_smtp_from: ""
+dlp_smtp_to: ""
+dlp_smtp_min_severity: high
+# Text on pictures and scans (OCR) in the document check: Tesseract of dlp_ocr_source is installed into dlp_ocr_dir
+# and dlp-server uses the languages listed here that are present in its tessdata. false = no OCR.
+dlp_ocr: true
+dlp_ocr_languages: kaz+rus+eng
+# Any other variable of dlp-server (docs/installation.md), e.g. {DLP_TELEGRAM_API: "https://..."}.
+dlp_server_extra_env: {}
+
+# ---- Backups and retention ---------------------------------------------------------------------------------------
+# Encrypted daily database backup (dlp-backup-report seal). Keep this folder on another disk or copy it away.
+dlp_backup_dir: /var/backups/university-dlp
+dlp_backup_on_calendar: "*-*-* 02:00:00"
+# Archives older than this are removed after a successful backup; 0 keeps every archive.
+dlp_backup_keep_days: 30
+# Retention maintenance ("dlp-server maintenance --apply") deletes data past the periods set in the console
+# (Администрирование → Хранение данных) every night. It deletes for good, so it is off until you switch it on.
+dlp_maintenance_timer_enabled: false
+dlp_maintenance_on_calendar: "*-*-* 03:30:00"
+
+# ---- Firewall ----------------------------------------------------------------------------------------------------
+# ufw on Ubuntu, firewalld on AlmaLinux. Incoming connections are refused except HTTPS (dlp_https_port).
+dlp_firewall_manage: true
+# Networks allowed to reach HTTPS; empty = everyone.
+dlp_firewall_https_sources: []
+# Networks allowed to reach SSH (the administration network, e.g. 10.10.99.0/24); empty = SSH is closed.
+# A run over SSH refuses to start with an empty list, so that it does not lock you out.
+dlp_firewall_ssh_sources: []
+dlp_firewall_ssh_port: 22
+# firewalld: services of the default zone that are closed (AlmaLinux opens ssh and cockpit out of the box).
+dlp_firewalld_closed_services: [ssh, cockpit]
+
+# ---- Checks --------------------------------------------------------------------------------------------------------
+# At the end the playbook asks the gateway for /api/v1/health.
+dlp_check_health: true
+
+# ---- Fixed layout (change only if you know why) -------------------------------------------------------------------
+dlp_user: university-dlp
+dlp_etc_dir: /etc/university-dlp
+dlp_keys_dir: /etc/university-dlp/keys
+dlp_secrets_dir: /etc/university-dlp/secrets
+dlp_tls_dir: /etc/university-dlp/tls
+dlp_state_dir: /var/lib/university-dlp
+dlp_recordings_dir: /var/lib/university-dlp/recordings
+dlp_console_dest: /usr/local/share/university-dlp/console
+dlp_ocr_dir: /opt/university-dlp/ocr
+dlp_libexec_dir: /usr/local/libexec/university-dlp
+dlp_bin_dir: /usr/local/bin
+dlp_offline_repo_dest: /var/lib/university-dlp-offline

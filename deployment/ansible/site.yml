@@ -1,0 +1,46 @@
+---
+# University DLP: installation from zero on Ubuntu 24.04 or AlmaLinux 9 without Docker (TZ 2.1, DP-02, LC-04).
+#
+#   PostgreSQL (schema owner + separate runtime role), dlp-server as a hardened systemd service under its own
+#   unprivileged account, keys made once on the host and kept apart from the data, nginx as the TLS gateway that
+#   also checks the client certificates of the agents, the licence-clean Tesseract build for OCR, encrypted daily
+#   backups, retention maintenance, a firewall that lets in HTTPS only.
+#
+# Offline, from the bundle (deployment/offline):    sudo ./install.sh
+# Over SSH, with packages from the repositories:     ansible-playbook -i inventory/hosts.ini site.yml
+#
+# Safe to repeat: a second run changes nothing. Keys and passwords are never shown (no_log).
+# The procedure is in docs/offline-install.md; every variable is described in roles/common/defaults/main.yml.
+- name: University DLP server
+  hosts: university_dlp
+  become: true
+  gather_facts: true
+  roles:
+    - common
+    - packages
+    - secrets
+    - postgresql
+    - server
+    - gateway
+    - backup
+    - firewall
+  post_tasks:
+    - name: The console answers through the gateway
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:{{ dlp_https_port }}/api/v1/health"
+        validate_certs: false
+        return_content: true
+      register: dlp_health
+      retries: 30
+      delay: 2
+      until: dlp_health.status == 200 and (dlp_health.json.status | default('')) == 'ok'
+      when: dlp_check_health | bool
+
+    - name: What next
+      ansible.builtin.debug:
+        msg:
+          - "University DLP установлен: {{ dlp_public_url }}/"
+          - "Первый вход: логин admin, пароль в файле {{ dlp_secrets_dir }}/admin.password (sudo cat; здесь он не показывается). MFA настраивается при первом входе."
+          - "{{ ('Сертификат центра сертификации установки для агентов: ' ~ dlp_tls_dir ~ '/ca.pem') if not dlp_tls_certificate else 'TLS: установлен ваш сертификат.' }}"
+          - "Скопируйте каталог {{ dlp_keys_dir }} на носитель вне сервера: без этих ключей резервная копия базы бесполезна."
+          - "{{ dlp_firewall_summary | default('') }}"

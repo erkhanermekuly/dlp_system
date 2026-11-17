@@ -276,6 +276,7 @@ type Result struct {
 	NoAgent    []string `json:"no_agent"`            // enabled computers of the directory without an agent
 	NotInAD    []string `json:"not_in_directory"`    // agents whose computer the directory does not know
 	DisabledAD []string `json:"disabled_with_agent"` // computers disabled in the directory whose agent still reports
+	Silent     []string `json:"silent_agents"`       // agents silent for more than a day while the directory saw their computer work later (SP-05)
 	Privileged int      `json:"privileged"`
 	Added      []string `json:"privileged_added"`
 	Removed    []string `json:"privileged_removed"`
@@ -320,7 +321,7 @@ func Sync(ctx context.Context, app *core.App, actor string) *Result {
 	}); err != nil || !s.Enabled {
 		return nil
 	}
-	r := &Result{At: core.Now(), NoAgent: []string{}, NotInAD: []string{}, DisabledAD: []string{}, Added: []string{}, Removed: []string{}, Revoked: []string{}}
+	r := &Result{At: core.Now(), NoAgent: []string{}, NotInAD: []string{}, DisabledAD: []string{}, Added: []string{}, Removed: []string{}, Revoked: []string{}, Silent: []string{}}
 	fail := func(err error) *Result {
 		r.Error = err.Error()
 		_ = app.DB.InTx(func(t *core.Tx) error {
@@ -376,8 +377,10 @@ func Sync(ctx context.Context, app *core.App, actor string) *Result {
 			return err
 		}
 		agents := map[string]string{}
-		for _, e := range endpoints {
+		byName := map[string]*core.Endpoint{}
+		for i, e := range endpoints {
 			agents[short(e.Hostname)] = e.Hostname
+			byName[short(e.Hostname)] = &endpoints[i]
 		}
 		known := map[string]bool{}
 		for _, pc := range list {
@@ -393,6 +396,13 @@ func Sync(ctx context.Context, app *core.App, actor string) *Result {
 				r.WithAgent++
 			case has:
 				r.WithAgent++
+				if endpoint := byName[name]; silentWhileWorking(endpoint, pc.LastLogon) {
+					r.Silent = append(r.Silent, endpoint.Hostname)
+					comment := "Агент молчит с " + endpoint.LastSeen + ", а каталог видел вход компьютера в домен " + core.Stamp(pc.LastLogon)
+					if _, _, err := core.SystemIncident(t, endpoint, "Самозащита агента: агент перестал выходить на связь", "high", comment, ""); err != nil {
+						return err
+					}
+				}
 			case !pc.Disabled:
 				r.NoAgent = append(r.NoAgent, pc.Name)
 			}
@@ -406,6 +416,7 @@ func Sync(ctx context.Context, app *core.App, actor string) *Result {
 		sort.Strings(r.NoAgent)
 		sort.Strings(r.NotInAD)
 		sort.Strings(r.DisabledAD)
+		sort.Strings(r.Silent)
 
 		// Privileged accounts from groups: rows of a group follow its members; rows entered by hand stay.
 		type row struct {
@@ -503,4 +514,18 @@ func background(ctx context.Context, app *core.App) {
 			}
 		}
 	}()
+}
+
+// silentWhileWorking: the agent has not called for more than a day and the directory saw its computer log on to the
+// domain after that, plus a day (lastLogonTimestamp is replicated with a delay of up to two weeks, so this finds
+// agents that were removed or stopped some time ago, not the same day) (ТЗ 2.1, SP-05).
+func silentWhileWorking(endpoint *core.Endpoint, lastLogon time.Time) bool {
+	if endpoint == nil || !endpoint.Enabled || lastLogon.IsZero() || endpoint.LastSeen == "" {
+		return false
+	}
+	seen, err := core.ParseTime(endpoint.LastSeen)
+	if err != nil {
+		return false
+	}
+	return time.Since(seen) > 24*time.Hour && lastLogon.After(seen.Add(24*time.Hour))
 }

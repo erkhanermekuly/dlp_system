@@ -119,7 +119,7 @@ func readiness(c *core.Ctx) (*report, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, channel := range []string{"usb", "file", "email", "web", "print"} {
+	for _, channel := range []string{"usb", "file", "email", "web", "print", "app"} {
 		row := channelCoverage{Channel: channel, TargetedEndpoints: targeted(channel),
 			Enforcement: "Требует отдельного подтверждения; показатели назначения/наблюдения не доказывают предотвращение"}
 		for i := range publications {
@@ -127,9 +127,10 @@ func readiness(c *core.Ctx) (*report, error) {
 				row.PublishedPolicies++
 			}
 		}
+		watcher := observer(channel)
 		for _, e := range online {
 			for _, capability := range e.Capabilities.Strings() {
-				if capability == channel+".audit" {
+				if capability == watcher {
 					row.OnlineObservers++
 					break
 				}

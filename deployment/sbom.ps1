@@ -1,8 +1,8 @@
 # Software bill of materials (ТЗ 2.1, LC-02): CycloneDX 1.6 JSON for each part of a release, written to docs/sbom.
 #   server  — the Go module (dlp-server, dlp-collector, dlp-backup-report, dlp-session-recorder), with licences
 #   console — the npm packages that reach the browser (development tools left out)
-#   agent   — the NuGet packages of the Windows agent
-# Tools: cyclonedx-gomod and dotnet-CycloneDX are installed into data\ (see docs/security.md); the npm one runs with npx.
+#   agent   — the Rust crates of the Windows agent
+# Tools: cyclonedx-gomod is installed into data\ (see docs/security.md); the npm one runs with npx; the agent needs only cargo.
 param([string]$Out = (Join-Path (Split-Path -Parent $PSScriptRoot) 'docs\sbom'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,11 +23,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'SBOM of the console failed' }
 } finally { Pop-Location }
 
-# Agent (NuGet)
-$env:DOTNET_ROOT = Join-Path $root 'data\dotnet'
-$env:PATH = $env:DOTNET_ROOT + ';' + $env:PATH
-& (Join-Path $root 'data\tools\dotnet-tools\dotnet-CycloneDX.exe') (Join-Path $root 'agent-windows\UniversityDlp.Agent.csproj') `
-    --output $Out --filename 'agent.cdx.json' --output-format Json
+# Agent (Rust crates compiled into dlp-agent.exe; its content module is built from the Go module of the server, listed above).
+# The script also checks every licence against the permissive ones the specification allows (LC-01).
+& (Join-Path $root 'agent\sbom.ps1') -Out (Join-Path $Out 'agent.cdx.json')
 if ($LASTEXITCODE -ne 0) { throw 'SBOM of the agent failed' }
 
 Get-ChildItem $Out -Filter '*.cdx.json' | ForEach-Object {

@@ -1,0 +1,30 @@
+[package]
+name = "dlp-discovery"
+description = "Search for protected data at rest (DS-01 … DS-03): tasks of the server, scans in the background at the lowest priority, the owner and the readers of a file, runs reported to the server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlp-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+# The schedule of a task is kept in the local time of the computer.
+time = { workspace = true, features = ["local-offset"] }
+rusqlite.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[dev-dependencies]
+uuid.workspace = true

@@ -60,7 +60,7 @@ sealed class ParserJob : IDisposable
             throw new IOException("parser_job_create_failed");
         var limits = new Limits
         {
-            Basic = new BasicLimits { ProcessTime = 5 * 10000000L, Flags = 0x2 | 0x100 | 0x2000 },
+            Basic = new BasicLimits { ProcessTime = 12 * 10000000L, Flags = 0x2 | 0x100 | 0x2000 },
             ProcessMemory = (UIntPtr)(384 * 1024 * 1024),
         };
         int size = Marshal.SizeOf<Limits>();

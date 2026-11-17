@@ -1,0 +1,26 @@
+# Managed by the University DLP installation (deployment/ansible).
+[Unit]
+Description=University DLP server
+After=network-online.target {{ dlp_postgresql_service }}.service university-dlp-migrate.service
+Wants=network-online.target
+# Every start brings the schema up to date first, as the owner role (see university-dlp-migrate.service).
+Requires=university-dlp-migrate.service
+
+[Service]
+Type=simple
+User={{ dlp_user }}
+Group={{ dlp_user }}
+WorkingDirectory={{ dlp_state_dir }}
+EnvironmentFile={{ dlp_etc_dir }}/server.env
+{% include 'credentials.j2' %}
+ExecStart={{ dlp_bin_dir }}/dlp-server
+# The service counts as started once it answers /api/v1/health.
+ExecStartPost={{ dlp_libexec_dir }}/wait-ready
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+LimitNOFILE=65536
+{% include 'hardening.j2' %}
+
+[Install]
+WantedBy=multi-user.target

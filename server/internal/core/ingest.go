@@ -21,7 +21,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent)\.[a-z_]+$`)
+var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app)(\.[a-z_]+)+$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -116,7 +116,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		return order, err
 	}
 	open := map[string]*Incident{} // policy -> incident opened or found for this batch
-	for _, item := range batch.Events {
+	var latest *EventInput         // the accepted event of this batch that happened last
+	for n := range batch.Events {
+		item := &batch.Events[n]
 		if owner, known := owners[item.EventID]; known {
 			if owner != endpoint.ID {
 				return nil, Fail(http.StatusConflict, "Идентификатор события занят")
@@ -247,6 +249,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case requested == "terminated":
+			// A program closed at its start is a block when a published rule of this device forbids that program.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.BlocksPrograms() {
+					outcome = "blocked"
+				}
+			}
 		case requested == "blocked" && item.Details["enforcement_mechanism"] == BrowserMechanism:
 			// A file refused in the browser is a block when a published rule for the browser asked for it.
 			outcome = "unverified"
@@ -260,6 +270,12 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		case requested == "failed" || timedOut:
 			outcome = "failed"
 		}
+		// Self-protection (SP-04): an attempt to stop, change, cut off or remove the agent is of high severity whatever
+		// the policies say, and opens an incident below.
+		tamper := strings.HasPrefix(item.EventType, TamperPrefix)
+		if tamper && severityRank[severity] < severityRank["high"] {
+			severity = "high"
+		}
 		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
 			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
 		if err := Insert(t, "dlp_events", &event); err != nil {
@@ -267,6 +283,16 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				return nil, Fail(http.StatusConflict, "Конкурирующая доставка. Повторите весь пакет.")
 			}
 			return nil, err
+		}
+		if tamper {
+			incident, opened, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)
+			if err != nil {
+				return nil, err
+			}
+			if opened {
+				warnings = append(warnings, M{"number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+					"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": incident.CreatedAt})
+			}
 		}
 		if item.EventType == "usb.access_requested" {
 			// The person at the computer asks the security officer to open the medium there.
@@ -327,6 +353,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, item.EventID); err != nil {
 				return nil, err
 			}
+			if err := HoldEvent(t, item.EventID); err != nil {
+				return nil, err
+			}
 		}
 		for _, policy := range matching {
 			if policy.Config.NotifyUser {
@@ -336,6 +365,19 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 		}
 		accepted = append(accepted, item.EventID)
+		if latest == nil || item.OccurredAt >= latest.OccurredAt {
+			latest = item
+		}
+	}
+	// The latest event of the agent itself is kept with the device: the registry status «Агент удалён или остановлен»
+	// reads it there instead of searching the events of every computer. Urgent events arrive before older ones, so
+	// the time of the event decides, not the order of arrival. A collector of logs speaks for the computer, not for
+	// its agent: its events do not count.
+	if c.Endpoint != nil && latest != nil {
+		if _, err := t.Exec("UPDATE endpoints SET last_event_type=?, last_event_at=?, last_event_received=? WHERE id=? AND last_event_at<=?",
+			latest.EventType, latest.OccurredAt, Now(), endpoint.ID, latest.OccurredAt); err != nil {
+			return nil, err
+		}
 	}
 	// E-mail goes out only after the incident is durably stored; the mail server never delays intake.
 	c.AfterCommit(func() {

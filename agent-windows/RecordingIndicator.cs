@@ -10,15 +10,16 @@ using System.Windows.Forms;
 /// </summary>
 sealed class RecordingIndicator
 {
-    public const string Caption = "Ведётся запись экрана (особый контроль)";
-    public const string LiveCaption = "Экран просматривается службой ИБ (контроль)";
+    public static string Caption => Texts.Say("Ведётся запись экрана (особый контроль)");
+    public static string LiveCaption => Texts.Say("Экран просматривается службой ИБ (контроль)");
 
     Banner? banner;
     bool shown;
     string caption = Caption;
 
-    public void Set(bool show, string text = Caption)
+    public void Set(bool show, string? text = null)
     {
+        text ??= Caption;
         if (show == shown && (!show || text == caption))
             return;
         shown = show;

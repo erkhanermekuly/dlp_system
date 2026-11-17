@@ -1,246 +1,85 @@
 using System.Diagnostics;
-using System.IO.Compression;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using System.Xml;
-using System.Xml.Linq;
-using UglyToad.PdfPig;
 
 static class ContentInspection
 {
-    // Real documents (scans with a text layer, presentations) are often several megabytes. The parser runs in its
-    // own process with a memory cap and a timeout, and keeps at most 100 000 characters of text.
-    const long MaxInspectBytes = 25L * 1024 * 1024;
-    const int MaxTextFileChars = 2 * 1024 * 1024;
-
-    // Pictures are read with the OCR of Windows (ImageText): photos and scans of documents. A document reads at most
-    // a few of its pictures, and reading stops after a few seconds, inside the ten seconds the parser is given.
-    static readonly string[] PictureExtensions = [".jpg", ".jpeg", ".jfif", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp"];
-    const int PicturesPerDocument = 5;
-    const int SmallPictureBytes = 30 * 1024;
-    static readonly TimeSpan ReadingTime = TimeSpan.FromSeconds(7);
-
-    /// <summary>The first bytes of a file, to tell a picture by its content whatever its name says.</summary>
-    static byte[] Head(string path)
-    {
-        var head = new byte[16];
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        int read = file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
-        return head[..read];
-    }
-
-    /// <summary>Reads text on the pictures given, largest first, within the number and the time allowed.</summary>
-    static bool ReadPictures(StringBuilder output, IEnumerable<Func<byte[]?>> pictures, Stopwatch clock)
-    {
-        bool read = false;
-        int count = 0;
-        foreach (var picture in pictures)
-        {
-            if (count >= PicturesPerDocument || clock.Elapsed > ReadingTime || output.Length >= 100000)
-                break;
-            byte[]? bytes = picture();
-            if (bytes == null || !ImageText.IsPicture(bytes))
-                continue;
-            count++;
-            string text = ImageText.Read(bytes);
-            if (text.Length == 0)
-                continue;
-            output.Append('\n').Append(text).Append('\n');
-            read = true;
-        }
-        return read;
-    }
-
-    public static object Extract(string path)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Length > MaxInspectBytes)
-                return new
-                {
-                    status = "not_inspected",
-                    reason = "size_limit",
-                    text = "",
-                };
-            string extension = info.Extension.ToLowerInvariant();
-            var output = new StringBuilder();
-            var clock = Stopwatch.StartNew();
-            bool ocr = false;
-            bool textFormat = extension is ".txt" or ".csv" or ".log" or ".docx" or ".xlsx" or ".pptx" or ".pdf";
-            if (!textFormat && (PictureExtensions.Contains(extension) || ImageText.IsPicture(Head(path))))
-            {
-                // A photo or a scan: only the OCR of Windows can tell what is written on it.
-                if (!ImageText.Available)
-                    return new
-                    {
-                        status = "not_inspected",
-                        reason = "ocr_unavailable",
-                        text = "",
-                        ocr = false,
-                    };
-                byte[] picture = File.ReadAllBytes(path);
-                ocr = ReadPictures(output, [() => picture], clock);
-            }
-            else if (extension is ".txt" or ".csv" or ".log")
-            {
-                using var plain = new StreamReader(path, new UTF8Encoding(false, true));
-                var buffer = new char[MaxTextFileChars];
-                output.Append(buffer, 0, plain.ReadBlock(buffer, 0, buffer.Length));
-            }
-            else if (extension is ".docx" or ".xlsx" or ".pptx")
-            {
-                using var archive = ZipFile.OpenRead(path);
-                // Pictures inside a document do not count: only the XML that carries its text is expanded.
-                if (archive.Entries.Count > 5000 || archive.Entries.Where(e => e.FullName.EndsWith(".xml")).Sum(e => e.Length) > 16 * 1024 * 1024)
-                    throw new InvalidDataException("expansion_limit");
-                foreach (
-                    var entry in archive.Entries.Where(e =>
-                        e.FullName.EndsWith(".xml")
-                        && (e.FullName.StartsWith("word/") || e.FullName.StartsWith("xl/") || e.FullName.StartsWith("ppt/slides/"))
-                    )
-                )
-                {
-                    using var stream = entry.Open();
-                    using var reader = XmlReader.Create(
-                        stream,
-                        new XmlReaderSettings
-                        {
-                            DtdProcessing = DtdProcessing.Prohibit,
-                            XmlResolver = null,
-                            MaxCharactersInDocument = 8 * 1024 * 1024,
-                        }
-                    );
-                    var doc = XDocument.Load(reader);
-                    foreach (var value in doc.DescendantNodes().OfType<XText>())
-                    {
-                        output.Append(value.Value).Append(' ');
-                        if (output.Length >= 100000)
-                            break;
-                    }
-                    if (output.Length >= 100000)
-                        break;
-                }
-                // Pictures pasted into the document: a photo of an identity card in a letter or a statement.
-                if (ImageText.Available)
-                    ocr = ReadPictures(
-                        output,
-                        archive
-                            .Entries.Where(e => e.FullName.Contains("/media/", StringComparison.OrdinalIgnoreCase) && e.Length >= SmallPictureBytes && e.Length <= MaxInspectBytes)
-                            .OrderByDescending(e => e.Length)
-                            .Select(e => (Func<byte[]?>)(() =>
-                            {
-                                using var stream = e.Open();
-                                using var copy = new MemoryStream();
-                                stream.CopyTo(copy);
-                                return copy.ToArray();
-                            })),
-                        clock
-                    );
-            }
-            else if (extension == ".pdf")
-            {
-                using var pdf = PdfDocument.Open(path);
-                if (pdf.NumberOfPages > 100)
-                    throw new InvalidDataException("page_limit");
-                foreach (var page in pdf.GetPages())
-                {
-                    AppendPdfPage(output, page);
-                    if (output.Length >= 100000)
-                        break;
-                }
-                // A scan has pictures and next to no text: what is written on the pictures is read instead.
-                if (ImageText.Available && output.ToString().Count(c => !char.IsWhiteSpace(c)) < 40 * pdf.NumberOfPages)
-                    ocr = ReadPictures(
-                        output,
-                        pdf.GetPages()
-                            .Take(10)
-                            .SelectMany(page => page.GetImages())
-                            .Select(image => (Func<byte[]?>)(() =>
-                            {
-                                if (image.TryGetPng(out var png))
-                                    return png;
-                                byte[] raw = image.RawMemory.ToArray();
-                                return ImageText.IsPicture(raw) ? raw : null;
-                            })),
-                        clock
-                    );
-            }
-            else
-                return new
-                {
-                    status = "not_inspected",
-                    reason = "unsupported_format",
-                    text = "",
-                };
-            string text = output.ToString(0, Math.Min(output.Length, 100000));
-            if (string.IsNullOrWhiteSpace(text))
-                return new
-                {
-                    status = "not_inspected",
-                    reason = "no_extractable_text",
-                    text = "",
-                    ocr,
-                };
-            return new
-            {
-                status = "inspected",
-                reason = "",
-                text,
-                ocr,
-            };
-        }
-        catch (Exception ex)
-            when (ex
-                    is IOException
-                        or UnauthorizedAccessException
-                        or InvalidDataException
-                        or XmlException
-                        or DecoderFallbackException
-                        or ArgumentException
-            )
-        {
-            return new
-            {
-                status = "not_inspected",
-                reason = ex.GetType().Name,
-                text = "",
-                ocr = false,
-            };
-        }
-    }
-
     /// <summary>Classifier of private-key containers: the keys of an electronic digital signature (ЭЦП) and other private keys.</summary>
     public const string KeyClassifier = "eds_key";
 
     /// <summary>
-    /// What the parser process answers: the text of the document (<see cref="Extract"/>) and the kinds of private-key
-    /// containers the file is by its bytes. A key container has no text to read, yet its kind is known: such a file is
-    /// «inspected» whatever its name and extension are.
+    /// What the parser process answers for a file (<see cref="DocumentReader"/>): the status and, when the file could
+    /// not be read, the reason; the counts of the classifiers over all of its documents (an archive holds many); the
+    /// text for the rules on words and expressions; the kinds of private-key containers it is or holds.
     /// </summary>
-    public static System.Text.Json.Nodes.JsonObject Inspect(string path)
+    public static JsonObject Inspect(string path)
     {
-        var answer = JsonSerializer.SerializeToNode(Extract(path))!.AsObject();
-        List<string> kinds;
+        var reader = new DocumentReader();
         try
         {
-            kinds = KeyContainers(path);
+            reader.ReadFile(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            kinds = [];
+            return new JsonObject
+            {
+                ["status"] = "not_inspected",
+                ["reason"] = ex is UnauthorizedAccessException ? "access_denied" : "unreadable",
+                ["text"] = "",
+                ["ocr"] = false,
+                ["format"] = "unknown",
+                ["classifications"] = new JsonObject(),
+                ["key_containers"] = new JsonArray(),
+            };
         }
-        answer["key_containers"] = new System.Text.Json.Nodes.JsonArray(kinds.Select(k => (System.Text.Json.Nodes.JsonNode)k).ToArray());
-        if (kinds.Count > 0 && answer["status"]?.GetValue<string>() != "inspected")
-        {
-            answer["status"] = "inspected";
-            answer["reason"] = "";
-            answer["text"] = "";
-        }
-        return answer;
+        return reader.Answer();
     }
+
+    /// <summary>
+    /// The counts of the classifiers in an answer of the parser process; empty when the file was not inspected.
+    /// Containers of private keys are among them (classifier <see cref="KeyClassifier"/>).
+    /// </summary>
+    public static Dictionary<string, int> CountsOf(JsonElement answer)
+    {
+        var counts = new Dictionary<string, int>();
+        if (!answer.TryGetProperty("status", out var status) || status.GetString() != "inspected")
+            return counts;
+        if (answer.TryGetProperty("classifications", out var found) && found.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var item in found.EnumerateObject())
+                if (item.Value.TryGetInt32(out int count) && count > 0)
+                    counts[item.Name] = count;
+            return counts;
+        }
+        return Counts(answer.TryGetProperty("text", out var text) ? text.GetString() ?? "" : "");
+    }
+
+    /// <summary>The kinds of key containers in an answer of the parser process.</summary>
+    public static string[] KeyContainersOf(JsonElement answer) =>
+        answer.TryGetProperty("status", out var status)
+        && status.GetString() == "inspected"
+        && answer.TryGetProperty("key_containers", out var kinds)
+        && kinds.ValueKind == JsonValueKind.Array
+            ? kinds.EnumerateArray().Select(k => k.GetString() ?? "").Where(k => k.Length > 0).ToArray()
+            : [];
+
+    /// <summary>What an answer tells about the parts of the file that could not be read, for the event.</summary>
+    public static void Describe(JsonElement answer, IDictionary<string, object?> details)
+    {
+        foreach (string name in new[] { "format", "archive_documents", "archive_members", "partial", "unread_encrypted", "unread_damaged", "unread_limit", "limit", "ocr" })
+            if (answer.TryGetProperty(name, out var value))
+                details[name == "format" ? "detected_format" : name] = value.ValueKind switch
+                {
+                    JsonValueKind.String => value.GetString(),
+                    JsonValueKind.Number => value.GetInt32(),
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => null,
+                };
+    }
+
 
     /// <summary>
     /// The kinds of private-key containers a file is, judged by its first bytes: "pkcs12" (.p12, .pfx — the keys of
@@ -303,7 +142,7 @@ static class ContentInspection
         return at >= 0 && data[at..].StartsWith(pkcs7) && at + pkcs7.Length < data.Length && data[at + pkcs7.Length] is 0x01 or 0x02;
     }
 
-    public static async Task<JsonElement> InspectIsolated(string path, CancellationToken token)
+    public static async Task<JsonElement> InspectIsolated(string path, CancellationToken token, bool lowPriority = false)
     {
         var start = new ProcessStartInfo(Environment.ProcessPath!)
         {
@@ -336,8 +175,15 @@ static class ContentInspection
         start.ArgumentList.Add(path);
         using var process = Process.Start(start) ?? throw new IOException("parser_start_failed");
         using var job = new ParserJob(process);
+        // The search for data at rest reads at the lowest priority: the person at the computer comes first.
+        if (lowPriority)
+            try
+            {
+                process.PriorityClass = ProcessPriorityClass.Idle;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        timeout.CancelAfter(TimeSpan.FromSeconds(lowPriority ? 30 : 10));
         try
         {
             var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
@@ -345,7 +191,7 @@ static class ContentInspection
             await process.WaitForExitAsync(timeout.Token);
             await errors;
             if (process.ExitCode != 0)
-                throw new IOException("parser_failed");
+                return JsonSerializer.SerializeToElement(new { status = "not_inspected", reason = "parser_failed", text = "" });
             return JsonSerializer.Deserialize<JsonElement>(await output);
         }
         catch (OperationCanceledException)
@@ -363,11 +209,17 @@ static class ContentInspection
         }
     }
 
-    public static bool ValidIin(string value)
+    /// <summary>12 digits that are not all the same, as numbers.</summary>
+    static int[]? Digits12(string value)
     {
-        if (!Regex.IsMatch(value, @"^[0-9]{12}$") || value.Distinct().Count() == 1)
-            return false;
-        int[] d = value.Select(c => c - '0').ToArray();
+        if (value.Length != 12 || value.Any(c => c < '0' || c > '9') || value.Distinct().Count() == 1)
+            return null;
+        return value.Select(c => c - '0').ToArray();
+    }
+
+    /// <summary>The twelfth digit of an IIN or a BIN: weights 1…11, and 3…11,1,2 when the first sum gives 10.</summary>
+    static bool Control(int[] d)
+    {
         int sum = 0;
         for (int i = 0; i < 11; i++)
             sum += d[i] * (i + 1);
@@ -383,11 +235,42 @@ static class ContentInspection
         return check != 10 && check == d[11];
     }
 
+    /// <summary>An IIN: the date of birth (YYMMDD), the digit of century and sex (0–6) and the control digit, as ValidIIN of the server.</summary>
+    public static bool ValidIin(string value)
+    {
+        if (Digits12(value) is not { } d)
+            return false;
+        int month = d[2] * 10 + d[3],
+            day = d[4] * 10 + d[5];
+        return month is >= 1 and <= 12 && day is >= 1 and <= 31 && d[6] <= 6 && Control(d);
+    }
+
+    /// <summary>A BIN: year and month of registration, the type of organisation (4, 5 or 6), an attribute digit 0–3 and the control digit.</summary>
+    public static bool ValidBin(string value)
+    {
+        if (Digits12(value) is not { } d)
+            return false;
+        int month = d[2] * 10 + d[3];
+        return month is >= 1 and <= 12 && d[4] is >= 4 and <= 6 && d[5] <= 3 && Control(d);
+    }
+
+    /// <summary>A Kazakhstan IBAN: KZ, two check digits, 16 letters or digits, and MOD 97.</summary>
+    public static bool ValidIban(string value)
+    {
+        value = value.ToUpperInvariant();
+        if (!Regex.IsMatch(value, "^KZ[0-9]{2}[A-Z0-9]{16}$"))
+            return false;
+        int remainder = 0;
+        foreach (char c in value[4..] + value[..4])
+            remainder = c is >= 'A' and <= 'Z' ? (remainder * 100 + c - 'A' + 10) % 97 : (remainder * 10 + c - '0') % 97;
+        return remainder == 1;
+    }
+
     /// <summary>
     /// The text of a PDF page as words and lines. <c>page.Text</c> runs every glyph of the page together, so the
     /// numbers of separate lines (a date, an IIN, a document number) became one long run of digits.
     /// </summary>
-    static void AppendPdfPage(StringBuilder output, UglyToad.PdfPig.Content.Page page)
+    public static void AppendPdfPage(StringBuilder output, UglyToad.PdfPig.Content.Page page)
     {
         var words = page.GetWords()
             .Where(w => !string.IsNullOrWhiteSpace(w.Text))
@@ -449,74 +332,6 @@ static class ContentInspection
 
     public static List<object> Classify(string text) => Counts(text).Select(c => (object)new { id = c.Key, count = c.Value }).ToList();
 
-    /// <summary>How many times each classifier was found; classifiers that found nothing are left out.</summary>
-    public static Dictionary<string, int> Counts(string text)
-    {
-        var result = new Dictionary<string, int>();
-        void Add(string id, int count)
-        {
-            if (count > 0)
-                result[id] = count;
-        }
-        var lower = text.ToLowerInvariant();
-        Add("kz_iin", Regex.Matches(text, @"(?<![0-9])[0-9]{12}(?![0-9])").Select(m => m.Value).Distinct().Count(ValidIin));
-        // An identity card (9 digits) or a passport (N and 8 digits) shortly after a word that names it, as the server
-        // counts it; each number once. On a photo read by OCR the number may stand on the next line.
-        Add(
-            "kz_id_document",
-            Regex
-                .Matches(
-                    text,
-                    @"(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9]{0,40}?(?:№\s*)?(N?[0-9]{8,9})(?![0-9])",
-                    RegexOptions.IgnoreCase,
-                    TimeSpan.FromMilliseconds(50)
-                )
-                .Select(m => m.Groups[1].Value.ToUpperInvariant())
-                .Distinct()
-                .Count()
-        );
-        int iban = 0;
-        foreach (
-            var value in Regex
-                .Matches(text, @"\bKZ[0-9]{2}[A-Z0-9]{16}\b", RegexOptions.IgnoreCase)
-                .Select(m => m.Value.ToUpperInvariant())
-                .Distinct()
-        )
-        {
-            int remainder = 0;
-            foreach (char c in value[4..] + value[..4])
-            foreach (char digit in (char.IsLetter(c) ? (c - 'A' + 10).ToString() : c.ToString()))
-                remainder = (remainder * 10 + digit - '0') % 97;
-            if (remainder == 1)
-                iban++;
-        }
-        Add("iban_kz", iban);
-        // Payment cards: 13–19 digits, alone or in groups, standing apart from other digits; each number once.
-        Add(
-            "payment_card",
-            Regex
-                .Matches(text, @"(?<![0-9])[0-9](?:[ -]?[0-9]){12,18}(?![0-9])")
-                .Select(m => m.Value.Replace(" ", "").Replace("-", ""))
-                .Distinct()
-                .Count(ValidCard)
-        );
-        Add(
-            "credentials",
-            Regex
-                .Matches(
-                    text,
-                    @"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}",
-                    RegexOptions.IgnoreCase,
-                    TimeSpan.FromMilliseconds(30)
-                )
-                .Count
-        );
-        int Count(string[] terms) => terms.Sum(t => Regex.Matches(lower, Regex.Escape(t)).Count);
-        Add(
-            "student_records",
-            Count(["список студентов", "экзаменационная ведомость", "студенттер тізімі", "student roster", "транскрипт"])
-        );
-        Add("confidential_marker", Count(["конфиденциально", "құпия", "confidential", "коммерческая тайна", "для служебного пользования"]));
-        return result;
-    }
+    /// <summary>How many times each classifier was found in a text; classifiers that found nothing are left out.</summary>
+    public static Dictionary<string, int> Counts(string text) => new Tally().Add(text).Result();
 }

@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	core.RegisterModule(core.Module{Name: "enterprise", Routes: register, Command: command})
+	core.RegisterModule(core.Module{Name: "enterprise", Routes: register, Command: command, Background: keepEventMonths})
 }
 
 func register(app *core.App) {

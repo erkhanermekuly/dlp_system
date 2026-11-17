@@ -1,0 +1,59 @@
+---
+# Ubuntu. Offline, apt runs with a configuration of its own (APT_CONFIG): the only source is the folder of the
+# bundle and the package lists are kept apart, so the sources of the system are neither read nor changed.
+- name: apt configuration that sees only the bundle
+  when: dlp_offline_bundle | length > 0
+  block:
+    - name: Folders of the offline apt configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ dlp_offline_repo_dest }}/apt/sources.list.d"
+        - "{{ dlp_offline_repo_dest }}/apt/lists"
+
+    - name: Download folder of apt (owned by _apt, as apt itself sets it)
+      ansible.builtin.file:
+        path: "{{ dlp_offline_repo_dest }}/apt/lists/partial"
+        state: directory
+        owner: _apt
+        group: root
+        mode: "0700"
+
+    - name: The bundle as the only package source
+      ansible.builtin.copy:
+        dest: "{{ dlp_offline_repo_dest }}/apt/sources.list"
+        content: |
+          # University DLP offline bundle (written by the installation; used only through apt.conf next to it)
+          deb [trusted=yes] file:{{ dlp_offline_repo }} ./
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: apt configuration of the offline installation
+      ansible.builtin.copy:
+        dest: "{{ dlp_offline_repo_dest }}/apt/apt.conf"
+        content: |
+          // Used as APT_CONFIG by the University DLP installation only.
+          Dir::Etc::SourceList "{{ dlp_offline_repo_dest }}/apt/sources.list";
+          Dir::Etc::SourceParts "{{ dlp_offline_repo_dest }}/apt/sources.list.d";
+          Dir::State::Lists "{{ dlp_offline_repo_dest }}/apt/lists";
+          Acquire::Languages "none";
+          APT::Install-Recommends "false";
+        owner: root
+        group: root
+        mode: "0644"
+
+- name: PostgreSQL, nginx, ufw
+  ansible.builtin.apt:
+    name: "{{ dlp_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: "{{ omit if dlp_offline_bundle else 3600 }}"
+    install_recommends: false
+  environment: >-
+    {{ {'DEBIAN_FRONTEND': 'noninteractive'}
+       | combine({'APT_CONFIG': dlp_offline_repo_dest ~ '/apt/apt.conf'} if dlp_offline_bundle else {}) }}

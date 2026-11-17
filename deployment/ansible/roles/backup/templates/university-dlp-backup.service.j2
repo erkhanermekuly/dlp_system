@@ -1,0 +1,32 @@
+# Managed by the University DLP installation (deployment/ansible).
+[Unit]
+Description=University DLP encrypted database backup
+After={{ dlp_postgresql_service }}.service university-dlp.service
+Requires={{ dlp_postgresql_service }}.service
+
+[Service]
+Type=oneshot
+# Runs as root (no User=: with it systemd would also take away the right to switch to postgres): it reads the
+# backup key and runs pg_dump as the postgres account; nothing else of root's powers is kept.
+Environment=DLP_BACKUP_KEY_FILE={{ dlp_keys_dir }}/backup.key
+Environment=DLP_DB_NAME={{ dlp_db_name }}
+Environment=DLP_BACKUP_KEEP_DAYS={{ dlp_backup_keep_days }}
+Environment=DLP_REPORT_TOOL={{ dlp_bin_dir }}/dlp-backup-report
+Environment=DLP_BACKUP_REPORT_SERVER=http://127.0.0.1:{{ dlp_app_port }}
+Environment=DLP_BACKUP_REPORT_TOKEN_FILE={{ dlp_secrets_dir }}/backup-report.token
+ExecStart={{ dlp_libexec_dir }}/backup.sh {{ dlp_backup_dir }}
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+ProtectSystem=strict
+ReadWritePaths={{ dlp_backup_dir }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native

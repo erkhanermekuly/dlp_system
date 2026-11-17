@@ -44,12 +44,27 @@ func fillGroups(t *Tx, endpoints []Endpoint) error {
 	return rows.Err()
 }
 
+// endpointRow is a device as it is read: its row, and whether an incident of self-protection of the computer is
+// open. The registry status depends on that (DR-02); read with the row itself, it costs a list no query more.
+type endpointRow struct {
+	Endpoint
+	Protection bool `db:"protection_incident"`
+}
+
+const endpointRows = "SELECT endpoints.*, EXISTS (SELECT 1 FROM incidents i WHERE i.endpoint_id = endpoints.id AND i.policy_id = '" + SelfProtectionPolicyID +
+	"' AND i.status IN ('new','assigned','investigating','waiting')) AS protection_incident FROM endpoints "
+
 // LoadEndpoints returns devices with their group memberships. tail is what follows "FROM endpoints":
 // "", "WHERE department=?", "ORDER BY last_seen DESC LIMIT 1000" and so on.
 func LoadEndpoints(t *Tx, tail string, args ...any) ([]Endpoint, error) {
-	endpoints, err := Select[Endpoint](t, "SELECT * FROM endpoints "+tail, args...)
+	rows, err := Select[endpointRow](t, endpointRows+tail, args...)
 	if err != nil {
 		return nil, err
+	}
+	endpoints := make([]Endpoint, len(rows))
+	for i := range rows {
+		endpoints[i] = rows[i].Endpoint
+		endpoints[i].ProtectionIncident = rows[i].Protection
 	}
 	return endpoints, fillGroups(t, endpoints)
 }
@@ -66,6 +81,10 @@ func FindEndpoint(t *Tx, where string, args ...any) (*Endpoint, error) {
 // EndpointByID returns a device, or nil.
 func EndpointByID(t *Tx, id string) (*Endpoint, error) { return FindEndpoint(t, "id=?", id) }
 
+// stopEvents are the events after which the agent no longer runs: a stop or a removal the officer authorised, or the
+// service stopped, killed or removed against the rules of self-protection.
+var stopEvents = map[string]bool{"agent.stop_authorized": true, "agent.tamper.stopped": true, "agent.tamper.killed": true, "agent.tamper.uninstall_denied": true}
+
 // EndpointStatus is the state shown in the registry.
 func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
 	switch {
@@ -75,6 +94,11 @@ func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
 		return "disabled"
 	}
 	if seen, err := ParseTime(endpoint.LastSeen); err != nil || time.Since(seen).Seconds() > float64(offlineSeconds) {
+		// Silent, and the last that is known of its agent is that it was stopped or removed (DR-02): the latest event
+		// of the agent says so and no heartbeat came after it, or an incident of self-protection is still open.
+		if endpoint.ProtectionIncident || stopEvents[endpoint.LastEventType] && endpoint.LastSeen <= endpoint.LastEventReceived {
+			return "agent_stopped"
+		}
 		return "offline"
 	}
 	for _, state := range endpoint.PolicyState.Map() {
@@ -93,6 +117,8 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 		"enrolled_at": endpoint.EnrolledAt, "last_seen": endpoint.LastSeen, "enabled": endpoint.Enabled, "registered": endpoint.Registered,
 		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "update_state": endpoint.UpdateState,
 		"status": EndpointStatus(endpoint, offlineSeconds), "groups": endpoint.GroupNames(),
+		"certificate": M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
+		"uninstall_allowed_until": endpoint.UninstallAllowedUntil,
 	}
 }
 
@@ -319,14 +345,43 @@ const BrowserMechanism = "browser.extension"
 // BlocksInBrowser tells whether the rule asks to refuse matching files sent through a browser.
 func (p *PolicyConfig) BlocksInBrowser() bool { return p.Channel == "web" && p.Mode == "block" }
 
+// ProgramMechanism is the block of a program a policy forbids to run (MS-03): the agent closes it as soon as it
+// starts and reports for every launch what really happened.
+const ProgramMechanism = "agent.process.terminate"
+
+// BlocksPrograms tells whether the rule asks the agent to close the programs it lists.
+func (p *PolicyConfig) BlocksPrograms() bool { return p.Channel == "app" && p.Mode == "block" }
+
+// AgentReceipt is the status with which an agent confirms a blocking rule it carries out itself: the quarantine of
+// files on removable media, the refusal of files in the browser, the ejection of media that are not allowed, the
+// closing of forbidden programs. It is "" for every other rule: one that only registers, and the Windows prohibition
+// of removable storage, which is admitted by the protocol of a physical test.
+func AgentReceipt(config *PolicyConfig) string {
+	switch {
+	case config.BlocksOnRemovable():
+		return "quarantine"
+	case config.BlocksInBrowser():
+		return "browser"
+	case config.DeniesUntrustedMedia():
+		return "eject"
+	case config.BlocksPrograms():
+		return "program"
+	}
+	return ""
+}
+
 // EnforcementMechanism is the mechanism a Block policy asks for: the quarantine of files on removable media, the
-// refusal of files in the browser, or one of the Windows Removable Storage Access prohibitions.
+// refusal of files in the browser, the closing of a forbidden program, or one of the Windows Removable Storage
+// Access prohibitions.
 func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksOnRemovable() {
 		return QuarantineMechanism
 	}
 	if config.BlocksInBrowser() {
 		return BrowserMechanism
+	}
+	if config.BlocksPrograms() {
+		return ProgramMechanism
 	}
 	if config.DeniesUntrustedMedia() {
 		return EjectMechanism
@@ -366,6 +421,10 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		if config.Condition == "untrusted" {
 			return "Условие «носитель не в списке доверенных» не относится к отправке через браузер.", nil
 		}
+		return "", nil
+	}
+	if config.Channel == "app" {
+		// Carried out by the agent itself: it closes a listed program when it starts and reports every launch.
 		return "", nil
 	}
 	if config.DeniesUntrustedMedia() {

@@ -1,0 +1,37 @@
+---
+# Settings of the University DLP installation. Only what usually differs between universities is here; every
+# variable with its default and meaning is in roles/common/defaults/main.yml (uncomment and change a line to use it).
+
+# Names and addresses agents and administrators use to reach the server; the certificate is issued for them.
+# Default: the host name of the server.
+# dlp_server_names:
+#   - dlp.university.example
+#   - 10.10.20.15
+
+# Your certificate (full chain) and key in PEM, paths on the machine that runs Ansible. Without them the
+# installation makes its own certificate authority: give the agents /etc/university-dlp/tls/ca.pem.
+# dlp_tls_certificate: /root/tls/fullchain.pem
+# dlp_tls_private_key: /root/tls/privkey.pem
+
+# Administration network allowed to reach SSH. Empty: the firewall closes SSH (only HTTPS stays open).
+# A run of Ansible over SSH refuses to start while this is empty.
+# dlp_firewall_ssh_sources:
+#   - 10.10.99.0/24
+
+# Networks allowed to reach the console and the agent API (HTTPS). Empty: everyone.
+# dlp_firewall_https_sources:
+#   - 10.10.0.0/16
+
+# Backups: daily at 02:00, archives kept 30 days. Put the folder on another disk or copy it away.
+# dlp_backup_dir: /var/backups/university-dlp
+# dlp_backup_keep_days: 30
+
+# Nightly deletion of data past the periods set in the console (Хранение данных). Deletes for good; off by default.
+# dlp_maintenance_timer_enabled: true
+
+# E-mail warnings about new incidents.
+# dlp_smtp_host: mail.university.example
+# dlp_smtp_from: dlp@university.example
+# dlp_smtp_to: ib@university.example
+# dlp_smtp_username: dlp@university.example
+# dlp_smtp_password: "..."          # better: ansible-vault, or pass with -e @secret.yml

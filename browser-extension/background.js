@@ -141,3 +141,25 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   });
 });
+
+// Special control (WT-04): the address of a page opened in a tab, without its query, goes to the agent. The agent
+// writes it down only while the person of this computer is under special control; otherwise it is dropped there.
+const lastVisit = new Map();
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (change.status !== 'complete' || !tab.url || !/^https?:/.test(tab.url)) return;
+  let address;
+  try {
+    const url = new URL(tab.url);
+    address = url.origin + url.pathname;
+  } catch {
+    return;
+  }
+  if (lastVisit.get(tabId) === address) return;
+  lastVisit.set(tabId, address);
+  fetch(AGENT + '/v1/visit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: address, title: String(tab.title || '').slice(0, 200) }),
+  }).catch(() => {});
+});
+chrome.tabs.onRemoved.addListener((tabId) => lastVisit.delete(tabId));

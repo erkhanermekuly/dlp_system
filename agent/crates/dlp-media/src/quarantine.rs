@@ -1,0 +1,511 @@
+//! Block of a file on a removable medium: the mechanism (US-05, PL-04).
+//!
+//! A file a policy does not allow on the medium is moved into the quarantine folder of the agent on this
+//! computer; what is left on the medium is overwritten and deleted.
+//!
+//! This is a reaction, not an interception: the agent sees the file once it has been written (stage 1 has no
+//! file-system filter driver), so for the second or two until the listing is compared the file is on the medium.
+//! What happened to each file is reported as it was: «quarantined» only after the copy is verified and the file
+//! is gone from the medium, «failed» with the reason otherwise. Nothing is destroyed: the quarantined copy stays
+//! on the computer until the retention term passes.
+//!
+//! The folder and the record kept beside each file are those of the C# agent: `quarantine\<id>.bin` and
+//! `quarantine\<id>.json`.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use dlp_core::clock;
+use dlp_core::intercept::Taken;
+use ring::digest;
+use serde_json::{json, Value};
+
+/// How the mechanism is named in events; the server counts «quarantined» as a block only with a rule behind it.
+pub const MECHANISM: &str = "agent.removable.quarantine";
+/// The largest file that is moved; a larger one stays on the medium and the event says «too_large».
+pub const MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+/// The most the quarantine folder holds.
+pub const MAX_FOLDER_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Free space the disk of the agent keeps after a file was moved there.
+const FREE_SPACE_MARGIN: u64 = 64 * 1024 * 1024;
+
+/// What the quarantine takes: the largest file and the most the folder holds.
+struct Limits {
+    file: u64,
+    folder: u64,
+}
+/// A part of a copy that was never finished is removed after this time.
+const STALE_PART: Duration = Duration::from_secs(60 * 60);
+const BLOCK: usize = 1024 * 1024;
+
+/// How long quarantined files are kept is chosen at installation, in days.
+pub const KEEP_DAYS_SWITCH: &str = "DLP_QUARANTINE_DAYS";
+
+/// How long quarantined files are kept, in days: `DLP_QUARANTINE_DAYS` (1 … 365), otherwise 30.
+pub fn keep_days() -> u32 {
+    std::env::var(KEEP_DAYS_SWITCH).ok().and_then(|days| days.trim().parse::<i64>().ok()).map_or(30, |days| days.clamp(1, 365) as u32)
+}
+
+/// Where the files taken off media are kept.
+pub fn folder(data_root: &Path) -> PathBuf {
+    data_root.join("quarantine")
+}
+
+fn failed(reason: &str) -> Taken {
+    Taken { status: "failed".into(), reason: reason.into(), ..Taken::default() }
+}
+
+/// The kind of a failure of the file system as events name it. The names are those the C# agent reported, so the
+/// journal of the console reads the same before and after the upgrade.
+pub(crate) fn failure_name(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::PermissionDenied => "UnauthorizedAccessException",
+        io::ErrorKind::NotFound => "FileNotFoundException",
+        _ => "IOException",
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use std::fs::{Metadata, OpenOptions};
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::path::Path;
+
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, SetFileAttributesW, FILE_ATTRIBUTE_NORMAL};
+
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const FILE_SHARE_READ: u32 = 1;
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// The error of the system behind an error of its programming interface, so that its kind can be told.
+    fn system_error(error: windows::core::Error) -> io::Error {
+        io::Error::from_raw_os_error(error.code().0 & 0xFFFF)
+    }
+
+    pub fn is_folder(metadata: &Metadata) -> bool {
+        metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+    }
+
+    /// A link or a mount point: what it points at is not on the medium, so it is never followed.
+    pub fn is_link(metadata: &Metadata) -> bool {
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    /// Others may read the file meanwhile, nobody may change it under the copy.
+    pub fn shared_for_reading(options: &mut OpenOptions) {
+        options.share_mode(FILE_SHARE_READ);
+    }
+
+    /// Nobody else may have the file open: what is written must be the whole of it.
+    pub fn exclusive(options: &mut OpenOptions) {
+        options.share_mode(0);
+    }
+
+    pub fn free_space(folder: &Path) -> io::Result<u64> {
+        let folder = wide(folder);
+        let mut free = 0u64;
+        // SAFETY: the path is NUL-terminated and outlives the call; free is a valid out pointer.
+        unsafe { GetDiskFreeSpaceExW(PCWSTR(folder.as_ptr()), Some(&mut free), None, None) }.map_err(system_error)?;
+        Ok(free)
+    }
+
+    /// A read-only or hidden file is deleted like any other.
+    pub fn clear_attributes(file: &Path) -> io::Result<()> {
+        let file = wide(file);
+        // SAFETY: the path is NUL-terminated and outlives the call.
+        unsafe { SetFileAttributesW(PCWSTR(file.as_ptr()), FILE_ATTRIBUTE_NORMAL) }.map_err(system_error)
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    use std::fs::{Metadata, OpenOptions};
+    use std::io;
+    use std::path::Path;
+
+    pub fn is_folder(metadata: &Metadata) -> bool {
+        metadata.is_dir()
+    }
+
+    pub fn is_link(metadata: &Metadata) -> bool {
+        metadata.file_type().is_symlink()
+    }
+
+    // Stage 2 (Linux, macOS) brings the locks and the free-space query of those systems.
+    pub fn shared_for_reading(_options: &mut OpenOptions) {}
+
+    pub fn exclusive(_options: &mut OpenOptions) {}
+
+    pub fn free_space(_folder: &Path) -> io::Result<u64> {
+        Ok(u64::MAX)
+    }
+
+    pub fn clear_attributes(_file: &Path) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Opens a file that another program (the copy that has just ended, an antivirus scan) may still hold for a moment.
+fn open_patiently(file: &Path, options: &OpenOptions) -> io::Result<File> {
+    let mut attempt = 0;
+    loop {
+        match options.open(file) {
+            Ok(opened) => return Ok(opened),
+            // Waiting helps against a program that is about to let go, not against a refusal of the system.
+            Err(error) if attempt < 8 && !refused_by_system(&error) && file.exists() => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The system does not let the agent write there at all: rights, or a medium that is write-protected.
+fn refused_by_system(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem)
+}
+
+/// Copies the file into `part` and returns the SHA-256 of what was copied, in lower-case hexadecimal.
+fn copy_hashed(file: &Path, part: &Path) -> io::Result<String> {
+    let mut reading = OpenOptions::new();
+    reading.read(true);
+    system::shared_for_reading(&mut reading);
+    let mut from = open_patiently(file, &reading)?;
+    let mut writing = OpenOptions::new();
+    writing.write(true).create_new(true);
+    system::exclusive(&mut writing);
+    let mut to = writing.open(part)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0u8; BLOCK];
+    loop {
+        let read = from.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+        to.write_all(&buffer[..read])?;
+    }
+    to.sync_all()?;
+    Ok(hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// How far the removal of the original got when it failed.
+enum Removal {
+    /// The file could not even be opened for writing: it is on the medium as it was.
+    Untouched(io::Error),
+    /// Overwriting had begun: what is on the medium, if anything, is no longer the document.
+    Overwritten,
+}
+
+/// Overwrites what stays on the medium before it is deleted, so an ordinary undelete tool finds nothing. (On
+/// flash memory with wear levelling older blocks may physically survive.)
+fn wipe_and_delete(file: &Path, size: u64) -> Result<(), Removal> {
+    system::clear_attributes(file).map_err(Removal::Untouched)?;
+    let mut writing = OpenOptions::new();
+    writing.write(true);
+    system::exclusive(&mut writing);
+    let mut wipe = open_patiently(file, &writing).map_err(Removal::Untouched)?;
+    let zeros = vec![0u8; BLOCK];
+    let mut left = size;
+    while left > 0 {
+        let now = left.min(BLOCK as u64) as usize;
+        wipe.write_all(&zeros[..now]).map_err(|_| Removal::Overwritten)?;
+        left -= now as u64;
+    }
+    wipe.sync_all().map_err(|_| Removal::Overwritten)?;
+    drop(wipe);
+    fs::remove_file(file).map_err(|_| Removal::Overwritten)
+}
+
+/// The record kept beside a quarantined file, written as the C# agent wrote it: indented, lines ended as
+/// Windows ends them, letters of any alphabet as they are.
+fn record(id: &str, file: &Path, size: u64, sha256: &str, about: &Value) -> io::Result<String> {
+    let record = json!({
+        "id": id,
+        "original_path": file.to_string_lossy(),
+        "size": size,
+        "sha256": sha256,
+        "quarantined_at": clock::now_iso(),
+        "details": about,
+    });
+    let text = serde_json::to_string_pretty(&record).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    // Inside a JSON string a line break is always escaped, so every line break here is one between members.
+    Ok(text.replace('\n', "\r\n"))
+}
+
+fn files_with_extension(folder: &Path, extension: &str) -> io::Result<Vec<(PathBuf, fs::Metadata)>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.extension().is_some_and(|found| found.eq_ignore_ascii_case(extension)) {
+            continue;
+        }
+        if let Ok(metadata) = entry.metadata() {
+            if metadata.is_file() {
+                found.push((path, metadata));
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn move_into(file: &Path, folder: &Path, id: &str, part: &Path, about: &Value, limits: &Limits) -> io::Result<Taken> {
+    fs::create_dir_all(folder)?;
+    // A file that is no longer there, or is a folder, or cannot even be looked at, is not there to be taken.
+    let Ok(source) = fs::symlink_metadata(file) else { return Ok(failed("gone")) };
+    if system::is_folder(&source) {
+        return Ok(failed("gone"));
+    }
+    if system::is_link(&source) {
+        return Ok(failed("reparse_point"));
+    }
+    let size = source.len();
+    if size > limits.file {
+        return Ok(failed("too_large"));
+    }
+    let used: u64 = files_with_extension(folder, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
+    if used + size > limits.folder || system::free_space(folder)? < size + FREE_SPACE_MARGIN {
+        return Ok(failed("quarantine_full"));
+    }
+    // The copy is finished and verified before the original is touched.
+    let sha256 = copy_hashed(file, part)?;
+    if fs::metadata(part)?.len() != size {
+        fs::remove_file(part)?;
+        return Ok(failed("changed_while_copying"));
+    }
+    let kept = folder.join(format!("{id}.bin"));
+    let note = folder.join(format!("{id}.json"));
+    fs::rename(part, &kept)?;
+    fs::write(&note, record(id, file, size, &sha256, about)?)?;
+    match wipe_and_delete(file, size) {
+        // The file is on the medium as it was (write-protected, held open): nothing was blocked, nothing is kept.
+        Err(Removal::Untouched(error)) if file.exists() => {
+            fs::remove_file(&kept)?;
+            fs::remove_file(&note)?;
+            return Ok(failed(if refused_by_system(&error) { "medium_read_only" } else { "file_in_use" }));
+        }
+        // Removed; or gone by itself meanwhile; or what is left on the medium is no longer the document — then
+        // the copy is the document and stays, and the check below tells that the medium still holds a file.
+        Ok(()) | Err(_) => {}
+    }
+    if file.exists() {
+        return Ok(Taken { status: "failed".into(), reason: "still_on_medium".into(), id: id.into(), sha256 });
+    }
+    Ok(Taken { status: "quarantined".into(), reason: String::new(), id: id.into(), sha256 })
+}
+
+fn take_within(file: &Path, data_root: &Path, about: &Value, limits: &Limits) -> Taken {
+    let folder = folder(data_root);
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let part = folder.join(format!("{id}.bin.part"));
+    match move_into(file, &folder, &id, &part, about, limits) {
+        Ok(taken) => taken,
+        Err(error) => {
+            let _ = fs::remove_file(&part);
+            failed(failure_name(&error))
+        }
+    }
+}
+
+/// Moves the file from the medium into quarantine and keeps `about` (the policies, the person, the medium)
+/// beside it for the officer. If the original cannot be removed the copy is deleted again and the result is
+/// «failed»: a file is never reported as taken away while it is still on the medium.
+pub fn take(file: &Path, data_root: &Path, about: &Value) -> Taken {
+    take_within(file, data_root, about, &Limits { file: MAX_FILE_BYTES, folder: MAX_FOLDER_BYTES })
+}
+
+/// Deletes quarantined files kept for `retention` or longer, with their records, and parts of copies that were
+/// never finished; returns how many files were deleted.
+pub fn purge(data_root: &Path, retention: Duration, now: SystemTime) -> usize {
+    let folder = folder(data_root);
+    // How long ago a moment was; a moment after `now` (a clock set back) is not «long ago».
+    let age = |moment: io::Result<SystemTime>| moment.ok().and_then(|moment| now.duration_since(moment).ok()).unwrap_or(Duration::ZERO);
+    let mut purged = 0;
+    for (kept, metadata) in files_with_extension(&folder, "bin").unwrap_or_default() {
+        // Where the file system does not tell when a file was made, the time it was written is the same moment.
+        if age(metadata.created().or_else(|_| metadata.modified())) < retention {
+            continue;
+        }
+        if fs::remove_file(&kept).is_ok() {
+            let _ = fs::remove_file(kept.with_extension("json"));
+            purged += 1;
+        }
+    }
+    for (stale, metadata) in files_with_extension(&folder, "part").unwrap_or_default() {
+        if age(metadata.modified()) > STALE_PART {
+            let _ = fs::remove_file(stale);
+        }
+    }
+    purged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder that stands in for the data of the agent and for a medium; removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let folder = std::env::temp_dir().join(format!("dlp-media-{name}-{}", uuid::Uuid::new_v4()));
+            fs::create_dir_all(folder.join("stick")).unwrap();
+            Scratch(folder)
+        }
+
+        fn root(&self) -> &Path {
+            &self.0
+        }
+
+        fn on_stick(&self, name: &str, content: &str) -> PathBuf {
+            let file = self.0.join("stick").join(name);
+            fs::write(&file, content).unwrap();
+            file
+        }
+
+        fn kept(&self) -> Vec<String> {
+            let mut names: Vec<String> = match fs::read_dir(folder(&self.0)) {
+                Ok(entries) => entries.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect(),
+                Err(_) => Vec::new(),
+            };
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sha256(bytes: &[u8]) -> String {
+        digest::digest(&digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn a_file_is_moved_into_quarantine_intact_and_is_gone_from_the_medium() {
+        let scratch = Scratch::new("move");
+        let file = scratch.on_stick("ведомость.txt", "synthetic document that must leave the medium");
+        let expected = sha256(&fs::read(&file).unwrap());
+        let about = json!({"policies": ["ИИН"], "user": r"KAZTBU\student", "serial": "STICK-1"});
+        let taken = take(&file, scratch.root(), &about);
+        assert_eq!(taken.status, "quarantined");
+        assert_eq!(taken.reason, "");
+        assert_eq!(taken.sha256, expected);
+        assert_eq!(taken.id.len(), 32);
+        assert!(!file.exists());
+        let kept = folder(scratch.root()).join(format!("{}.bin", taken.id));
+        assert_eq!(sha256(&fs::read(&kept).unwrap()), expected);
+        assert_eq!(scratch.kept(), vec![format!("{}.bin", taken.id), format!("{}.json", taken.id)]);
+
+        let text = fs::read_to_string(kept.with_extension("json")).unwrap();
+        // Written for a person to open: the name in its own letters, one member per line, lines as Windows ends them.
+        assert!(text.contains("ведомость.txt") && text.contains("ИИН"));
+        assert!(text.starts_with("{\r\n  \"id\": \""));
+        assert_eq!(text.matches('\n').count(), text.matches("\r\n").count());
+        let record: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(record["id"], json!(taken.id));
+        assert_eq!(record["original_path"], json!(file.to_string_lossy()));
+        assert_eq!(record["size"], json!(45));
+        assert_eq!(record["sha256"], json!(expected));
+        assert_eq!(record["details"], about);
+        assert!(clock::parse(record["quarantined_at"].as_str().unwrap()).is_some());
+        let names: Vec<&str> = record.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(names, ["id", "original_path", "size", "sha256", "quarantined_at", "details"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_use_stays_where_it_is_and_nothing_is_left_in_quarantine() {
+        let scratch = Scratch::new("held");
+        let held = scratch.on_stick("held.txt", "still being used");
+        {
+            // Another program reads the file and lets others read it, as an editor or a viewer does.
+            use std::os::windows::fs::OpenOptionsExt;
+            let _holder = OpenOptions::new().read(true).share_mode(1).open(&held).unwrap();
+            let refused = take(&held, scratch.root(), &json!({"test": true}));
+            assert_eq!((refused.status.as_str(), refused.reason.as_str()), ("failed", "file_in_use"));
+            assert_eq!((refused.id.as_str(), refused.sha256.as_str()), ("", ""));
+        }
+        assert_eq!(fs::read_to_string(&held).unwrap(), "still being used");
+        assert!(scratch.kept().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_read_only_file_is_taken_like_any_other() {
+        let scratch = Scratch::new("readonly");
+        let file = scratch.on_stick("только чтение.txt", "protected by an attribute, not by the medium");
+        let mut permissions = fs::metadata(&file).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&file, permissions).unwrap();
+        let taken = take(&file, scratch.root(), &json!({}));
+        assert_eq!(taken.status, "quarantined");
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_missing_file_and_a_folder_are_not_taken() {
+        let scratch = Scratch::new("absent");
+        let missing = take(&scratch.root().join("stick").join("missing.txt"), scratch.root(), &json!({}));
+        assert_eq!((missing.status.as_str(), missing.reason.as_str()), ("failed", "gone"));
+        let directory = take(&scratch.root().join("stick"), scratch.root(), &json!({}));
+        assert_eq!((directory.status.as_str(), directory.reason.as_str()), ("failed", "gone"));
+        assert!(scratch.kept().is_empty());
+    }
+
+    #[test]
+    fn a_file_the_quarantine_has_no_room_for_stays_on_the_medium_and_the_reason_is_told() {
+        let scratch = Scratch::new("limits");
+        let first = scratch.on_stick("first.txt", "0123456789ABCDEF");
+        let too_large = take_within(&first, scratch.root(), &json!({}), &Limits { file: 15, folder: MAX_FOLDER_BYTES });
+        assert_eq!((too_large.status.as_str(), too_large.reason.as_str()), ("failed", "too_large"));
+        assert!(first.exists() && scratch.kept().is_empty());
+
+        let room_for_one = Limits { file: 16, folder: 20 };
+        assert_eq!(take_within(&first, scratch.root(), &json!({}), &room_for_one).status, "quarantined");
+        let second = scratch.on_stick("second.txt", "0123456789ABCDEF");
+        let full = take_within(&second, scratch.root(), &json!({}), &room_for_one);
+        assert_eq!((full.status.as_str(), full.reason.as_str()), ("failed", "quarantine_full"));
+        assert_eq!(fs::read_to_string(&second).unwrap(), "0123456789ABCDEF");
+        assert_eq!(scratch.kept().len(), 2, "only the first file and its record are kept");
+    }
+
+    #[test]
+    fn a_fresh_file_is_kept_and_an_expired_one_is_purged_with_its_record() {
+        let scratch = Scratch::new("purge");
+        let file = scratch.on_stick("a.txt", "kept for the retention term");
+        assert_eq!(take(&file, scratch.root(), &json!({})).status, "quarantined");
+        let month = Duration::from_secs(30 * 24 * 60 * 60);
+        let now = SystemTime::now();
+        assert_eq!(purge(scratch.root(), month, now), 0);
+        assert_eq!(scratch.kept().len(), 2);
+        // A part of a copy that was never finished goes after an hour, and is not counted as a purged file.
+        fs::write(folder(scratch.root()).join("0123.bin.part"), b"half").unwrap();
+        assert_eq!(purge(scratch.root(), month, now + Duration::from_secs(30 * 60)), 0);
+        assert_eq!(scratch.kept().len(), 3);
+        assert_eq!(purge(scratch.root(), month, now + month + Duration::from_secs(24 * 60 * 60)), 1);
+        assert!(scratch.kept().is_empty());
+        // Nothing to purge where nothing was ever quarantined.
+        assert_eq!(purge(&scratch.root().join("nowhere"), month, now), 0);
+    }
+
+    #[test]
+    fn a_failure_of_the_file_system_is_named_as_the_journal_knows_it() {
+        assert_eq!(failure_name(&io::Error::from(io::ErrorKind::PermissionDenied)), "UnauthorizedAccessException");
+        assert_eq!(failure_name(&io::Error::from(io::ErrorKind::NotFound)), "FileNotFoundException");
+        assert_eq!(failure_name(&io::Error::other("disk")), "IOException");
+    }
+}

@@ -31,3 +31,22 @@ func RegisterDemo(seeder func(t *Tx, app *App) error) { demoSeeders = append(dem
 
 // DemoSeeders returns the registered seeders.
 func DemoSeeders() []func(t *Tx, app *App) error { return demoSeeders }
+
+// AgentPolicyPart adds what a module tells an agent to the answer of GET /api/v1/agents/policy (tasks of the search
+// for data at rest, for example). It must not fail on a computer the module has nothing for.
+type AgentPolicyPart func(t *Tx, endpoint *Endpoint, answer M) error
+
+var agentPolicyParts []AgentPolicyPart
+
+// RegisterAgentPolicyPart is called from the init of a module.
+func RegisterAgentPolicyPart(part AgentPolicyPart) { agentPolicyParts = append(agentPolicyParts, part) }
+
+// AddAgentPolicyParts lets every module add its part to the answer for an agent.
+func AddAgentPolicyParts(t *Tx, endpoint *Endpoint, answer M) error {
+	for _, part := range agentPolicyParts {
+		if err := part(t, endpoint, answer); err != nil {
+			return err
+		}
+	}
+	return nil
+}

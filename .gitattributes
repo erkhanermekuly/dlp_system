@@ -6,3 +6,8 @@
 *.exe binary
 *.pdb binary
 *.zip binary
+# Archive and picture samples of the parser tests are binary.
+server/internal/inspect/testdata/*.rar binary
+server/internal/inspect/testdata/*.7z binary
+server/internal/inspect/testdata/*.zip binary
+server/internal/inspect/testdata/*.jpg binary

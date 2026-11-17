@@ -23,6 +23,8 @@ func Register(app *core.App) {
 	app.Route("PATCH /api/v1/users/{user_id}", core.Permission("users"), enableUser)
 
 	app.Route("POST /api/v1/enrollment-tokens", core.Permission("devices"), enrollmentToken)
+	app.Route("GET /api/v1/enrollment-tokens", core.Permission("devices"), enrollmentTokens)
+	app.Route("POST /api/v1/enrollment-tokens/{token_id}/revoke", core.Permission("devices"), revokeEnrollmentToken)
 	app.Route("POST /api/v1/agents/enroll", core.Public, enroll)
 	app.Route("GET /api/v1/endpoints", core.Permission("read"), listEndpoints)
 	app.Route("GET /api/v1/endpoints/{endpoint_id}", core.Permission("read"), endpointDetail)
@@ -31,6 +33,8 @@ func Register(app *core.App) {
 	app.Route("GET /api/v1/agents/policy", core.Agent, agentPolicy)
 	app.Route("POST /api/v1/agents/events:batch", core.Agent, ingest)
 	app.Route("POST /api/v1/agents/update-status", core.Agent, updateStatus)
+	registerCertificates(app)
+	registerProtection(app)
 
 	app.Route("GET /api/v1/policies", core.Permission("read"), listPolicies)
 	app.Route("POST /api/v1/policies", core.Permission("policies"), createPolicy)

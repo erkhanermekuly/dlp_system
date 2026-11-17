@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>University DLP</displayName>
+  <description>Settings of the University DLP agent</description>
+  <resources>
+    <stringTable>
+      <string id="Category">University DLP</string>
+      <string id="Category_Help">Settings of the University DLP agent on the computers of the domain. The agent reads them when its service starts; a change takes effect after the computer or the service restarts.</string>
+      <string id="ServerUrl">Address of the DLP server</string>
+      <string id="ServerUrl_Help">The address of the server the agent works with, for example https://dlp.kaztbu.edu.kz:8443. HTTPS only.</string>
+      <string id="ServerCaFile">File of the certificate authority of the server</string>
+      <string id="ServerCaFile_Help">The path of the PEM file with the certificate of the authority of the installation (made by «dlp-server tls-init»). The agent trusts the server by this authority only. The path may be a network path: the service reads the file as the computer account. When not set, the usual trust of Windows applies.</string>
+      <string id="EnrollmentToken">Enrolment token for the rollout</string>
+      <string id="EnrollmentToken_Help">The token new computers register with. Use a token for rollout through group policy (console: Devices → enrolment token → for rollout): it is limited in computers and in time. A registered computer needs the token no more. Disable this setting after the rollout.</string>
+      <string id="WatchDirectories">Folders for the record of file operations</string>
+      <string id="WatchDirectories_Help">Folders in which the agent records the creation, change, move and removal of files and may check their content by the policies. Several folders are separated by semicolons: C:\Docs;D:\Share.</string>
+      <string id="UserNotices">Show policy notices to the user</string>
+      <string id="UserNotices_Help">Enabled: the agent shows the user a short notice when a policy marked «notify the user» matches. Messages about a blocked medium and a closed program are always shown.</string>
+      <string id="UsbEnforcement">Let the agent manage the removable storage policy of Windows</string>
+      <string id="UsbEnforcement_Help">Enabled: the agent sets the standard Windows policy «Removable Storage Access» (deny write or deny all) by the policies of the server and checks the result. Enable it only on computers where the restriction passed its test.</string>
+      <string id="NoticeLanguage">Language of the agent notices</string>
+      <string id="NoticeLanguage_Help">The language of the messages of the agent to the user. When not set, the display language of the user's Windows is used: Russian, Kazakh or English.</string>
+      <string id="Language_ru">Русский</string>
+      <string id="Language_kk">Қазақша</string>
+      <string id="Language_en">English</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ServerUrl">
+        <textBox refId="ServerUrlValue"><label>Server address (https://…):</label></textBox>
+      </presentation>
+      <presentation id="ServerCaFile">
+        <textBox refId="ServerCaFileValue"><label>Path of the PEM file:</label></textBox>
+      </presentation>
+      <presentation id="EnrollmentToken">
+        <textBox refId="EnrollmentTokenValue"><label>Token:</label></textBox>
+      </presentation>
+      <presentation id="WatchDirectories">
+        <textBox refId="WatchDirectoriesValue"><label>Folders separated by «;»:</label></textBox>
+      </presentation>
+      <presentation id="NoticeLanguage">
+        <dropdownList refId="NoticeLanguageValue" noSort="true" defaultItem="0">Language:</dropdownList>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

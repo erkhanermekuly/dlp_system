@@ -28,7 +28,30 @@ static class RemovableBlock
         Text(policy, "channel") == "file" && Text(policy, "mode") == "block" && Text(policy, "location") is "removable" or "untrusted_removable";
 
     /// <summary>The rule can be decided only after the content has been read.</summary>
-    public static bool NeedsContent(JsonElement policy) => Text(policy, "condition") is "classifier" or "keyword" or "regex";
+    public static bool NeedsContent(JsonElement policy) =>
+        Text(policy, "condition") is "classifier" or "keyword" or "regex" or "uninspected" or "fingerprint" or "edm";
+
+    /// <summary>
+    /// The conditions on a reference document (the percent of it found, «minimum_matches» is the percent needed) and
+    /// on an export of exact data (the rows of it found).
+    /// </summary>
+    public static bool FoundInSet(JsonElement policy, IReadOnlyDictionary<string, int>? classifications)
+    {
+        string prefix = Text(policy, "condition") == "fingerprint" ? ContentSets.FingerprintPrefix : ContentSets.EdmPrefix;
+        int minimum = policy.TryGetProperty("minimum_matches", out var m) && m.TryGetInt32(out int n) ? Math.Max(n, 1) : 1;
+        return classifications != null && classifications.TryGetValue(prefix + Text(policy, "value"), out int found) && found >= minimum;
+    }
+
+    /// <summary>
+    /// The condition «Содержимое не проверено» (CI-09): the file could not be read, for one of the reasons the rule
+    /// names (encrypted, damaged, unsupported_format, size_limit…), or for any reason when it names none.
+    /// </summary>
+    public static bool Unread(string rule, string? reason) =>
+        reason != null
+        && (
+            rule.Trim().Length == 0
+            || rule.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(r => string.Equals(r, reason, StringComparison.OrdinalIgnoreCase))
+        );
 
     /// <summary>Whether the medium is on the trusted list the server sent with this policy.</summary>
     public static bool Trusted(JsonElement policy, string serial) =>
@@ -42,7 +65,14 @@ static class RemovableBlock
     /// location, exceptions, condition). <paramref name="content"/> is null when the content was not read: a rule
     /// that needs content then does not match.
     /// </summary>
-    public static bool Matches(JsonElement policy, string path, string serial, IReadOnlyDictionary<string, int>? classifications, string? content)
+    public static bool Matches(
+        JsonElement policy,
+        string path,
+        string serial,
+        IReadOnlyDictionary<string, int>? classifications,
+        string? content,
+        string? unread = null
+    )
     {
         if (!Blocks(policy))
             return false;
@@ -71,6 +101,10 @@ static class RemovableBlock
             case "classifier":
                 int minimum = policy.TryGetProperty("minimum_matches", out var m) && m.TryGetInt32(out int n) ? Math.Max(n, 1) : 1;
                 return classifications != null && classifications.TryGetValue(rule, out int count) && count >= minimum;
+            case "uninspected":
+                return content == null && Unread(rule, unread);
+            case "fingerprint" or "edm":
+                return FoundInSet(policy, classifications);
             case "keyword":
                 return rule.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Any(term => haystack.Contains(term.ToLowerInvariant()) || (content?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));

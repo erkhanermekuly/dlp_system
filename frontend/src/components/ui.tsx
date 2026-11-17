@@ -48,6 +48,7 @@ import {
 } from '@ant-design/icons';
 import qrcode from 'qrcode-generator';
 import { severityLabel, severityTone, type Tone } from '../services/labels';
+import { tr } from '../services/i18n';
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
 
@@ -234,6 +235,42 @@ export function Select({ id, name, value, defaultValue, required, disabled, size
         <input className="dlp-hidden-input" tabIndex={-1} aria-hidden name={name} value={current} required={required} onChange={() => undefined} />
       )}
     </>
+  );
+}
+
+/** Several choices out of a list; none chosen is a valid answer. `allowNew`: a value that is not in the list may be typed in. */
+export function MultiSelect({
+  id,
+  value,
+  placeholder,
+  onChange,
+  allowNew = false,
+  children,
+  ...aria
+}: {
+  id?: string;
+  value: string[];
+  placeholder?: string;
+  'aria-label'?: string;
+  onChange: (values: string[]) => void;
+  allowNew?: boolean;
+  /** The choices, written as `<option value="...">` elements. */
+  children: ReactNode;
+}) {
+  return (
+    <AntSelect
+      id={id}
+      mode={allowNew ? 'tags' : 'multiple'}
+      tokenSeparators={allowNew ? [',', ' '] : undefined}
+      allowClear
+      className="dlp-select"
+      aria-label={aria['aria-label']}
+      value={value}
+      placeholder={placeholder}
+      options={optionsOf(children)}
+      popupMatchSelectWidth={false}
+      onChange={(next: string[]) => onChange(next)}
+    />
   );
 }
 
@@ -432,7 +469,8 @@ export function ErrorBar({ message, onRetry }: { message: string; onRetry?: () =
       action={
         onRetry && (
           <AntButton size="small" onClick={onRetry}>
-            Повторить
+            
+            {tr("Повторить")}
           </AntButton>
         )
       }
@@ -445,7 +483,7 @@ export function Note({ children, intent = 'info', title, actions }: { children: 
   return <Alert type={intent} showIcon title={title ?? children} description={title ? children : undefined} action={actions} />;
 }
 
-export function Busy({ label = 'Загрузка…' }: { label?: string }) {
+export function Busy({ label = tr("Загрузка…") }: { label?: string }) {
   return (
     <div className="dlp-empty" role="status" aria-label={label}>
       <Spin />
@@ -457,7 +495,7 @@ export function Busy({ label = 'Загрузка…' }: { label?: string }) {
 /** Placeholder rows while a list loads for the first time: the page keeps its shape. */
 export function TableSkeleton({ rows = 6 }: { rows?: number }) {
   return (
-    <div style={{ padding: 16 }} aria-label="Загрузка…">
+    <div style={{ padding: 16 }} aria-label={tr("Загрузка…")}>
       <Skeleton active title={false} paragraph={{ rows, width: '100%' }} />
     </div>
   );
@@ -528,7 +566,7 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
   if (orderRef) orderRef.current = visible;
 
   if (loading && !rows.length) return <TableSkeleton />;
-  if (!rows.length) return <>{empty ?? <EmptyState title="Записей нет" />}</>;
+  if (!rows.length) return <>{empty ?? <EmptyState title={tr("Записей нет")} />}</>;
   return (
     <>
       <div className="dlp-table-wrap">
@@ -594,12 +632,12 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
       {count > visible.length && (
         <div className="dlp-pager">
           <span>
-            {first + 1}–{first + visible.length} из {count}
+            {first + 1}–{first + visible.length} {tr("из")} {count}
           </span>
           <AntButton
             type="text"
             size="small"
-            aria-label="Предыдущая страница"
+            aria-label={tr("Предыдущая страница")}
             icon={<LeftOutlined />}
             disabled={first === 0}
             onClick={() => (server ? onOffset!(Math.max(0, offset - pageSize)) : setPage(current - 1))}
@@ -607,7 +645,7 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
           <AntButton
             type="text"
             size="small"
-            aria-label="Следующая страница"
+            aria-label={tr("Следующая страница")}
             icon={<RightOutlined />}
             disabled={first + visible.length >= count}
             onClick={() => (server ? onOffset!(offset + pageSize) : setPage(current + 1))}
@@ -728,17 +766,17 @@ export function SideSheet({
             {position && (
               <>
                 <span>
-                  {position.position} из {position.total}
+                  {position.position} {tr("из")} {position.total}
                 </span>
-                <AntTooltip title="Предыдущая запись (K)">
-                  <AntButton type="text" aria-label="Предыдущая запись" icon={<UpOutlined />} disabled={!position.previous} onClick={position.previous} />
+                <AntTooltip title={tr("Предыдущая запись (K)")}>
+                  <AntButton type="text" aria-label={tr("Предыдущая запись")} icon={<UpOutlined />} disabled={!position.previous} onClick={position.previous} />
                 </AntTooltip>
-                <AntTooltip title="Следующая запись (J)">
-                  <AntButton type="text" aria-label="Следующая запись" icon={<DownOutlined />} disabled={!position.next} onClick={position.next} />
+                <AntTooltip title={tr("Следующая запись (J)")}>
+                  <AntButton type="text" aria-label={tr("Следующая запись")} icon={<DownOutlined />} disabled={!position.next} onClick={position.next} />
                 </AntTooltip>
               </>
             )}
-            <AntButton type="text" aria-label="Закрыть" icon={<CloseOutlined />} onClick={onClose} />
+            <AntButton type="text" aria-label={tr("Закрыть")} icon={<CloseOutlined />} onClick={onClose} />
           </div>
         </div>
       }
@@ -768,7 +806,7 @@ export function Modal({
       centered
       title={title}
       onCancel={onClose}
-      closable={{ 'aria-label': 'Закрыть' }}
+      closable={{ 'aria-label': tr("Закрыть") }}
       modalRender={(node) =>
         onSubmit ? (
           <form
@@ -786,7 +824,7 @@ export function Modal({
       footer={
         <>
           {actions}
-          <AntButton onClick={onClose}>Отмена</AntButton>
+          <AntButton onClick={onClose}>{tr("Отмена")}</AntButton>
         </>
       }
     >
@@ -827,7 +865,7 @@ export function Confirm({
 
 /* ------------------------------------------------------------------ smaller blocks */
 
-export function CopyButton({ value, label = 'Копировать' }: { value: string; label?: string }) {
+export function CopyButton({ value, label = tr("Копировать") }: { value: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <AntButton
@@ -843,7 +881,7 @@ export function CopyButton({ value, label = 'Копировать' }: { value: s
           .catch(() => setCopied(false))
       }
     >
-      {copied ? 'Скопировано' : label}
+      {copied ? tr("Скопировано") : label}
     </AntButton>
   );
 }
@@ -1000,10 +1038,11 @@ export function FileField({
             }}
           />
           <AntButton icon={<PaperClipOutlined aria-hidden />} onClick={() => input.current?.click()}>
-            Выбрать файл
+            
+            {tr("Выбрать файл")}
           </AntButton>
           <span className={chosen ? undefined : 'dlp-muted'} style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
-            {chosen || 'Файл не выбран'}
+            {chosen || tr("Файл не выбран")}
           </span>
         </div>
       )}
@@ -1043,10 +1082,10 @@ export function Search({ value, onChange, placeholder }: { value: string; onChan
     <AntInput
       className="dlp-search"
       type="search"
-      aria-label="Поиск"
+      aria-label={tr("Поиск")}
       placeholder={placeholder}
       prefix={<SearchOutlined aria-hidden />}
-      allowClear={{ clearIcon: <CloseOutlined aria-label="Очистить поиск" /> }}
+      allowClear={{ clearIcon: <CloseOutlined aria-label={tr("Очистить поиск")} /> }}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -1087,9 +1126,9 @@ export function Scrubber({ label, value, max, text, onChange }: { label: string;
 export function RefreshButton({ onClick }: { onClick: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <AntTooltip title="Обновить">
+    <AntTooltip title={tr("Обновить")}>
       <AntButton
-        aria-label="Обновить"
+        aria-label={tr("Обновить")}
         icon={<SyncOutlined spin={busy} />}
         onClick={() => {
           setBusy(true);

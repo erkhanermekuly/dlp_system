@@ -5,25 +5,26 @@ import { useLoader } from '../services/hooks';
 import { relativeTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Button, Caption1, Cell, Checkbox, CopyButton, DataTable, EmptyState, ErrorBar, Field, FormGrid, Input, Modal, Mono, Muted, Note, Panel, Secret, Select, Stack, ToneBadge, type Column } from '../components/ui';
+import { tr } from '../services/i18n';
 
-const kindLabel: Record<string, string> = { webhook: 'Веб-хук', telegram: 'Telegram', syslog: 'SIEM (syslog)' };
+const kindLabel: Record<string, string> = { webhook: tr("Веб-хук"), telegram: 'Telegram', syslog: 'SIEM (syslog)' };
 const streamLabel: Record<string, string> = {
-  incidents: 'Инциденты',
-  alarms: 'Тревоги (сеансы на серверах, особый контроль)',
-  audit: 'Журнал аудита',
-  events: 'События (только метаданные)',
+  incidents: tr("Инциденты"),
+  alarms: tr("Тревоги (сеансы на серверах, особый контроль)"),
+  audit: tr("Журнал аудита"),
+  events: tr("События (только метаданные)"),
 };
 const kindStreams: Record<string, string[]> = {
   webhook: ['incidents', 'alarms', 'audit', 'events'],
   syslog: ['incidents', 'alarms', 'audit', 'events'],
   telegram: ['incidents', 'alarms'],
 };
-const severityLabel: Record<string, string> = { low: 'низкой', medium: 'средней', high: 'высокой', critical: 'критической' };
+const severityLabel: Record<string, string> = { low: tr("низкой"), medium: tr("средней"), high: tr("высокой"), critical: tr("критической") };
 
 function where(t: Row): string {
   const s = t.settings ?? {};
   if (t.kind === 'webhook') return s.url;
-  if (t.kind === 'telegram') return 'чат ' + s.chat_id;
+  if (t.kind === 'telegram') return tr("чат ") + s.chat_id;
   return `${s.address} · ${String(s.protocol).toUpperCase()} · ${String(s.format).toUpperCase()}`;
 }
 
@@ -50,28 +51,28 @@ export function OutboundPanel() {
   };
 
   const columns: Column<Row>[] = [
-    { key: 'name', title: 'Получатель', render: (t) => <Cell primary={t.name} secondary={kindLabel[t.kind] ?? t.kind} />, sort: (t) => t.name },
-    { key: 'where', title: 'Куда', render: (t) => <Mono>{where(t)}</Mono> },
+    { key: 'name', title: tr("Получатель"), render: (t) => <Cell primary={t.name} secondary={kindLabel[t.kind] ?? t.kind} />, sort: (t) => t.name },
+    { key: 'where', title: tr("Куда"), render: (t) => <Mono>{where(t)}</Mono> },
     {
       key: 'streams',
-      title: 'Что',
+      title: tr("Что"),
       render: (t) => (
         <Cell
           primary={(t.streams as string[]).map((s) => streamLabel[s]?.split(' (')[0] ?? s).join(', ')}
-          secondary={(t.streams as string[]).includes('incidents') ? `инциденты от ${severityLabel[t.min_severity] ?? t.min_severity} важности` : ''}
+          secondary={(t.streams as string[]).includes('incidents') ? tr("инциденты от {0} важности", severityLabel[t.min_severity] ?? t.min_severity) : ''}
         />
       ),
     },
     {
       key: 'state',
-      title: 'Доставка',
+      title: tr("Доставка"),
       render: (t) =>
         !t.enabled ? (
-          <ToneBadge tone="subtle">Отключён</ToneBadge>
+          <ToneBadge tone="subtle">{tr("Отключён")}</ToneBadge>
         ) : t.last_error ? (
-          <Cell primary={<ToneBadge tone="danger">Ошибка</ToneBadge>} secondary={t.last_error} />
+          <Cell primary={<ToneBadge tone="danger">{tr("Ошибка")}</ToneBadge>} secondary={t.last_error} />
         ) : (
-          <Cell primary={<ToneBadge tone="success">Работает</ToneBadge>} secondary={t.last_ok_at ? `отправлено ${t.sent}, последнее ${relativeTime(t.last_ok_at)}` : 'ещё ничего не отправлено'} />
+          <Cell primary={<ToneBadge tone="success">{tr("Работает")}</ToneBadge>} secondary={t.last_ok_at ? tr("отправлено {0}, последнее {1}", t.sent, relativeTime(t.last_ok_at)) : tr("ещё ничего не отправлено")} />
         ),
       width: '260px',
     },
@@ -87,17 +88,19 @@ export function OutboundPanel() {
             onClick={() =>
               act(async () => {
                 const result = await api<Row>(`/outbound/${t.id}/test`, 'POST');
-                notify(result.ok ? 'Проверочное сообщение доставлено' : 'Не доставлено: ' + result.error, result.ok ? 'success' : 'error');
+                notify(result.ok ? tr("Проверочное сообщение доставлено") : tr("Не доставлено: ") + result.error, result.ok ? 'success' : 'error');
               })
             }
           >
-            Проверить связь
+            
+            {tr("Проверить связь")}
           </Button>
-          <Button size="small" disabled={busy} onClick={() => act(() => api(`/outbound/${t.id}`, 'PATCH', { enabled: !t.enabled }), t.enabled ? 'Получатель отключён' : 'Получатель включён')}>
-            {t.enabled ? 'Отключить' : 'Включить'}
+          <Button size="small" disabled={busy} onClick={() => act(() => api(`/outbound/${t.id}`, 'PATCH', { enabled: !t.enabled }), t.enabled ? tr("Получатель отключён") : tr("Получатель включён"))}>
+            {t.enabled ? tr("Отключить") : tr("Включить")}
           </Button>
-          <Button size="small" appearance="subtle" disabled={busy} onClick={() => act(() => api(`/outbound/${t.id}`, 'DELETE'), 'Получатель удалён')}>
-            Удалить
+          <Button size="small" appearance="subtle" disabled={busy} onClick={() => act(() => api(`/outbound/${t.id}`, 'DELETE'), tr("Получатель удалён"))}>
+            
+            {tr("Удалить")}
           </Button>
         </Actions>
       ),
@@ -108,27 +111,28 @@ export function OutboundPanel() {
     <>
       <Panel
         flush
-        title="Получатели: SIEM, веб-хуки, Telegram"
+        title={tr("Получатели: SIEM, веб-хуки, Telegram")}
         count={list.data?.length}
         actions={
           <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            Добавить получателя
+            
+            {tr("Добавить получателя")}
           </Button>
         }
       >
         <ErrorBar message={list.error} onRetry={list.reload} />
         <DataTable
-          label="Получатели"
+          label={tr("Получатели")}
           columns={columns}
           rows={list.data ?? []}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState title="Получателей пока нет" hint="Добавьте SIEM университета, веб-хук службы поддержки или чат ИБ в Telegram." />}
+          empty={<EmptyState title={tr("Получателей пока нет")} hint={tr("Добавьте SIEM университета, веб-хук службы поддержки или чат ИБ в Telegram.")} />}
         />
       </Panel>
       {creating && !signingKey && (
         <Modal
-          title="Новый получатель"
+          title={tr("Новый получатель")}
           onClose={() => setCreating(false)}
           onSubmit={async (target) => {
             const values = formValues(target);
@@ -143,39 +147,40 @@ export function OutboundPanel() {
               const created = await api<Row>('/outbound', 'POST', { name: values.name, kind, settings, secret: values.secret ?? '', streams, min_severity: values.min_severity });
               if (created.signing_key) setSigningKey(created.signing_key);
               else setCreating(false);
-            }, 'Получатель добавлен');
+            }, tr("Получатель добавлен"));
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Добавить
+              
+              {tr("Добавить")}
             </Button>
           }
         >
           <Stack>
             <FormGrid>
-              <Field label="Название" required>
-                <Input name="name" required minLength={2} placeholder="SIEM университета" />
+              <Field label={tr("Название")} required>
+                <Input name="name" required minLength={2} placeholder={tr("SIEM университета")} />
               </Field>
-              <Field label="Вид">
+              <Field label={tr("Вид")}>
                 <Select name="kind" value={kind} onChange={(_, data) => setKind(data.value)}>
                   <option value="syslog">SIEM (syslog)</option>
-                  <option value="webhook">Веб-хук</option>
+                  <option value="webhook">{tr("Веб-хук")}</option>
                   <option value="telegram">Telegram</option>
                 </Select>
               </Field>
               {kind === 'syslog' && (
                 <>
-                  <Field label="Адрес" required hint="узел:порт, например siem.kaztbu.local:6514">
+                  <Field label={tr("Адрес")} required hint={tr("узел:порт, например siem.kaztbu.local:6514")}>
                     <Input name="address" required />
                   </Field>
-                  <Field label="Протокол">
+                  <Field label={tr("Протокол")}>
                     <Select name="protocol" defaultValue="tls">
-                      <option value="tls">TCP с TLS (RFC 5425)</option>
+                      <option value="tls">{tr("TCP с TLS (RFC 5425)")}</option>
                       <option value="tcp">TCP</option>
                       <option value="udp">UDP</option>
                     </Select>
                   </Field>
-                  <Field label="Формат">
+                  <Field label={tr("Формат")}>
                     <Select name="format" defaultValue="cef">
                       <option value="cef">CEF</option>
                       <option value="json">JSON</option>
@@ -184,54 +189,56 @@ export function OutboundPanel() {
                 </>
               )}
               {kind === 'webhook' && (
-                <Field label="Адрес веб-хука" required hint="https://…; запрос подписывается ключом (X-DLP-Signature)">
+                <Field label={tr("Адрес веб-хука")} required hint={tr("https://…; запрос подписывается ключом (X-DLP-Signature)")}>
                   <Input name="url" type="url" required />
                 </Field>
               )}
               {kind === 'telegram' && (
                 <>
-                  <Field label="Токен бота" required hint="Выдаёт @BotFather; хранится зашифрованным и больше не показывается">
+                  <Field label={tr("Токен бота")} required hint={tr("Выдаёт @BotFather; хранится зашифрованным и больше не показывается")}>
                     <Input name="secret" type="password" required autoComplete="off" />
                   </Field>
-                  <Field label="Чат" required hint="Числовой идентификатор (у группы — с минусом) или @имя_канала">
+                  <Field label={tr("Чат")} required hint={tr("Числовой идентификатор (у группы — с минусом) или @имя_канала")}>
                     <Input name="chat_id" required />
                   </Field>
                 </>
               )}
-              <Field label="Инциденты — от важности">
+              <Field label={tr("Инциденты — от важности")}>
                 <Select name="min_severity" defaultValue="high">
-                  <option value="low">низкой</option>
-                  <option value="medium">средней</option>
-                  <option value="high">высокой</option>
-                  <option value="critical">критической</option>
+                  <option value="low">{tr("низкой")}</option>
+                  <option value="medium">{tr("средней")}</option>
+                  <option value="high">{tr("высокой")}</option>
+                  <option value="critical">{tr("критической")}</option>
                 </Select>
               </Field>
             </FormGrid>
-            <div role="group" aria-label="Что отправлять" className="dlp-check-row">
+            <div role="group" aria-label={tr("Что отправлять")} className="dlp-check-row">
               {kindStreams[kind].map((stream) => (
                 <Checkbox key={kind + stream} name="streams" value={stream} label={streamLabel[stream]} defaultChecked={stream === 'incidents' || stream === 'alarms'} />
               ))}
             </div>
             <Caption1>
-              Отправляется то, что появилось после добавления получателя. Содержимое документов не отправляется никогда: события несут только метаданные. Если получатель недоступен, доставка продолжается с того места, где остановилась.
+              
+              {tr("Отправляется то, что появилось после добавления получателя. Содержимое документов не отправляется никогда: события несут только метаданные. Если получатель недоступен, доставка продолжается с того места, где остановилась.")}
             </Caption1>
           </Stack>
         </Modal>
       )}
       {signingKey && (
         <Modal
-          title="Ключ подписи веб-хука"
+          title={tr("Ключ подписи веб-хука")}
           onClose={() => {
             setSigningKey('');
             setCreating(false);
           }}
-          actions={<CopyButton value={signingKey} label="Копировать ключ" />}
+          actions={<CopyButton value={signingKey} label={tr("Копировать ключ")} />}
         >
           <Stack>
-            <Note intent="warning">Сохраните ключ сейчас: сервер хранит его зашифрованным и больше не покажет.</Note>
+            <Note intent="warning">{tr("Сохраните ключ сейчас: сервер хранит его зашифрованным и больше не покажет.")}</Note>
             <Secret>{signingKey}</Secret>
             <Muted>
-              Проверка на стороне получателя: HMAC-SHA256 от «X-DLP-Timestamp.тело запроса» этим ключом должен совпасть с X-DLP-Signature (sha256=…). Описание — docs/integrations.md.
+              
+              {tr("Проверка на стороне получателя: HMAC-SHA256 от «X-DLP-Timestamp.тело запроса» этим ключом должен совпасть с X-DLP-Signature (sha256=…). Описание — docs/integrations.md.")}
             </Muted>
           </Stack>
         </Modal>

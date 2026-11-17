@@ -286,6 +286,9 @@ func CurrentAgent(c *Ctx) (*Endpoint, error) {
 	if endpoint == nil {
 		return nil, Fail(http.StatusUnauthorized, "Регистрация агента отозвана")
 	}
+	if err := checkAgentCertificate(c, endpoint); err != nil {
+		return nil, err
+	}
 	return endpoint, nil
 }
 

@@ -1,0 +1,16 @@
+# Managed by the University DLP installation (deployment/ansible).
+# Deletes the data past the retention periods set in the console (Администрирование → Хранение данных) and writes
+# the counts to the audit log. Audit records and events of incidents are never deleted.
+[Unit]
+Description=University DLP retention maintenance
+After={{ dlp_postgresql_service }}.service university-dlp.service
+
+[Service]
+Type=oneshot
+User={{ dlp_user }}
+Group={{ dlp_user }}
+WorkingDirectory={{ dlp_state_dir }}
+EnvironmentFile={{ dlp_etc_dir }}/server.env
+{% include 'credentials.j2' %}
+ExecStart={{ dlp_bin_dir }}/dlp-server maintenance --apply
+{% include 'hardening.j2' %}

@@ -1,0 +1,47 @@
+---
+# Ubuntu: ufw. Rules already present are reported by ufw as "Skipping", so a repeated run changes nothing.
+- name: Incoming policy now
+  ansible.builtin.command: grep -qx 'DEFAULT_INPUT_POLICY="DROP"' /etc/default/ufw
+  register: dlp_ufw_policy
+  changed_when: false
+  failed_when: false
+
+- name: Refuse incoming connections by default
+  ansible.builtin.command: ufw default deny incoming
+  when: dlp_ufw_policy.rc != 0
+
+- name: HTTPS of the gateway
+  ansible.builtin.command:
+    argv: "{{ ['ufw', 'allow', 'proto', 'tcp', 'from', item, 'to', 'any', 'port', dlp_https_port | string] }}"
+  loop: "{{ dlp_firewall_https_sources if dlp_firewall_https_sources else ['any'] }}"
+  register: dlp_ufw_https
+  changed_when: "'Skipping' not in dlp_ufw_https.stdout"
+
+- name: No HTTPS for everyone when only some networks may reach it
+  ansible.builtin.command:
+    argv: [ufw, delete, allow, proto, tcp, from, any, to, any, port, "{{ dlp_https_port | string }}"]
+  register: dlp_ufw_https_any
+  changed_when: "'Rule deleted' in dlp_ufw_https_any.stdout"
+  when: dlp_firewall_https_sources | length > 0
+
+- name: SSH from the administration networks
+  ansible.builtin.command:
+    argv: "{{ ['ufw', 'allow', 'proto', 'tcp', 'from', item, 'to', 'any', 'port', dlp_firewall_ssh_port | string] }}"
+  loop: "{{ dlp_firewall_ssh_sources }}"
+  register: dlp_ufw_ssh
+  changed_when: "'Skipping' not in dlp_ufw_ssh.stdout"
+
+- name: Is the firewall switched on
+  ansible.builtin.command: grep -qx 'ENABLED=yes' /etc/ufw/ufw.conf
+  register: dlp_ufw_enabled
+  changed_when: false
+  failed_when: false
+
+- name: Switch the firewall on
+  ansible.builtin.command: ufw --force enable
+  when: dlp_ufw_enabled.rc != 0
+
+- name: The firewall is loaded at every start of the system
+  ansible.builtin.systemd:
+    name: ufw
+    enabled: true

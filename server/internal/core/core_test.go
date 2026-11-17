@@ -1,6 +1,8 @@
 package core
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -226,6 +228,60 @@ func TestLetterRules(t *testing.T) {
 	for _, c := range cases {
 		if got := Evaluate(c.policy, c.event, c.details, false)["matched"]; got != c.want {
 			t.Errorf("%s: matched %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A rule of the channel «app» knows a messenger by the identifier the agent gives it and any other program by the
+// name of its file; a rule that closes a program has nothing to register of what the program sends.
+func TestProgramRules(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.Name, policy.Channel, policy.Condition, policy.Value, policy.Mode, policy.InspectContent = "programs", "app", "application", " Telegram, AnyDesk.EXE ,telegram", "block", true
+	if err := policy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if policy.Value != "telegram,anydesk.exe" || policy.InspectContent {
+		t.Fatalf("normalised to %q, inspect_content %v", policy.Value, policy.InspectContent)
+	}
+	matched := func(config PolicyConfig, eventType, application, program string) bool {
+		return Evaluate(&config, eventType, M{"application": application, "program": program}, false)["matched"] == true
+	}
+	watching := policy
+	watching.Mode = "alert"
+	for name, ok := range map[string]bool{
+		"a messenger of the list":            matched(policy, "app.launch_blocked", "telegram", "Telegram.exe"),
+		"another program by its file":        matched(policy, "app.launch_blocked", "", "ANYDESK.exe"),
+		"a messenger that is not listed":     !matched(policy, "app.launched", "viber", "Viber.exe"),
+		"a file name is not an identifier":   !matched(policy, "app.launched", "anydesk.exe", "other.exe"),
+		"a transfer under a closing rule":    !matched(policy, "app.file_transfer", "telegram", "Telegram.exe"),
+		"a transfer under a watching rule":   matched(watching, "app.file_transfer", "telegram", "Telegram.exe"),
+		"an event of another channel":        !matched(policy, "file.created", "telegram", "Telegram.exe"),
+		"the agent confirms it as «program»": AgentReceipt(&policy) == "program" && AgentReceipt(&watching) == "",
+	} {
+		if !ok {
+			t.Errorf("wrong: %s", name)
+		}
+	}
+	if Evaluate(&policy, "app.launch_blocked", M{"application": "telegram"}, false)["enforcement_status"] != "program" {
+		t.Error("the check of a rule must say that the agent closes the program")
+	}
+	var tooMany []string
+	for i := 0; i < 21; i++ {
+		tooMany = append(tooMany, "app"+strconv.Itoa(i)+".exe")
+	}
+	for _, wrong := range []func(*PolicyConfig){
+		func(p *PolicyConfig) { p.Value = "icq" },
+		func(p *PolicyConfig) { p.Value = "my app.exe" },
+		func(p *PolicyConfig) { p.Value = "" },
+		func(p *PolicyConfig) { p.Value = strings.Join(tooMany, ",") },
+		func(p *PolicyConfig) { p.Condition = "any" },
+		func(p *PolicyConfig) { p.Channel = "file" },
+		func(p *PolicyConfig) { p.Location = "removable" },
+	} {
+		config := policy
+		wrong(&config)
+		if config.Validate() == nil {
+			t.Errorf("accepted: %+v", config)
 		}
 	}
 }

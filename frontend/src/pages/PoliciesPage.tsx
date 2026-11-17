@@ -3,12 +3,16 @@ import { CaretRightOutlined, FileSearchOutlined, InboxOutlined, PauseOutlined, P
 import { api, isoToLocal, localToIso, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import {
+  applicationLabel,
   channelLabel,
   classifierLabel,
   conditionLabel,
   formatDateTime,
+  formatLabel,
+  unreadReasonLabel,
   locationLabel,
   modeLabel,
+  policyChannels,
   policyStatusLabel,
   policyStatusTone,
   severityLabel,
@@ -48,10 +52,12 @@ import {
   Checkbox,
   Field,
   Input,
+  MultiSelect,
   Select,
   Text,
   Textarea,
 } from '../components/ui';
+import { tr } from '../services/i18n';
 
 const blank: Row = {
   name: '',
@@ -82,16 +88,16 @@ const split = (text: string) =>
     .filter(Boolean);
 
 function scope(policy: Row): string {
-  const parts = [policy.department, policy.group && 'группа ' + policy.group, policy.endpoint_ids?.length && `устройств: ${policy.endpoint_ids.length}`].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'Все устройства';
+  const parts = [policy.department, policy.group && tr("группа ") + policy.group, policy.endpoint_ids?.length && tr("устройств: {0}", policy.endpoint_ids.length)].filter(Boolean);
+  return parts.length ? parts.join(' · ') : tr("Все устройства");
 }
 
 /** What is in force for a policy: the published version, or that only a draft exists. */
 function state(policy: Row): string {
-  if (!policy.published_version) return `черновик v${policy.version}`;
+  if (!policy.published_version) return tr("черновик v{0}", policy.version);
   const scheduled = policy.published_effective_from && new Date(policy.published_effective_from) > new Date();
-  const published = `действует v${policy.published_version}` + (scheduled ? ` с ${formatDateTime(policy.published_effective_from, true)}` : '');
-  return policy.published_version === policy.version ? published : `${published} · черновик v${policy.version}`;
+  const published = tr("действует v{0}", policy.published_version) + (scheduled ? tr(" с {0}", formatDateTime(policy.published_effective_from, true)) : '');
+  return policy.published_version === policy.version ? published : tr("{0} · черновик v{1}", published, policy.version);
 }
 
 function options(labels: Record<string, string>) {
@@ -101,6 +107,12 @@ function options(labels: Record<string, string>) {
     </option>
   ));
 }
+
+const channelOptions = () => options(Object.fromEntries(policyChannels.map((channel) => [channel, channelLabel[channel]])));
+
+/** The conditions a channel works with: programs are named by a list, everything else by the other conditions. */
+const conditionsOf = (channel: string) =>
+  Object.fromEntries(Object.entries(conditionLabel).filter(([condition]) => (condition === 'application') === (channel === 'app')));
 
 function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row | null; onClose: () => void; onChanged: () => void; onSaved: (id: string) => void }) {
   const form = useFormStyles();
@@ -114,7 +126,17 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
   const versions = useLoader<Row[]>(() => (selected ? api('/policies/' + selected.id + '/versions') : Promise.resolve([])), [selected?.id, selected?.version]);
   const departments = useLoader<Row[]>(() => api('/departments'), []);
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
+  // Reference documents and exports for the conditions on them; asked only when such a condition is chosen.
+  const sets = useLoader<Row[]>(() => (['fingerprint', 'edm'].includes(policy.condition) ? api('/content-sets') : Promise.resolve([])), [policy.condition]);
   const set = (key: string, value: unknown) => setPolicy((now) => ({ ...now, [key]: value }));
+  // The channel of programs has a condition of its own, and its rule has no content or place to inspect.
+  const setChannel = (channel: string) => {
+    setPolicy((now) => {
+      if (channel === 'app') return { ...now, channel, condition: 'application', value: '', inspect_content: false, location: 'any' };
+      return now.channel === 'app' ? { ...now, channel, condition: 'any', value: '' } : { ...now, channel };
+    });
+    if (channel === 'app') setSample('{"application": "telegram", "program": "Telegram.exe"}');
+  };
 
   const run = async (work: () => Promise<unknown>, done: string, close = false) => {
     setBusy(true);
@@ -137,36 +159,39 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
         const saved = await (selected ? api<Row>('/policies/' + selected.id + '?expected_version=' + selected.version, 'PUT', policy) : api<Row>('/policies', 'POST', policy));
         onSaved(saved.id);
       },
-      'Сохранено как черновик. Чтобы политика начала действовать, нажмите «Опубликовать»',
+      tr("Сохранено как черновик. Чтобы политика начала действовать, нажмите «Опубликовать»"),
       true,
     );
   const setStatus = (status: string, done: string) => run(() => api('/policies/' + selected!.id + '/status', 'POST', { status }), done, true);
 
   return (
-    <SideSheet title={selected ? `${selected.name} · версия ${selected.version}` : 'Новая политика'} size="large" onClose={onClose}>
+    <SideSheet title={selected ? tr("{0} · версия {1}", selected.name, selected.version) : tr("Новая политика")} size="large" onClose={onClose}>
       <Stack>
         {selected && (
           <Actions>
             <StatusBadge value={selected.status} labels={policyStatusLabel} tones={policyStatusTone} />
             <Caption1>{state(selected)}</Caption1>
             {can('publish') && selected.status !== 'archived' && selected.published_version !== selected.version && (
-              <Button appearance="primary" icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована')}>
-                {selected.published_version ? `Опубликовать v${selected.version}` : 'Опубликовать'}
+              <Button appearance="primary" icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', tr("Политика опубликована"))}>
+                {selected.published_version ? tr("Опубликовать v{0}", selected.version) : tr("Опубликовать")}
               </Button>
             )}
             {can('publish') && selected.published_version && (
-              <Button icon={<PauseOutlined />} disabled={busy} onClick={() => setStatus('paused', 'Политика приостановлена')}>
-                Приостановить
+              <Button icon={<PauseOutlined />} disabled={busy} onClick={() => setStatus('paused', tr("Политика приостановлена"))}>
+                
+                {tr("Приостановить")}
               </Button>
             )}
             {can('publish') && selected.status !== 'archived' && (
               <Button icon={<InboxOutlined />} disabled={busy} onClick={() => setArchive(true)}>
-                В архив
+                
+                {tr("В архив")}
               </Button>
             )}
             {can('publish') && selected.status === 'archived' && (
-              <Button icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', 'Политика опубликована снова')}>
-                Опубликовать снова
+              <Button icon={<CaretRightOutlined />} disabled={busy} onClick={() => setStatus('active', tr("Политика опубликована снова"))}>
+                
+                {tr("Опубликовать снова")}
               </Button>
             )}
           </Actions>
@@ -179,91 +204,152 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           }}
         >
           <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className={form}>
-            <Field label="Название" required>
-              <Input value={policy.name} minLength={3} required onChange={(_, data) => set('name', data.value)} placeholder="Например, Контроль внешних накопителей" />
+            <Field label={tr("Название")} required>
+              <Input value={policy.name} minLength={3} required onChange={(_, data) => set('name', data.value)} placeholder={tr("Например, Контроль внешних накопителей")} />
             </Field>
-            <Field label="Описание">
+            <Field label={tr("Описание")}>
               <Textarea value={policy.description} resize="vertical" onChange={(_, data) => set('description', data.value)} />
             </Field>
             <FormGrid>
-              <Field label="Канал">
-                <Select value={policy.channel} onChange={(_, data) => set('channel', data.value)}>
-                  {options({ usb: channelLabel.usb, file: channelLabel.file, web: channelLabel.web, email: channelLabel.email, print: channelLabel.print })}
+              <Field label={tr("Канал")}>
+                <Select value={policy.channel} onChange={(_, data) => setChannel(data.value)}>
+                  {channelOptions()}
                 </Select>
               </Field>
-              <Field label="Категория данных">
+              <Field label={tr("Категория данных")}>
                 <Select value={policy.category} onChange={(_, data) => set('category', data.value)}>
-                  {options({ public: 'Публичная', internal: 'Внутренняя', confidential: 'Конфиденциальная', critical: 'Критически важная' })}
+                  {options({ public: tr("Публичная"), internal: tr("Внутренняя"), confidential: tr("Конфиденциальная"), critical: tr("Критически важная") })}
                 </Select>
               </Field>
-              <Field label="Условие">
+              <Field label={tr("Условие")}>
                 <Select value={policy.condition} onChange={(_, data) => set('condition', data.value)}>
-                  {options(conditionLabel)}
+                  {options(conditionsOf(policy.channel))}
                 </Select>
               </Field>
-              {policy.condition === 'classifier' ? (
-                <Field label="Классификатор">
+              {policy.condition === 'application' ? (
+                <Field
+                  label={tr("Программы")}
+                  hint={tr("Мессенджеры из списка. Другую программу укажите именем её файла: введите, например, anydesk.exe и нажмите Enter. До 20 программ.")}
+                >
+                  <MultiSelect
+                    allowNew
+                    placeholder={tr("Выберите или введите")}
+                    value={String(policy.value || '')
+                      .split(',')
+                      .filter(Boolean)}
+                    onChange={(values) => set('value', values.map((item) => item.trim().toLowerCase()).filter(Boolean).join(','))}
+                  >
+                    {options(applicationLabel)}
+                  </MultiSelect>
+                </Field>
+              ) : policy.condition === 'fingerprint' || policy.condition === 'edm' ? (
+                <Field
+                  label={policy.condition === 'fingerprint' ? tr("Эталонный документ") : tr("Выгрузка")}
+                  hint={(sets.data ?? []).some((s) => s.kind === policy.condition && s.status === 'active') ? undefined : tr("Сначала добавьте его в разделе «Эталоны и выгрузки».")}
+                >
                   <Select value={policy.value} onChange={(_, data) => setPolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
-                    <option value="">Выберите классификатор</option>
+                    <option value="">{tr("Выберите")}</option>
+                    {(sets.data ?? [])
+                      .filter((s) => s.kind === policy.condition && s.status === 'active')
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+              ) : policy.condition === 'uninspected' ? (
+                <Field
+                  label={tr("Причины, по которым файл не проверен")}
+                  hint={tr("Ничего не выбрано — любая причина. Обычно блокируют только зашифрованные: архив или документ с паролем нельзя проверить.")}
+                >
+                  <MultiSelect
+                    placeholder={tr("Любая причина")}
+                    value={String(policy.value || '')
+                      .split(',')
+                      .filter(Boolean)}
+                    onChange={(values) => setPolicy((now) => ({ ...now, value: values.join(','), inspect_content: true }))}
+                  >
+                    {options(unreadReasonLabel)}
+                  </MultiSelect>
+                </Field>
+              ) : policy.condition === 'classifier' ? (
+                <Field label={tr("Классификатор")}>
+                  <Select value={policy.value} onChange={(_, data) => setPolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
+                    <option value="">{tr("Выберите классификатор")}</option>
                     {options(classifierLabel)}
                   </Select>
                 </Field>
               ) : (
                 <Field
-                  label="Значение условия"
+                  label={tr("Значение условия")}
                   hint={
-                    policy.condition === 'keyword' ? 'Слова через запятую' : policy.condition === 'extension' ? 'Расширения через запятую: xlsx, csv' : undefined
+                    policy.condition === 'keyword' ? tr("Слова через запятую") : policy.condition === 'extension' ? tr("Расширения через запятую: xlsx, csv") : undefined
                   }
                 >
                   <Input value={policy.value} disabled={['any', 'untrusted'].includes(policy.condition)} onChange={(_, data) => set('value', data.value)} />
                 </Field>
               )}
-              <Field label="Критичность">
+              <Field label={tr("Критичность")}>
                 <Select value={policy.severity} onChange={(_, data) => set('severity', data.value)}>
                   {options(severityLabel)}
                 </Select>
               </Field>
-              <Field label="Режим">
+              <Field label={tr("Режим")}>
                 <Select value={policy.mode} onChange={(_, data) => set('mode', data.value)}>
                   {options(modeLabel)}
                 </Select>
               </Field>
               {policy.channel === 'usb' && (
-                <Field label="Действие USB" hint="Запрет применяется только режимом Block и только после испытания.">
+                <Field label={tr("Действие USB")} hint={tr("Запрет применяется только режимом Block и только после испытания.")}>
                   <Select value={policy.usb_action} onChange={(_, data) => set('usb_action', data.value)}>
                     {options(usbActionLabel)}
                   </Select>
                 </Field>
               )}
               {policy.channel === 'file' && (
-                <Field label="Где применять">
+                <Field label={tr("Где применять")}>
                   <Select value={policy.location ?? 'any'} onChange={(_, data) => set('location', data.value)}>
                     {options(locationLabel)}
                   </Select>
                 </Field>
               )}
+              {(policy.condition === 'fingerprint' || policy.condition === 'edm') && (
+                <Field
+                  label={policy.condition === 'fingerprint' ? tr("Доля документа, %") : tr("Строк выгрузки, не меньше")}
+                  hint={policy.condition === 'fingerprint' ? tr("Сколько процентов эталона должно быть в файле: 100 — полная копия, 20 — заметная выдержка.") : undefined}
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={policy.condition === 'fingerprint' ? 100 : 100000}
+                    value={String(policy.minimum_matches)}
+                    onChange={(_, data) => set('minimum_matches', Number(data.value) || 1)}
+                  />
+                </Field>
+              )}
               {policy.condition === 'classifier' && (
-                <Field label="Минимум совпадений классификатора">
+                <Field label={tr("Минимум совпадений классификатора")}>
                   <Input type="number" min={1} max={1000} value={String(policy.minimum_matches)} onChange={(_, data) => set('minimum_matches', Number(data.value) || 1)} />
                 </Field>
               )}
             </FormGrid>
-            <SectionTitle>Область действия</SectionTitle>
-            <Muted>Заполненные поля объединяются по «И». Пустая область — все устройства.</Muted>
+            <SectionTitle>{tr("Область действия")}</SectionTitle>
+            <Muted>{tr("Заполненные поля объединяются по «И». Пустая область — все устройства.")}</Muted>
             <FormGrid>
-              <Field label="Подразделение">
-                <Input value={policy.department} list="policy-departments" placeholder="Все подразделения" onChange={(_, data) => set('department', data.value)} />
+              <Field label={tr("Подразделение")}>
+                <Input value={policy.department} list="policy-departments" placeholder={tr("Все подразделения")} onChange={(_, data) => set('department', data.value)} />
               </Field>
-              <Field label="Группа устройств">
-                <Input value={policy.group} list="policy-groups" placeholder="Все группы" onChange={(_, data) => set('group', data.value)} />
+              <Field label={tr("Группа устройств")}>
+                <Input value={policy.group} list="policy-groups" placeholder={tr("Все группы")} onChange={(_, data) => set('group', data.value)} />
               </Field>
-              <Field label="Устройства: UUID через запятую" hint="Режим Block требует явный список испытанных устройств.">
+              <Field label={tr("Устройства: UUID через запятую")} hint={tr("Режим Block требует явный список испытанных устройств.")}>
                 <Input value={(policy.endpoint_ids ?? []).join(', ')} onChange={(_, data) => set('endpoint_ids', split(data.value))} />
               </Field>
-              <Field label="Исключения" hint="Подстроки пути, имени файла, домена или серийного номера через запятую.">
+              <Field label={tr("Исключения")} hint={tr("Подстроки пути, имени файла, домена или серийного номера через запятую.")}>
                 <Input value={(policy.exceptions ?? []).join(', ')} onChange={(_, data) => set('exceptions', split(data.value))} />
               </Field>
-              <Field label="Дата начала действия" hint="Пусто — сразу после публикации.">
+              <Field label={tr("Дата начала действия")} hint={tr("Пусто — сразу после публикации.")}>
                 <Input type="datetime-local" value={isoToLocal(policy.effective_from ?? '')} onChange={(_, data) => set('effective_from', localToIso(data.value))} />
               </Field>
             </FormGrid>
@@ -279,31 +365,34 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
             </datalist>
             {(policy.channel === 'file' || policy.channel === 'web') && (
               <Checkbox
-                label="Разрешить агенту проверять содержимое файлов этой политикой"
+                label={tr("Разрешить агенту проверять содержимое файлов этой политикой")}
                 checked={Boolean(policy.inspect_content)}
                 onChange={(_, data) => set('inspect_content', Boolean(data.checked))}
               />
             )}
-            <Checkbox label="Создавать инцидент при совпадении" checked={Boolean(policy.create_incident)} onChange={(_, data) => set('create_incident', Boolean(data.checked))} />
+            <Checkbox label={tr("Создавать инцидент при совпадении")} checked={Boolean(policy.create_incident)} onChange={(_, data) => set('create_incident', Boolean(data.checked))} />
             <Checkbox
-              label="Показывать пользователю компьютера уведомление при срабатывании"
+              label={tr("Показывать пользователю компьютера уведомление при срабатывании")}
               checked={Boolean(policy.notify_user)}
               onChange={(_, data) => set('notify_user', Boolean(data.checked))}
             />
           </fieldset>
           {['block', 'approval'].includes(policy.mode) && (
             <Note intent="warning">
-              {policy.channel === 'file'
-                ? 'Block для файлов действует на съёмных носителях (выберите «Только запись на съёмный носитель» или «…на недоверенный носитель»): файл, подошедший под правило, агент через 1–3 секунды после записи убирает с носителя в карантин на компьютере. Это не перехват в момент копирования. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.'
+              {policy.channel === 'app'
+                ? tr("Block для программ: программу из списка агент закрывает через 1–2 секунды после запуска, каждый запуск попадает в события. Это не запрет самого запуска. Укажите подразделения, группы или компьютеры: без области запрет действует везде. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
+                : policy.channel === 'file'
+                ? tr("Block для файлов действует на съёмных носителях (выберите «Только запись на съёмный носитель» или «…на недоверенный носитель»): файл, подошедший под правило, агент через 1–3 секунды после записи убирает с носителя в карантин на компьютере. Это не перехват в момент копирования. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
                 : policy.channel === 'web'
-                  ? 'Block для браузера: файл, который выбирают, перетаскивают или вставляют на сайте (веб-мессенджер, почта, облачный диск), сначала проверяет агент; подошедший под правило файл до сайта не доходит. Нужны агент на компьютере и расширение University DLP в браузере; отдельные программы-мессенджеры так не проверяются. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.'
-                  : 'Block для USB публикуется только с действием запрета, условием «любое событие», без исключений и для явно перечисленных устройств с действующим протоколом физического испытания. Approval можно сохранить в черновике, но опубликовать нельзя.'}
+                  ? tr("Block для браузера: файл, который выбирают, перетаскивают или вставляют на сайте (веб-мессенджер, почта, облачный диск), сначала проверяет агент; подошедший под правило файл до сайта не доходит. Нужны агент на компьютере и расширение University DLP в браузере; отдельные программы-мессенджеры так не проверяются. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
+                  : tr("Block для USB публикуется только с действием запрета, условием «любое событие», без исключений и для явно перечисленных устройств с действующим протоколом физического испытания. Approval можно сохранить в черновике, но опубликовать нельзя.")}
             </Note>
           )}
           {editable && (
             <div>
               <Button appearance="primary" type="submit" disabled={busy}>
-                Сохранить черновик
+                
+                {tr("Сохранить черновик")}
               </Button>
             </div>
           )}
@@ -311,8 +400,8 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
 
         {editable && (
           <>
-            <SectionTitle>Проверка правила и области</SectionTitle>
-            <Field label="Метаданные тестового события · JSON">
+            <SectionTitle>{tr("Проверка правила и области")}</SectionTitle>
+            <Field label={tr("Метаданные тестового события · JSON")}>
               <Textarea value={sample} resize="vertical" onChange={(_, data) => setSample(data.value)} />
             </Field>
             <div>
@@ -321,17 +410,18 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                   try {
                     setResult(await api<Row>('/policies/test', 'POST', { policy, event_type: policy.channel + '.test', details: JSON.parse(sample) }));
                   } catch (problem) {
-                    notify(problem instanceof SyntaxError ? 'Метаданные должны быть корректным JSON' : (problem as Error).message, 'error');
+                    notify(problem instanceof SyntaxError ? tr("Метаданные должны быть корректным JSON") : (problem as Error).message, 'error');
                   }
                 }}
               >
-                Тестировать
+                
+                {tr("Тестировать")}
               </Button>
             </div>
             {result && (
               <Note intent={result.matched ? 'warning' : 'info'}>
-                <Text weight="semibold">{result.matched ? 'Правило сработало' : 'Совпадений нет'}</Text>
-                <div>Область: {result.scope.length ? result.scope.join(', ') : 'нет подходящих устройств'}.</div>
+                <Text weight="semibold">{result.matched ? tr("Правило сработало") : tr("Совпадений нет")}</Text>
+                <div>{tr("Область:")} {result.scope.length ? result.scope.join(', ') : tr("нет подходящих устройств")}.</div>
                 <div>{result.note}</div>
               </Note>
             )}
@@ -340,8 +430,8 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
 
         {selected && can('publish') && (
           <>
-            <SectionTitle>Проверка версии</SectionTitle>
-            <Muted>Критическую или блокирующую версию перед публикацией нужно подтвердить: проверьте условие и область действия, затем нажмите кнопку.</Muted>
+            <SectionTitle>{tr("Проверка версии")}</SectionTitle>
+            <Muted>{tr("Критическую или блокирующую версию перед публикацией нужно подтвердить: проверьте условие и область действия, затем нажмите кнопку.")}</Muted>
             <div>
               <Button
                 disabled={busy}
@@ -350,13 +440,14 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                     () =>
                       api('/policies/' + selected.id + '/review', 'POST', {
                         version: selected.version,
-                        comment: 'Проверены условия, область применения и результаты контрольного сценария',
+                        comment: tr("Проверены условия, область применения и результаты контрольного сценария"),
                       }),
-                    'Версия согласована',
+                    tr("Версия согласована"),
                   )
                 }
               >
-                Подтвердить проверку этой версии
+                
+                {tr("Подтвердить проверку этой версии")}
               </Button>
             </div>
           </>
@@ -364,10 +455,10 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
 
         {selected && (
           <>
-            <SectionTitle>История версий</SectionTitle>
+            <SectionTitle>{tr("История версий")}</SectionTitle>
             {(versions.data ?? []).map((version) => (
               <Actions key={version.version}>
-                <Text weight="semibold">Версия {version.version}</Text>
+                <Text weight="semibold">{tr("Версия")} {version.version}</Text>
                 <Caption1>
                   {version.author} · {formatDateTime(version.created_at)}
                 </Caption1>
@@ -375,9 +466,10 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                   <Button
                     size="small"
                     disabled={busy}
-                    onClick={() => run(() => api('/policies/' + selected.id + '/rollback/' + version.version, 'POST'), 'Версия восстановлена как новый черновик', true)}
+                    onClick={() => run(() => api('/policies/' + selected.id + '/rollback/' + version.version, 'POST'), tr("Версия восстановлена как новый черновик"), true)}
                   >
-                    Восстановить
+                    
+                    {tr("Восстановить")}
                   </Button>
                 )}
               </Actions>
@@ -387,13 +479,14 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
       </Stack>
       {archive && selected && (
         <Confirm
-          title="Архивировать политику"
-          confirmLabel="Перенести в архив"
+          title={tr("Архивировать политику")}
+          confirmLabel={tr("Перенести в архив")}
           busy={busy}
           onClose={() => setArchive(false)}
-          onConfirm={() => setStatus('archived', 'Политика перенесена в архив')}
+          onConfirm={() => setStatus('archived', tr("Политика перенесена в архив"))}
         >
-          Политика «{selected.name}» перестанет доставляться агентам и применяться к событиям. История версий и связанные инциденты сохраняются.
+          
+          {tr("Политика «")}{selected.name}{tr("» перестанет доставляться агентам и применяться к событиям. История версий и связанные инциденты сохраняются.")}
         </Confirm>
       )}
     </SideSheet>
@@ -407,7 +500,7 @@ function InspectDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <Modal
-      title="Проверка содержимого документа"
+      title={tr("Проверка содержимого документа")}
       onClose={onClose}
       onSubmit={async (target) => {
         setBusy(true);
@@ -422,24 +515,37 @@ function InspectDialog({ onClose }: { onClose: () => void }) {
       }}
       actions={
         <Button appearance="primary" type="submit" disabled={busy}>
-          Проверить содержимое
+          
+          {tr("Проверить содержимое")}
         </Button>
       }
     >
       <Stack>
-        <Muted>TXT, CSV, LOG, PDF, DOCX, XLSX, PPTX до 1 МиБ. Документ и извлечённый текст не сохраняются. Проверяются опубликованные файловые политики.</Muted>
-        <FileField label="Документ" name="file" required />
+        <Muted>
+          
+          {tr("Документы TXT, CSV, PDF, DOCX, XLSX, PPTX, RTF, ODT, изображения и архивы ZIP, RAR, 7z, tar, gzip до 25 МиБ. Тип определяется по содержимому, а не по расширению. Документ и извлечённый текст не сохраняются. Проверяются опубликованные политики.")}
+        </Muted>
+        <FileField label={tr("Документ")} name="file" required />
         <ErrorBar message={error} />
         {result && (
           <Note intent={result.status === 'inspected' ? (result.matches.length ? 'warning' : 'success') : 'warning'}>
-            <Text weight="semibold">{result.status === 'inspected' ? 'Проверка выполнена' : 'Содержимое не проверено'}</Text>
-            <div>{result.reason || result.note}</div>
+            <Text weight="semibold">{result.status === 'inspected' ? tr("Проверка выполнена") : tr("Содержимое не проверено")}</Text>
+            <div>{result.reason ? tr("Причина: ") + (unreadReasonLabel[result.reason] ?? result.reason) : result.note}</div>
+            {result.format && <div>{tr("Тип по содержимому:")} {formatLabel[result.format] ?? result.format}</div>}
+            {typeof result.archive_members === 'number' && (
+              <div>
+                
+                {tr("В архиве файлов:")} {result.archive_members}{tr(", прочитано документов:")} {result.archive_documents ?? 0}
+                {result.partial ? tr(" (часть не прочитана)") : ''}
+              </div>
+            )}
+            {result.ocr && <div>{tr("Текст прочитан на картинках")}{result.ocr_languages ? ` (${result.ocr_languages})` : ''}</div>}
             {result.matches.map((match: Row) => (
               <div key={match.id}>
                 {match.name} · {severityLabel[match.severity]}
               </div>
             ))}
-            {result.status === 'inspected' && !result.matches.length && <div>Совпадений с опубликованными правилами нет.</div>}
+            {result.status === 'inspected' && !result.matches.length && <div>{tr("Совпадений с опубликованными правилами нет.")}</div>}
           </Note>
         )}
       </Stack>
@@ -448,35 +554,49 @@ function InspectDialog({ onClose }: { onClose: () => void }) {
 }
 
 const columns: Column<Row>[] = [
-  { key: 'name', title: 'Политика', render: (p) => <Cell primary={p.name} secondary={p.description} truncate />, sort: (p) => p.name },
-  { key: 'channel', title: 'Канал', render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '170px' },
-  { key: 'scope', title: 'Область', render: scope },
-  { key: 'severity', title: 'Критичность', render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '130px' },
-  { key: 'mode', title: 'Режим', render: (p) => <ToneBadge tone={p.mode === 'block' ? 'danger' : 'subtle'}>{String(p.mode).toUpperCase()}</ToneBadge>, sort: (p) => p.mode, width: '110px' },
+  { key: 'name', title: tr("Политика"), render: (p) => <Cell primary={p.name} secondary={p.description} truncate />, sort: (p) => p.name },
+  { key: 'channel', title: tr("Канал"), render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '170px' },
+  { key: 'scope', title: tr("Область"), render: scope },
+  { key: 'severity', title: tr("Критичность"), render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '130px' },
+  { key: 'mode', title: tr("Режим"), render: (p) => <ToneBadge tone={p.mode === 'block' ? 'danger' : 'subtle'}>{String(p.mode).toUpperCase()}</ToneBadge>, sort: (p) => p.mode, width: '110px' },
   {
     key: 'status',
-    title: 'Состояние',
+    title: tr("Состояние"),
     render: (p) => <Cell primary={<StatusBadge value={p.status} labels={policyStatusLabel} tones={policyStatusTone} />} secondary={state(p)} />,
     sort: (p) => p.status,
     width: '230px',
   },
 ];
 
-const templateStateLabel: Record<string, string> = { ...policyStatusLabel, absent: 'Не включена', removed: 'Удалена' };
+const templateStateLabel: Record<string, string> = { ...policyStatusLabel, absent: tr("Не включена"), removed: tr("Удалена") };
 const templateStateTone = { ...policyStatusTone, absent: 'warning', removed: 'subtle' } as typeof policyStatusTone;
 
 /**
  * Ready-made policies: the set the server brings, so that protection does not start with composing rules.
  * One button publishes whatever of the set was never switched on here; afterwards they are ordinary policies.
+ * An optional policy is not part of the set: it is added on request as a draft, to be given a scope and published.
  */
 function TemplatesDialog({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
   const { can, notify } = useApp();
   const templates = useLoader<Row[]>(() => api('/policy-templates'), []);
   const [busy, setBusy] = useState(false);
-  const missing = (templates.data ?? []).filter((item) => item.state === 'absent').length;
+  const missing = (templates.data ?? []).filter((item) => item.state === 'absent' && !item.optional).length;
+  const addDraft = async (key: string) => {
+    setBusy(true);
+    try {
+      await api('/policy-templates/apply', 'POST', { keys: [key] });
+      notify(tr("Добавлена черновиком: укажите область действия, подтвердите версию и опубликуйте"), 'success');
+      await templates.reload();
+      onChanged();
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <Modal
-      title="Готовые политики"
+      title={tr("Готовые политики")}
       onClose={onClose}
       actions={
         can('publish') && missing > 0 ? (
@@ -487,7 +607,7 @@ function TemplatesDialog({ onClose, onChanged }: { onClose: () => void; onChange
               setBusy(true);
               try {
                 const done = await api<Row>('/policy-templates/apply', 'POST', {});
-                notify(done.published.length ? `Включено политик: ${done.published.length}` : 'Все готовые политики уже были включены', 'success');
+                notify(done.published.length ? tr("Включено политик: {0}", done.published.length) : tr("Все готовые политики уже были включены"), 'success');
                 await templates.reload();
                 onChanged();
               } catch (problem) {
@@ -497,24 +617,35 @@ function TemplatesDialog({ onClose, onChanged }: { onClose: () => void; onChange
               }
             }}
           >
-            {`Включить недостающие (${missing})`}
+            {tr("Включить недостающие ({0})", missing)}
           </Button>
         ) : undefined
       }
     >
       <Stack>
         <Muted>
-          Набор, с которым система защищает сразу после установки. Блокирующие политики убирают файл со съёмного носителя в карантин на компьютере; доверенные носители из раздела «Съёмные
-          носители» не затрагиваются. Каждую политику потом можно изменить, приостановить или отправить в архив — заново она сама не включится.
+          
+          {tr("Набор, с которым система защищает сразу после установки. Блокирующие политики убирают файл со съёмного носителя в карантин на компьютере; доверенные носители из раздела «Съёмные носители» не затрагиваются. Каждую политику потом можно изменить, приостановить или отправить в архив — заново она сама не включится.")}
         </Muted>
         <ErrorBar message={templates.error} onRetry={templates.reload} />
         {(templates.data ?? []).map((item) => (
           <div key={item.key}>
             <Actions>
-              <Text weight="semibold">{item.policy.name}</Text>
-              <StatusBadge value={item.state} labels={templateStateLabel} tones={templateStateTone} />
+              <Text weight="semibold">{tr(item.policy.name)}</Text>
+              {item.optional && item.state === 'absent' ? (
+                <>
+                  <ToneBadge tone="subtle">{tr("Дополнительная")}</ToneBadge>
+                  {can('publish') && (
+                    <Button size="small" disabled={busy} onClick={() => void addDraft(item.key)}>
+                      {tr("Добавить черновиком")}
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <StatusBadge value={item.state} labels={templateStateLabel} tones={templateStateTone} />
+              )}
             </Actions>
-            <Muted>{item.why}</Muted>
+            <Muted>{tr(item.why)}</Muted>
           </div>
         ))}
       </Stack>
@@ -548,22 +679,25 @@ export function PoliciesPage() {
     .filter((option) => option.count > 0 || option.value === status);
   return (
     <Page
-      title="Политики"
-      description="Правила обнаружения, область их действия и публикация."
+      title={tr("Политики")}
+      description={tr("Правила обнаружения, область их действия и публикация.")}
       actions={
         <>
           <RefreshButton onClick={list.reload} />
           <Button icon={<SafetyCertificateOutlined />} onClick={() => setTemplates(true)}>
-            Готовые политики
+            
+            {tr("Готовые политики")}
           </Button>
           {can('policies') && (
             <Button icon={<FileSearchOutlined />} onClick={() => setInspect(true)}>
-              Проверить документ
+              
+              {tr("Проверить документ")}
             </Button>
           )}
           {can('policies') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setOpen('new')}>
-              Создать политику
+              
+              {tr("Создать политику")}
             </Button>
           )}
         </>
@@ -572,26 +706,26 @@ export function PoliciesPage() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
-        lead={<QuickFilters label="Состояние политики" value={status} onChange={setStatus} options={[{ value: '', label: 'Все', count: matching.length }, ...statusFilters]} />}
+        lead={<QuickFilters label={tr("Состояние политики")} value={status} onChange={setStatus} options={[{ value: '', label: tr("Все"), count: matching.length }, ...statusFilters]} />}
         actions={
           <Filters>
-            <Search placeholder="Название" value={search} onChange={setSearch} />
-            <FilterSelect aria-label="Канал" value={channel} onChange={(_, data) => setChannel(data.value)}>
-              <option value="">Все каналы</option>
-              {options({ usb: channelLabel.usb, file: channelLabel.file, web: channelLabel.web, email: channelLabel.email, print: channelLabel.print })}
+            <Search placeholder={tr("Название")} value={search} onChange={setSearch} />
+            <FilterSelect aria-label={tr("Канал")} value={channel} onChange={(_, data) => setChannel(data.value)}>
+              <option value="">{tr("Все каналы")}</option>
+              {channelOptions()}
             </FilterSelect>
           </Filters>
         }
       >
         <DataTable
-          label="Политики"
+          label={tr("Политики")}
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
           onOpen={setOpen}
           activeKey={open && open !== 'new' ? open.id : undefined}
           loading={list.loading}
-          empty={<EmptyState title="Политик нет" hint="Нажмите «Готовые политики», чтобы включить рекомендуемый набор, или создайте свою." />}
+          empty={<EmptyState title={tr("Политик нет")} hint={tr("Нажмите «Готовые политики», чтобы включить рекомендуемый набор, или создайте свою.")} />}
         />
       </Panel>
       {open && <PolicySheet key={open === 'new' ? 'new' : open.id + open.version} selected={open === 'new' ? null : open} onClose={() => setOpen(null)} onChanged={list.reload} onSaved={(id) => (wanted.current = id)} />}

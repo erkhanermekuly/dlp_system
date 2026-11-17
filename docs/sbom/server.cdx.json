@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:e6a9956f-d6e7-423f-8d98-1ec4eafbc861",
+  "serialNumber": "urn:uuid:0e162ddc-fe0f-47a2-9316-ec27dd7b5a8d",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-12T13:21:22+05:00",
+    "timestamp": "2026-11-17T16:25:59+05:00",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -46,11 +46,11 @@
       }
     ],
     "component": {
-      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261112080222-d5b344fb6aeb?type=module",
+      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261116132047-2255a6f64744?type=module",
       "type": "application",
       "name": "universitydlp",
-      "version": "v0.0.0-20261112080222-d5b344fb6aeb",
-      "purl": "pkg:golang/universitydlp@v0.0.0-20261112080222-d5b344fb6aeb?goarch=amd64\u0026goos=windows\u0026type=module"
+      "version": "v0.0.0-20261116132047-2255a6f64744",
+      "purl": "pkg:golang/universitydlp@v0.0.0-20261116132047-2255a6f64744?goarch=amd64\u0026goos=windows\u0026type=module"
     }
   },
   "components": [
@@ -78,6 +78,122 @@
           {
             "license": {
               "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/andybalholm/brotli@v1.2.7?type=module",
+      "type": "library",
+      "name": "github.com/andybalholm/brotli",
+      "version": "v1.2.7",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "52069f44f18c6a6e724877d1921b6132a38503a205a1e1770fb9962032e31b90"
+        }
+      ],
+      "purl": "pkg:golang/github.com/andybalholm/brotli@v1.2.7?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/andybalholm/brotli",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/bodgit/plumbing@v1.3.0?type=module",
+      "type": "library",
+      "name": "github.com/bodgit/plumbing",
+      "version": "v1.3.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a5ff48b73d49390827eef10e13bbfb9e511f072918aaf5188a80bad53c160855"
+        }
+      ],
+      "purl": "pkg:golang/github.com/bodgit/plumbing@v1.3.0?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/bodgit/plumbing",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/bodgit/sevenzip@v1.6.5?type=module",
+      "type": "library",
+      "name": "github.com/bodgit/sevenzip",
+      "version": "v1.6.5",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ec7ec1c6099e5f48fa517e36947f8a5d0f765a0310278f43a2870575f1db0a78"
+        }
+      ],
+      "purl": "pkg:golang/github.com/bodgit/sevenzip@v1.6.5?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/bodgit/sevenzip",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/bodgit/windows@v1.0.1?type=module",
+      "type": "library",
+      "name": "github.com/bodgit/windows",
+      "version": "v1.0.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b45ecae8a3a5b8f6328176b7676e7de33c6591b28f00ebeaafdedeb6b18d233e"
+        }
+      ],
+      "purl": "pkg:golang/github.com/bodgit/windows@v1.0.1?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/bodgit/windows",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
             }
           }
         ]
@@ -258,6 +374,26 @@
       }
     },
     {
+      "bom-ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?type=module",
+      "type": "library",
+      "name": "github.com/hashicorp/golang-lru/v2",
+      "version": "v0.0.0-20261116132047-2255a6f64744",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "012d0cffda4324c415beb9a8dba9fd93231014de5e247bf7fa4e1eba58c86395"
+        }
+      ],
+      "purl": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/hashicorp/golang-lru",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
       "bom-ref": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module",
       "type": "library",
       "name": "github.com/jackc/pgpassfile",
@@ -374,6 +510,35 @@
       }
     },
     {
+      "bom-ref": "pkg:golang/github.com/klauspost/compress@v1.20.2?type=module",
+      "type": "library",
+      "name": "github.com/klauspost/compress",
+      "version": "v1.20.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bf9b6266f9b52862f2839779a177577b796c48fadb11488aa171a26bffc8ed0a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/klauspost/compress@v1.20.2?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/klauspost/compress",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "Apache-2.0"
+            }
+          }
+        ]
+      }
+    },
+    {
       "bom-ref": "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20261020125853-5e46805f718e?type=module",
       "type": "library",
       "name": "github.com/ledongthuc/pdf",
@@ -461,6 +626,64 @@
       }
     },
     {
+      "bom-ref": "pkg:golang/github.com/nwaples/rardecode/v2@v2.4.6?type=module",
+      "type": "library",
+      "name": "github.com/nwaples/rardecode/v2",
+      "version": "v2.4.6",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "75d0cc5edaf2da57a8a1830e5e7d05f11cc2bedfbdb5faba4a995e89146f4b5a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/nwaples/rardecode/v2@v2.4.6?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/nwaples/rardecode",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-2-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/pierrec/lz4/v4@v4.1.27?type=module",
+      "type": "library",
+      "name": "github.com/pierrec/lz4/v4",
+      "version": "v4.1.27",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f8f8738560eb8d18fcf531f6b30e379c4dfee3e5bc952c48b9069d1076728d49"
+        }
+      ],
+      "purl": "pkg:golang/github.com/pierrec/lz4/v4@v4.1.27?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/pierrec/lz4",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
       "bom-ref": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
       "type": "library",
       "name": "github.com/remyoudompheng/bigfft",
@@ -484,6 +707,116 @@
           {
             "license": {
               "id": "BSD-3-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/spf13/afero@v1.15.0?type=module",
+      "type": "library",
+      "name": "github.com/spf13/afero",
+      "version": "v1.15.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6ff60108b58025d15625337d70b8625d7703ee6cca9fd0e6f3a74d9dfc90c352"
+        }
+      ],
+      "purl": "pkg:golang/github.com/spf13/afero@v1.15.0?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/spf13/afero",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "Apache-2.0"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/stangelandcl/ppmd@v0.1.1?type=module",
+      "type": "library",
+      "name": "github.com/stangelandcl/ppmd",
+      "version": "v0.1.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "736e506b38655949f99e647540ecda7ca850c4189c02bec6182284476689f07f"
+        }
+      ],
+      "purl": "pkg:golang/github.com/stangelandcl/ppmd@v0.1.1?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/stangelandcl/ppmd",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "MIT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/ulikunitz/xz@v0.5.17?type=module",
+      "type": "library",
+      "name": "github.com/ulikunitz/xz",
+      "version": "v0.5.17",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7e5474cbfc7586033c106575016dd7965e93e35dc6d20955f147c1c11eb5ed5e"
+        }
+      ],
+      "purl": "pkg:golang/github.com/ulikunitz/xz@v0.5.17?goarch=amd64\u0026goos=windows\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/ulikunitz/xz",
+          "type": "vcs"
+        }
+      ],
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "BSD-2-Clause"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "bom-ref": "pkg:golang/go4.org@v0.0.0-20260112195520-a5071408f32f?type=module",
+      "type": "library",
+      "name": "go4.org",
+      "version": "v0.0.0-20260112195520-a5071408f32f",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ce25150239933f040c066611d6d6dd44524fb53710508d767c7f504237dbd12c"
+        }
+      ],
+      "purl": "pkg:golang/go4.org@v0.0.0-20260112195520-a5071408f32f?goarch=amd64\u0026goos=windows\u0026type=module",
+      "evidence": {
+        "licenses": [
+          {
+            "license": {
+              "id": "Apache-2.0"
             }
           }
         ]
@@ -722,12 +1055,16 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:golang/universitydlp@v0.0.0-20261112080222-d5b344fb6aeb?type=module",
+      "ref": "pkg:golang/universitydlp@v0.0.0-20261116132047-2255a6f64744?type=module",
       "dependsOn": [
+        "pkg:golang/github.com/bodgit/sevenzip@v1.6.5?type=module",
         "pkg:golang/github.com/coreos/go-oidc/v3@v3.21.0?type=module",
         "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?type=module",
         "pkg:golang/github.com/jackc/pgx/v5@v5.12.0?type=module",
         "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20261020125853-5e46805f718e?type=module",
+        "pkg:golang/github.com/nwaples/rardecode/v2@v2.4.6?type=module",
+        "pkg:golang/github.com/ulikunitz/xz@v0.5.17?type=module",
         "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
         "pkg:golang/golang.org/x/oauth2@v0.36.0?type=module",
         "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
@@ -738,6 +1075,32 @@
     },
     {
       "ref": "pkg:golang/github.com/Azure/go-ntlmssp@v0.1.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/andybalholm/brotli@v1.2.7?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/bodgit/plumbing@v1.3.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/bodgit/sevenzip@v1.6.5?type=module",
+      "dependsOn": [
+        "pkg:golang/github.com/andybalholm/brotli@v1.2.7?type=module",
+        "pkg:golang/github.com/bodgit/plumbing@v1.3.0?type=module",
+        "pkg:golang/github.com/bodgit/windows@v1.0.1?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?type=module",
+        "pkg:golang/github.com/klauspost/compress@v1.20.2?type=module",
+        "pkg:golang/github.com/pierrec/lz4/v4@v4.1.27?type=module",
+        "pkg:golang/github.com/spf13/afero@v1.15.0?type=module",
+        "pkg:golang/github.com/stangelandcl/ppmd@v0.1.1?type=module",
+        "pkg:golang/github.com/ulikunitz/xz@v0.5.17?type=module",
+        "pkg:golang/go4.org@v0.0.0-20260112195520-a5071408f32f?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
+      ]
+    },
+    {
+      "ref": "pkg:golang/github.com/bodgit/windows@v1.0.1?type=module"
     },
     {
       "ref": "pkg:golang/github.com/coreos/go-oidc/v3@v3.21.0?type=module",
@@ -768,6 +1131,9 @@
       "ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
     },
     {
+      "ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?type=module"
+    },
+    {
       "ref": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module"
     },
     {
@@ -790,6 +1156,9 @@
       ]
     },
     {
+      "ref": "pkg:golang/github.com/klauspost/compress@v1.20.2?type=module"
+    },
+    {
       "ref": "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20261020125853-5e46805f718e?type=module"
     },
     {
@@ -802,7 +1171,37 @@
       "ref": "pkg:golang/github.com/ncruces/go-strftime@v1.1.0?type=module"
     },
     {
+      "ref": "pkg:golang/github.com/nwaples/rardecode/v2@v2.4.6?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/pierrec/lz4/v4@v4.1.27?type=module"
+    },
+    {
       "ref": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/spf13/afero@v1.15.0?type=module",
+      "dependsOn": [
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
+      ]
+    },
+    {
+      "ref": "pkg:golang/github.com/stangelandcl/ppmd@v0.1.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/ulikunitz/xz@v0.5.17?type=module"
+    },
+    {
+      "ref": "pkg:golang/go4.org@v0.0.0-20260112195520-a5071408f32f?type=module",
+      "dependsOn": [
+        "pkg:golang/github.com/go-jose/go-jose/v4@v4.1.4?type=module",
+        "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+        "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
+        "pkg:golang/golang.org/x/oauth2@v0.36.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module"
+      ]
     },
     {
       "ref": "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
@@ -838,6 +1237,7 @@
       "dependsOn": [
         "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261116132047-2255a6f64744?type=module",
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/ncruces/go-strftime@v1.1.0?type=module",
         "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",

@@ -26,6 +26,66 @@ if (args.Length == 2 && args[0] == "--capture-session" && int.TryParse(args[1], 
     return;
 }
 
+// Self-protection (ТЗ 2.1, SP-01, AG-08): stopping or removing the agent needs the uninstall password of the DLP
+// administrator, or a permission given for this computer from the console. uninstall.ps1 calls --stop before it
+// removes the service; a refused attempt is reported to the server as a tamper event.
+if (args.Length >= 1 && (args[0] == "--stop" || args[0] == "--unlock"))
+{
+    var protectionRoot =
+        Environment.GetEnvironmentVariable("DLP_AGENT_DATA")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "UniversityDlp");
+    Protection.Load(protectionRoot);
+    string? password = args.Length >= 2 ? args[1] : null;
+    bool allowed =
+        Protection.UninstallAllowed(DateTimeOffset.UtcNow)
+        || !Protection.PasswordRequired // no password set and no permission: fall back to the normal admin right
+        || (password != null && Protection.CheckPassword(password));
+    if (allowed)
+    {
+        if (args[0] == "--stop")
+        {
+            using var stop = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo("sc.exe", "stop " + Protection.ServiceName) { UseShellExecute = false }
+            );
+            stop?.WaitForExit(15000);
+        }
+        Console.WriteLine("AUTHORIZED");
+        return;
+    }
+    // A wrong or missing password, with no console permission: report it, urgently, before refusing.
+    try
+    {
+        var denyQueue = new DurableQueue(Path.Combine(protectionRoot, "queue.db"));
+        denyQueue.Add(
+            args[0] == "--stop" ? "agent.tamper.uninstall_denied" : "agent.tamper.unlock_denied",
+            new { reason = password == null ? "no_password" : "wrong_password", by = Environment.UserName },
+            3
+        );
+    }
+    catch (Exception ex) when (ex is IOException or Microsoft.Data.Sqlite.SqliteException or System.Security.Cryptography.CryptographicException) { }
+    Console.Error.WriteLine("DENIED: " + Texts.Say("Остановить или удалить агент можно только с паролем администратора DLP или по разрешению из консоли."));
+    Environment.ExitCode = 1;
+    return;
+}
+
+// Only the reading of files (formats, archives, detectors): quicker than the whole self-test.
+if (args.Contains("--self-test-content"))
+{
+    var folder = Path.Combine(Path.GetTempPath(), "dlp-agent-content-" + Guid.NewGuid());
+    Directory.CreateDirectory(folder);
+    try
+    {
+        Console.WriteLine(
+            "PASS: " + await ArchiveSelfTest.Run(folder) + "; " + await DiscoverySelfTest.Run(folder) + "; " + await OcrSelfTest.Run(folder) + "; " + Protection.SelfTest(folder)
+        );
+    }
+    finally
+    {
+        Directory.Delete(folder, true);
+    }
+    return;
+}
+
 // Visible, ordinarily administered Windows service. Observation only; never claims blocking.
 if (args.Contains("--self-test"))
 {
@@ -557,11 +617,17 @@ if (args.Contains("--self-test"))
         }
         string screenCapture = await WatchSelfTest.Run(folder);
         string pictures = await OcrSelfTest.Run(folder);
+        string archives = await ArchiveSelfTest.Run(folder) + "; " + await DiscoverySelfTest.Run(folder);
+        string protection = Protection.SelfTest(folder);
         Console.WriteLine(
             "PASS: durable queue, ACK, DPAPI, bounded parser/classification, signed update staging/tamper rejection, truthful USB rollback feedback, priority overflow, legacy queue upgrade, change debounce, opt-in user notices, removable-volume write detection and removable-storage policy apply/narrow/rollback/conflict in a sandbox key; block on removable media: rule decision (classifier, extension, keyword, trusted medium, exceptions), quarantine move with hash check, file in use left in place, retention purge; keys of an electronic signature recognised by their bytes (real PFX, BouncyCastle header, JKS, PEM) even when renamed; server trusted only by the certificate authority of the installation (foreign authority, wrong name refused); files sent through a browser: card numbers, rule of the channel web, gate answering extensions only, file with an IIN refused over the loopback gate, a letter from web mail decided by its content and recipients (IIN to outside refused, the same letter to the university kept, a clean letter passed); removable media closed by default: unknown, expired and nameless media refused, an allowed one kept until its time; special control: order matching by user, offline expiry and 409 pause, exclusions, CPU throttle, encrypted spool with size/age limits, abandoned-recording journal entry, recordings/watch-activity requests against a loopback stub (200/409/422/500); live control: protected request and pictures, a file in use on one side never stops the other, nothing left after the viewing; server sessions: scope matching, session-id persistence across restart, refusal pause, kind-tagged spool survives restart, login-before-frame delivery gating, session-frames/session-activity/sessions request shapes with refused handling against a loopback stub, "
                 + screenCapture
                 + "; "
                 + pictures
+                + "; "
+                + archives
+                + "; "
+                + protection
         );
     }
     finally
@@ -575,7 +641,7 @@ if (args.Contains("--test-notice"))
 {
     // Administrator check on a workstation: shows one short notice in the active console session.
     Environment.SetEnvironmentVariable("DLP_USER_NOTICES_ENABLED", "true");
-    bool shown = UserNotice.Show("University DLP", "Проверка уведомлений агента. Это сообщение закроется автоматически.", 4);
+    bool shown = UserNotice.Show("University DLP", Texts.Say("Проверка уведомлений агента. Это сообщение закроется автоматически."), 4);
     Console.WriteLine(
         shown ? "PASS: notice sent to the active console session" : "FAIL: no active console session or the message API refused the request"
     );
@@ -762,6 +828,13 @@ sealed class AgentWorker : BackgroundService
         var identityPath = Path.Combine(root, "identity.bin");
         var pendingPath = Path.Combine(root, "pending-enrollment.bin");
         var policyPath = Path.Combine(root, "policy.bin");
+        AgentCertificate.Load(root);
+        // Reference documents and exports of exact data the policies name (hashes only), kept for a start without the server.
+        var contentSetsPath = Path.Combine(root, "content-sets.bin");
+        ContentSets.Load(contentSetsPath);
+        // Search for protected data at rest: tasks come with the policies, scans run in the background (DS-01 … DS-03).
+        var discovery = new DiscoveryRunner(new DiscoveryScanner(root), client, (type, details) => queue.Add(type, details));
+        var discoveryTask = Task.Run(() => discovery.Loop(stoppingToken), stoppingToken);
         string sessionUser = InteractiveUser();
         queue.UserProvider = () => sessionUser;
         var debouncer = new ChangeDebouncer();
@@ -833,6 +906,70 @@ sealed class AgentWorker : BackgroundService
             if (watchState.Orders.Length > 0 || sessionState.Policy != null)
                 watchSpool.Signal(trigger);
         }
+        // WT-04: while the person of this session is under special control, a copy of every file that leaves by a
+        // controlled channel (a removable medium, a site) and the address of every page opened go to the order.
+        WatchOrder[] Watching() => WatchOrders.Matching(watchState.Orders, sessionUser, DateTimeOffset.UtcNow);
+        void ShadowCopy(string path, string channel, string filename, string destination, bool truncated)
+        {
+            var orders = Watching();
+            if (orders.Length == 0)
+                return;
+            try
+            {
+                byte[] content;
+                long size;
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    size = file.Length;
+                    content = new byte[(int)Math.Min(size, WatchSpool.MaxShadowBytes)];
+                    file.ReadExactly(content);
+                }
+                string sha = Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
+                foreach (var order in orders)
+                    watchSpool.AddShadow(
+                        RecordingRef.OfOrder(order.order_id),
+                        new ShadowInfo(
+                            Guid.NewGuid().ToString(),
+                            DateTimeOffset.UtcNow.ToString("O"),
+                            channel,
+                            Path.GetFileName(filename),
+                            destination,
+                            sessionUser,
+                            sha,
+                            size,
+                            truncated || size > content.Length
+                        ),
+                        content
+                    );
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+            {
+                queue.Add("watch.shadow_failed", new { channel, reason = ex.GetType().Name });
+            }
+        }
+        string lastVisit = "";
+        long lastVisitAt = 0;
+        void Visit(string url, string title)
+        {
+            var orders = Watching();
+            if (orders.Length == 0)
+                return;
+            long tick = Environment.TickCount64;
+            if (url == lastVisit && tick - lastVisitAt < 10_000)
+                return;
+            (lastVisit, lastVisitAt) = (url, tick);
+            string host = Uri.TryCreate(url, UriKind.Absolute, out var address) ? address.Host : "";
+            string shown = title.Length > 0 ? url + " — " + title : url;
+            try
+            {
+                foreach (var order in orders)
+                    watchSpool.AddActivity(
+                        RecordingRef.OfOrder(order.order_id),
+                        [new ActivityItem(Guid.NewGuid().ToString(), DateTimeOffset.UtcNow.ToString("O"), "url", host, shown.Length > 300 ? shown[..300] : shown)]
+                    );
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException) { }
+        }
         Action? enforceMedia = null; // set once the rules are known; the volume watcher calls it for a new medium
         bool Observe(string channel) => policies.Any(p => p.GetProperty("channel").GetString() == channel);
         // Files a browser is about to send to a site: the extension asks this gate on the loopback address.
@@ -840,7 +977,11 @@ sealed class AgentWorker : BackgroundService
         try
         {
             int browserPort = int.TryParse(Environment.GetEnvironmentVariable("DLP_BROWSER_PORT"), out var chosen) ? chosen : BrowserGate.DefaultPort;
-            browser = new BrowserGate(browserPort, root, () => policies, (type, details, priority) => queue.Add(type, details, priority));
+            browser = new BrowserGate(browserPort, root, () => policies, (type, details, priority) => queue.Add(type, details, priority))
+            {
+                Shadow = (path, filename, site, truncated) => ShadowCopy(path, "web", filename, site, truncated),
+                Visit = Visit,
+            };
             _ = browser.Run(stoppingToken);
         }
         catch (System.Net.Sockets.SocketException)
@@ -876,8 +1017,11 @@ sealed class AgentWorker : BackgroundService
                 // The person is told at once where the file went (shown only where notices were switched on at installation).
                 UserNotice.Show(
                     "University DLP",
-                    $"Файл «{Path.GetFileName(path)}» убран со съёмного носителя по политике «{matched[0].GetProperty("name").GetString()}» "
-                        + "и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+                    Texts.Say(
+                        "Файл «{0}» убран со съёмного носителя по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности.",
+                        Path.GetFileName(path),
+                        matched[0].GetProperty("name").GetString()
+                    )
                 );
                 WatchFrame("policy");
             }
@@ -934,15 +1078,13 @@ sealed class AgentWorker : BackgroundService
                         }
                         var result = await ContentInspection.InspectIsolated(item.path, stoppingToken);
                         var status = result.GetProperty("status").GetString();
-                        var counts =
-                            status == "inspected" ? ContentInspection.Counts(result.GetProperty("text").GetString() ?? "") : new Dictionary<string, int>();
-                        // A key of an electronic signature is known by the bytes of the file, not by its text.
-                        var keyContainers =
-                            status == "inspected" && result.TryGetProperty("key_containers", out var kinds) && kinds.ValueKind == JsonValueKind.Array
-                                ? kinds.EnumerateArray().Select(k => k.GetString() ?? "").Where(k => k.Length > 0).ToArray()
-                                : [];
-                        if (keyContainers.Length > 0)
-                            counts[ContentInspection.KeyClassifier] = keyContainers.Length;
+                        // Counted in the parser over every document of the file (an archive holds many); a key of an
+                        // electronic signature is known by the bytes of the file and is among the counts.
+                        var counts = ContentInspection.CountsOf(result);
+                        var keyContainers = ContentInspection.KeyContainersOf(result);
+                        // Reference documents and exports of exact data: the share found and the rows found.
+                        if (status == "inspected")
+                            ContentSets.Current.AddMatches(result.GetProperty("text").GetString() ?? "", counts);
                         var classifications = counts.Select(c => (object)new { id = c.Key, count = c.Value }).ToList();
                         var ruleMatches = new List<object>();
                         var ruleErrors = new List<string>();
@@ -1003,14 +1145,18 @@ sealed class AgentWorker : BackgroundService
                             ["enforcement_status"] = "audit",
                             ["reason"] = result.GetProperty("reason").GetString(),
                         };
+                        ContentInspection.Describe(result, inspected);
                         if (VolumeOf(item.path) is { } medium)
                         {
                             AddMedium(inspected, medium.Device);
-                            if (status == "inspected" && ruleErrors.Count == 0)
+                            if (ruleErrors.Count == 0)
                             {
-                                string content = result.GetProperty("text").GetString() ?? "";
+                                // A file that could not be read (an encrypted archive) is decided by the rules on
+                                // «content not inspected»; the other rules need the content.
+                                string? content = status == "inspected" ? result.GetProperty("text").GetString() ?? "" : null;
+                                string? unread = status == "inspected" ? null : result.GetProperty("reason").GetString() ?? "";
                                 var blocking = policies
-                                    .Where(p => RemovableBlock.Matches(p, item.path, Serial(medium.Device), counts, content))
+                                    .Where(p => RemovableBlock.Matches(p, item.path, Serial(medium.Device), counts, content, unread))
                                     .ToArray();
                                 if (blocking.Length > 0)
                                     Block(inspected, item.path, blocking);
@@ -1217,16 +1363,22 @@ sealed class AgentWorker : BackgroundService
             if (serial.Length == 0)
             {
                 if (!askNobody)
-                    UserNotice.Tell("University DLP", $"Съёмный носитель {what} заблокирован политикой защиты данных. У носителя нет серийного номера, поэтому доступ к нему открыть нельзя. Обратитесь в службу информационной безопасности.");
+                    UserNotice.Tell(
+                        "University DLP",
+                        Texts.Say(
+                            "Съёмный носитель {0} заблокирован политикой защиты данных. У носителя нет серийного номера, поэтому доступ к нему открыть нельзя. Обратитесь в службу информационной безопасности.",
+                            what
+                        )
+                    );
                 return;
             }
             bool? wants = askNobody
                 ? true
                 : UserNotice.Ask(
-                    "University DLP: носитель заблокирован",
-                    $"Съёмный носитель {what} заблокирован политикой защиты данных"
-                        + (failure.Length == 0 ? " и извлечён." : ".")
-                        + "\n\nЗапросить у службы информационной безопасности доступ к этому носителю на этом компьютере?"
+                    Texts.Say("University DLP: носитель заблокирован"),
+                    Texts.Say("Съёмный носитель {0} заблокирован политикой защиты данных", what)
+                        + (failure.Length == 0 ? Texts.Say(" и извлечён.") : ".")
+                        + Texts.Say("\n\nЗапросить у службы информационной безопасности доступ к этому носителю на этом компьютере?")
                 );
             if (wants != true)
                 return;
@@ -1235,7 +1387,10 @@ sealed class AgentWorker : BackgroundService
             queue.Add("usb.access_requested", request, 2);
             mediaRequested[serial] = 0;
             if (!askNobody)
-                UserNotice.Tell("University DLP", "Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.");
+                UserNotice.Tell(
+                    "University DLP",
+                    Texts.Say("Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.")
+                );
         }
         void EnforceMedia()
         {
@@ -1252,7 +1407,13 @@ sealed class AgentWorker : BackgroundService
                     continue;
                 mediaAsked.TryRemove(serial, out _);
                 if (!askNobody)
-                    UserNotice.Tell("University DLP", $"Доступ к съёмному носителю открыт до {until.Value.ToLocalTime():dd.MM HH:mm}. Вставьте носитель заново. Файлы, которые на него записывают, по-прежнему проверяются.");
+                    UserNotice.Tell(
+                        "University DLP",
+                        Texts.Say(
+                            "Доступ к съёмному носителю открыт до {0}. Вставьте носитель заново. Файлы, которые на него записывают, по-прежнему проверяются.",
+                            until.Value.ToLocalTime().ToString("dd.MM HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+                        )
+                    );
             }
             foreach (var item in removable.ToArray())
             {
@@ -1279,6 +1440,62 @@ sealed class AgentWorker : BackgroundService
         var lastPurge = DateTimeOffset.MinValue;
         enforceMedia = EnforceMedia;
         EnforceMedia(); // the rules kept from the last exchange already apply, with or without the server
+        // Self-protection (ТЗ 2.1, SP-01 … SP-04): the password gate kept from the last exchange, a baseline of the
+        // agent's own files, and — when the agent runs as the service account — a hardened service descriptor so a
+        // standard user cannot stop it. Tampering the agent cannot prevent, it watches for and reports.
+        Protection.Load(root);
+        string installDir = Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? AppContext.BaseDirectory;
+        var integrityBaseline = Protection.EstablishBaseline(installDir, root);
+        bool serviceHardened = false;
+        if (System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem)
+            try
+            {
+                serviceHardened = Protection.HardenService();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException) { }
+        // The periodic watch for tampering: a changed set of agent files, a loosened service descriptor, a firewall
+        // rule that blocks the agent. Each distinct finding is reported once (high priority) until it is put right.
+        var tamperReported = new HashSet<string>(StringComparer.Ordinal);
+        var tamperWatch = Task.Run(
+            async () =>
+            {
+                string? exePath = Environment.ProcessPath;
+                while (!stoppingToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(60), stoppingToken);
+                        var changes = Protection.IntegrityChanges(installDir, integrityBaseline);
+                        if (changes.Count > 0 && tamperReported.Add("integrity:" + string.Join(",", changes)))
+                            queue.Add("agent.tamper.integrity", new { files = changes }, 3);
+                        if (serviceHardened && Protection.ServiceWeakened())
+                        {
+                            if (tamperReported.Add("service_config"))
+                                queue.Add("agent.tamper.service_config", new { descriptor = "loosened" }, 3);
+                        }
+                        else
+                        {
+                            tamperReported.Remove("service_config");
+                        }
+                        if (exePath != null && Protection.FirewallBlocksAgent(exePath))
+                        {
+                            if (tamperReported.Add("firewall"))
+                                queue.Add("agent.tamper.firewall", new { program = Path.GetFileName(exePath) }, 3);
+                        }
+                        else
+                        {
+                            tamperReported.Remove("firewall");
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
+                }
+            },
+            stoppingToken
+        );
         // Access is given for minutes: the moment it runs out is watched here, not left to the next exchange.
         var mediaClock = Task.Run(
             async () =>
@@ -1340,6 +1557,9 @@ sealed class AgentWorker : BackgroundService
                                     ["enforcement_status"] = "audit",
                                 };
                                 AddMedium(written, volume.Device);
+                                // WT-04: the copy is taken before a rule may move the file off the medium.
+                                if (change.Operation != "deleted")
+                                    ShadowCopy(change.Path, "usb", change.Path, (Serial(volume.Device) + " " + (volume.Device.TryGetValue("model", out var model) ? model?.ToString() : "")).Trim(), false);
                                 // A blocking rule that does not need the content (any file, an extension) is applied at once.
                                 var blocking = policies
                                     .Where(p =>
@@ -1466,6 +1686,17 @@ sealed class AgentWorker : BackgroundService
                         Environment.SetEnvironmentVariable("DLP_ENROLLMENT_TOKEN", null);
                     }
                     client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", identity.agent_token);
+                    // AG-03: over HTTPS the agent proves itself with a certificate of its own, renewed before its end.
+                    if (uri.Scheme == Uri.UriSchemeHttps)
+                        try
+                        {
+                            if (await AgentCertificate.Ensure(client, root, Environment.MachineName, stoppingToken))
+                                queue.Add("agent.certificate_received", new { key_storage = AgentCertificate.KeyStorage, expires_at = AgentCertificate.Current?.NotAfter.ToUniversalTime().ToString("O") });
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or CryptographicException or JsonException or IOException or KeyNotFoundException)
+                        {
+                            queue.Add("agent.certificate_failed", new { reason = ex.GetType().Name });
+                        }
                     try
                     {
                         await UpdateClient.Check(client, root, stoppingToken);
@@ -1475,9 +1706,32 @@ sealed class AgentWorker : BackgroundService
                         queue.Add("agent.update_failed", new { reason = ex.GetType().Name });
                     }
                     var policyResponse = await client.GetAsync("api/v1/agents/policy", stoppingToken);
-                    policyResponse.EnsureSuccessStatusCode();
+                    if (!policyResponse.IsSuccessStatusCode)
+                    {
+                        // The reason the server gives (a revoked registration, a certificate it wants) goes into the log of the agent.
+                        string said = await policyResponse.Content.ReadAsStringAsync(stoppingToken);
+                        throw new HttpRequestException($"{(int)policyResponse.StatusCode} {(said.Length > 300 ? said[..300] : said)}", null, policyResponse.StatusCode);
+                    }
                     using var policyDoc = JsonDocument.Parse(await policyResponse.Content.ReadAsStringAsync(stoppingToken));
                     policies = policyDoc.RootElement.GetProperty("policies").EnumerateArray().Select(p => p.Clone()).ToArray();
+                    string setsVersion =
+                        policyDoc.RootElement.TryGetProperty("content_sets", out var setsVersionValue) && setsVersionValue.ValueKind == JsonValueKind.String
+                            ? setsVersionValue.GetString() ?? ""
+                            : "";
+                    discovery.Update(DiscoveryScanner.Parse(policyDoc.RootElement));
+                    if (setsVersion.Length == 0)
+                        ContentSets.Clear(contentSetsPath);
+                    else if (setsVersion != ContentSets.Current.Version)
+                        try
+                        {
+                            var setsResponse = await client.GetAsync("api/v1/agents/content-sets", stoppingToken);
+                            setsResponse.EnsureSuccessStatusCode();
+                            ContentSets.Replace(await setsResponse.Content.ReadAsByteArrayAsync(stoppingToken), contentSetsPath);
+                        }
+                        catch (Exception ex) when (ex is HttpRequestException or JsonException or FormatException or IOException or CryptographicException)
+                        {
+                            queue.Add("agent.content_sets_failed", new { reason = ex.GetType().Name });
+                        }
                     string usbState = "unsupported",
                         usbErrorReason = "";
                     try
@@ -1523,6 +1777,12 @@ sealed class AgentWorker : BackgroundService
                             : null,
                         DateTimeOffset.UtcNow
                     );
+                    // Self-protection: the hash of the uninstall password and the console permission, cached so that
+                    // --stop and --unlock can check them on the computer without the server (SP-01, AG-08).
+                    Protection.Cache(
+                        policyDoc.RootElement.TryGetProperty("protection", out var protectionPart) ? protectionPart : default,
+                        root
+                    );
                     var state = policies.ToDictionary(
                         p => p.GetProperty("id").GetString()!,
                         p => new
@@ -1532,7 +1792,11 @@ sealed class AgentWorker : BackgroundService
                             note = "Configuration is not proof of a prevented operation",
                         }
                     );
-                    var capabilities = new List<string>();
+                    var capabilities = new List<string> { "discovery.scan", "selfprotect" };
+                    if (serviceHardened)
+                        capabilities.Add("selfprotect.service");
+                    if (AgentCertificate.Current != null)
+                        capabilities.Add("mtls." + AgentCertificate.KeyStorage);
                     if (usb != null)
                         capabilities.Add("usb.audit");
                     if (watchers.Count > 0)

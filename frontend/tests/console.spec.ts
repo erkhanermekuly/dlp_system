@@ -61,9 +61,9 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await page.getByRole('button', { name: 'Перенести в архив' }).click();
   await expect(page.locator('tbody tr').first()).toContainText('В архиве');
 
-  // Manual document check never calls an unsupported format safe
+  // Manual document check never calls an unsupported format safe (the type is told by the bytes, not by the name)
   await page.getByRole('button', { name: 'Проверить документ' }).click();
-  await page.getByRole('dialog').locator('input[type=file]').setInputFiles({ name: 'unsupported.zip', mimeType: 'application/zip', buffer: Buffer.from('synthetic') });
+  await page.getByRole('dialog').locator('input[type=file]').setInputFiles({ name: 'unsupported.zip', mimeType: 'application/zip', buffer: Buffer.from([0, 1, 2, 255, 115, 121, 110]) });
   await page.getByRole('button', { name: 'Проверить содержимое' }).click();
   await expect(page.getByText('Содержимое не проверено', { exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();

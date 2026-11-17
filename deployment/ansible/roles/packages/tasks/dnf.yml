@@ -1,0 +1,43 @@
+---
+# AlmaLinux 9: PostgreSQL 16 and nginx 1.24 are module streams of AppStream. Offline, dnf sees only the repository
+# of the bundle (it carries the module metadata); the packages are checked against the distribution key.
+- name: The repository of the bundle (off by default; used explicitly below)
+  ansible.builtin.copy:
+    dest: /etc/yum.repos.d/university-dlp-offline.repo
+    content: |
+      # University DLP offline bundle. Disabled: the installation enables it for its own dnf calls only.
+      [university-dlp-offline]
+      name=University DLP offline bundle
+      baseurl=file://{{ dlp_offline_repo }}
+      enabled=0
+      gpgcheck=1
+      gpgkey=file://{{ dlp_offline_repo }}/RPM-GPG-KEY
+      metadata_expire=0
+    owner: root
+    group: root
+    mode: "0644"
+  when: dlp_offline_bundle | length > 0
+
+- name: Which module streams are enabled
+  ansible.builtin.command: "grep -qx 'stream={{ item.stream }}' /etc/dnf/modules.d/{{ item.name }}.module"
+  loop: "{{ dlp_modules }}"
+  register: dlp_module_state
+  changed_when: false
+  failed_when: false
+
+- name: Enable the module streams
+  ansible.builtin.command: >-
+    dnf -y -q module enable {{ item.item.name }}:{{ item.item.stream }}
+    {{ '--disablerepo=* --enablerepo=university-dlp-offline' if dlp_offline_bundle else '' }}
+  loop: "{{ dlp_module_state.results }}"
+  loop_control:
+    label: "{{ item.item.name }}:{{ item.item.stream }}"
+  when: item.rc != 0
+
+- name: PostgreSQL, nginx, firewalld, SELinux tools
+  ansible.builtin.dnf:
+    name: "{{ dlp_packages }}"
+    state: present
+    install_weak_deps: false
+    disablerepo: "{{ '*' if dlp_offline_bundle else omit }}"
+    enablerepo: "{{ 'university-dlp-offline' if dlp_offline_bundle else omit }}"

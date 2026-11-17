@@ -19,7 +19,7 @@ import (
 )
 
 // Version of the server; the console compares it with its own and warns when they differ.
-const Version = "0.8.0"
+const Version = "0.9.0"
 
 // Config is read once from the environment (see LoadConfig); only the MFA mode may change at run time, in tests.
 type Config struct {
@@ -358,7 +358,7 @@ var limited = map[string]bool{
 }
 
 // largeUploads are the routes that accept up to 100 MiB instead of 2 MiB.
-var largeUploads = map[string]bool{"/api/v1/agent-releases": true}
+var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true}
 
 func (a *App) tooMany(key string) bool {
 	a.mu.Lock()

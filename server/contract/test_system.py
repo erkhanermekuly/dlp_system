@@ -159,9 +159,10 @@ def test_body_limit_and_csrf(client):
 
 
 def test_inspection_never_claims_unsupported_safe(client):
-    r = client.post("/api/v1/inspection", files={"file": ("secret.zip", b"unsupported")})
+    # The type is told by the bytes, not by the name: these bytes are no archive and no document.
+    r = client.post("/api/v1/inspection", files={"file": ("secret.zip", b"\x00\x01\x02\xffunsupported")})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "not_inspected"
+    assert r.json()["status"] == "not_inspected" and r.json()["reason"] == "unsupported_format", r.text
     r = client.post("/api/v1/inspection", files={"file": ("test.txt", "ИИН 123456789012".encode())})
     assert r.json()["status"] == "inspected"
     assert "text" not in r.json()

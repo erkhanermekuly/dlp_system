@@ -1,0 +1,14 @@
+---
+# Incoming connections: HTTPS of the gateway only, SSH only from the administration networks (if any are given).
+- name: Firewall of this system
+  ansible.builtin.include_tasks: "{{ dlp_firewall_kind }}.yml"
+  when: dlp_firewall_manage | bool
+
+- name: What the firewall lets in
+  ansible.builtin.set_fact:
+    dlp_firewall_summary: >-
+      {{ ('Межсетевой экран: открыт только TCP ' ~ dlp_https_port
+          ~ ((' для ' ~ dlp_firewall_https_sources | join(', ')) if dlp_firewall_https_sources else ' для всех')
+          ~ ('; SSH открыт для ' ~ dlp_firewall_ssh_sources | join(', ') if dlp_firewall_ssh_sources
+             else '; SSH закрыт (dlp_firewall_ssh_sources пуст)'))
+         if dlp_firewall_manage | bool else 'Межсетевой экран не настраивался (dlp_firewall_manage: false).' }}

@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <OutputType>Exe</OutputType>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>0.7.2</Version>
+    <Version>0.8.0</Version>
     <!-- Screen capture and the recording indicator use System.Drawing and Windows Forms from the Windows Desktop
          framework. The agent stays a console program: the service host, the self-test and the parser write to stdout. -->
     <UseWindowsForms>true</UseWindowsForms>
@@ -21,10 +21,15 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+    <PackageReference Include="SharpCompress" Version="0.50.9" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
     <PackageReference Include="System.Management" Version="10.0.14" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
+  </ItemGroup>
+  <!-- Tesseract with Kazakh, Russian and English (deployment/ocr/build-tesseract.sh): delivered in the folder «ocr» when it was built. -->
+  <ItemGroup Condition="Exists('..\output\ocr\windows-x64\tesseract.exe')">
+    <None Include="..\output\ocr\windows-x64\**\*" LinkBase="ocr" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <None Update="apply-update.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

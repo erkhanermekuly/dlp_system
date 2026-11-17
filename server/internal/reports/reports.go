@@ -111,12 +111,14 @@ func operational(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	states := map[string]string{}
+	// Silent: not on line, whether the computer is merely off or its agent was stopped or removed.
+	silent := map[string]bool{}
 	offline, outdated := []core.M{}, []core.M{}
 	for i := range endpoints {
 		endpoint := &endpoints[i]
-		states[endpoint.ID] = core.EndpointStatus(endpoint, offlineSeconds)
-		if states[endpoint.ID] == "offline" {
+		status := core.EndpointStatus(endpoint, offlineSeconds)
+		silent[endpoint.ID] = status == "offline" || status == "agent_stopped"
+		if silent[endpoint.ID] {
 			offline = append(offline, core.M{"hostname": endpoint.Hostname, "department": endpoint.Department, "last_seen": endpoint.LastSeen})
 		}
 		if endpoint.Registered && core.CompareVersions(endpoint.AgentVersion, target) < 0 {
@@ -145,7 +147,7 @@ func operational(c *core.Ctx) (any, error) {
 				version, numeric := receipt["version"].(float64)
 				if numeric && version == float64(policy.Version) && receipt["status"] != "failed" && receipt["status"] != "unsupported" {
 					confirmed++
-				} else if states[endpoint.ID] != "offline" {
+				} else if !silent[endpoint.ID] {
 					status := receipt["status"]
 					if !truthy(status) {
 						status = "нет подтверждения"

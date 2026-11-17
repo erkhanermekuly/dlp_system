@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,9 +16,9 @@ import (
 type PolicyConfig struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
-	Channel     string   `json:"channel"`   // usb | file | web | email | print
+	Channel     string   `json:"channel"`   // usb | file | web | email | print | app
 	Category    string   `json:"category"`  // data category label
-	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier
+	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier | application
 	Value       string   `json:"value"`
 	Department  string   `json:"department"`
 	Group       string   `json:"group"`
@@ -78,9 +79,9 @@ func (p *PolicyConfig) Validate() error {
 	var v Check
 	v.Len("name", p.Name, 3, 200)
 	v.Len("description", p.Description, 0, 2000)
-	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print")
+	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print", "app")
 	v.Len("category", p.Category, 0, 100)
-	v.OneOf("condition", p.Condition, "any", "untrusted", "keyword", "regex", "extension", "classifier")
+	v.OneOf("condition", p.Condition, "any", "untrusted", "keyword", "regex", "extension", "classifier", "uninspected", "fingerprint", "edm", "application")
 	v.Len("value", p.Value, 0, 500)
 	v.Len("department", p.Department, 0, 200)
 	v.Len("group", p.Group, 0, 200)
@@ -110,12 +111,45 @@ func (p *PolicyConfig) Validate() error {
 	switch {
 	case p.Location != "any" && p.Channel != "file":
 		return Invalid("", "Ограничение «съёмный носитель» применимо только к файловому каналу")
+	case p.Channel == "app" && p.Condition != "application":
+		return Invalid("condition", "Для канала «Программы и мессенджеры» выберите условие «Программы из списка»")
+	case p.Condition == "application" && p.Channel != "app":
+		return Invalid("condition", "Условие «Программы из списка» относится только к каналу «Программы и мессенджеры»")
+	case p.Condition == "application":
+		programs, problem := programList(p.Value)
+		if problem != "" {
+			return Invalid("value", problem)
+		}
+		// A program is known by what it is, not by what it holds: content inspection has nothing to do here.
+		p.Value, p.InspectContent = strings.Join(programs, ","), false
 	case (p.Condition == "keyword" || p.Condition == "regex" || p.Condition == "extension") && strings.TrimSpace(p.Value) == "":
 		return Invalid("", "Укажите значение условия")
 	case p.Condition == "classifier" && !KnownClassifier(p.Value):
 		return Invalid("", "Неизвестный классификатор")
 	case p.Condition == "classifier" && !p.InspectContent:
 		return Invalid("", "Включите разрешённую проверку содержимого")
+	case (p.Condition == "fingerprint" || p.Condition == "edm") && !p.InspectContent:
+		return Invalid("", "Включите разрешённую проверку содержимого")
+	case (p.Condition == "fingerprint" || p.Condition == "edm") && len(strings.TrimSpace(p.Value)) != 36:
+		return Invalid("value", "Выберите эталонный документ или выгрузку")
+	case p.Condition == "fingerprint" && p.MinimumMatches > 100:
+		return Invalid("minimum_matches", "Доля документа — от 1 до 100 %")
+	case p.Condition == "uninspected" && !p.InspectContent:
+		return Invalid("", "Включите разрешённую проверку содержимого: без неё файл не проверяется вовсе")
+	case p.Condition == "uninspected" && p.Channel != "file" && p.Channel != "web":
+		return Invalid("", "Условие «Содержимое не проверено» применимо к файлам и отправке через браузер")
+	case p.Condition == "uninspected":
+		reasons := []string{}
+		for _, reason := range strings.Split(p.Value, ",") {
+			if reason = strings.TrimSpace(reason); reason == "" {
+				continue
+			}
+			if !KnownUnreadReason(reason) {
+				return Invalid("value", "Неизвестная причина: "+reason)
+			}
+			reasons = append(reasons, reason)
+		}
+		p.Value = strings.Join(reasons, ",")
 	}
 	if p.Condition == "regex" {
 		// RE2 syntax: matching time is linear in the text, so a rule cannot stall event intake.
@@ -200,6 +234,63 @@ func (e *ruleError) Error() string { return e.reason }
 // LetterEvent is a letter sent from web mail, decided by the agent before it left the browser.
 const LetterEvent = "web.message"
 
+// uninspectedEvents are the events of an attempted inspection of a file: only they can say «content not inspected».
+var uninspectedEvents = map[string]bool{"file.inspected": true, "file.inspection_failed": true, "web.upload": true}
+
+// UnreadReasons names why the content of a file could not be read, as the agent and the parser of the server report it.
+var UnreadReasons = []Classifier{
+	{"encrypted", "Зашифрован или защищён паролем", "Архив ZIP, RAR, 7z или документ Word, Excel, PowerPoint, PDF с паролем"},
+	{"damaged", "Повреждён", "Файл не читается как файл своего типа"},
+	{"unsupported_format", "Формат не поддерживается", "Тип файла, из которого текст не извлекается (программа, видео, старый формат Office)"},
+	{"size_limit", "Слишком большой", "Файл или член архива больше предела проверки"},
+	{"archive_limit", "Слишком много файлов в архиве", "Превышено число или общий объём распакованных файлов"},
+	{"archive_depth", "Слишком глубокая вложенность архивов", "Архив в архиве глубже пяти уровней"},
+	{"time_limit", "Проверка не уложилась во время", "Чтение файла не завершилось за отведённое время"},
+	{"timeout", "Проверка не уложилась во время", "Процесс разбора остановлен по времени"},
+	{"no_extractable_text", "Нет текста", "Документ без текста, например скан без распознавания"},
+	{"ocr_unavailable", "Нет распознавания текста", "Картинка или скан, а распознавание текста недоступно"},
+	{"parser_failed", "Ошибка разбора", "Процесс разбора завершился с ошибкой"},
+	{"empty_archive", "Пустой архив", "В архиве нет файлов"},
+	{"page_limit", "Слишком много страниц", "Документ длиннее предела проверки"},
+	{"unreadable", "Файл не открылся", "Файл занят другой программой или исчез"},
+	{"access_denied", "Нет доступа", "У агента нет прав на чтение файла"},
+}
+
+// KnownUnreadReason reports whether a reason of «content not inspected» is one the agent and the server give.
+func KnownUnreadReason(reason string) bool {
+	for _, item := range UnreadReasons {
+		if item.ID == reason {
+			return true
+		}
+	}
+	return false
+}
+
+// messengers is the catalogue of desktop messengers a rule of the channel «app» names by identifier (MS-02, MS-03);
+// the agent knows the programs of each. Any other program is named by its executable file («anydesk.exe»).
+var messengers = []string{"telegram", "whatsapp", "viber", "signal", "discord", "skype", "wechat"}
+
+var programFile = regexp.MustCompile(`^[a-z0-9._-]+\.exe$`)
+
+// programList reads the value of a rule of the channel «app»: 1 to 20 messengers of the catalogue or names of
+// executable files, lower-cased, each once. problem says what is wrong with the value, or is empty.
+func programList(value string) (programs []string, problem string) {
+	for _, item := range strings.Split(value, ",") {
+		item = strings.ToLower(strings.TrimSpace(item))
+		switch {
+		case item == "" || slices.Contains(programs, item):
+			continue
+		case !slices.Contains(messengers, item) && !programFile.MatchString(item):
+			return nil, "В списке есть неизвестная программа. Выберите мессенджер из списка или укажите имя файла программы, например anydesk.exe"
+		}
+		programs = append(programs, item)
+	}
+	if len(programs) < 1 || len(programs) > 20 {
+		return nil, "Укажите от 1 до 20 программ"
+	}
+	return programs, ""
+}
+
 // recipientsExcepted tells whether the exceptions of a rule spare every recipient of a letter: «@kaztbu.edu.kz» lets
 // through a letter written only to addresses of the university, not one that also goes outside. An exception matches
 // the end of the address (its domain), so a crafted «x@kaztbu.edu.kz.evil.com» is not spared by «@kaztbu.edu.kz».
@@ -266,14 +357,63 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 	case "untrusted":
 		trusted, isBool := details["trusted"].(bool)
 		return isBool && !trusted, nil
+	case "application":
+		// A program the rule lists was started or sent a file: a messenger of the catalogue is known by the identifier
+		// the agent gives it, any other program by the name of its executable file. A file transfer is only registered:
+		// a rule that closes the program leaves nothing to transfer.
+		if eventType == "app.file_transfer" && config.Mode != "audit" && config.Mode != "alert" {
+			return false, nil
+		}
+		application, program := strings.ToLower(text(details["application"])), strings.ToLower(text(details["program"]))
+		for _, item := range strings.Split(config.Value, ",") {
+			if file := strings.HasSuffix(item, ".exe"); file && item == program || !file && item == application {
+				return true, nil
+			}
+		}
+		return false, nil
+	case "uninspected":
+		// A file that could not be read (CI-09): decided by the reasons the rule names, or by any reason when it names
+		// none. Only events of an attempted inspection count: a «file.created» was never meant to be read.
+		if !uninspectedEvents[eventType] {
+			return false, nil
+		}
+		if status, _ := details["inspection_status"].(string); status != "not_inspected" {
+			return false, nil
+		}
+		reason := text(details["reason"])
+		if strings.TrimSpace(config.Value) == "" {
+			return true, nil
+		}
+		for _, wanted := range strings.Split(config.Value, ",") {
+			if strings.EqualFold(strings.TrimSpace(wanted), reason) {
+				return true, nil
+			}
+		}
+		return false, nil
+	case "fingerprint", "edm":
+		// The percent of a reference document or the rows of an export found, counted by the agent or by the parser of
+		// the server among the classifications.
+		prefix := FingerprintPrefix
+		if config.Condition == "edm" {
+			prefix = EDMPrefix
+		}
+		found, _ := details["classifications"].([]any)
+		for _, item := range found {
+			entry, _ := item.(M)
+			count, whole := wholeNumber(entry["count"])
+			if entry != nil && entry["id"] == prefix+config.Value && whole && count >= max(config.MinimumMatches, 1) {
+				return true, nil
+			}
+		}
+		return false, nil
 	case "classifier":
-		var found []any
-		if content, present := details["text"]; present {
+		// Counts made per document (the agent, the parser of the server for an archive) come first; a bare text is
+		// classified here.
+		found, counted := details["classifications"].([]any)
+		if content, present := details["text"]; present && !counted {
 			for _, item := range Classify(text(content)) {
 				found = append(found, item)
 			}
-		} else {
-			found, _ = details["classifications"].([]any)
 		}
 		// A container of private keys is known by the bytes of the file (KeyContainers), not by its text.
 		if kinds, _ := details["key_containers"].([]any); len(kinds) > 0 {
@@ -330,13 +470,9 @@ func Evaluate(config *PolicyConfig, eventType string, details M, localMatch bool
 	requested, enforcement := "none", "allowed"
 	if matched {
 		requested = config.Mode
-		switch {
-		case config.BlocksOnRemovable():
-			enforcement = "quarantine"
-		case config.BlocksInBrowser():
-			enforcement = "browser"
-		case config.DeniesUntrustedMedia():
-			enforcement = "eject"
+		switch receipt := AgentReceipt(config); {
+		case receipt != "":
+			enforcement = receipt
 		case config.Mode == "block" || config.Mode == "approval":
 			enforcement = "unsupported"
 		case config.Mode == "audit":
@@ -513,14 +649,23 @@ func ValidCard(number string) bool {
 var (
 	ibanCandidate = regexp.MustCompile(`(?i)KZ[0-9]{2}[A-Z0-9]{16}`)
 	privateKey    = regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`)
-	secretAssign  = regexp.MustCompile(`(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}`)
+	secretAssign  = regexp.MustCompile(unicodeSpace(`(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}`))
 	// Digits in groups split by single spaces or dashes, 13–19 digits in all.
 	cardCandidate = regexp.MustCompile(`[0-9](?:[ -]?[0-9]){12,18}`)
 	// +7 or 8, then a code beginning with 7 (Kazakhstan; Russia's codes begin with 3, 4, 8 or 9) and seven digits.
 	kzPhone = regexp.MustCompile(`(?:\+7|8)[ \t(-]*7[0-9]{2}[ \t)-]*[0-9]{3}[ \t-]*[0-9]{2}[ \t-]*[0-9]{2}`)
-	// The number of an identity card (9 digits) or passport (N and 8 digits) shortly after a word that names it.
-	kzDocument = regexp.MustCompile(`(?i)(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9\n]{0,30}?(?:№\s*)?(N?[0-9]{8,9})\b`)
+	// The number of an identity card (9 digits) or passport (N and 8 digits) shortly after a word that names it. On
+	// a photo read by OCR the number may stand on the next line, so line breaks are allowed between the word and the
+	// number. That the number does not run on into further digits is checked where the matches are counted.
+	kzDocument = regexp.MustCompile(unicodeSpace(`(?i)(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9]{0,40}?(?:№\s*)?(N?[0-9]{8,9})`))
 )
+
+// unicodeSpace gives \s and \S of an expression the meaning they had in the detectors of the Windows agent: every
+// space of Unicode — a no-break space among them, which a typesetter puts between the words of «удостоверение
+// личности» and before the colon of «пароль :» — where \s of this engine is five characters.
+func unicodeSpace(expression string) string {
+	return strings.NewReplacer(`\s`, `[\f\n\r\t\v\x{85}\p{Z}]`, `\S`, `[^\f\n\r\t\v\x{85}\p{Z}]`).Replace(expression)
+}
 
 // Dictionaries of the markers, in Russian, Kazakh and English (ТЗ 2.1, CI-03). Each is a regular expression over the
 // lower-cased text, so that the inflected forms of a word are found too.
@@ -543,13 +688,51 @@ func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.I
 
 // Classify counts what the built-in detectors find in a text (at most the first 100 000 characters).
 func Classify(content string) []M {
-	runes := []rune(Truncate(content, 100000))
-	content = string(runes)
-	lower := strings.ToLower(content)
-	counts := map[string]int{}
+	tally := NewTally()
+	tally.add(Truncate(content, 100000))
+	return tally.Result()
+}
 
-	// Runs of exactly 12 digits, each distinct value once.
-	seen := map[string]bool{}
+// MaxTallyRunes is the longest text of one document a tally searches; the rest of a longer text is not searched.
+const MaxTallyRunes = 2000000
+
+// Tally counts what the built-in detectors find in the texts of all documents of one file (an archive holds many):
+// each distinct value once across all of them, as the agent counts (agent-windows/Detectors.cs). The values stay in
+// the tally; only the counts come out.
+type Tally struct {
+	distinct    map[string]map[string]bool
+	occurrences map[string]int
+}
+
+func NewTally() *Tally {
+	return &Tally{distinct: map[string]map[string]bool{}, occurrences: map[string]int{}}
+}
+
+func (t *Tally) value(id, value string) {
+	set := t.distinct[id]
+	if set == nil {
+		set = map[string]bool{}
+		t.distinct[id] = set
+	}
+	if len(set) < 100000 {
+		set[value] = true
+	}
+}
+
+// Add counts the text of one document.
+func (t *Tally) Add(content string) { t.add(Truncate(content, MaxTallyRunes)) }
+
+// AddKeyContainers counts containers of private keys found by the bytes of a file (classifier eds_key).
+func (t *Tally) AddKeyContainers(count int) { t.occurrences[EDSKeyClassifier] += count }
+
+// Found tells whether any detector found anything.
+func (t *Tally) Found() bool { return len(t.Result()) > 0 }
+
+func (t *Tally) add(content string) {
+	runes := []rune(content)
+	lower := strings.ToLower(content)
+
+	// Runs of exactly 12 digits: an IIN, or else a BIN.
 	for i := 0; i < len(runes); {
 		if runes[i] < '0' || runes[i] > '9' {
 			i++
@@ -559,13 +742,12 @@ func Classify(content string) []M {
 		for i < len(runes) && runes[i] >= '0' && runes[i] <= '9' {
 			i++
 		}
-		if candidate := string(runes[start:i]); i-start == 12 && !seen[candidate] {
-			seen[candidate] = true
+		if candidate := string(runes[start:i]); i-start == 12 {
 			switch {
 			case ValidIIN(candidate):
-				counts["kz_iin"]++
+				t.value("kz_iin", candidate)
 			case ValidBIN(candidate):
-				counts["kz_bin"]++
+				t.value("kz_bin", candidate)
 			}
 		}
 	}
@@ -576,18 +758,14 @@ func Classify(content string) []M {
 		after, _ := firstRune(content[end:])
 		return !unicode.IsDigit(before) && !unicode.IsDigit(after)
 	}
-	seen = map[string]bool{}
 	for _, span := range cardCandidate.FindAllStringIndex(content, -1) {
 		if !apart(span[0], span[1]) {
 			continue
 		}
-		number := strings.NewReplacer(" ", "", "-", "").Replace(content[span[0]:span[1]])
-		if !seen[number] && ValidCard(number) {
-			seen[number] = true
-			counts["payment_card"]++
+		if number := strings.NewReplacer(" ", "", "-", "").Replace(content[span[0]:span[1]]); ValidCard(number) {
+			t.value("payment_card", number)
 		}
 	}
-	seen = map[string]bool{}
 	for _, span := range kzPhone.FindAllStringIndex(content, -1) {
 		if !apart(span[0], span[1]) {
 			continue
@@ -598,47 +776,38 @@ func Classify(content string) []M {
 			}
 			return -1
 		}, content[span[0]:span[1]])
-		number := digits[len(digits)-10:]
-		if !seen[number] {
-			seen[number] = true
-			counts["kz_phone"]++
+		t.value("kz_phone", digits[len(digits)-10:])
+	}
+	for _, match := range kzDocument.FindAllStringSubmatchIndex(content, -1) {
+		if after, _ := firstRune(content[match[3]:]); !unicode.IsDigit(after) {
+			t.value("kz_id_document", strings.ToUpper(content[match[2]:match[3]]))
 		}
 	}
-	seen = map[string]bool{}
-	for _, match := range kzDocument.FindAllStringSubmatch(content, -1) {
-		if number := match[1]; !seen[number] {
-			seen[number] = true
-			counts["kz_id_document"]++
-		}
-	}
-
-	seen = map[string]bool{}
 	for _, span := range ibanCandidate.FindAllStringIndex(content, -1) {
 		before, _ := lastRune(content[:span[0]])
 		after, _ := firstRune(content[span[1]:])
-		candidate := content[span[0]:span[1]]
-		if wordRune(before) || wordRune(after) || seen[candidate] {
-			continue
-		}
-		seen[candidate] = true
-		if ValidIBAN(candidate) {
-			counts["iban_kz"]++
+		if candidate := strings.ToUpper(content[span[0]:span[1]]); !wordRune(before) && !wordRune(after) && ValidIBAN(candidate) {
+			t.value("iban_kz", candidate)
 		}
 	}
 
-	counts["credentials"] = len(privateKey.FindAllStringIndex(content, -1))
+	t.occurrences["credentials"] += len(privateKey.FindAllStringIndex(content, -1))
 	for _, span := range secretAssign.FindAllStringIndex(content, -1) {
 		if before, _ := lastRune(content[:span[0]]); !wordRune(before) {
-			counts["credentials"]++
+			t.occurrences["credentials"]++
 		}
 	}
 	for id, dictionary := range markerDictionaries {
-		counts[id] += len(dictionary.FindAllStringIndex(lower, -1))
+		t.occurrences[id] += len(dictionary.FindAllStringIndex(lower, -1))
 	}
+}
+
+// Result lists the classifiers that found something, in the order of the catalog, with their counts.
+func (t *Tally) Result() []M {
 	out := []M{}
 	for _, item := range Catalog {
-		if counts[item.ID] > 0 {
-			out = append(out, M{"id": item.ID, "count": float64(counts[item.ID])})
+		if count := len(t.distinct[item.ID]) + t.occurrences[item.ID]; count > 0 {
+			out = append(out, M{"id": item.ID, "count": float64(count)})
 		}
 	}
 	return out

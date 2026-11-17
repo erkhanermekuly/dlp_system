@@ -125,9 +125,11 @@ sealed class WatchUploader(HttpClient client, WatchSpool spool, SpoolRouter rout
             HttpRequestMessage request;
             try
             {
-                request = entry.Frame
-                    ? FrameRequest(router, entry.Ref, spool.ReadFrame(entry.Path))
-                    : ActivityRequest(router, entry.Ref, spool.ReadActivity(entry.Path));
+                request = entry.Shadow
+                    ? ShadowRequest(entry.Ref, spool.ReadShadow(entry.Path))
+                    : entry.Frame
+                        ? FrameRequest(router, entry.Ref, spool.ReadFrame(entry.Path))
+                        : ActivityRequest(router, entry.Ref, spool.ReadActivity(entry.Path));
             }
             catch (Exception ex) when (ex is CryptographicException or JsonException or InvalidDataException)
             {
@@ -197,6 +199,37 @@ sealed class WatchUploader(HttpClient client, WatchSpool spool, SpoolRouter rout
         form.Headers.Remove("Content-Type");
         form.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=" + boundary);
         return new HttpRequestMessage(HttpMethod.Post, router.FramePath(unit)) { Content = form };
+    }
+
+    /// <summary>A copy of a file that left while its person was under special control (WT-04).</summary>
+    public static HttpRequestMessage ShadowRequest(RecordingRef unit, (ShadowInfo Info, byte[] Content) shadow)
+    {
+        string boundary = "dlp-shadow-" + Guid.NewGuid().ToString("N");
+        var form = new MultipartFormDataContent(boundary);
+        void Field(string name, string value)
+        {
+            var part = new ByteArrayContent(Encoding.UTF8.GetBytes(value));
+            part.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = $"\"{name}\"" };
+            form.Add(part);
+        }
+        var info = shadow.Info;
+        Field("order_id", unit.Id);
+        Field("id", info.id);
+        Field("at", info.at);
+        Field("channel", info.channel);
+        Field("filename", info.filename);
+        Field("destination", info.destination);
+        Field("username", info.username);
+        Field("sha256", info.sha256);
+        Field("size", info.size.ToString());
+        Field("truncated", info.truncated ? "1" : "0");
+        var file = new ByteArrayContent(shadow.Content);
+        file.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "\"file\"", FileName = "\"copy.bin\"" };
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file);
+        form.Headers.Remove("Content-Type");
+        form.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=" + boundary);
+        return new HttpRequestMessage(HttpMethod.Post, "api/v1/agents/shadow-copies") { Content = form };
     }
 
     public static HttpRequestMessage ActivityRequest(SpoolRouter router, RecordingRef unit, ActivityItem[] items)

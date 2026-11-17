@@ -1,0 +1,58 @@
+---
+# Checks before anything is changed on the server.
+- name: Supported operating system
+  ansible.builtin.assert:
+    that:
+      - >-
+        (ansible_distribution == 'Ubuntu' and ansible_distribution_major_version == '24')
+        or (ansible_os_family == 'RedHat' and ansible_distribution_major_version == '9')
+    fail_msg: >-
+      Поддерживаются Ubuntu 24.04 и AlmaLinux 9 (а также Rocky/RHEL 9); на этом сервере
+      {{ ansible_distribution }} {{ ansible_distribution_version }}.
+    quiet: true
+
+- name: Settings of this system
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+
+- name: Settings are consistent
+  ansible.builtin.assert:
+    that:
+      - dlp_mfa in ['required', 'optional', 'off']
+      - (dlp_tls_certificate | length > 0) == (dlp_tls_private_key | length > 0)
+      - dlp_server_names | length > 0
+      - (dlp_app_port | int) != (dlp_https_port | int)
+      - dlp_binaries_dir | length > 0
+    fail_msg: >-
+      Проверьте переменные: dlp_mfa — required, optional или off; dlp_tls_certificate и dlp_tls_private_key задаются
+      вместе; dlp_server_names не пуст; dlp_app_port и dlp_https_port различны; dlp_binaries_dir — папка со сборками
+      dlp-server для Linux (при установке из комплекта её задаёт install.sh).
+    quiet: true
+
+- name: The programs and the console are at hand
+  ansible.builtin.assert:
+    that:
+      - (dlp_binaries_dir ~ '/dlp-server') is file
+      - (dlp_binaries_dir ~ '/dlp-backup-report') is file
+      - (dlp_console_dir ~ '/index.html') is file
+      - dlp_nginx_source is file
+      - not dlp_offline_bundle or (dlp_offline_bundle ~ '/packages/' ~ dlp_os_id) is directory
+      - not (dlp_ocr | bool) or (dlp_ocr_source ~ '/tesseract') is file
+    fail_msg: >-
+      Не найдены {{ dlp_binaries_dir }}/dlp-server, {{ dlp_binaries_dir }}/dlp-backup-report,
+      {{ dlp_console_dir }}/index.html, {{ dlp_nginx_source }}
+      {{- (' или пакеты ' ~ dlp_offline_bundle ~ '/packages/' ~ dlp_os_id) if dlp_offline_bundle else '' }}
+      {{- (', или сборка Tesseract ' ~ dlp_ocr_source ~ ' (deployment/ocr/build-tesseract.sh; без OCR — dlp_ocr: false)')
+          if dlp_ocr | bool else '' }}.
+    quiet: true
+
+- name: The firewall will not lock out this very run
+  ansible.builtin.assert:
+    that:
+      - >-
+        not (dlp_firewall_manage | bool) or (dlp_firewall_ssh_sources | length > 0)
+        or (ansible_connection | default('ssh')) == 'local'
+    fail_msg: >-
+      Ansible работает по SSH, а dlp_firewall_ssh_sources пуст: межсетевой экран закрыл бы SSH, и следующий запуск
+      не смог бы подключиться. Укажите административную сеть, например dlp_firewall_ssh_sources: ["10.10.99.0/24"],
+      или dlp_firewall_manage: false.
+    quiet: true

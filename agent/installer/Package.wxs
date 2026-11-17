@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Installer of the University DLP agent (ТЗ 2.1, AG-08: «Установка и удаление через MSI в тихом режиме; удаление
+  только с паролем администратора DLP или командой с сервера»; section 6: rollout through group policy).
+
+  Built by build-msi.ps1 with WiX 5 from the folder made by agent\package.ps1 (variable Dist).
+
+    msiexec /i UniversityDlpAgent.msi /qn SERVERURL=https://dlp.example:8443 ENROLLMENTTOKEN=…
+    msiexec /x UniversityDlpAgent.msi /qn UNINSTALLPASSWORD=…
+
+  Settings are written to HKLM\SOFTWARE\UniversityDlp\Agent (readable by the system and administrators only) under
+  the names the agent knows as environment variables; a group policy may set the same names under
+  HKLM\SOFTWARE\Policies\UniversityDlp\Agent (see UniversityDlp.admx), which the agent reads first.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="University DLP Agent" Manufacturer="KazUTB" Version="$(var.Version)" UpgradeCode="FCEF760E-AC91-4D0F-8067-F5AD72B40691"
+           Scope="perMachine" InstallerVersion="500" Compressed="yes" Language="1033">
+    <SummaryInformation Description="University DLP agent $(var.Version)" Manufacturer="KazUTB" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- A newer package replaces an older one; an older one is refused. The old version is removed first, so
+         the services must be allowed to stop before that (AuthorizeUpgrade below). -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of the University DLP agent is already installed." />
+
+    <!-- The agent is an ordinary, visible program (AG-10); it is changed through the console, not through «Modify». -->
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPHELPLINK" Value="https://kaztbu.edu.kz" />
+
+    <!-- Settings. Defaults may be built into a package for one installation (build-msi.ps1 -ServerUrl …), so that a
+         group policy can assign it without a command line. -->
+    <?if $(var.ServerUrl) != "" ?>
+    <Property Id="SERVERURL" Secure="yes" Value="$(var.ServerUrl)" />
+    <?else?>
+    <Property Id="SERVERURL" Secure="yes" />
+    <?endif?>
+    <?if $(var.EnrollmentToken) != "" ?>
+    <Property Id="ENROLLMENTTOKEN" Secure="yes" Hidden="yes" Value="$(var.EnrollmentToken)" />
+    <?else?>
+    <Property Id="ENROLLMENTTOKEN" Secure="yes" Hidden="yes" />
+    <?endif?>
+    <?if $(var.ServerCaFile) != "" ?>
+    <Property Id="SERVERCAFILE" Secure="yes" Value="$(var.ServerCaFile)" />
+    <?else?>
+    <Property Id="SERVERCAFILE" Secure="yes" />
+    <?endif?>
+    <?if $(var.WatchDirectories) != "" ?>
+    <Property Id="WATCHDIRECTORIES" Secure="yes" Value="$(var.WatchDirectories)" />
+    <?else?>
+    <Property Id="WATCHDIRECTORIES" Secure="yes" />
+    <?endif?>
+    <?if $(var.UserNotices) != "" ?>
+    <Property Id="USERNOTICES" Secure="yes" Value="$(var.UserNotices)" />
+    <?else?>
+    <Property Id="USERNOTICES" Secure="yes" />
+    <?endif?>
+    <?if $(var.UsbEnforcement) != "" ?>
+    <Property Id="USBENFORCEMENT" Secure="yes" Value="$(var.UsbEnforcement)" />
+    <?else?>
+    <Property Id="USBENFORCEMENT" Secure="yes" />
+    <?endif?>
+    <?if $(var.AutoUpdate) != "" ?>
+    <Property Id="AUTOUPDATE" Secure="yes" Value="$(var.AutoUpdate)" />
+    <?else?>
+    <Property Id="AUTOUPDATE" Secure="yes" />
+    <?endif?>
+    <?if $(var.UpdatePublicKeyFile) != "" ?>
+    <Property Id="UPDATEPUBLICKEYFILE" Secure="yes" Value="$(var.UpdatePublicKeyFile)" />
+    <?else?>
+    <Property Id="UPDATEPUBLICKEYFILE" Secure="yes" />
+    <?endif?>
+    <?if $(var.UpdateSignerThumbprint) != "" ?>
+    <Property Id="UPDATESIGNERTHUMBPRINT" Secure="yes" Value="$(var.UpdateSignerThumbprint)" />
+    <?else?>
+    <Property Id="UPDATESIGNERTHUMBPRINT" Secure="yes" />
+    <?endif?>
+    <!-- The password of the DLP administrator, for removal and for an upgrade by hand. Never logged. -->
+    <Property Id="UNINSTALLPASSWORD" Secure="yes" Hidden="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="UniversityDlp" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATAFOLDER" Name="UniversityDlp" />
+    </StandardDirectory>
+
+    <Feature Id="Agent" Title="University DLP Agent" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="Program" />
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="Settings" />
+      <ComponentRef Id="Data" />
+      <ComponentRef Id="RetiredFiles" />
+    </Feature>
+
+    <ComponentGroup Id="Program" Directory="INSTALLFOLDER">
+      <!-- One program, two services: the agent and its watchdog (SP-02). -->
+      <Component Id="AgentProgram" Guid="E2DC9EE5-7641-4F9A-9B87-078356CB07A7">
+        <File Id="AgentExe" Source="$(var.Dist)\dlp-agent.exe" KeyPath="yes" />
+
+        <ServiceInstall Id="AgentService" Name="UniversityDlpAgent" DisplayName="University DLP Agent"
+                        Description="University DLP: applies the data protection policies of the university on this computer. Monitoring is not hidden; the service is stopped or removed with the password of the DLP administrator."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">
+          <!-- SP-01: restart after a failure: after 1 minute, 1 minute, then every 5 minutes; the count resets daily. -->
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="60" ResetPeriodInDays="1" />
+          <!-- SP-01: the agent itself closes both services to everybody but the system at its first pass (dlp-protect:
+               nobody stops, changes or deletes them without the password of the DLP administrator), and opens them again
+               for an authorised removal. The installer therefore leaves the security descriptor alone. -->
+        </ServiceInstall>
+        <ServiceControl Id="AgentServiceControl" Name="UniversityDlpAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+
+        <ServiceInstall Id="GuardService" Name="UniversityDlpGuard" DisplayName="University DLP Agent Watchdog"
+                        Description="University DLP: restarts the agent when it ends abnormally and reports that."
+                        Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Arguments="--guard" Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
+                              RestartServiceDelayInSeconds="60" ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="GuardServiceControl" Name="UniversityDlpGuard" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- Everything else of the package: the content module, the OCR, the update script, licences. -->
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Dist)\**">
+        <Exclude Files="$(var.Dist)\dlp-agent.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <!-- Settings of the installation, under the names the agent knows; closed to ordinary users (the enrolment
+         token is among them until the agent has registered and removed it). -->
+    <Component Id="Settings" Directory="INSTALLFOLDER" Guid="*">
+      <RegistryKey Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent" ForceCreateOnInstall="yes" ForceDeleteOnUninstall="yes">
+        <PermissionEx Sddl="D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)" />
+        <RegistryValue Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RegistryValue Name="DLP_SERVER_URL" Type="string" Value="[SERVERURL]" />
+        <RegistryValue Name="DLP_ENROLLMENT_TOKEN" Type="string" Value="[ENROLLMENTTOKEN]" />
+        <!-- The certificate authority of the installation, when it was built into the package, lies beside the agent. -->
+        <?if $(var.EmbedServerCa) = "1" ?>
+        <RegistryValue Name="DLP_SERVER_CA_FILE" Type="string" Value="[INSTALLFOLDER]server-ca.pem" />
+        <?else?>
+        <RegistryValue Name="DLP_SERVER_CA_FILE" Type="string" Value="[SERVERCAFILE]" />
+        <?endif?>
+        <RegistryValue Name="DLP_WATCH_DIRECTORIES" Type="string" Value="[WATCHDIRECTORIES]" />
+        <RegistryValue Name="DLP_USER_NOTICES_ENABLED" Type="string" Value="[USERNOTICES]" />
+        <RegistryValue Name="DLP_USB_ENFORCEMENT_ENABLED" Type="string" Value="[USBENFORCEMENT]" />
+        <RegistryValue Name="DLP_AUTO_UPDATE_ENABLED" Type="string" Value="[AUTOUPDATE]" />
+        <?if $(var.EmbedUpdateKey) = "1" ?>
+        <RegistryValue Name="DLP_UPDATE_PUBLIC_KEY_FILE" Type="string" Value="[INSTALLFOLDER]release-public.pem" />
+        <?else?>
+        <RegistryValue Name="DLP_UPDATE_PUBLIC_KEY_FILE" Type="string" Value="[UPDATEPUBLICKEYFILE]" />
+        <?endif?>
+        <RegistryValue Name="DLP_UPDATE_SIGNER_THUMBPRINT" Type="string" Value="[UPDATESIGNERTHUMBPRINT]" />
+      </RegistryKey>
+    </Component>
+
+    <!-- The data of the agent (registration, queue, cached policies, quarantine): the system and administrators only.
+         It stays after removal, as the registration does on the server, until the officer revokes the computer. -->
+    <Component Id="Data" Directory="DATAFOLDER" Guid="*" Permanent="yes">
+      <CreateFolder>
+        <PermissionEx Sddl="D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+      </CreateFolder>
+      <RegistryValue Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent" Name="DataFolder" Type="string" Value="[DATAFOLDER]" KeyPath="yes" />
+    </Component>
+
+    <!-- Files of the agent in C# this one replaces (installed by a script into the same folder). -->
+    <Component Id="RetiredFiles" Directory="INSTALLFOLDER" Guid="*">
+      <RegistryValue Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent" Name="Replaces" Type="string" Value="agent-windows" KeyPath="yes" />
+      <RemoveFile Id="RetiredAgent" Name="UniversityDlp.Agent.*" On="install" />
+      <RemoveFile Id="RetiredLibraries" Name="*.dll" On="install" />
+      <RemoveFile Id="RetiredSettings" Name="*.json" On="install" />
+      <RemoveFile Id="RetiredSymbols" Name="*.pdb" On="install" />
+    </Component>
+
+    <!-- AG-08, SP-01: removal is authorised by the installed agent itself — with the password of the DLP
+         administrator or a permission given for this computer from the console. A refused attempt is reported to
+         the server and the removal stops. The agent stops its services when it authorises. -->
+    <CustomAction Id="AuthorizeRemoval" Directory="INSTALLFOLDER" ExeCommand="&quot;[#AgentExe]&quot; --stop &quot;[UNINSTALLPASSWORD]&quot;"
+                  Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
+    <!-- The same before an older version is taken off for an upgrade by hand. (Updates the agent fetches from the
+         server authorise themselves: they are signed.) -->
+    <CustomAction Id="AuthorizeUpgrade" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]dlp-agent.exe&quot; --stop &quot;[UNINSTALLPASSWORD]&quot;"
+                  Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="AuthorizeRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="AuthorizeUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

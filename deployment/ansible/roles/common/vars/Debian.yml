@@ -1,0 +1,8 @@
+---
+# Ubuntu 24.04
+dlp_os_id: ubuntu-24.04
+dlp_packages: [postgresql, nginx, ufw, python3-apt]
+dlp_nginx_user: www-data
+dlp_postgresql_service: postgresql
+dlp_pg_hba: /etc/postgresql/16/main/pg_hba.conf
+dlp_firewall_kind: ufw

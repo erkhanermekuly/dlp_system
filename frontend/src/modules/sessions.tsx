@@ -53,15 +53,16 @@ import {
 } from '../components/ui';
 import { Viewer } from './watch';
 import { TerminalPlayer, type TerminalEvent } from './terminal-player';
+import { tr } from '../services/i18n';
 
 const duration = (seconds: number) => {
   const minutes = Math.round(seconds / 60);
-  if (minutes < 1) return 'меньше минуты';
-  if (minutes < 60) return `${minutes} мин`;
-  return `${Math.floor(minutes / 60)} ч ${minutes % 60} мин`;
+  if (minutes < 1) return tr("меньше минуты");
+  if (minutes < 60) return tr("{0} мин", minutes);
+  return tr("{0} ч {1} мин", Math.floor(minutes / 60), minutes % 60);
 };
 
-const fromWhere = (session: Row) => [session.client_name, session.client_address].filter(Boolean).join(' · ') || 'локально';
+const fromWhere = (session: Row) => [session.client_name, session.client_address].filter(Boolean).join(' · ') || tr("локально");
 
 /* ------------------------------------------------------------------ a recording */
 
@@ -81,12 +82,12 @@ function TerminalRecording({ session, access, onExpired }: { session: Row; acces
   const data = replay.data;
   return (
     <Stack>
-      {data.truncated && <Note intent="warning">Запись очень длинная: показано начало, примерно 32 МиБ вывода.</Note>}
-      {data.missing > 0 && <Note intent="warning">Часть записи недоступна: файлов не хватает — {data.missing}.</Note>}
+      {data.truncated && <Note intent="warning">{tr("Запись очень длинная: показано начало, примерно 32 МиБ вывода.")}</Note>}
+      {data.missing > 0 && <Note intent="warning">{tr("Часть записи недоступна: файлов не хватает —")} {data.missing}.</Note>}
       {(data.events as TerminalEvent[]).length ? (
         <TerminalPlayer events={data.events as TerminalEvent[]} width={Number(data.width) || 80} height={Number(data.height) || 24} startedAt={String(data.started_at)} />
       ) : (
-        <EmptyState title="Вывода терминала нет" hint="Сеанс без терминала (передача файлов, команда без интерактивного входа) или запись ещё не дошла с сервера." />
+        <EmptyState title={tr("Вывода терминала нет")} hint={tr("Сеанс без терминала (передача файлов, команда без интерактивного входа) или запись ещё не дошла с сервера.")} />
       )}
     </Stack>
   );
@@ -99,25 +100,25 @@ function Recording({ session }: { session: Row }) {
   const [access, setAccess] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => setAccess(''), [session.id]);
-  if (session.purged_at) return <EmptyState title="Запись удалена" hint={`Срок хранения истёк: запись удалена ${formatDateTime(session.purged_at)}. Сведения о входе сохраняются.`} />;
+  if (session.purged_at) return <EmptyState title={tr("Запись удалена")} hint={tr("Срок хранения истёк: запись удалена {0}. Сведения о входе сохраняются.", formatDateTime(session.purged_at))} />;
   const recorded = session.kind === 'terminal' ? session.terminal_parts > 0 : session.frames > 0;
   if (!recorded) {
     return (
       <EmptyState
-        title="Записи пока нет"
+        title={tr("Записи пока нет")}
         hint={
           session.unrecorded
-            ? 'Регистратор сеансов для этого входа не запускался: о входе известно от модуля PAM, вывод не записывался.'
+            ? tr("Регистратор сеансов для этого входа не запускался: о входе известно от модуля PAM, вывод не записывался.")
             : session.status === 'open'
-            ? 'Вход зафиксирован; снимки или вывод терминала приходят с сервера в течение нескольких секунд.'
-            : 'По этому сеансу на сервер ничего не поступило: вход без экрана или терминала, либо запись не велась.'
+            ? tr("Вход зафиксирован; снимки или вывод терминала приходят с сервера в течение нескольких секунд.")
+            : tr("По этому сеансу на сервер ничего не поступило: вход без экрана или терминала, либо запись не велась.")
         }
       />
     );
   }
   const expired = () => {
     setAccess('');
-    notify('Время просмотра истекло. Укажите основание ещё раз.', 'warning');
+    notify(tr("Время просмотра истекло. Укажите основание ещё раз."), 'warning');
   };
   if (access) {
     return session.kind === 'terminal' ? (
@@ -128,7 +129,7 @@ function Recording({ session }: { session: Row }) {
           id: session.id,
           timeline: `/server-sessions/${session.id}/timeline`,
           picture: (frame) => '/server-session-frames/' + frame,
-          totalLabel: 'Всего снимков сеанса',
+          totalLabel: tr("Всего снимков сеанса"),
           total: session.frames,
         }}
         access={access}
@@ -152,15 +153,17 @@ function Recording({ session }: { session: Row }) {
         }
       }}
     >
-      <Note intent="warning" title="Просмотр записи фиксируется">
-        Укажите, зачем вы открываете запись сеанса. Ваше имя и основание попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.
+      <Note intent="warning" title={tr("Просмотр записи фиксируется")}>
+        
+        {tr("Укажите, зачем вы открываете запись сеанса. Ваше имя и основание попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.")}
       </Note>
-      <Field label="Основание просмотра" required>
-        <Textarea name="reason" required minLength={10} maxLength={1000} placeholder="Например: проверка изменений в Active Directory по заявке руководителя" />
+      <Field label={tr("Основание просмотра")} required>
+        <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка изменений в Active Directory по заявке руководителя")} />
       </Field>
       <div>
         <Button appearance="primary" type="submit" icon={<EyeOutlined />} disabled={busy}>
-          Открыть запись
+          
+          {tr("Открыть запись")}
         </Button>
       </div>
     </form>
@@ -170,14 +173,14 @@ function Recording({ session }: { session: Row }) {
 function AccessLog({ sessionId }: { sessionId: string }) {
   const log = useLoader<Row[]>(() => api(`/server-sessions/${sessionId}/access-log`), [sessionId]);
   const columns: Column<Row>[] = [
-    { key: 'viewer', title: 'Кто открывал', render: (entry) => <Cell primary={entry.viewer} secondary={formatDateTime(entry.opened_at)} />, width: '200px' },
-    { key: 'reason', title: 'Основание', render: (entry) => entry.reason },
-    { key: 'items', title: 'Просмотрено', render: (entry) => formatNumber(entry.frames_viewed), width: '130px' },
+    { key: 'viewer', title: tr("Кто открывал"), render: (entry) => <Cell primary={entry.viewer} secondary={formatDateTime(entry.opened_at)} />, width: '200px' },
+    { key: 'reason', title: tr("Основание"), render: (entry) => entry.reason },
+    { key: 'items', title: tr("Просмотрено"), render: (entry) => formatNumber(entry.frames_viewed), width: '130px' },
   ];
   return (
     <Stack>
       <ErrorBar message={log.error} onRetry={log.reload} />
-      <DataTable label="Журнал просмотров записи" columns={columns} rows={log.data ?? []} rowKey={(row) => row.id} loading={log.loading} empty={<EmptyState title="Запись никто не открывал" />} />
+      <DataTable label={tr("Журнал просмотров записи")} columns={columns} rows={log.data ?? []} rowKey={(row) => row.id} loading={log.loading} empty={<EmptyState title={tr("Запись никто не открывал")} />} />
     </Stack>
   );
 }
@@ -193,7 +196,7 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
   useEffect(() => setTab('session'), [sessionId]);
 
   return (
-    <SideSheet title={data ? `${data.hostname} · ${data.account}` : 'Сеанс'} size="large" onClose={onClose} step={step}>
+    <SideSheet title={data ? `${data.hostname} · ${data.account}` : tr("Сеанс")} size="large" onClose={onClose} step={step}>
       <ErrorBar message={session.error} onRetry={session.reload} />
       {!data && !session.error && <Busy />}
       {data && (
@@ -202,60 +205,61 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
             <Actions>
               <StatusBadge value={data.status} labels={sessionStatusLabel} tones={sessionStatusTone} />
               <ToneBadge tone="informative">{sessionProtocolLabel[data.protocol] ?? data.protocol}</ToneBadge>
-              {data.privileged && <ToneBadge tone="warning">Привилегированная учётная запись</ToneBadge>}
+              {data.privileged && <ToneBadge tone="warning">{tr("Привилегированная учётная запись")}</ToneBadge>}
             </Actions>
-            {can('watch') && <Button onClick={() => setAttach(true)}>{data.incident_id ? 'Сменить инцидент…' : 'Привязать инцидент…'}</Button>}
+            {can('watch') && <Button onClick={() => setAttach(true)}>{data.incident_id ? tr("Сменить инцидент…") : tr("Привязать инцидент…")}</Button>}
           </div>
           <TabList selectedValue={tab} onTabSelect={(_, chosen) => setTab(chosen.value)}>
-            <Tab value="session">Сеанс</Tab>
-            {can('recordings') && <Tab value="recording">{data.kind === 'terminal' ? 'Запись терминала' : 'Запись экрана'}</Tab>}
-            <Tab value="log">Журнал просмотров</Tab>
+            <Tab value="session">{tr("Сеанс")}</Tab>
+            {can('recordings') && <Tab value="recording">{data.kind === 'terminal' ? tr("Запись терминала") : tr("Запись экрана")}</Tab>}
+            <Tab value="log">{tr("Журнал просмотров")}</Tab>
           </TabList>
           {tab === 'session' && (
             <Stack>
               {data.unrecorded === 'no_recorder' && (
-                <Note intent="error" title="Вход мимо записи">
-                  Модуль PAM сервера сообщил об этом входе по SSH, но регистратор сеанса не запустился, и вывод терминала не записан. Так бывает, если
-                  у учётной записи не назначена оболочка входа dlp-shell и пользователь изменил файл запуска своей оболочки (~/.bashrc, ~/.zshenv),
-                  или если служба регистратора была остановлена. Проверьте, кто и зачем это сделал.
+                <Note intent="error" title={tr("Вход мимо записи")}>
+                  
+                  {tr("Модуль PAM сервера сообщил об этом входе по SSH, но регистратор сеанса не запустился, и вывод терминала не записан. Так бывает, если у учётной записи не назначена оболочка входа dlp-shell и пользователь изменил файл запуска своей оболочки (~/.bashrc, ~/.zshenv), или если служба регистратора была остановлена. Проверьте, кто и зачем это сделал.")}
                 </Note>
               )}
               {data.unrecorded === 'own_command' && (
-                <Note intent="info" title="Своя команда sshd">
-                  Для этой учётной записи sshd выполняет свою команду ({data.detail}), регистратор сеанса не запускается. Так задано в настройке sshd
-                  сервера (например, вход только для передачи файлов).
+                <Note intent="info" title={tr("Своя команда sshd")}>
+                  
+                  {tr("Для этой учётной записи sshd выполняет свою команду (")}{data.detail}{tr("), регистратор сеанса не запускается. Так задано в настройке sshd сервера (например, вход только для передачи файлов).")}
                 </Note>
               )}
               {data.unrecorded === 'no_shell' && (
-                <Note intent="info" title="Учётная запись без оболочки">
-                  Вход прошёл проверку, но у учётной записи нет оболочки ({data.detail}): работать на сервере она не может.
+                <Note intent="info" title={tr("Учётная запись без оболочки")}>
+                  
+                  {tr("Вход прошёл проверку, но у учётной записи нет оболочки (")}{data.detail}{tr("): работать на сервере она не может.")}
                 </Note>
               )}
               {data.status === 'lost' && (
-                <Note intent="error" title="Запись прервана">
-                  Сервер перестал сообщать о сеансе: агент или регистратор остановлен, сервер выключен или недоступен по сети. Проверьте, кто и зачем это сделал.
+                <Note intent="error" title={tr("Запись прервана")}>
+                  
+                  {tr("Сервер перестал сообщать о сеансе: агент или регистратор остановлен, сервер выключен или недоступен по сети. Проверьте, кто и зачем это сделал.")}
                 </Note>
               )}
               <KeyValues
                 items={[
-                  ['Сеанс', data.number],
-                  ['Сервер', `${data.hostname}${data.os ? ' · ' + data.os : ''}`],
-                  ['Учётная запись', data.username],
-                  ['Способ входа', sessionProtocolLabel[data.protocol] ?? data.protocol],
+                  [tr("Сеанс"), data.number],
+                  [tr("Сервер"), `${data.hostname}${data.os ? ' · ' + data.os : ''}`],
+                  [tr("Учётная запись"), data.username],
+                  [tr("Способ входа"), sessionProtocolLabel[data.protocol] ?? data.protocol],
                   ...(data.protocol === 'ssh'
                     ? ([
-                        ['Команда', data.command || 'вход в оболочку'],
-                        ['Терминал', data.terminal ? 'есть' : 'нет: записан вывод команды как текст'],
+                        [tr("Команда"), data.command || tr("вход в оболочку")],
+                        [tr("Терминал"), data.terminal ? tr("есть") : tr("нет: записан вывод команды как текст")],
                       ] as [string, string][])
                     : []),
-                  ['Откуда', fromWhere(data)],
-                  ['Начало', formatDateTime(data.started_at)],
-                  ['Окончание', data.ended_at ? `${formatDateTime(data.ended_at)} · ${sessionEndLabel[data.end_reason] ?? data.end_reason}` : 'сеанс идёт'],
-                  ['Длительность', duration(data.duration_seconds)],
-                  ['Последняя связь', relativeTime(data.last_seen)],
-                  ['Записано', data.unrecorded ? 'запись не велась' : data.kind === 'terminal' ? `${formatNumber(data.terminal_parts)} частей вывода · ${formatBytes(data.bytes)}` : `${formatNumber(data.frames)} снимков · ${formatBytes(data.bytes)}`],
+                  [tr("Откуда"), fromWhere(data)],
+                  [tr("Начало"), formatDateTime(data.started_at)],
+                  [tr("Окончание"), data.ended_at ? `${formatDateTime(data.ended_at)} · ${sessionEndLabel[data.end_reason] ?? data.end_reason}` : tr("сеанс идёт")],
+                  [tr("Длительность"), duration(data.duration_seconds)],
+                  [tr("Последняя связь"), relativeTime(data.last_seen)],
+                  [tr("Записано"), data.unrecorded ? tr("запись не велась") : data.kind === 'terminal' ? tr("{0} частей вывода · {1}", formatNumber(data.terminal_parts), formatBytes(data.bytes)) : tr("{0} снимков · {1}", formatNumber(data.frames), formatBytes(data.bytes))],
                   [
-                    'Инцидент',
+                    tr("Инцидент"),
                     data.incident_id ? (
                       <Link key="incident" href={'#/incidents?open=' + data.incident_id}>
                         {data.incident_number} · {incidentStatusLabel[data.incident_status] ?? data.incident_status}
@@ -264,10 +268,10 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
                       ''
                     ),
                   ],
-                  ['Запись удалена', data.purged_at ? formatDateTime(data.purged_at) : ''],
+                  [tr("Запись удалена"), data.purged_at ? formatDateTime(data.purged_at) : ''],
                 ]}
               />
-              <Caption1>Запись сеанса, привязанного к подтверждённому инциденту, не удаляется по сроку хранения.</Caption1>
+              <Caption1>{tr("Запись сеанса, привязанного к подтверждённому инциденту, не удаляется по сроку хранения.")}</Caption1>
             </Stack>
           )}
           {tab === 'recording' && <Recording session={data} />}
@@ -276,7 +280,7 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
       )}
       {data && attach && (
         <Modal
-          title="Инцидент сеанса"
+          title={tr("Инцидент сеанса")}
           onClose={() => setAttach(false)}
           onSubmit={async (target) => {
             setBusy(true);
@@ -285,7 +289,7 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
               setAttach(false);
               await session.reload();
               onChanged();
-              notify('Инцидент привязан к сеансу', 'success');
+              notify(tr("Инцидент привязан к сеансу"), 'success');
             } catch (problem) {
               notify((problem as Error).message, 'error');
             } finally {
@@ -294,13 +298,14 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Привязать
+              
+              {tr("Привязать")}
             </Button>
           }
         >
-          <Field label="Инцидент" required>
+          <Field label={tr("Инцидент")} required>
             <Select name="incident_id" required defaultValue={data.incident_id ?? ''} key={incidents.data?.length ?? 0}>
-              <option value="">Выберите инцидент</option>
+              <option value="">{tr("Выберите инцидент")}</option>
               {(incidents.data ?? []).map((incident) => (
                 <option key={incident.id} value={incident.id}>
                   {incident.number} · {incident.title} · {incident.hostname}
@@ -317,30 +322,30 @@ function SessionSheet({ sessionId, onClose, onChanged, step }: { sessionId: stri
 /* ------------------------------------------------------------------ the list of sessions */
 
 const sessionColumns: Column<Row>[] = [
-  { key: 'server', title: 'Сервер', render: (s) => <Cell primary={s.hostname} secondary={s.os || s.number} />, sort: (s) => s.hostname },
+  { key: 'server', title: tr("Сервер"), render: (s) => <Cell primary={s.hostname} secondary={s.os || s.number} />, sort: (s) => s.hostname },
   {
     key: 'who',
-    title: 'Кто вошёл',
-    render: (s) => <Cell primary={s.account} secondary={s.privileged ? 'привилегированная учётная запись' : s.username} />,
+    title: tr("Кто вошёл"),
+    render: (s) => <Cell primary={s.account} secondary={s.privileged ? tr("привилегированная учётная запись") : s.username} />,
     sort: (s) => s.account,
   },
-  { key: 'how', title: 'Как и откуда', render: (s) => <Cell primary={sessionProtocolLabel[s.protocol] ?? s.protocol} secondary={fromWhere(s)} />, width: '190px' },
+  { key: 'how', title: tr("Как и откуда"), render: (s) => <Cell primary={sessionProtocolLabel[s.protocol] ?? s.protocol} secondary={fromWhere(s)} />, width: '190px' },
   {
     key: 'when',
-    title: 'Начало',
+    title: tr("Начало"),
     render: (s) => <Cell primary={formatDateTime(s.started_at, true)} secondary={duration(s.duration_seconds)} />,
     sort: (s) => s.started_at,
     width: '150px',
   },
   {
     key: 'status',
-    title: 'Состояние',
+    title: tr("Состояние"),
     render: (s) => (
       <Actions>
         <StatusBadge value={s.status} labels={sessionStatusLabel} tones={sessionStatusTone} />
-        {s.unrecorded === 'no_recorder' && <ToneBadge tone="danger">Мимо записи</ToneBadge>}
-        {s.unrecorded === 'own_command' && <ToneBadge tone="informative">Своя команда sshd</ToneBadge>}
-        {s.unrecorded === 'no_shell' && <ToneBadge tone="subtle">Без оболочки</ToneBadge>}
+        {s.unrecorded === 'no_recorder' && <ToneBadge tone="danger">{tr("Мимо записи")}</ToneBadge>}
+        {s.unrecorded === 'own_command' && <ToneBadge tone="informative">{tr("Своя команда sshd")}</ToneBadge>}
+        {s.unrecorded === 'no_shell' && <ToneBadge tone="subtle">{tr("Без оболочки")}</ToneBadge>}
       </Actions>
     ),
     sort: (s) => s.status,
@@ -348,16 +353,16 @@ const sessionColumns: Column<Row>[] = [
   },
   {
     key: 'recorded',
-    title: 'Запись',
+    title: tr("Запись"),
     render: (s) =>
       s.purged_at ? (
-        <Muted>удалена</Muted>
+        <Muted>{tr("удалена")}</Muted>
       ) : s.unrecorded ? (
-        <Muted>не велась</Muted>
+        <Muted>{tr("не велась")}</Muted>
       ) : s.kind === 'terminal' ? (
-        s.terminal_parts ? `терминал · ${formatBytes(s.bytes)}` : '—'
+        s.terminal_parts ? tr("терминал · {0}", formatBytes(s.bytes)) : '—'
       ) : s.frames ? (
-        `${formatNumber(s.frames)} снимков`
+        tr("{0} снимков", formatNumber(s.frames))
       ) : (
         '—'
       ),
@@ -394,42 +399,44 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
       {settings && !settings.active && (
         <Note
           intent="warning"
-          title="Запись сеансов выключена"
+          title={tr("Запись сеансов выключена")}
           actions={
             can('watch_approve') && (
               <Button size="small" onClick={onRules}>
-                Открыть настройки
+                
+                {tr("Открыть настройки")}
               </Button>
             )
           }
         >
-          Входы администраторов на защищаемые серверы фиксируются и записываются, когда запись включена в настройках.
+          
+          {tr("Входы администраторов на защищаемые серверы фиксируются и записываются, когда запись включена в настройках.")}
         </Note>
       )}
       <Panel
         flush
         lead={
           <QuickFilters
-            label="Вид списка сеансов"
+            label={tr("Вид списка сеансов")}
             value={view}
             onChange={setView}
             options={[
-              { value: 'open', label: 'Сейчас на серверах', count: views.open.length },
-              { value: 'lost', label: 'Запись прервана', count: views.lost.length },
-              { value: 'unrecorded', label: 'Мимо записи', count: views.unrecorded.length },
-              { value: 'all', label: 'Все входы', count: views.all.length },
+              { value: 'open', label: tr("Сейчас на серверах"), count: views.open.length },
+              { value: 'lost', label: tr("Запись прервана"), count: views.lost.length },
+              { value: 'unrecorded', label: tr("Мимо записи"), count: views.unrecorded.length },
+              { value: 'all', label: tr("Все входы"), count: views.all.length },
             ]}
           />
         }
         actions={
           <Filters>
-            <Search placeholder="Сервер, учётная запись, адрес" value={search} onChange={setSearch} />
+            <Search placeholder={tr("Сервер, учётная запись, адрес")} value={search} onChange={setSearch} />
             <RefreshButton onClick={reload} />
           </Filters>
         }
       >
         <DataTable
-          label="Сеансы на серверах"
+          label={tr("Сеансы на серверах")}
           columns={sessionColumns}
           rows={views[view] ?? views.all}
           rowKey={(row) => row.id}
@@ -439,8 +446,8 @@ function Sessions({ settings, onRules }: { settings: Row | undefined; onRules: (
           loading={list.loading}
           empty={
             <EmptyState
-              title={list.data?.length ? 'В этом виде сеансов нет' : 'Входов на защищаемые серверы пока не было'}
-              hint={list.data?.length ? 'Выберите другой вид.' : 'Отметьте серверы на вкладке «Серверы»: каждый вход на них появится здесь сразу.'}
+              title={list.data?.length ? tr("В этом виде сеансов нет") : tr("Входов на защищаемые серверы пока не было")}
+              hint={list.data?.length ? tr("Выберите другой вид.") : tr("Отметьте серверы на вкладке «Серверы»: каждый вход на них появится здесь сразу.")}
             />
           }
         />
@@ -474,23 +481,23 @@ function Servers() {
     }
   };
   const columns: Column<Row>[] = [
-    { key: 'host', title: 'Сервер', render: (s) => <Cell primary={s.hostname} secondary={s.os} />, sort: (s) => s.hostname },
+    { key: 'host', title: tr("Сервер"), render: (s) => <Cell primary={s.hostname} secondary={s.os} />, sort: (s) => s.hostname },
     {
       key: 'recorder',
-      title: 'Запись',
+      title: tr("Запись"),
       render: (s) =>
         s.recorder === 'session.screen' ? (
-          <ToneBadge tone="success">Экран (агент Windows)</ToneBadge>
+          <ToneBadge tone="success">{tr("Экран (агент Windows)")}</ToneBadge>
         ) : s.recorder === 'session.terminal' ? (
-          <ToneBadge tone="success">Терминал SSH</ToneBadge>
+          <ToneBadge tone="success">{tr("Терминал SSH")}</ToneBadge>
         ) : (
-          <ToneBadge tone="warning">Не умеет записывать</ToneBadge>
+          <ToneBadge tone="warning">{tr("Не умеет записывать")}</ToneBadge>
         ),
       width: '200px',
     },
-    { key: 'seen', title: 'Связь', render: (s) => relativeTime(s.last_seen), sort: (s) => s.last_seen, width: '130px' },
-    { key: 'sessions', title: 'Сеансов', render: (s) => <Cell primary={formatNumber(s.sessions)} secondary={s.open_sessions ? `сейчас ${s.open_sessions}` : ''} />, sort: (s) => s.sessions, width: '110px' },
-    { key: 'comment', title: 'Зачем записывается', render: (s) => <Cell primary={s.comment} secondary={`${s.added_by} · ${formatDateTime(s.added_at, true)}`} /> },
+    { key: 'seen', title: tr("Связь"), render: (s) => relativeTime(s.last_seen), sort: (s) => s.last_seen, width: '130px' },
+    { key: 'sessions', title: tr("Сеансов"), render: (s) => <Cell primary={formatNumber(s.sessions)} secondary={s.open_sessions ? tr("сейчас {0}", s.open_sessions) : ''} />, sort: (s) => s.sessions, width: '110px' },
+    { key: 'comment', title: tr("Зачем записывается"), render: (s) => <Cell primary={s.comment} secondary={`${s.added_by} · ${formatDateTime(s.added_at, true)}`} /> },
     {
       key: 'actions',
       title: '',
@@ -498,7 +505,8 @@ function Servers() {
       render: (s) =>
         can('watch_approve') && (
           <Button size="small" onClick={() => setRemove(s)}>
-            Снять с записи
+            
+            {tr("Снять с записи")}
           </Button>
         ),
     },
@@ -507,48 +515,50 @@ function Servers() {
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note>
-        На сервере Windows записывает агент (служба), на сервере Linux — регистратор сеансов SSH. Если в столбце «Запись» стоит «Не умеет записывать», установите на сервер агент 0.5.0 или регистратор
-        и дождитесь его связи с сервером DLP.
+        
+        {tr("На сервере Windows записывает агент (служба), на сервере Linux — регистратор сеансов SSH. Если в столбце «Запись» стоит «Не умеет записывать», установите на сервер агент 0.5.0 или регистратор и дождитесь его связи с сервером DLP.")}
       </Note>
       <Panel
         flush
-        title="Защищаемые серверы"
+        title={tr("Защищаемые серверы")}
         count={list.data?.length}
         actions={
           can('watch_approve') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
-              Добавить сервер
+              
+              {tr("Добавить сервер")}
             </Button>
           )
         }
       >
         <DataTable
-          label="Защищаемые серверы"
+          label={tr("Защищаемые серверы")}
           columns={columns}
           rows={list.data ?? []}
           rowKey={(row) => row.endpoint_id}
           loading={list.loading}
-          empty={<EmptyState title="Серверы не отмечены" hint="Выберите серверы из реестра устройств: входы на них будут записываться." />}
+          empty={<EmptyState title={tr("Серверы не отмечены")} hint={tr("Выберите серверы из реестра устройств: входы на них будут записываться.")} />}
         />
       </Panel>
       {add && (
         <Modal
-          title="Записывать входы на сервер"
+          title={tr("Записывать входы на сервер")}
           onClose={() => setAdd(false)}
           onSubmit={(target) => {
             const values = formValues(target);
-            void act(() => api('/server-sessions/servers', 'POST', values), 'Сервер взят под запись', () => setAdd(false));
+            void act(() => api('/server-sessions/servers', 'POST', values), tr("Сервер взят под запись"), () => setAdd(false));
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Добавить
+              
+              {tr("Добавить")}
             </Button>
           }
         >
           <Stack>
-            <Field label="Сервер из реестра устройств" required>
+            <Field label={tr("Сервер из реестра устройств")} required>
               <Select name="endpoint_id" required key={endpoints.data?.length ?? 0}>
-                <option value="">Выберите сервер</option>
+                <option value="">{tr("Выберите сервер")}</option>
                 {(endpoints.data ?? [])
                   .filter((endpoint) => endpoint.registered !== false && !listed.has(endpoint.id))
                   .map((endpoint) => (
@@ -559,7 +569,7 @@ function Servers() {
                   ))}
               </Select>
             </Field>
-            <Field label="Зачем записывается" required hint="Например: «Контроллер домена» или «Сервер базы данных приёмной комиссии».">
+            <Field label={tr("Зачем записывается")} required hint={tr("Например: «Контроллер домена» или «Сервер базы данных приёмной комиссии».")}>
               <Input name="comment" required minLength={5} maxLength={500} />
             </Field>
           </Stack>
@@ -567,20 +577,21 @@ function Servers() {
       )}
       {remove && (
         <Modal
-          title={`Снять с записи ${remove.hostname}`}
+          title={tr("Снять с записи {0}", remove.hostname)}
           onClose={() => setRemove(null)}
           onSubmit={(target) =>
-            void act(() => api(`/server-sessions/servers/${remove.endpoint_id}/remove`, 'POST', { reason: formValues(target).reason }), 'Сервер снят с записи', () => setRemove(null))
+            void act(() => api(`/server-sessions/servers/${remove.endpoint_id}/remove`, 'POST', { reason: formValues(target).reason }), tr("Сервер снят с записи"), () => setRemove(null))
           }
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Снять с записи
+              
+              {tr("Снять с записи")}
             </Button>
           }
         >
           <Stack>
-            <Note>Идущие сеансы на этом сервере будут завершены в журнале, новые входы записываться не будут. Уже сделанные записи хранятся до конца срока.</Note>
-            <Field label="Основание" required>
+            <Note>{tr("Идущие сеансы на этом сервере будут завершены в журнале, новые входы записываться не будут. Уже сделанные записи хранятся до конца срока.")}</Note>
+            <Field label={tr("Основание")} required>
               <Textarea name="reason" required minLength={5} maxLength={1000} />
             </Field>
           </Stack>
@@ -613,9 +624,9 @@ function Accounts({ settings }: { settings: Row | undefined }) {
     }
   };
   const columns: Column<Row>[] = [
-    { key: 'account', title: 'Учётная запись', render: (a) => <Cell primary={a.account} secondary={a.name} />, sort: (a) => a.account },
-    { key: 'comment', title: 'Комментарий', render: (a) => a.comment || '—' },
-    { key: 'added', title: 'Внёс', render: (a) => <Cell primary={a.added_by} secondary={formatDateTime(a.added_at, true)} />, width: '170px' },
+    { key: 'account', title: tr("Учётная запись"), render: (a) => <Cell primary={a.account} secondary={a.name} />, sort: (a) => a.account },
+    { key: 'comment', title: tr("Комментарий"), render: (a) => a.comment || '—' },
+    { key: 'added', title: tr("Внёс"), render: (a) => <Cell primary={a.added_by} secondary={formatDateTime(a.added_at, true)} />, width: '170px' },
     {
       key: 'actions',
       title: '',
@@ -623,10 +634,11 @@ function Accounts({ settings }: { settings: Row | undefined }) {
       render: (a) =>
         can('watch_approve') &&
         (a.account === own ? (
-          <Muted>своя учётная запись</Muted>
+          <Muted>{tr("своя учётная запись")}</Muted>
         ) : (
           <Button size="small" onClick={() => setRemove(a)}>
-            Исключить
+            
+            {tr("Исключить")}
           </Button>
         )),
     },
@@ -636,62 +648,66 @@ function Accounts({ settings }: { settings: Row | undefined }) {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note>
         {settings?.scope === 'privileged'
-          ? 'Сейчас записываются только входы этих учётных записей.'
-          : 'Сейчас записываются входы всех учётных записей на защищаемые серверы; перечень отмечает привилегированные входы в списке сеансов.'}{' '}
-        Имя указывается без домена: «KAZUTB\\a.ivanov» и «a.ivanov@kaztbu.edu.kz» — одна учётная запись.
+          ? tr("Сейчас записываются только входы этих учётных записей.")
+          : tr("Сейчас записываются входы всех учётных записей на защищаемые серверы; перечень отмечает привилегированные входы в списке сеансов.")}{' '}
+        
+        {tr("Имя указывается без домена: «KAZUTB\\\\a.ivanov» и «a.ivanov@kaztbu.edu.kz» — одна учётная запись.")}
       </Note>
       <Panel
         flush
-        title="Привилегированные учётные записи"
+        title={tr("Привилегированные учётные записи")}
         count={list.data?.length}
         actions={
           can('watch_approve') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
-              Добавить учётную запись
+              
+              {tr("Добавить учётную запись")}
             </Button>
           )
         }
       >
-        <DataTable label="Привилегированные учётные записи" columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title="Перечень пуст" />} />
+        <DataTable label={tr("Привилегированные учётные записи")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Перечень пуст")} />} />
       </Panel>
       {add && (
         <Modal
-          title="Привилегированная учётная запись"
+          title={tr("Привилегированная учётная запись")}
           onClose={() => setAdd(false)}
-          onSubmit={(target) => void act(() => api('/server-sessions/accounts', 'POST', formValues(target)), 'Учётная запись внесена в перечень', () => setAdd(false))}
+          onSubmit={(target) => void act(() => api('/server-sessions/accounts', 'POST', formValues(target)), tr("Учётная запись внесена в перечень"), () => setAdd(false))}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Добавить
+              
+              {tr("Добавить")}
             </Button>
           }
         >
           <FormGrid>
-            <Field label="Учётная запись" required hint="Windows или Linux, например a.ivanov, administrator, root.">
+            <Field label={tr("Учётная запись")} required hint={tr("Windows или Linux, например a.ivanov, administrator, root.")}>
               <Input name="account" required maxLength={200} />
             </Field>
-            <Field label="Кто это">
-              <Input name="name" maxLength={200} placeholder="Фамилия И. О., должность" />
+            <Field label={tr("Кто это")}>
+              <Input name="name" maxLength={200} placeholder={tr("Фамилия И. О., должность")} />
             </Field>
-            <Field label="Комментарий">
-              <Input name="comment" maxLength={500} placeholder="Например: группа Domain Admins" />
+            <Field label={tr("Комментарий")}>
+              <Input name="comment" maxLength={500} placeholder={tr("Например: группа Domain Admins")} />
             </Field>
           </FormGrid>
         </Modal>
       )}
       {remove && (
         <Modal
-          title={`Исключить ${remove.account}`}
+          title={tr("Исключить {0}", remove.account)}
           onClose={() => setRemove(null)}
           onSubmit={(target) =>
-            void act(() => api(`/server-sessions/accounts/${remove.id}/remove`, 'POST', { reason: formValues(target).reason }), 'Учётная запись исключена из перечня', () => setRemove(null))
+            void act(() => api(`/server-sessions/accounts/${remove.id}/remove`, 'POST', { reason: formValues(target).reason }), tr("Учётная запись исключена из перечня"), () => setRemove(null))
           }
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Исключить
+              
+              {tr("Исключить")}
             </Button>
           }
         >
-          <Field label="Основание" required>
+          <Field label={tr("Основание")} required>
             <Textarea name="reason" required minLength={5} maxLength={1000} />
           </Field>
         </Modal>
@@ -718,7 +734,7 @@ function Rules({ settings }: { settings: Loader<Row> }) {
   }
   return (
     <Stack>
-      <Panel title="Настройки записи сеансов на серверах" description={data.recorded_by ? `Изменил ${data.recorded_by} · ${formatDateTime(data.recorded_at)}` : 'Запись выключена: включите её здесь'}>
+      <Panel title={tr("Настройки записи сеансов на серверах")} description={data.recorded_by ? tr("Изменил {0} · {1}", data.recorded_by, formatDateTime(data.recorded_at)) : tr("Запись выключена: включите её здесь")}>
         <form
           className={form}
           key={data.recorded_at}
@@ -736,7 +752,7 @@ function Rules({ settings }: { settings: Loader<Row> }) {
                 notify_email: 'notify_email' in values,
               });
               await settings.reload();
-              notify('Настройки записи сеансов сохранены', 'success');
+              notify(tr("Настройки записи сеансов сохранены"), 'success');
             } catch (problem) {
               notify((problem as Error).message, 'error');
             } finally {
@@ -744,31 +760,32 @@ function Rules({ settings }: { settings: Loader<Row> }) {
             }
           }}
         >
-          <Checkbox name="enabled" label="Записывать входы на защищаемые серверы" defaultChecked={data.enabled} disabled={!editable} />
+          <Checkbox name="enabled" label={tr("Записывать входы на защищаемые серверы")} defaultChecked={data.enabled} disabled={!editable} />
           <FormGrid>
-            <Field label="Кого записывать">
+            <Field label={tr("Кого записывать")}>
               <Select name="scope" defaultValue={data.scope} disabled={!editable}>
-                <option value="all">Всех, кто входит на защищаемые серверы</option>
-                <option value="privileged">Только привилегированные учётные записи</option>
+                <option value="all">{tr("Всех, кто входит на защищаемые серверы")}</option>
+                <option value="privileged">{tr("Только привилегированные учётные записи")}</option>
               </Select>
             </Field>
-            <Field label="Интервал снимков экрана, секунд" hint="От 2 до 300; для RDP и консоли Windows.">
+            <Field label={tr("Интервал снимков экрана, секунд")} hint={tr("От 2 до 300; для RDP и консоли Windows.")}>
               <Input name="interval_seconds" type="number" min={2} max={300} defaultValue={data.interval_seconds} required disabled={!editable} />
             </Field>
-            <Field label="Хранить записи, дней" hint="От 7 до 365. Запись сеанса с подтверждённым инцидентом не удаляется.">
+            <Field label={tr("Хранить записи, дней")} hint={tr("От 7 до 365. Запись сеанса с подтверждённым инцидентом не удаляется.")}>
               <Input name="retention_days" type="number" min={7} max={365} defaultValue={data.retention_days} required disabled={!editable} />
             </Field>
           </FormGrid>
-          <Checkbox name="show_indicator" label="Показывать администратору на сервере Windows признак записи экрана" defaultChecked={data.show_indicator} disabled={!editable} />
-          <Checkbox name="notify_email" label="Сообщать письмом сотрудникам ИБ о каждом входе и о прерванной записи" defaultChecked={data.notify_email} disabled={!editable} />
+          <Checkbox name="show_indicator" label={tr("Показывать администратору на сервере Windows признак записи экрана")} defaultChecked={data.show_indicator} disabled={!editable} />
+          <Checkbox name="notify_email" label={tr("Сообщать письмом сотрудникам ИБ о каждом входе и о прерванной записи")} defaultChecked={data.notify_email} disabled={!editable} />
           {editable ? (
             <div>
               <Button appearance="primary" type="submit" disabled={busy}>
-                Сохранить
+                
+                {tr("Сохранить")}
               </Button>
             </div>
           ) : (
-            <Muted>Настройки меняет администратор.</Muted>
+            <Muted>{tr("Настройки меняет администратор.")}</Muted>
           )}
         </form>
       </Panel>
@@ -781,12 +798,12 @@ export function SessionsPage() {
   const [tab, setTab] = useState(['servers', 'accounts', 'rules'].includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'sessions');
   const settings = useLoader<Row>(() => api('/server-sessions/settings'), []);
   return (
-    <Page title="Сеансы на серверах" description="Каждый вход администратора на защищаемый сервер — по RDP, с консоли или по SSH — фиксируется сразу и записывается.">
+    <Page title={tr("Сеансы на серверах")} description={tr("Каждый вход администратора на защищаемый сервер — по RDP, с консоли или по SSH — фиксируется сразу и записывается.")}>
       <TabList selectedValue={tab} onTabSelect={(_, chosen) => setTab(chosen.value)}>
-        <Tab value="sessions">Сеансы</Tab>
-        <Tab value="servers">Серверы</Tab>
-        <Tab value="accounts">Учётные записи</Tab>
-        <Tab value="rules">Настройки</Tab>
+        <Tab value="sessions">{tr("Сеансы")}</Tab>
+        <Tab value="servers">{tr("Серверы")}</Tab>
+        <Tab value="accounts">{tr("Учётные записи")}</Tab>
+        <Tab value="rules">{tr("Настройки")}</Tab>
       </TabList>
       {tab === 'sessions' && <Sessions settings={settings.data} onRules={() => setTab('rules')} />}
       {tab === 'servers' && <Servers />}

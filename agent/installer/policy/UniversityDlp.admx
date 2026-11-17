@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Group policy settings of the University DLP agent (ТЗ 2.1, section 6: «раскатка через групповую политику»).
+  Copy UniversityDlp.admx and the language folders into the central store of the domain
+  (\\<domain>\SYSVOL\<domain>\Policies\PolicyDefinitions); the settings appear under
+  Computer Configuration → Administrative Templates → University DLP.
+  The agent reads HKLM\SOFTWARE\Policies\UniversityDlp\Agent first, before what the installer wrote.
+-->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="universitydlp" namespace="KazUTB.Policies.UniversityDlp" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <categories>
+    <category name="UniversityDlp" displayName="$(string.Category)" explainText="$(string.Category_Help)" />
+  </categories>
+  <policies>
+    <policy name="ServerUrl" class="Machine" displayName="$(string.ServerUrl)" explainText="$(string.ServerUrl_Help)"
+            presentation="$(presentation.ServerUrl)" key="SOFTWARE\Policies\UniversityDlp\Agent">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="ServerUrlValue" valueName="DLP_SERVER_URL" required="true" maxLength="300" />
+      </elements>
+    </policy>
+    <policy name="ServerCaFile" class="Machine" displayName="$(string.ServerCaFile)" explainText="$(string.ServerCaFile_Help)"
+            presentation="$(presentation.ServerCaFile)" key="SOFTWARE\Policies\UniversityDlp\Agent">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="ServerCaFileValue" valueName="DLP_SERVER_CA_FILE" required="true" maxLength="400" />
+      </elements>
+    </policy>
+    <policy name="EnrollmentToken" class="Machine" displayName="$(string.EnrollmentToken)" explainText="$(string.EnrollmentToken_Help)"
+            presentation="$(presentation.EnrollmentToken)" key="SOFTWARE\Policies\UniversityDlp\Agent">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="EnrollmentTokenValue" valueName="DLP_ENROLLMENT_TOKEN" required="true" maxLength="200" />
+      </elements>
+    </policy>
+    <policy name="WatchDirectories" class="Machine" displayName="$(string.WatchDirectories)" explainText="$(string.WatchDirectories_Help)"
+            presentation="$(presentation.WatchDirectories)" key="SOFTWARE\Policies\UniversityDlp\Agent">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <text id="WatchDirectoriesValue" valueName="DLP_WATCH_DIRECTORIES" required="true" maxLength="2000" />
+      </elements>
+    </policy>
+    <policy name="UserNotices" class="Machine" displayName="$(string.UserNotices)" explainText="$(string.UserNotices_Help)"
+            key="SOFTWARE\Policies\UniversityDlp\Agent" valueName="DLP_USER_NOTICES_ENABLED">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="UsbEnforcement" class="Machine" displayName="$(string.UsbEnforcement)" explainText="$(string.UsbEnforcement_Help)"
+            key="SOFTWARE\Policies\UniversityDlp\Agent" valueName="DLP_USB_ENFORCEMENT_ENABLED">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <enabledValue><string>true</string></enabledValue>
+      <disabledValue><string>false</string></disabledValue>
+    </policy>
+    <policy name="NoticeLanguage" class="Machine" displayName="$(string.NoticeLanguage)" explainText="$(string.NoticeLanguage_Help)"
+            presentation="$(presentation.NoticeLanguage)" key="SOFTWARE\Policies\UniversityDlp\Agent">
+      <parentCategory ref="UniversityDlp" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
+      <elements>
+        <enum id="NoticeLanguageValue" valueName="DLP_NOTICE_LANGUAGE" required="true">
+          <item displayName="$(string.Language_ru)"><value><string>ru</string></value></item>
+          <item displayName="$(string.Language_kk)"><value><string>kk</string></value></item>
+          <item displayName="$(string.Language_en)"><value><string>en</string></value></item>
+        </enum>
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>

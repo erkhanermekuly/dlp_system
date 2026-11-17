@@ -1,0 +1,38 @@
+[package]
+name = "dlp-protect"
+description = "Self-protection of the University DLP agent (SP-01 … SP-04, AG-08): the password of the DLP administrator, the watchdog, integrity, the firewall; control of forbidden programs (MS-03)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+dlp-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+time.workspace = true
+base64.workspace = true
+ring.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Services",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_NetworkManagement_WindowsFirewall",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Environment",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+uuid.workspace = true
+# The checks read the priority an event was queued with straight from the queue file.
+rusqlite.workspace = true

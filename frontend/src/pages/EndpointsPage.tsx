@@ -25,6 +25,7 @@ import {
   EmptyState,
   ErrorBar,
   Filters,
+  FormGrid,
   KeyValues,
   Modal,
   Mono,
@@ -50,14 +51,17 @@ import {
   Field,
   Input,
   Link,
+  Select,
 } from '../components/ui';
+import { tr } from '../services/i18n';
 
 const updateStatusLabel: Record<string, string> = {
-  downloaded: 'загружено',
-  verified: 'подпись и хеш проверены',
-  installed: 'установлено',
-  failed: 'ошибка',
-  unsupported: 'не поддерживается',
+  downloaded: tr("загружено"),
+  verified: tr("подпись и хеш проверены"),
+  installed: tr("установлено"),
+  failed: tr("ошибка"),
+  unsupported: tr("не поддерживается"),
+  rolled_back: tr("новая версия не запустилась, возвращена прежняя"),
 };
 
 /** Device card: registry fields, groups, policies, history and the administrative operations. */
@@ -96,7 +100,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   };
 
   return (
-    <SideSheet title={data?.hostname ?? 'Устройство'} size="large" onClose={onClose} step={step}>
+    <SideSheet title={data?.hostname ?? tr("Устройство")} size="large" onClose={onClose} step={step}>
       <ErrorBar message={detail.error} onRetry={detail.reload} />
       {!data && !detail.error && <Busy />}
       {data && (
@@ -106,27 +110,39 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               <StatusBadge value={data.status} labels={endpointStatusLabel} tones={endpointStatusTone} />
               {(orders.data ?? []).map((order) => (
                 <Link key={order.id} href={'#/watch?open=' + order.id}>
-                  Особый контроль до {formatDateTime(order.expires_at, true)}
+                  
+                  {tr("Особый контроль до")} {formatDateTime(order.expires_at, true)}
                 </Link>
               ))}
             </Actions>
-            {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>Особый контроль…</Button>}
+            {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
           </div>
           <KeyValues
             items={[
-              ['ID устройства', <Mono key="id">{data.id}</Mono>],
-              ['Пользователь', data.username],
-              ['IP-адрес', data.ip],
-              ['Операционная система', data.os],
-              ['Версия агента', data.agent_version],
-              ['Подразделение', data.department],
-              ['Группы устройств', (data.groups ?? []).join(', ')],
-              ['Зарегистрировано', formatDateTime(data.enrolled_at)],
-              ['Последняя связь', formatDateTime(data.last_seen)],
-              ['Возможности агента', (data.capabilities ?? []).join(', ')],
+              [tr("ID устройства"), <Mono key="id">{data.id}</Mono>],
+              [tr("Пользователь"), data.username],
+              [tr("IP-адрес"), data.ip],
+              [tr("Операционная система"), data.os],
+              [tr("Версия агента"), data.agent_version],
               [
-                'Обновление агента',
-                data.update_state ? `${data.update_state.version}: ${updateStatusLabel[data.update_state.status] ?? data.update_state.status} · ${formatDateTime(data.update_state.at)}` : '',
+                tr("Сертификат агента (mTLS)"),
+                data.certificate?.issued ? tr("действует до {0}", formatDateTime(data.certificate.expires_at)) : tr("не выдан"),
+              ],
+              [
+                tr("Удаление агента без пароля"),
+                data.uninstall_allowed_until && new Date(data.uninstall_allowed_until) > new Date() ? tr("разрешено до {0}", formatDateTime(data.uninstall_allowed_until)) : tr("запрещено"),
+              ],
+              [tr("Подразделение"), data.department],
+              [tr("Группы устройств"), (data.groups ?? []).join(', ')],
+              [tr("Зарегистрировано"), formatDateTime(data.enrolled_at)],
+              [tr("Последняя связь"), formatDateTime(data.last_seen)],
+              [tr("Возможности агента"), (data.capabilities ?? []).join(', ')],
+              [
+                tr("Обновление агента"),
+                data.update_state
+                  ? `${data.update_state.version}: ${updateStatusLabel[data.update_state.status] ?? data.update_state.status} · ${formatDateTime(data.update_state.at)}` +
+                    (data.update_state.message ? ` · ${data.update_state.message}` : '')
+                  : '',
               ],
             ]}
           />
@@ -143,10 +159,10 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 void act(async () => {
                   await api('/endpoints/' + data.id + '/groups', 'PUT', { groups: names });
                   await groups.reload();
-                }, 'Группы устройства изменены');
+                }, tr("Группы устройства изменены"));
               }}
             >
-              <Field label="Состав групп, через запятую" hint="Устройство может входить в несколько групп; первая считается основной.">
+              <Field label={tr("Состав групп, через запятую")} hint={tr("Устройство может входить в несколько групп; первая считается основной.")}>
                 <Input name="groups" defaultValue={(data.groups ?? []).join(', ')} list="known-groups" required />
               </Field>
               <datalist id="known-groups">
@@ -156,13 +172,14 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               </datalist>
               <div>
                 <Button type="submit" disabled={busy}>
-                  Сохранить группы
+                  
+                  {tr("Сохранить группы")}
                 </Button>
               </div>
             </form>
           )}
 
-          <SectionTitle>Назначенные политики</SectionTitle>
+          <SectionTitle>{tr("Назначенные политики")}</SectionTitle>
           {data.policies.length ? (
             <KeyValues
               items={data.policies.map((policy: Row) => {
@@ -170,18 +187,18 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 return [
                   `${policy.name} · v${policy.version}`,
                   receipt ? (
-                    <StatusBadge key={policy.id} value={receipt.status} labels={{ ...outcomeLabel, audit: 'Подтверждена агентом' }} tones={{ ...outcomeTone, audit: 'success' }} />
+                    <StatusBadge key={policy.id} value={receipt.status} labels={{ ...outcomeLabel, audit: tr("Подтверждена агентом") }} tones={{ ...outcomeTone, audit: 'success' }} />
                   ) : (
-                    'нет подтверждения от агента'
+                    tr("нет подтверждения от агента")
                   ),
                 ];
               })}
             />
           ) : (
-            <Muted>Действующих политик для этого устройства нет.</Muted>
+            <Muted>{tr("Действующих политик для этого устройства нет.")}</Muted>
           )}
 
-          <SectionTitle>История изменений статуса</SectionTitle>
+          <SectionTitle>{tr("История изменений статуса")}</SectionTitle>
           {data.history.status_changes.length ? (
             <Timeline
               items={data.history.status_changes.map((change: Row, index: number) => ({
@@ -192,11 +209,12 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               }))}
             />
           ) : (
-            <Muted>Изменений статуса не зафиксировано.</Muted>
+            <Muted>{tr("Изменений статуса не зафиксировано.")}</Muted>
           )}
 
           <SectionTitle>
-            История событий · последние {data.history.events.length} из {data.history.events_total}
+            
+            {tr("История событий · последние")} {data.history.events.length} {tr("из")} {data.history.events_total}
           </SectionTitle>
           {data.history.events.length ? (
             <Timeline
@@ -208,19 +226,33 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               }))}
             />
           ) : (
-            <Muted>Событий от устройства пока нет.</Muted>
+            <Muted>{tr("Событий от устройства пока нет.")}</Muted>
           )}
 
           {can('devices') && (
             <>
-              <SectionTitle>Управление доступом</SectionTitle>
+              <SectionTitle>{tr("Управление доступом")}</SectionTitle>
               {data.registered ? (
                 <Actions>
-                  <Button onClick={() => setConfirm('access')}>{data.enabled ? 'Отозвать доступ агента' : 'Включить устройство'}</Button>
-                  <Button onClick={() => setConfirm('unregister')}>Отозвать регистрацию</Button>
+                  <Button onClick={() => setConfirm('access')}>{data.enabled ? tr("Отозвать доступ агента") : tr("Включить устройство")}</Button>
+                  <Button onClick={() => setConfirm('unregister')}>{tr("Отозвать регистрацию")}</Button>
+                  {data.certificate?.issued && (
+                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/certificate/reset', 'POST'), tr("Сертификат сброшен: агент получит новый"))}>
+                      {tr("Сбросить сертификат")}
+                    </Button>
+                  )}
+                  {data.uninstall_allowed_until && new Date(data.uninstall_allowed_until) > new Date() ? (
+                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/allow-uninstall', 'POST', { minutes: 0 }), tr("Разрешение на удаление отозвано"))}>
+                      {tr("Отозвать разрешение на удаление")}
+                    </Button>
+                  ) : (
+                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/allow-uninstall', 'POST', { minutes: 60 }), tr("Удаление разрешено на час: агент узнает при следующей проверке политик"))}>
+                      {tr("Разрешить удаление агента на час")}
+                    </Button>
+                  )}
                 </Actions>
               ) : (
-                <Note intent="warning">Регистрация отозвана. Чтобы вернуть компьютер, выпустите новый токен и установите агент заново.</Note>
+                <Note intent="warning">{tr("Регистрация отозвана. Чтобы вернуть компьютер, выпустите новый токен и установите агент заново.")}</Note>
               )}
             </>
           )}
@@ -228,35 +260,36 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
       )}
       {confirm === 'access' && data && (
         <Confirm
-          title="Изменение доступа агента"
-          confirmLabel="Подтвердить"
+          title={tr("Изменение доступа агента")}
+          confirmLabel={tr("Подтвердить")}
           busy={busy}
           onClose={() => setConfirm('')}
-          onConfirm={() => act(() => api('/endpoints/' + data.id, 'PATCH', { enabled: !data.enabled }), 'Доступ агента изменён')}
+          onConfirm={() => act(() => api('/endpoints/' + data.id, 'PATCH', { enabled: !data.enabled }), tr("Доступ агента изменён"))}
         >
-          {data.enabled ? 'Агент перестанет передавать события и получать политики. Доступ можно вернуть.' : 'Устройству будет возвращён доступ к серверу.'}
+          {data.enabled ? tr("Агент перестанет передавать события и получать политики. Доступ можно вернуть.") : tr("Устройству будет возвращён доступ к серверу.")}
         </Confirm>
       )}
       {confirm === 'unregister' && data && (
         <Modal
-          title="Отзыв регистрации"
+          title={tr("Отзыв регистрации")}
           onClose={() => setConfirm('')}
           onSubmit={(target) =>
-            act(() => api('/endpoints/' + data.id + '/unregister', 'POST', { reason: formValues(target).reason }), 'Регистрация отозвана')
+            act(() => api('/endpoints/' + data.id + '/unregister', 'POST', { reason: formValues(target).reason }), tr("Регистрация отозвана"))
           }
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
-              Отозвать регистрацию
+              
+              {tr("Отозвать регистрацию")}
             </Button>
           }
         >
           <Stack>
             <span>
-              Учётные данные агента на компьютере {data.hostname} будут уничтожены. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть
-              компьютер можно только новой регистрацией.
+              
+              {tr("Учётные данные агента на компьютере")} {data.hostname} {tr("будут уничтожены. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть компьютер можно только новой регистрацией.")}
             </span>
-            <Field label="Основание" required>
-              <Input name="reason" minLength={5} required placeholder="Например, компьютер списан или переустановлен" />
+            <Field label={tr("Основание")} required>
+              <Input name="reason" minLength={5} required placeholder={tr("Например, компьютер списан или переустановлен")} />
             </Field>
           </Stack>
         </Modal>
@@ -272,62 +305,123 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   );
 }
 
-/** One-time enrollment token for installing the agent on a computer. */
+/**
+ * Enrollment tokens for installing the agent. The one-time token of an hour registers one computer and is the
+ * default; a deployment token goes into a package rolled out by group policy, which cannot carry a token per
+ * computer, and registers a number of computers within its term. The tokens in force are listed without their
+ * values and may be revoked.
+ */
 function EnrollDialog({ onClose }: { onClose: () => void }) {
   const { notify } = useApp();
-  const [token, setToken] = useState('');
-  if (token) {
+  const [issued, setIssued] = useState<Row | null>(null);
+  const [kind, setKind] = useState('single');
+  const tokens = useLoader<Row[]>(() => api('/enrollment-tokens'), []);
+  if (issued) {
     return (
-      <Modal title="Токен регистрации" onClose={onClose} actions={<CopyButton value={token} label="Копировать токен" />}>
+      <Modal title={tr("Токен регистрации")} onClose={onClose} actions={<CopyButton value={issued.token} label={tr("Копировать токен")} />}>
         <Stack>
-          <Note intent="warning">Одноразовый токен действует 1 час и больше не будет показан.</Note>
-          <Secret>{token}</Secret>
-          <Muted>Используйте его при установке агента Windows: docs/installation.md. После регистрации компьютер появится в реестре сам.</Muted>
+          <Note intent="warning">
+            {issued.single_use
+              ? tr("Одноразовый токен действует 1 час и больше не будет показан.")
+              : tr("Токен регистрирует до {0} компьютеров, действует до {1} и больше не будет показан.", issued.max_uses, formatDateTime(Date.now() + issued.expires_in * 1000))}
+          </Note>
+          <Secret>{issued.token}</Secret>
+          <Muted>
+            {issued.single_use
+              ? tr("Используйте его при установке агента Windows: docs/installation.md. После регистрации компьютер появится в реестре сам.")
+              : tr("Укажите его в пакете установки агента, который раскатывается групповой политикой: docs/installation.md. Компьютеры появятся в реестре сами. Токен можно отозвать в окне «Подключить устройство».")}
+          </Muted>
         </Stack>
       </Modal>
     );
   }
+  const revoke = async (id: string) => {
+    try {
+      await api('/enrollment-tokens/' + id + '/revoke', 'POST');
+      await tokens.reload();
+      notify(tr("Токен отозван: новых компьютеров он не зарегистрирует"), 'success');
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    }
+  };
   return (
     <Modal
-      title="Подключить устройство"
+      title={tr("Подключить устройство")}
       onClose={onClose}
       onSubmit={async (target) => {
+        const values = formValues(target);
+        const body: Row = { department: values.department, group: values.group };
+        if (kind === 'deployment') Object.assign(body, { max_uses: Number(values.max_uses), valid_hours: Number(values.valid_hours) });
         try {
-          setToken((await api<Row>('/enrollment-tokens', 'POST', formValues(target))).token);
+          setIssued(await api<Row>('/enrollment-tokens', 'POST', body));
         } catch (problem) {
           notify((problem as Error).message, 'error');
         }
       }}
       actions={
         <Button appearance="primary" type="submit">
-          Создать токен регистрации
+          
+          {tr("Создать токен регистрации")}
         </Button>
       }
     >
       <Stack>
-        <Field label="Подразделение" required>
-          <Input name="department" required placeholder="Например, Бухгалтерия" />
+        <Field label={tr("Подразделение")} required>
+          <Input name="department" required placeholder={tr("Например, Бухгалтерия")} />
         </Field>
-        <Field label="Группа устройств" required>
-          <Input name="group" defaultValue="Общая" required />
+        <Field label={tr("Группа устройств")} required>
+          <Input name="group" defaultValue={tr("Общая")} required />
         </Field>
+        <Field label={tr("Вид токена")}>
+          <Select value={kind} onChange={(_, data) => setKind(data.value)}>
+            <option value="single">{tr("Одноразовый: один компьютер, действует 1 час")}</option>
+            <option value="deployment">{tr("Для раскатки через групповую политику")}</option>
+          </Select>
+        </Field>
+        {kind === 'deployment' && (
+          <FormGrid>
+            <Field label={tr("Сколько компьютеров")} required hint={tr("От 2 до 1000: столько регистраций примет токен.")}>
+              <Input name="max_uses" type="number" min={2} max={1000} defaultValue={50} required />
+            </Field>
+            <Field label={tr("Срок действия, часов")} required hint={tr("До 720 часов (30 дней).")}>
+              <Input name="valid_hours" type="number" min={1} max={720} defaultValue={72} required />
+            </Field>
+          </FormGrid>
+        )}
+        <SectionTitle>{tr("Действующие токены")}</SectionTitle>
+        <ErrorBar message={tokens.error} onRetry={tokens.reload} />
+        {(tokens.data ?? []).map((token) => (
+          <Actions key={token.id}>
+            <Cell
+              primary={`${token.department} · ${token.group}`}
+              secondary={
+                (token.single_use ? tr("одноразовый") : tr("для раскатки: осталось {0} из {1}", token.uses_left, token.max_uses)) +
+                tr(" · до {0} · выпустил {1}", formatDateTime(token.expires_at, true), token.created_by)
+              }
+            />
+            <Button size="small" onClick={() => void revoke(token.id)}>
+              {tr("Отозвать")}
+            </Button>
+          </Actions>
+        ))}
+        {tokens.data && !tokens.data.length && <Muted>{tr("Действующих токенов нет.")}</Muted>}
       </Stack>
     </Modal>
   );
 }
 
 const columns: Column<Row>[] = [
-  { key: 'host', title: 'Устройство', render: (e) => <Cell primary={e.hostname} secondary={e.username || 'пользователь не определён'} />, sort: (e) => e.hostname },
-  { key: 'department', title: 'Подразделение', render: (e) => <Cell primary={e.department} secondary={(e.groups ?? [e.group]).join(', ')} />, sort: (e) => e.department },
+  { key: 'host', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || tr("пользователь не определён")} />, sort: (e) => e.hostname },
+  { key: 'department', title: tr("Подразделение"), render: (e) => <Cell primary={e.department} secondary={(e.groups ?? [e.group]).join(', ')} />, sort: (e) => e.department },
   {
     key: 'status',
-    title: 'Статус',
+    title: tr("Статус"),
     render: (e) => <StatusBadge value={e.status} labels={endpointStatusLabel} tones={endpointStatusTone} />,
     sort: (e) => e.status,
     width: '220px',
   },
-  { key: 'agent', title: 'Агент', render: (e) => <Mono>v{e.agent_version}</Mono>, sort: (e) => e.agent_version, width: '100px' },
-  { key: 'seen', title: 'Последняя связь', render: (e) => relativeTime(e.last_seen), sort: (e) => e.last_seen, width: '160px' },
+  { key: 'agent', title: tr("Агент"), render: (e) => <Mono>v{e.agent_version}</Mono>, sort: (e) => e.agent_version, width: '100px' },
+  { key: 'seen', title: tr("Последняя связь"), render: (e) => relativeTime(e.last_seen), sort: (e) => e.last_seen, width: '160px' },
 ];
 
 export function EndpointsPage() {
@@ -352,19 +446,21 @@ export function EndpointsPage() {
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   return (
     <Page
-      title="Устройства"
-      description="Защищаемые компьютеры и состояние агентов."
+      title={tr("Устройства")}
+      description={tr("Защищаемые компьютеры и состояние агентов.")}
       actions={
         <>
           {can('export') && (
             <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<DownloadOutlined />}>
-              Экспорт CSV
+              
+              {tr("Экспорт CSV")}
             </Button>
           )}
           <RefreshButton onClick={list.reload} />
           {can('devices') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setEnroll(true)}>
-              Подключить устройство
+              
+              {tr("Подключить устройство")}
             </Button>
           )}
         </>
@@ -373,20 +469,20 @@ export function EndpointsPage() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
-        lead={<QuickFilters label="Статус устройства" value={status} onChange={setStatus} options={[{ value: '', label: 'Все', count: all.length }, ...statusFilters]} />}
+        lead={<QuickFilters label={tr("Статус устройства")} value={status} onChange={setStatus} options={[{ value: '', label: tr("Все"), count: all.length }, ...statusFilters]} />}
         actions={
           <Filters>
-            <Search placeholder="Имя компьютера" value={search} onChange={setSearch} />
-            <FilterSelect aria-label="Подразделение" value={department} onChange={(_, data) => setDepartment(data.value)}>
-              <option value="">Все подразделения</option>
+            <Search placeholder={tr("Имя компьютера")} value={search} onChange={setSearch} />
+            <FilterSelect aria-label={tr("Подразделение")} value={department} onChange={(_, data) => setDepartment(data.value)}>
+              <option value="">{tr("Все подразделения")}</option>
               {(departments.data ?? []).map((item) => (
                 <option key={item.id} value={item.name}>
                   {item.name}
                 </option>
               ))}
             </FilterSelect>
-            <FilterSelect aria-label="Группа устройств" value={group} onChange={(_, data) => setGroup(data.value)}>
-              <option value="">Все группы</option>
+            <FilterSelect aria-label={tr("Группа устройств")} value={group} onChange={(_, data) => setGroup(data.value)}>
+              <option value="">{tr("Все группы")}</option>
               {(groups.data ?? []).map((item) => (
                 <option key={item.id} value={item.name}>
                   {item.name}
@@ -397,7 +493,7 @@ export function EndpointsPage() {
         }
       >
         <DataTable
-          label="Устройства"
+          label={tr("Устройства")}
           columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
@@ -405,7 +501,7 @@ export function EndpointsPage() {
           activeKey={open}
           orderRef={order}
           loading={list.loading}
-          empty={<EmptyState title="Устройств не найдено" hint="Подключите компьютер или измените фильтры." />}
+          empty={<EmptyState title={tr("Устройств не найдено")} hint={tr("Подключите компьютер или измените фильтры.")} />}
         />
       </Panel>
       {open && (

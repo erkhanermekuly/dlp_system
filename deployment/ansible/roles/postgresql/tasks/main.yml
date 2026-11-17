@@ -1,0 +1,86 @@
+---
+# PostgreSQL on this host, reached over its Unix socket only. The owner role holds the schema; the runtime role
+# dlp_runtime is made and given its rights by "dlp-server grants" (university-dlp-migrate.service).
+- name: Database cluster (AlmaLinux)
+  ansible.builtin.command: postgresql-setup --initdb
+  args:
+    creates: "{{ dlp_pg_data }}/PG_VERSION"
+  environment:
+    PGSETUP_INITDB_OPTIONS: "--encoding=UTF8 --locale=C.UTF-8 --auth-local=peer --auth-host=scram-sha-256"
+  when: ansible_os_family == 'RedHat'
+
+- name: Who may connect (pg_hba.conf)
+  ansible.builtin.template:
+    src: pg_hba.conf.j2
+    dest: "{{ dlp_pg_hba }}"
+    owner: postgres
+    group: postgres
+    mode: "0600"
+  register: dlp_pg_hba_file
+
+- name: PostgreSQL runs and starts with the system
+  ansible.builtin.systemd:
+    name: "{{ dlp_postgresql_service }}"
+    enabled: true
+    state: started
+
+- name: Apply the new pg_hba.conf now
+  ansible.builtin.systemd:
+    name: "{{ dlp_postgresql_service }}"
+    state: reloaded
+  when: dlp_pg_hba_file is changed
+
+- name: Wait for the database socket
+  ansible.builtin.command: runuser -u postgres -- pg_isready -q -h /var/run/postgresql
+  register: dlp_pg_ready
+  until: dlp_pg_ready.rc == 0
+  retries: 30
+  delay: 1
+  changed_when: false
+
+- name: Is the owner role there
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -tA -v ON_ERROR_STOP=1 -d postgres
+    stdin: "SELECT count(*) FROM pg_roles WHERE rolname = '{{ dlp_db_owner }}';"
+  register: dlp_owner_role
+  changed_when: false
+
+- name: Owner role of the schema
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: "CREATE ROLE \"{{ dlp_db_owner }}\" LOGIN CREATEROLE PASSWORD '{{ dlp_db_owner_password }}';"
+  when: dlp_owner_role.stdout | trim == '0'
+  no_log: true
+
+- name: Is the database there
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -tA -v ON_ERROR_STOP=1 -d postgres
+    stdin: "SELECT count(*) FROM pg_database WHERE datname = '{{ dlp_db_name }}';"
+  register: dlp_database
+  changed_when: false
+
+- name: Database of University DLP
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: |
+      CREATE DATABASE "{{ dlp_db_name }}" OWNER "{{ dlp_db_owner }}" ENCODING 'UTF8' LOCALE 'C.UTF-8' TEMPLATE template0;
+      \connect "{{ dlp_db_name }}"
+      ALTER SCHEMA public OWNER TO "{{ dlp_db_owner }}";
+  when: dlp_database.stdout | trim == '0'
+
+- name: The owner password of the configuration is the one the database knows
+  ansible.builtin.command:
+    cmd: psql -X -q -tA -h /var/run/postgresql -U "{{ dlp_db_owner }}" -d "{{ dlp_db_name }}" -c "SELECT 1"
+  environment:
+    PGPASSWORD: "{{ dlp_db_owner_password }}"
+  register: dlp_owner_login
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Set the owner password anew
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: "ALTER ROLE \"{{ dlp_db_owner }}\" PASSWORD '{{ dlp_db_owner_password }}';"
+  when: dlp_owner_login.rc != 0
+  no_log: true

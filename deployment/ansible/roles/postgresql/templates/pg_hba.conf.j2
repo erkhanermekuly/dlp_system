@@ -1,0 +1,9 @@
+# Managed by the University DLP installation (deployment/ansible); changes here are overwritten.
+# TYPE  DATABASE                USER                                  ADDRESS          METHOD
+local   all                     postgres                                               peer
+# University DLP: the schema owner and the runtime role, with their passwords, over the Unix socket only.
+local   "{{ dlp_db_name }}"     "{{ dlp_db_owner }}",dlp_runtime                       scram-sha-256
+host    "{{ dlp_db_name }}"     "{{ dlp_db_owner }}",dlp_runtime     all              reject
+local   all                     all                                                    peer
+host    all                     all                                   127.0.0.1/32     scram-sha-256
+host    all                     all                                   ::1/128          scram-sha-256

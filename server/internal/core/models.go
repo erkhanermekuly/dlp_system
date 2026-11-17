@@ -41,12 +41,20 @@ type LoginSession struct {
 	IDToken   string `db:"id_token"` // of an SSO session: the hint that ends the provider's session at logout
 }
 
+// Enrollment is a token that registers computers: one by default (AG-02), up to MaxUses for a package rolled out
+// by group policy. Used: nothing is left of it.
 type Enrollment struct {
 	TokenHash  string `db:"token_hash"`
 	Department string `db:"department"`
 	Group      string `db:"group"`
 	Expires    int64  `db:"expires"`
 	Used       bool   `db:"used"`
+	ID         string `db:"id"`
+	MaxUses    int    `db:"max_uses"`
+	Uses       int    `db:"uses"`
+	CreatedAt  string `db:"created_at"`
+	CreatedBy  string `db:"created_by"`
+	RevokedAt  string `db:"revoked_at"`
 }
 
 type Endpoint struct {
@@ -66,6 +74,17 @@ type Endpoint struct {
 	Capabilities JSON   `db:"capabilities"`
 	Registered   bool   `db:"registered"`
 	UpdateState  JSON   `db:"update_state"`
+	// CertSHA256 and CertExpiresAt: the client certificate of the agent (mutual TLS, AG-03); empty before the first.
+	CertSHA256    string `db:"cert_sha256"`
+	CertExpiresAt string `db:"cert_expires_at"`
+	// UninstallAllowedUntil: the officer allowed this agent to be stopped and removed without the password until then.
+	UninstallAllowedUntil string `db:"uninstall_allowed_until"`
+	// The latest event the agent itself sent: its type, its own time and when the server received it (see Ingest).
+	LastEventType     string `db:"last_event_type"`
+	LastEventAt       string `db:"last_event_at"`
+	LastEventReceived string `db:"last_event_received"`
+	// ProtectionIncident: an incident of self-protection of the computer is open. Filled by LoadEndpoints, not a column.
+	ProtectionIncident bool
 	// Groups holds the memberships (sorted). Filled by LoadEndpoint / LoadEndpoints, not a column.
 	Groups []string
 }
@@ -120,6 +139,14 @@ type Event struct {
 	Outcome    string `db:"outcome"`
 	Details    JSON   `db:"details"`
 	Matches    JSON   `db:"matches"`
+	// Held: linked to an incident, so kept past the retention of events (on PostgreSQL in a partition of its own).
+	Held bool `db:"held"`
+}
+
+// HoldEvent marks an event linked to an incident: retention keeps it as long as the investigation record exists.
+func HoldEvent(t *Tx, eventID string) error {
+	_, err := t.Exec("UPDATE dlp_events SET held=? WHERE id=? AND held=?", true, eventID, false)
+	return err
 }
 
 type Incident struct {
@@ -243,6 +270,21 @@ type AgentRelease struct {
 	Signature string `db:"signature"`
 	Package   []byte `db:"package"`
 	Enabled   bool   `db:"enabled"`
+	// Groups: the device groups the release is offered to (a list of names); empty for every computer.
+	Groups JSON `db:"rollout_groups"`
+	// FailureThreshold: so many computers with a failed or rolled back update stop the rollout.
+	FailureThreshold int `db:"failure_threshold"`
+	// PausedAt: when the server stopped the rollout by itself; empty otherwise.
+	PausedAt string `db:"paused_at"`
+}
+
+// UpdateReport is what became of a release on a computer: the outcome its agent reported last.
+type UpdateReport struct {
+	ReleaseID  string `db:"release_id"`
+	EndpointID string `db:"endpoint_id"`
+	Status     string `db:"status"`
+	Message    string `db:"message"`
+	ReportedAt string `db:"reported_at"`
 }
 
 type EnforcementTest struct {

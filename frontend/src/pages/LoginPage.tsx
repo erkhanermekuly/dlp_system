@@ -2,23 +2,24 @@ import { useEffect, useState } from 'react';
 import { KeyOutlined, LineChartOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Field, Input, Muted } from '../components/ui';
+import { tr } from '../services/i18n';
 
 const points = [
-  { icon: <SafetyCertificateOutlined />, title: 'Контроль каналов передачи', text: 'USB, файловые операции, веб, почта и печать в одном журнале.' },
-  { icon: <LineChartOutlined />, title: 'Расследования и отчёты', text: 'Срабатывания правил, ход проверки и показатели за период.' },
-  { icon: <LockOutlined />, title: 'Данные внутри университета', text: 'Платформа работает локально, действия записываются в журнал аудита.' },
+  { icon: <SafetyCertificateOutlined />, title: tr("Контроль каналов передачи"), text: tr("USB, файловые операции, веб, почта и печать в одном журнале.") },
+  { icon: <LineChartOutlined />, title: tr("Расследования и отчёты"), text: tr("Срабатывания правил, ход проверки и показатели за период.") },
+  { icon: <LockOutlined />, title: tr("Данные внутри университета"), text: tr("Платформа работает локально, действия записываются в журнал аудита.") },
 ];
 
 /** Why the identity provider did not let the person in (the server sends the browser back with ?sso_error=). */
 const ssoErrors: Record<string, string> = {
-  off: 'Единый вход выключен.',
-  unavailable: 'Система единого входа недоступна. Повторите позже или войдите паролем консоли.',
-  refused: 'Вход через единую систему отменён.',
-  expired: 'Вход через единую систему занял слишком много времени или был прерван. Начните заново.',
-  failed: 'Не удалось проверить ответ системы единого входа. Обратитесь к администратору.',
-  not_admin: 'Ваша учётная запись не входит в группу администраторов DLP.',
-  conflict: 'В консоли уже есть учётная запись с таким логином. Войдите её паролем или обратитесь к администратору.',
-  disabled: 'Учётная запись отключена в консоли.',
+  off: tr("Единый вход выключен."),
+  unavailable: tr("Система единого входа недоступна. Повторите позже или войдите паролем консоли."),
+  refused: tr("Вход через единую систему отменён."),
+  expired: tr("Вход через единую систему занял слишком много времени или был прерван. Начните заново."),
+  failed: tr("Не удалось проверить ответ системы единого входа. Обратитесь к администратору."),
+  not_admin: tr("Ваша учётная запись не входит в группу администраторов DLP."),
+  conflict: tr("В консоли уже есть учётная запись с таким логином. Войдите её паролем или обратитесь к администратору."),
+  disabled: tr("Учётная запись отключена в консоли."),
 };
 
 function takeSSOError(): string {
@@ -28,7 +29,7 @@ function takeSSOError(): string {
   params.delete('sso_error');
   const rest = params.toString();
   window.history.replaceState(null, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
-  return ssoErrors[code] ?? 'Вход через единую систему не выполнен.';
+  return ssoErrors[code] ?? tr("Вход через единую систему не выполнен.");
 }
 
 /**
@@ -47,10 +48,10 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
   }, []);
   return (
     <div className="dlp-login">
-      <section className="dlp-login-hero" aria-label="О системе">
+      <section className="dlp-login-hero" aria-label={tr("О системе")}>
         <span className="dlp-login-tag">University DLP</span>
-        <h2>Центр защиты данных</h2>
-        <p>Локальная платформа защиты данных университета</p>
+        <h2>{tr("Центр защиты данных")}</h2>
+        <p>{tr("Локальная платформа защиты данных университета")}</p>
         <div className="dlp-login-points">
           {points.map((point) => (
             <div key={point.title}>
@@ -66,10 +67,10 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
       <div className="dlp-login-side">
         <div className="dlp-login-panel">
           <div className="dlp-login-brand">
-            <img src="/brand/kaztbu-logo.png" alt="Логотип университета" />
-            <h1>DLP система</h1>
+            <img src="/brand/kaztbu-logo.png" alt={tr("Логотип университета")} />
+            <h1>{tr("DLP система")}</h1>
           </div>
-          <p>Войдите учётной записью администратора или сотрудника службы безопасности.</p>
+          <p>{tr("Войдите учётной записью администратора или сотрудника службы безопасности.")}</p>
           <ErrorBar message={error} />
           <form
             className="dlp-form"
@@ -87,32 +88,32 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               }
             }}
           >
-            <Field label="Логин" required>
+            <Field label={tr("Логин")} required>
               <Input name="username" autoComplete="username" required autoFocus />
             </Field>
-            <Field label="Пароль" required>
+            <Field label={tr("Пароль")} required>
               <Input name="password" type="password" autoComplete="current-password" required />
             </Field>
             {needCode && (
-              <Field label="Код подтверждения" required hint="Для этой учётной записи включена двухфакторная аутентификация: введите код из приложения-аутентификатора или резервный код.">
+              <Field label={tr("Код подтверждения")} required hint={tr("Для этой учётной записи включена двухфакторная аутентификация: введите код из приложения-аутентификатора или резервный код.")}>
                 <Input name="otp" autoComplete="one-time-code" maxLength={64} required autoFocus />
               </Field>
             )}
             <Button appearance="primary" size="large" type="submit" disabled={busy}>
-              {busy ? 'Проверка…' : needCode ? 'Подтвердить и войти' : 'Войти в систему'}
+              {busy ? tr("Проверка…") : needCode ? tr("Подтвердить и войти") : tr("Войти в систему")}
             </Button>
           </form>
           {sso?.enabled && (
             <>
               <div className="dlp-login-or">
-                <span>или</span>
+                <span>{tr("или")}</span>
               </div>
               <Button size="large" icon={<KeyOutlined />} href="/api/v1/auth/sso/start">
                 {sso.label}
               </Button>
             </>
           )}
-          <Muted>Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.</Muted>
+          <Muted>{tr("Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.")}</Muted>
         </div>
       </div>
     </div>

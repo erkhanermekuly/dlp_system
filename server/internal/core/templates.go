@@ -20,6 +20,9 @@ type PolicyTemplate struct {
 	Revision int `json:"revision"`
 	// Was lists the names the policy had in earlier revisions: how a policy made by the delivery is recognised.
 	Was []string `json:"-"`
+	// Optional: not part of the set an installation starts with. It is made only when the administrator asks for
+	// it by its key, and as a draft: such a policy needs its scope before it may come into force.
+	Optional bool `json:"optional"`
 }
 
 const (
@@ -59,6 +62,14 @@ func PolicyTemplates() []PolicyTemplate {
 			p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, true
 		})
 	closed.Revision, closed.Was = 2, []string{"Недоверенный USB-носитель: предупреждение"}
+	// Desktop messengers (MS-03). Where the rule applies the programs stop working, and the requirement speaks of the
+	// computers of some departments: the administrator names them in the draft and publishes it.
+	ban := template("app_messengers_block", "Запрет настольных мессенджеров",
+		"Настольные Telegram, WhatsApp, Viber и Signal закрываются при запуске, каждый запуск попадает в инцидент. Политика добавляется черновиком: укажите подразделения или группы, где мессенджеры запрещены, и опубликуйте — без области она действует на всех компьютерах.",
+		func(p *PolicyConfig) {
+			p.Channel, p.Condition, p.Value, p.Location, p.InspectContent = "app", "application", "telegram,whatsapp,viber,signal", "any", false
+		})
+	ban.Optional = true
 	return []PolicyTemplate{
 		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
 			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
@@ -74,6 +85,9 @@ func PolicyTemplates() []PolicyTemplate {
 			"Удостоверение личности или паспорт — документ, фото или скан — на съёмном носителе убирается в карантин. Текст на фото и сканах агент 0.7.1 и новее распознаёт сам."),
 		onMedia("removable_confidential_block", "Документы с грифом на съёмном носителе: блокировка", "confidential_marker",
 			"Файл с грифом конфиденциальности («Конфиденциально», «Для служебного пользования», «Құпия»), записанный на съёмный носитель, убирается в карантин."),
+		template("removable_encrypted_block", "Зашифрованные архивы и документы на съёмном носителе: блокировка",
+			"Архив ZIP, RAR, 7z или документ Word, Excel, PDF с паролем нельзя проверить: на съёмном носителе он убирается в карантин. Агент 0.8.0 и новее.",
+			func(p *PolicyConfig) { p.Condition, p.Value = "uninspected", "encrypted" }),
 		template("removable_student_records_alert", "Учебные ведомости на съёмном носителе: предупреждение",
 			"Ведомости и списки студентов на съёмном носителе: инцидент для проверки, без блокировки.",
 			func(p *PolicyConfig) { p.Value, p.Mode, p.Severity, p.NotifyUser = "student_records", "alert", "medium", false }),
@@ -97,6 +111,9 @@ func PolicyTemplates() []PolicyTemplate {
 			"Удостоверение личности или паспорт — документ, фото или скан — не уходит на сайт: веб-мессенджер, почту, облачный диск. Текст на фото и сканах агент 0.7.1 и новее распознаёт сам."),
 		browser("web_confidential_block", "Документы с грифом при отправке через браузер: блокировка", "confidential_marker",
 			"Файл с грифом конфиденциальности не уходит на сайт."),
+		template("web_encrypted_block", "Зашифрованные архивы и документы при отправке через браузер: блокировка",
+			"Архив или документ с паролем нельзя проверить, поэтому он не уходит на сайт: веб-мессенджер, почту, облачный диск. Агент 0.8.0 и новее.",
+			func(p *PolicyConfig) { p.Channel, p.Location, p.Condition, p.Value = "web", "any", "uninspected", "encrypted" }),
 		template("web_upload_audit", "Отправка файлов через браузер: учёт",
 			"Каждый файл, отправленный на сайт через браузер, попадает в журнал событий: кто, какой файл, на какой сайт.",
 			func(p *PolicyConfig) {
@@ -104,6 +121,7 @@ func PolicyTemplates() []PolicyTemplate {
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
 		closed,
+		ban,
 	}
 }
 
@@ -171,10 +189,19 @@ func publishTemplate(t *Tx, policy *Policy, config *PolicyConfig, actor, key, ac
 	return SignedAudit(t, actor, "policy.active", policy.ID, M{"template": key, "version": policy.Version})
 }
 
+// draftTemplate stores an optional ready-made policy as a draft: the administrator gives it a scope, confirms and
+// publishes it like a policy of their own.
+func draftTemplate(t *Tx, policy *Policy, actor, key string) error {
+	if err := Insert(t, "policy_versions", &PolicyVersion{ID: UID(), PolicyID: policy.ID, Version: policy.Version, Config: policy.Config, Author: actor, CreatedAt: Now()}); err != nil {
+		return err
+	}
+	return SignedAudit(t, actor, "policy.created", policy.ID, M{"template": key, "version": policy.Version})
+}
+
 // ApplyPolicyTemplates creates, confirms and publishes the ready-made policies that were never applied here (all of
-// them, or the given keys), and brings the ones the delivery made, and nobody edited, to their current revision.
-// A template whose rule an active policy already carries is counted as covered by it. It returns the names of the
-// policies it published.
+// the set an installation starts with, or the given keys), and brings the ones the delivery made, and nobody edited,
+// to their current revision. An optional policy is made only when its key is given, and as a draft. A template whose
+// rule an active policy already carries is counted as covered by it. It returns the names of the policies it published.
 func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) {
 	applied, err := storedMap[string](t, templatesKey)
 	if err != nil {
@@ -191,7 +218,7 @@ func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) 
 	published := []string{}
 	changed := false
 	for _, item := range PolicyTemplates() {
-		if len(keys) > 0 && !slices.Contains(keys, item.Key) {
+		if len(keys) > 0 && !slices.Contains(keys, item.Key) || len(keys) == 0 && item.Optional {
 			continue
 		}
 		config := item.Config
@@ -239,13 +266,22 @@ func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) 
 			continue
 		}
 		policy := Policy{ID: UID(), Name: config.Name, Status: "active", Version: 1, Config: ToJSON(config), UpdatedAt: Now()}
+		if item.Optional {
+			policy.Status = "draft"
+		}
 		if err := Insert(t, "policies", &policy); err != nil {
 			return nil, err
+		}
+		applied[item.Key], revisions[item.Key] = policy.ID, item.Revision
+		if item.Optional {
+			if err := draftTemplate(t, &policy, actor, item.Key); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if err := publishTemplate(t, &policy, &config, actor, item.Key, "policy.created"); err != nil {
 			return nil, err
 		}
-		applied[item.Key], revisions[item.Key] = policy.ID, item.Revision
 		published = append(published, config.Name)
 	}
 	if !changed {

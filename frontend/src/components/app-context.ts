@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { Row } from '../services/api';
+import { tr } from '../services/i18n';
 
 export type Intent = 'success' | 'error' | 'warning' | 'info';
 
@@ -7,8 +8,8 @@ export type Intent = 'success' | 'error' | 'warning' | 'info';
 export type Lock = '' | 'password' | 'mfa';
 
 export const lockMessage: Record<Exclude<Lock, ''>, string> = {
-  password: 'Разделы консоли откроются после смены временного пароля.',
-  mfa: 'Разделы консоли откроются после настройки двухфакторной аутентификации (MFA).',
+  password: tr("Разделы консоли откроются после смены временного пароля."),
+  mfa: tr("Разделы консоли откроются после настройки двухфакторной аутентификации (MFA)."),
 };
 
 export interface AppState {

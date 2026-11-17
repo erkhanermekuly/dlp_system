@@ -20,15 +20,19 @@ from test_system import client, make_agent  # noqa: F401
 from test_watch import audited
 
 KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "removable_credentials_block", "removable_eds_key_block",
-        "removable_id_document_block", "removable_confidential_block", "removable_student_records_alert", "removable_write_audit",
+        "removable_id_document_block", "removable_confidential_block", "removable_encrypted_block", "removable_student_records_alert",
+        "removable_write_audit",
         "web_iin_block", "web_iban_block", "web_card_block", "web_credentials_block", "web_eds_key_block", "web_id_document_block",
-        "web_confidential_block", "web_upload_audit",
+        "web_confidential_block", "web_encrypted_block", "web_upload_audit",
         "usb_untrusted_alert"]
+# Offered, but not part of the set an installation starts with: made only on request, and as a draft.
+OPTIONAL = ["app_messengers_block"]
 
 
 def test_the_set_is_applied_once_and_stays_the_administrators(client):
     before = {t["key"]: t for t in client.get("/api/v1/policy-templates").json()}
-    assert list(before) == KEYS and all(t["state"] == "absent" and t["policy_id"] == "" for t in before.values())
+    assert list(before) == KEYS + OPTIONAL and all(t["state"] == "absent" and t["policy_id"] == "" for t in before.values())
+    assert [key for key, t in before.items() if t["optional"]] == OPTIONAL
     assert before["removable_iin_block"]["policy"]["mode"] == "block" and before["removable_iin_block"]["policy"]["location"] == "removable"
     made = []
     try:
@@ -43,7 +47,8 @@ def test_the_set_is_applied_once_and_stays_the_administrators(client):
         assert r.status_code == 200, r.text
         states = {t["key"]: t for t in r.json()["templates"]}
         assert "ИИН на съёмном носителе: блокировка" not in r.json()["published"] and len(r.json()["published"]) >= 1
-        assert all(t["policy_id"] for t in states.values())
+        assert all(states[key]["policy_id"] for key in KEYS)
+        assert all(states[key]["state"] == "absent" and states[key]["policy_id"] == "" for key in OPTIONAL)  # «the rest» is the set, not more
         made += [t["policy_id"] for t in states.values() if t["state"] == "active" and t["policy_id"] not in made]
         assert client.post("/api/v1/policy-templates/apply").json()["published"] == []  # nothing is made twice
 
@@ -70,6 +75,43 @@ def test_the_set_is_applied_once_and_stays_the_administrators(client):
     finally:
         for policy_id in made:
             client.post("/api/v1/policies/" + policy_id + "/status", json={"status": "paused"})
+
+
+def test_the_ban_on_desktop_messengers_is_added_as_a_draft_on_request(client):
+    """MS-03: the ready-made policy closes desktop messengers. Where it applies the programs stop working, so it is
+    never switched on by itself: the administrator asks for it, names the departments and publishes it."""
+    offered = next(t for t in client.get("/api/v1/policy-templates").json() if t["key"] == "app_messengers_block")
+    assert offered["optional"] is True and offered["state"] == "absent"
+    config = offered["policy"]
+    assert (config["channel"], config["condition"], config["value"], config["mode"], config["severity"], config["create_incident"]) == (
+        "app", "application", "telegram,whatsapp,viber,signal", "block", "high", True)
+
+    r = client.post("/api/v1/policy-templates/apply", json={"keys": ["app_messengers_block"]})
+    assert r.status_code == 200, r.text
+    made = next(t for t in r.json()["templates"] if t["key"] == "app_messengers_block")
+    assert r.json()["published"] == [] and made["state"] == "draft" and made["policy_id"]
+    policy = next(p for p in client.get("/api/v1/policies").json() if p["id"] == made["policy_id"])
+    assert policy["status"] == "draft" and policy["published_version"] is None and policy["name"] == "Запрет настольных мессенджеров"
+    department = "Приёмная комиссия " + uuid4().hex[:6]
+    _, inside, _ = make_agent(client, department)
+    _, outside, _ = make_agent(client, "Кафедра " + uuid4().hex[:6])
+    delivered = lambda headers: made["policy_id"] in [p["id"] for p in client.get("/api/v1/agents/policy", headers=headers).json()["policies"]]  # noqa: E731
+    assert not delivered(inside) and not delivered(outside)  # a draft is in force nowhere
+    assert client.post("/api/v1/policy-templates/apply", json={"keys": ["app_messengers_block"]}).json()["published"] == []  # and is not made twice
+    assert len([p for p in client.get("/api/v1/policies").json() if p["name"] == "Запрет настольных мессенджеров"]) == 1
+
+    # The administrator names the department, confirms the version and publishes it.
+    fields = ("name", "description", "channel", "category", "condition", "value", "severity", "mode", "create_incident", "notify_user")
+    edited = client.put("/api/v1/policies/" + policy["id"] + "?expected_version=1", json={k: policy[k] for k in fields} | {"department": department})
+    assert edited.status_code == 200, edited.text
+    try:
+        assert client.post("/api/v1/policies/" + policy["id"] + "/status", json={"status": "active"}).status_code == 422  # a blocking rule is confirmed first
+        assert client.post("/api/v1/policies/" + policy["id"] + "/review", json={"version": 2, "comment": "Условие и область действия проверены"}).status_code in (200, 201)
+        assert client.post("/api/v1/policies/" + policy["id"] + "/status", json={"status": "active"}).status_code == 200
+        assert delivered(inside) and not delivered(outside)
+        assert next(t for t in client.get("/api/v1/policy-templates").json() if t["key"] == "app_messengers_block")["state"] == "active"
+    finally:
+        client.post("/api/v1/policies/" + policy["id"] + "/status", json={"status": "paused"})
 
 
 def launch(folder, **settings):
@@ -110,7 +152,9 @@ def test_a_new_installation_starts_protected():
         try:
             policies = c.get("/api/v1/policies").json()
             assert len(policies) == len(KEYS) and all(p["status"] == "active" and p["published_version"] == 1 for p in policies), policies
-            assert {t["state"] for t in c.get("/api/v1/policy-templates").json()} == {"active"}
+            templates = {t["key"]: t["state"] for t in c.get("/api/v1/policy-templates").json()}
+            assert {templates[key] for key in KEYS} == {"active"}
+            assert {templates[key] for key in OPTIONAL} == {"absent"}  # the ban on messengers would close them everywhere
             iin = next(p for p in policies if p["name"] == "ИИН на съёмном носителе: блокировка")
             # The administrator archives one; a restart does not bring it back.
             assert c.post("/api/v1/policies/" + iin["id"] + "/status", json={"status": "archived"}).status_code == 200

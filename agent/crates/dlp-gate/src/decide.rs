@@ -1,0 +1,299 @@
+//! The decision about a file on its way to a site and about a letter sent from web mail: the content is
+//! inspected like a file written to a removable medium, the policies of the channel «web» decide, and the event
+//! tells the server what was sent, where and what was found — never the text.
+
+use std::path::Path;
+
+use dlp_core::content::{Counts, Inspection};
+use dlp_core::stop::StopToken;
+use dlp_core::{json, policy, texts};
+use serde_json::{json, Map, Value};
+
+use crate::rules::{self, Sending};
+use crate::text::{clean, clip};
+use crate::{BrowserGate, MAX_LETTER_TEXT};
+
+/// How the mechanism that carries out a refusal in the browser is named in events; the server counts a refusal
+/// as a block only with this name (`BrowserMechanism` there).
+const MECHANISM: &str = "browser.extension";
+
+/// What was found, in words for the person who sends it (Russian; said in the language of the person).
+const CLASSIFIER_NAMES: [(&str, &str); 12] = [
+    ("kz_iin", "ИИН"),
+    ("kz_id_document", "удостоверение личности или паспорт"),
+    ("iban_kz", "банковский счёт (IBAN)"),
+    ("payment_card", "номер платёжной карты"),
+    ("credentials", "пароли или ключи доступа"),
+    ("eds_key", "ключ ЭЦП"),
+    ("student_records", "учебная ведомость"),
+    ("confidential_marker", "гриф конфиденциальности"),
+    ("kz_bin", "БИН"),
+    ("kz_phone", "номер телефона"),
+    ("personal_data_marker", "персональные данные"),
+    ("medical_data", "медицинские сведения"),
+];
+
+/// Why a file could not be read, in words for the person who sends it.
+const UNREAD_REASONS: [(&str, &str); 11] = [
+    ("encrypted", "файл или архив защищён паролем"),
+    ("damaged", "файл повреждён"),
+    ("unsupported_format", "формат файла не поддерживается"),
+    ("size_limit", "файл слишком большой для проверки"),
+    ("archive_limit", "в архиве слишком много файлов"),
+    ("archive_depth", "в архиве слишком много вложенных архивов"),
+    ("time_limit", "проверка не уложилась во время"),
+    ("timeout", "проверка не уложилась во время"),
+    ("no_extractable_text", "в файле нет текста"),
+    ("ocr_unavailable", "на компьютере не установлено распознавание текста"),
+    ("parser_failed", "файл не удалось прочитать"),
+];
+
+/// What the gate answers the extension about a file or a letter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// False: the extension never hands the file to the page, the letter does not leave the browser.
+    pub allowed: bool,
+    /// «off» (no policy for the browser), «clean», «not_inspected», «blocked».
+    pub status: String,
+    /// What was found, in words for the person.
+    pub findings: Vec<String>,
+    /// The names of the policies that refuse.
+    pub policies: Vec<String>,
+    /// What the person is told when the answer is a refusal.
+    pub message: String,
+}
+
+impl Answer {
+    fn passed(status: &str, findings: Vec<String>) -> Answer {
+        Answer { allowed: true, status: status.to_string(), findings, policies: Vec::new(), message: String::new() }
+    }
+
+    /// The answer as the extension reads it.
+    pub fn to_json(&self) -> Value {
+        json!({"allowed": self.allowed, "status": self.status, "findings": self.findings, "policies": self.policies, "message": self.message})
+    }
+}
+
+/// A file a page received and is about to send.
+#[derive(Clone, Copy, Debug)]
+pub struct Upload<'a> {
+    /// Where its bytes are kept for the time of the inspection.
+    pub file: &'a Path,
+    pub filename: &'a str,
+    /// The site it goes to.
+    pub site: &'a str,
+    /// How the page received it: «picker», «drop», «paste», «upload», «inline», «forward», «attachment».
+    pub how: &'a str,
+    /// The size of the whole file, which may be more than came.
+    pub size: u64,
+    /// Only the beginning of a large file came.
+    pub truncated: bool,
+}
+
+/// A letter about to be sent from web mail.
+#[derive(Clone, Copy, Debug)]
+pub struct Letter<'a> {
+    pub subject: &'a str,
+    /// The text as the person wrote it.
+    pub text: &'a str,
+    /// The text as the HTML of the letter shows it; "" when the letter has none.
+    pub html_text: &'a str,
+    /// The text of a letter this one forwards or answers.
+    pub quoted_text: &'a str,
+    pub recipients: &'a [String],
+    pub site: &'a str,
+    /// The list of recipients was cut: there were more than are named.
+    pub recipients_truncated: bool,
+}
+
+/// What the event tells of the rules: which matched by words or expressions in the content — the server cannot
+/// see the content, so it is told — and which refuse.
+fn references(policies: &[&Value]) -> Vec<Value> {
+    policies.iter().map(|policy| policy::reference(policy)).collect()
+}
+
+fn names(policies: &[&Value]) -> Vec<String> {
+    policies.iter().map(|policy| json::text(policy, "name").to_string()).collect()
+}
+
+fn decided_by_content(policy: &Value) -> bool {
+    matches!(json::text(policy, "condition"), "keyword" | "regex")
+}
+
+impl BrowserGate {
+    /// What was found, in words for the person who sends it.
+    fn finding(&self, classification: &str) -> String {
+        match CLASSIFIER_NAMES.iter().find(|(id, _)| *id == classification) {
+            Some((_, name)) => texts::say(name, &[]),
+            None => self.content.set_finding(classification).unwrap_or_else(|| classification.to_string()),
+        }
+    }
+
+    fn findings(&self, counts: &Counts) -> Vec<String> {
+        counts.keys().map(|classification| self.finding(classification)).collect()
+    }
+
+    /// Inspects the file and decides; reports the event «web.upload» when a rule is concerned or the file could
+    /// not be read.
+    pub fn decide_file(&self, upload: &Upload, stop: &StopToken) -> Answer {
+        let policies = self.policies.get();
+        let web: Vec<&Value> = policies.iter().filter(|policy| rules::for_web(policy)).collect();
+        if web.is_empty() {
+            return Answer::passed("off", Vec::new());
+        }
+        let mut inspection = self.content.inspect(upload.file, false, stop).unwrap_or_else(|error| {
+            // The content module itself could not be run: the file was not read, and the event says so.
+            log::warn!("A file from a browser was not inspected: the content module did not run ({})", error.kind());
+            Inspection::unread("parser_failed")
+        });
+        let mut inspected = inspection.inspected();
+        let mut status = if inspection.status.is_empty() { "not_inspected".to_string() } else { inspection.status.clone() };
+        let mut reason = inspection.reason.clone();
+        // Counted over every document of the file (an archive holds many), key containers included.
+        let mut counts = if inspected { inspection.counts.clone() } else { Counts::new() };
+        let key_containers = if inspected { inspection.key_containers.clone() } else { Vec::new() };
+        let mut content = if inspected { std::mem::take(&mut inspection.text) } else { String::new() };
+        if inspected {
+            self.content.add_set_matches(&content, &mut counts);
+        }
+        if upload.truncated && key_containers.is_empty() {
+            // Only the beginning of a large file came: enough to know a key container, not to read a document.
+            inspected = false;
+            status = "not_inspected".to_string();
+            reason = "size_limit".to_string();
+            counts.clear();
+            content.clear();
+        }
+        let sending = Sending {
+            filename: upload.filename,
+            site: upload.site,
+            counts: &counts,
+            content: inspected.then_some(content.as_str()),
+            recipients: None,
+            letter: false,
+            unread: (!inspected).then_some(reason.as_str()),
+        };
+        let matched: Vec<&Value> = web.iter().copied().filter(|policy| rules::matches(policy, &sending)).collect();
+        let blocking: Vec<&Value> = matched.iter().copied().filter(|policy| rules::blocks(policy)).collect();
+        if !matched.is_empty() || !inspected {
+            let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
+            let mut details = Map::new();
+            details.insert("filename".into(), upload.filename.into());
+            details.insert("domain".into(), upload.site.into());
+            details.insert("how".into(), upload.how.into());
+            details.insert("size".into(), upload.size.into());
+            details.insert("inspection_status".into(), status.into());
+            details.insert("reason".into(), reason.as_str().into());
+            details.insert("classifications".into(), Inspection::classifications(&counts));
+            details.insert("key_containers".into(), key_containers.into());
+            details.insert("local_rule_matches".into(), references(&local).into());
+            details.insert("enforcement_status".into(), if blocking.is_empty() { "audit" } else { "blocked" }.into());
+            details.insert("enforcement_mechanism".into(), MECHANISM.into());
+            details.insert("blocked_by".into(), references(&blocking).into());
+            // The type told by the bytes and, for an archive, how many of its documents were read.
+            inspection.describe(&mut details);
+            (self.emit)("web.upload", Value::Object(details), Some(if matched.is_empty() { 1 } else { 2 }));
+        }
+        let findings = self.findings(&counts);
+        let Some(first) = blocking.first() else {
+            return Answer::passed(if inspected { "clean" } else { "not_inspected" }, findings);
+        };
+        let what = if !findings.is_empty() {
+            texts::say(" Найдено: {0}.", &[&findings.join(", ")])
+        } else if !inspected {
+            let cause = UNREAD_REASONS.iter().find(|(id, _)| *id == reason).map_or_else(|| reason.clone(), |(_, words)| texts::say(words, &[]));
+            texts::say(" Содержимое не проверено: {0}.", &[&cause])
+        } else {
+            String::new()
+        };
+        Answer {
+            allowed: false,
+            status: "blocked".to_string(),
+            findings,
+            policies: names(&blocking),
+            message: texts::say(
+                "Файл «{0}» не отправлен: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                &[upload.filename, json::text(first, "name"), &what],
+            ),
+        }
+    }
+
+    /// Decides a letter: its subject and text — as the person wrote it and as the HTML of the letter shows it —
+    /// and the text of a letter it forwards. Reports the event «web.message» when a rule is concerned; the event
+    /// names the subject, the site, the recipients and what was found, never the text.
+    pub fn decide_letter(&self, letter: &Letter) -> Answer {
+        let policies = self.policies.get();
+        let web: Vec<&Value> = policies.iter().filter(|policy| rules::for_web(policy)).collect();
+        if web.is_empty() {
+            return Answer::passed("off", Vec::new());
+        }
+        // A letter longer than the detectors take is read by its beginning. The plain text and the HTML of one
+        // letter say the same twice: a finding is counted once, by the larger count.
+        let plain = format!("{}\n{}\n{}", letter.subject, letter.text, letter.quoted_text);
+        let mut counts = self.content.counts(clip(&plain, MAX_LETTER_TEXT));
+        if !letter.html_text.is_empty() {
+            let shown = format!("{}\n{}\n{}", letter.subject, letter.html_text, letter.quoted_text);
+            for (classification, count) in self.content.counts(clip(&shown, MAX_LETTER_TEXT)) {
+                let known = counts.entry(classification).or_insert(0);
+                *known = (*known).max(count);
+            }
+        }
+        let whole = [letter.subject, letter.text, letter.html_text, letter.quoted_text].join("\n");
+        let content = clip(&whole, MAX_LETTER_TEXT);
+        // A part of a reference document or rows of an export written into the letter.
+        self.content.add_set_matches(content, &mut counts);
+        let sending = Sending {
+            filename: "",
+            site: letter.site,
+            counts: &counts,
+            content: Some(content),
+            // A truncated list of recipients must never spare a letter: a recipient that was dropped could be an
+            // outside one.
+            recipients: (!letter.recipients_truncated).then_some(letter.recipients),
+            letter: true,
+            unread: None,
+        };
+        let matched: Vec<&Value> = web.iter().copied().filter(|policy| rules::matches(policy, &sending)).collect();
+        let blocking: Vec<&Value> = matched.iter().copied().filter(|policy| rules::blocks(policy)).collect();
+        let title = clean(letter.subject, 150);
+        if !matched.is_empty() {
+            let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
+            let details = json!({
+                "subject": title,
+                "domain": letter.site,
+                "how": "send",
+                // All of them: the server decides the exceptions by every recipient, as the agent did.
+                "recipients": letter.recipients,
+                "recipients_count": letter.recipients.len(),
+                "recipients_truncated": letter.recipients_truncated,
+                "forwarded": !letter.quoted_text.is_empty(),
+                "size": letter.subject.len() + letter.text.len(),
+                "inspection_status": "inspected",
+                "reason": "",
+                "classifications": Inspection::classifications(&counts),
+                "key_containers": [],
+                "local_rule_matches": references(&local),
+                "enforcement_status": if blocking.is_empty() { "audit" } else { "blocked" },
+                "enforcement_mechanism": MECHANISM,
+                "blocked_by": references(&blocking),
+            });
+            (self.emit)("web.message", details, Some(2));
+        }
+        let findings = self.findings(&counts);
+        let Some(first) = blocking.first() else {
+            return Answer::passed("clean", findings);
+        };
+        let what = if findings.is_empty() { String::new() } else { texts::say(" Найдено: {0}.", &[&findings.join(", ")]) };
+        let named = if title.is_empty() { texts::say("Письмо без темы", &[]) } else { texts::say("Письмо «{0}»", &[&title]) };
+        Answer {
+            allowed: false,
+            status: "blocked".to_string(),
+            findings,
+            policies: names(&blocking),
+            message: texts::say(
+                "{0} не отправлено: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                &[&named, json::text(first, "name"), &what],
+            ),
+        }
+    }
+}

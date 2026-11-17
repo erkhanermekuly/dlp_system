@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0" xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>University DLP</displayName>
+  <description>Настройки агента University DLP</description>
+  <resources>
+    <stringTable>
+      <string id="Category">University DLP</string>
+      <string id="Category_Help">Настройки агента University DLP на компьютерах домена. Агент читает их при запуске службы; изменение вступает в силу после перезапуска компьютера или службы.</string>
+      <string id="ServerUrl">Адрес сервера DLP</string>
+      <string id="ServerUrl_Help">Адрес сервера, с которым работает агент, например https://dlp.kaztbu.edu.kz:8443. Только HTTPS.</string>
+      <string id="ServerCaFile">Файл центра сертификации сервера</string>
+      <string id="ServerCaFile_Help">Путь к файлу PEM с сертификатом центра сертификации установки (создаётся командой «dlp-server tls-init»). Агент доверяет серверу только по этому центру. Путь может быть сетевым: служба читает файл от имени учётной записи компьютера. Если не задано, действует обычное доверие Windows.</string>
+      <string id="EnrollmentToken">Токен регистрации для раскатки</string>
+      <string id="EnrollmentToken_Help">Токен, по которому новые компьютеры регистрируются на сервере. Используйте токен для раскатки через групповую политику (консоль: «Устройства» → токен регистрации → «для раскатки»): он ограничен числом компьютеров и сроком. Зарегистрированному компьютеру токен больше не нужен. После раскатки отключите этот параметр.</string>
+      <string id="WatchDirectories">Каталоги для учёта файловых операций</string>
+      <string id="WatchDirectories_Help">Каталоги, в которых агент регистрирует создание, изменение, перемещение и удаление файлов и может проверять их содержимое по политикам. Несколько каталогов разделяются точкой с запятой: C:\Docs;D:\Share.</string>
+      <string id="UserNotices">Показывать пользователю уведомления политик</string>
+      <string id="UserNotices_Help">Включено: агент показывает пользователю короткое уведомление, когда срабатывает политика с признаком «уведомлять пользователя». Сообщения о заблокированном носителе и закрытой программе показываются всегда.</string>
+      <string id="UsbEnforcement">Разрешить агенту управлять политикой съёмных носителей Windows</string>
+      <string id="UsbEnforcement_Help">Включено: агент настраивает штатную политику Windows «Съёмные запоминающие устройства» (запрет записи или полный запрет) по политикам сервера и проверяет результат. Включайте только на компьютерах, где запрет прошёл испытание.</string>
+      <string id="NoticeLanguage">Язык уведомлений агента</string>
+      <string id="NoticeLanguage_Help">Язык сообщений агента пользователю. Если не задано, используется язык интерфейса Windows пользователя: русский, казахский или английский.</string>
+      <string id="Language_ru">Русский</string>
+      <string id="Language_kk">Қазақша</string>
+      <string id="Language_en">English</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="ServerUrl">
+        <textBox refId="ServerUrlValue"><label>Адрес сервера (https://…):</label></textBox>
+      </presentation>
+      <presentation id="ServerCaFile">
+        <textBox refId="ServerCaFileValue"><label>Путь к файлу PEM:</label></textBox>
+      </presentation>
+      <presentation id="EnrollmentToken">
+        <textBox refId="EnrollmentTokenValue"><label>Токен:</label></textBox>
+      </presentation>
+      <presentation id="WatchDirectories">
+        <textBox refId="WatchDirectoriesValue"><label>Каталоги через «;»:</label></textBox>
+      </presentation>
+      <presentation id="NoticeLanguage">
+        <dropdownList refId="NoticeLanguageValue" noSort="true" defaultItem="0">Язык:</dropdownList>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

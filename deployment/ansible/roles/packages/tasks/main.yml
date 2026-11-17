@@ -1,0 +1,29 @@
+---
+# PostgreSQL, nginx and the firewall. From the offline bundle (dlp_offline_bundle) nothing leaves the host: the
+# package managers see only the repository of the bundle.
+- name: Packages of the offline bundle on the server
+  when: dlp_offline_bundle | length > 0
+  block:
+    - name: The repository of the bundle, on the server
+      ansible.builtin.set_fact:
+        dlp_offline_repo: >-
+          {{ (dlp_offline_bundle ~ '/packages/' ~ dlp_os_id) if (ansible_connection | default('ssh')) == 'local'
+             else (dlp_offline_repo_dest ~ '/' ~ dlp_os_id) }}
+
+    - name: Copy the repository of the bundle to the server (run over SSH)
+      ansible.builtin.copy:
+        src: "{{ dlp_offline_bundle }}/packages/{{ dlp_os_id }}/"
+        dest: "{{ dlp_offline_repo }}/"
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+      when: (ansible_connection | default('ssh')) != 'local'
+
+- name: Packages on Ubuntu
+  ansible.builtin.include_tasks: apt.yml
+  when: ansible_os_family == 'Debian'
+
+- name: Packages on AlmaLinux
+  ansible.builtin.include_tasks: dnf.yml
+  when: ansible_os_family == 'RedHat'

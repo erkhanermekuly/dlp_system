@@ -34,6 +34,7 @@ func register(app *core.App) {
 	app.Route("GET /api/v1/watch/frames/{frame_id}", core.Permission("recordings"), frameImage)
 	app.Route("POST /api/v1/agents/recordings", core.Agent, uploadFrame)
 	app.Route("POST /api/v1/agents/watch-activity", core.Agent, uploadActivity)
+	registerShadow(app)
 	registerSessions(app)
 	if app.Cfg.TestHooks {
 		app.Route("POST /api/v1/_test/watch-run", core.Public, func(c *core.Ctx) (any, error) {
@@ -307,7 +308,8 @@ func createOrder(c *core.Ctx) (any, error) {
 	v.OneOf("basis", body.Basis, "open_incident", "internal_review", "dismissal")
 	v.Len("reason", body.Reason, 10, 2000)
 	v.That(body.Days >= 1 && body.Days <= 30, "days", "Срок особого контроля — от 1 до 30 дней")
-	v.Range("interval_seconds", body.IntervalSeconds, 5, 300)
+	// 1 second is the continuous recording of WT-14: a picture a second, unchanged pictures not kept again.
+	v.Range("interval_seconds", body.IntervalSeconds, 1, 300)
 	v.That(body.Username != "" || body.EndpointID != "" || body.ExtendsID != "", "username", "Укажите пользователя или компьютер")
 	if err := v.Err(); err != nil {
 		return nil, err

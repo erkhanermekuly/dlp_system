@@ -3,6 +3,7 @@ import { DownloadOutlined, UploadOutlined, UserSwitchOutlined } from '@ant-desig
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
+  eventFacts,
   eventSubject,
   eventTypeName,
   formatBytes,
@@ -57,23 +58,24 @@ import {
   Textarea,
   Tooltip,
 } from '../components/ui';
+import { tr } from '../services/i18n';
 
 const statuses = ['new', 'assigned', 'investigating', 'waiting', 'confirmed', 'false_positive', 'closed'];
 const isActive = (incident: Row) => !['closed', 'false_positive'].includes(incident.status);
 
 export const incidentColumns: Column<Row>[] = [
-  { key: 'title', title: 'Инцидент', render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
-  { key: 'device', title: 'Устройство', render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '18%' },
-  { key: 'severity', title: 'Критичность', render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '130px' },
+  { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
+  { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '18%' },
+  { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '130px' },
   {
     key: 'status',
-    title: 'Статус',
+    title: tr("Статус"),
     render: (i) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />,
     sort: (i) => statuses.indexOf(i.status),
     width: '190px',
   },
-  { key: 'assignee', title: 'Ответственный', render: (i) => i.assignee || '—', sort: (i) => i.assignee || '', width: '16%' },
-  { key: 'created', title: 'Обнаружен', render: (i) => formatDateTime(i.created_at, true), sort: (i) => i.created_at, width: '130px' },
+  { key: 'assignee', title: tr("Ответственный"), render: (i) => i.assignee || '—', sort: (i) => i.assignee || '', width: '16%' },
+  { key: 'created', title: tr("Обнаружен"), render: (i) => formatDateTime(i.created_at, true), sort: (i) => i.created_at, width: '130px' },
 ];
 
 /** Encrypted attachments of an incident: list, upload, download and the keep-beyond-retention switch. */
@@ -100,9 +102,9 @@ function Evidence({ incidentId }: { incidentId: string }) {
             <Mono>SHA-256 {item.sha256}</Mono>
           </div>
           <Actions>
-            <Link href={fileUrl('/evidence/' + item.id + '/download')}>Скачать</Link>
+            <Link href={fileUrl('/evidence/' + item.id + '/download')}>{tr("Скачать")}</Link>
             <Checkbox
-              label="Запрет автоудаления"
+              label={tr("Запрет автоудаления")}
               checked={held[item.id] ?? item.legal_hold}
               onChange={async (_, data) => {
                 const hold = Boolean(data.checked);
@@ -111,7 +113,7 @@ function Evidence({ incidentId }: { incidentId: string }) {
                 try {
                   await api('/evidence/' + item.id + '/hold', 'PATCH', {
                     legal_hold: hold,
-                    reason: hold ? 'Сохранить на период расследования' : 'Расследование не требует дополнительного удержания',
+                    reason: hold ? tr("Сохранить на период расследования") : tr("Расследование не требует дополнительного удержания"),
                   });
                 } catch (problem) {
                   notify((problem as Error).message, 'error');
@@ -123,7 +125,7 @@ function Evidence({ incidentId }: { incidentId: string }) {
           </Actions>
         </div>
       ))}
-      {list.data && !list.data.length && <Muted>Доказательств пока нет.</Muted>}
+      {list.data && !list.data.length && <Muted>{tr("Доказательств пока нет.")}</Muted>}
       <form
         className={form}
         onSubmit={async (event) => {
@@ -133,16 +135,17 @@ function Evidence({ incidentId }: { incidentId: string }) {
             await api('/incidents/' + incidentId + '/evidence', 'POST', new FormData(target));
             target.reset();
             await list.reload();
-            notify('Доказательство добавлено и зашифровано', 'success');
+            notify(tr("Доказательство добавлено и зашифровано"), 'success');
           } catch (problem) {
             notify((problem as Error).message, 'error');
           }
         }}
       >
-        <FileField label="Файл доказательства" name="file" required hint="До 1 МиБ. Загрузка и каждое скачивание записываются в аудит." />
+        <FileField label={tr("Файл доказательства")} name="file" required hint={tr("До 1 МиБ. Загрузка и каждое скачивание записываются в аудит.")} />
         <div>
           <Button type="submit" icon={<UploadOutlined />}>
-            Добавить доказательство
+            
+            {tr("Добавить доказательство")}
           </Button>
         </div>
       </form>
@@ -176,7 +179,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   };
 
   return (
-    <SideSheet title={data ? `${data.number} · ${data.title}` : 'Инцидент'} size="large" onClose={onClose} step={step}>
+    <SideSheet title={data ? `${data.number} · ${data.title}` : tr("Инцидент")} size="large" onClose={onClose} step={step}>
       <ErrorBar message={incident.error} onRetry={incident.reload} />
       {!data && !incident.error && <Busy />}
       {data && (
@@ -187,58 +190,66 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
             </Actions>
             <Actions>
-              {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>Особый контроль…</Button>}
+              {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
               {can('investigate') && isActive(data) && data.assignee !== me.name && (
                 <Button
                   appearance="primary"
                   icon={<UserSwitchOutlined />}
                   disabled={busy}
                   onClick={() =>
-                    void act({ status: data.status === 'new' ? 'assigned' : data.status, assignee: me.name, comment: 'Взято в работу', resolution: data.resolution }, 'Инцидент назначен на вас')
+                    void act({ status: data.status === 'new' ? 'assigned' : data.status, assignee: me.name, comment: tr("Взято в работу"), resolution: data.resolution }, tr("Инцидент назначен на вас"))
                   }
                 >
-                  Взять в работу
+                  
+                  {tr("Взять в работу")}
                 </Button>
               )}
             </Actions>
           </div>
-          <Note>Срабатывание правила требует проверки и не подтверждает утечку.</Note>
+          <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>
           <div className="dlp-sheet-columns">
             <Stack>
               <KeyValues
                 items={[
-                  ['Устройство', data.hostname],
-                  ['Подразделение', data.department],
-                  ['Обнаружен', formatDateTime(data.created_at)],
-                  ['Обновлён', formatDateTime(data.updated_at)],
-                  ['Ответственный', data.assignee || 'Не назначен'],
-                  ['Итог расследования', data.resolution],
+                  [tr("Устройство"), data.hostname],
+                  [tr("Подразделение"), data.department],
+                  [tr("Обнаружен"), formatDateTime(data.created_at)],
+                  [tr("Обновлён"), formatDateTime(data.updated_at)],
+                  [tr("Ответственный"), data.assignee || tr("Не назначен")],
+                  [tr("Итог расследования"), data.resolution],
                 ]}
               />
-              <SectionTitle>Связанные события ({data.events.length})</SectionTitle>
+              <SectionTitle>{tr("Связанные события (")}{data.events.length})</SectionTitle>
               <Timeline
-                items={data.events.map((event: Row) => ({
-                  key: event.id,
-                  title: eventTypeName(event.event_type),
-                  meta: `${formatDateTime(event.occurred_at)} · ${event.username || 'пользователь не определён'}`,
-                  body: (
-                    <Actions>
-                      <Caption1>{eventSubject(event.details)}</Caption1>
-                      <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
-                    </Actions>
-                  ),
-                }))}
+                items={data.events.map((event: Row) => {
+                  // What a program did and what the agent did about it, for the events that say so.
+                  const facts = eventFacts(event.event_type, event.details);
+                  return {
+                    key: event.id,
+                    title: eventTypeName(event.event_type),
+                    meta: `${formatDateTime(event.occurred_at)} · ${event.username || tr("пользователь не определён")}`,
+                    body: (
+                      <>
+                        <Actions>
+                          <Caption1>{eventSubject(event.details)}</Caption1>
+                          <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
+                        </Actions>
+                        {facts.length > 0 && <Muted>{facts.map(([label, value]) => `${label}: ${value}`).join(' · ')}</Muted>}
+                      </>
+                    ),
+                  };
+                })}
               />
-              <SectionTitle>История расследования</SectionTitle>
+              <SectionTitle>{tr("История расследования")}</SectionTitle>
               <Timeline
                 items={data.history.map((entry: Row, index: number) => ({
                   key: String(index),
                   title: incidentStatusLabel[entry.status] ?? entry.status,
-                  meta: `${formatDateTime(entry.at)} · ${entry.actor}${entry.assignee ? ' · ответственный: ' + entry.assignee : ''}`,
+                  meta: `${formatDateTime(entry.at)} · ${entry.actor}${entry.assignee ? tr(" · ответственный: ") + entry.assignee : ''}`,
                   body: (
                     <>
                       <Caption1>{entry.comment}</Caption1>
-                      {entry.resolution && <Caption1>Итог: {entry.resolution}</Caption1>}
+                      {entry.resolution && <Caption1>{tr("Итог:")} {entry.resolution}</Caption1>}
                     </>
                   ),
                 }))}
@@ -247,17 +258,17 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
             <div className="dlp-stack">
               {can('investigate') && (
                 <>
-                  <SectionTitle>Ход расследования: новая запись</SectionTitle>
-                  <Muted>Выберите статус, напишите, что проверено, и нажмите «Сохранить запись». Она появится в истории инцидента ниже.</Muted>
+                  <SectionTitle>{tr("Ход расследования: новая запись")}</SectionTitle>
+                  <Muted>{tr("Выберите статус, напишите, что проверено, и нажмите «Сохранить запись». Она появится в истории инцидента ниже.")}</Muted>
                   <form
                     className={form}
                     key={data.updated_at}
                     onSubmit={(event) => {
                       event.preventDefault();
-                      void act(formValues(event.currentTarget), 'Действие записано');
+                      void act(formValues(event.currentTarget), tr("Действие записано"));
                     }}
                   >
-                    <Field label="Статус">
+                    <Field label={tr("Статус")}>
                       <Select name="status" defaultValue={data.status === 'new' ? 'assigned' : data.status}>
                         {statuses
                           .filter((status) => status !== 'new')
@@ -268,18 +279,19 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                           ))}
                       </Select>
                     </Field>
-                    <Field label="Ответственный">
+                    <Field label={tr("Ответственный")}>
                       <Input name="assignee" defaultValue={data.assignee || me.name} />
                     </Field>
-                    <Field label="Комментарий" required>
-                      <Textarea name="comment" required resize="vertical" placeholder="Что проверено и какие меры приняты" />
+                    <Field label={tr("Комментарий")} required>
+                      <Textarea name="comment" required resize="vertical" placeholder={tr("Что проверено и какие меры приняты")} />
                     </Field>
-                    <Field label="Итог расследования" hint="Обязателен для закрытия инцидента.">
+                    <Field label={tr("Итог расследования")} hint={tr("Обязателен для закрытия инцидента.")}>
                       <Input name="resolution" defaultValue={data.resolution} />
                     </Field>
                     <div>
                       <Button appearance="primary" type="submit" disabled={busy}>
-                        Сохранить запись
+                        
+                        {tr("Сохранить запись")}
                       </Button>
                     </div>
                   </form>
@@ -287,7 +299,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               )}
               {can('evidence') && (
                 <>
-                  <SectionTitle>Защищённые доказательства</SectionTitle>
+                  <SectionTitle>{tr("Защищённые доказательства")}</SectionTitle>
                   <Evidence incidentId={data.id} />
                 </>
               )}
@@ -334,14 +346,15 @@ export function IncidentsPage() {
   const rows = views[view] ?? views.all;
   return (
     <Page
-      title="Инциденты"
-      description="Срабатывания правил, требующие проверки, и ход расследований."
+      title={tr("Инциденты")}
+      description={tr("Срабатывания правил, требующие проверки, и ход расследований.")}
       actions={
         <>
           {can('export') && (
-            <Tooltip content="Все инциденты с учётом фильтров критичности и статуса" relationship="description">
+            <Tooltip content={tr("Все инциденты с учётом фильтров критичности и статуса")} relationship="description">
               <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<DownloadOutlined />}>
-                Экспорт CSV
+                
+                {tr("Экспорт CSV")}
               </Button>
             </Tooltip>
           )}
@@ -354,39 +367,39 @@ export function IncidentsPage() {
         flush
         lead={
           <QuickFilters
-            label="Вид списка"
+            label={tr("Вид списка")}
             value={view}
             onChange={(next) => {
               setView(next);
               setStatus('');
             }}
             options={[
-              { value: 'open', label: 'Открытые', count: views.open.length },
-              { value: 'unassigned', label: 'Без ответственного', count: views.unassigned.length },
-              { value: 'mine', label: 'Мои', count: views.mine.length },
-              { value: 'all', label: 'Все', count: views.all.length },
+              { value: 'open', label: tr("Открытые"), count: views.open.length },
+              { value: 'unassigned', label: tr("Без ответственного"), count: views.unassigned.length },
+              { value: 'mine', label: tr("Мои"), count: views.mine.length },
+              { value: 'all', label: tr("Все"), count: views.all.length },
             ]}
           />
         }
         actions={
           <Filters>
-            <Search placeholder="Номер или название" value={search} onChange={setSearch} />
-            <FilterSelect aria-label="Критичность" value={severity} onChange={(_, data) => setSeverity(data.value)}>
-              <option value="">Любая критичность</option>
+            <Search placeholder={tr("Номер или название")} value={search} onChange={setSearch} />
+            <FilterSelect aria-label={tr("Критичность")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
+              <option value="">{tr("Любая критичность")}</option>
               {Object.entries(severityLabel).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
             </FilterSelect>
-            <FilterSelect aria-label="Статус" value={status}
+            <FilterSelect aria-label={tr("Статус")} value={status}
               onChange={(_, data) => {
                 setStatus(data.value);
                 // A chosen status may be a closed one: the view must not hide it.
                 if (data.value) setView('all');
               }}
             >
-              <option value="">Все статусы</option>
+              <option value="">{tr("Все статусы")}</option>
               {statuses.map((value) => (
                 <option key={value} value={value}>
                   {incidentStatusLabel[value]}
@@ -397,7 +410,7 @@ export function IncidentsPage() {
         }
       >
         <DataTable
-          label="Инциденты"
+          label={tr("Инциденты")}
           columns={incidentColumns}
           rows={rows}
           rowKey={(row) => row.id}
@@ -405,7 +418,7 @@ export function IncidentsPage() {
           activeKey={open}
           orderRef={order}
           loading={list.loading}
-          empty={<EmptyState title={list.data?.length ? 'В этом виде инцидентов нет' : 'Инцидентов нет'} hint={list.data?.length ? 'Выберите другой вид или измените фильтры.' : 'Они появятся, когда событие совпадёт с опубликованной политикой.'} />}
+          empty={<EmptyState title={list.data?.length ? tr("В этом виде инцидентов нет") : tr("Инцидентов нет")} hint={list.data?.length ? tr("Выберите другой вид или измените фильтры.") : tr("Они появятся, когда событие совпадёт с опубликованной политикой.")} />}
         />
       </Panel>
       {open && (

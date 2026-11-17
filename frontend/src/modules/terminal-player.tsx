@@ -3,6 +3,7 @@ import { CaretRightOutlined, PauseOutlined, ReloadOutlined, VerticalRightOutline
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Button, Checkbox, Muted, Scrubber } from '../components/ui';
+import { locale, tr } from '../services/i18n';
 
 /** One event of a terminal recording: seconds from the start, "o" (output) or "r" (new size "COLSxROWS"), data. */
 export type TerminalEvent = [number, string, string];
@@ -117,22 +118,22 @@ export function TerminalPlayer({ events, width, height, startedAt }: { events: T
     return low;
   };
 
-  const startedLabel = new Date(startedAt).toLocaleString('ru-RU');
+  const startedLabel = new Date(startedAt).toLocaleString(locale);
   return (
     <div className="dlp-player">
-      <div className="dlp-player-screen" ref={host} role="img" aria-label={`Запись терминала, начало ${startedLabel}`} />
+      <div className="dlp-player-screen" ref={host} role="img" aria-label={tr("Запись терминала, начало {0}", startedLabel)} />
       <Scrubber
-        label="Положение в записи терминала"
+        label={tr("Положение в записи терминала")}
         value={Math.round(current * 10)}
         max={Math.ceil(duration * 10)}
-        text={`${clock(current)} из ${clock(duration)}`}
+        text={tr("{0} из {1}", clock(current), clock(duration))}
         onChange={(value) => {
           setPlaying(false);
           seek(indexAt(value / 10));
         }}
       />
       <div className="dlp-viewer-controls">
-        <Button aria-label="В начало" icon={<VerticalRightOutlined />} onClick={() => seek(0)} />
+        <Button aria-label={tr("В начало")} icon={<VerticalRightOutlined />} onClick={() => seek(0)} />
         <Button
           appearance="primary"
           icon={playing ? <PauseOutlined /> : <CaretRightOutlined />}
@@ -141,10 +142,11 @@ export function TerminalPlayer({ events, width, height, startedAt }: { events: T
             setPlaying(!playing);
           }}
         >
-          {playing ? 'Пауза' : 'Воспроизвести'}
+          {playing ? tr("Пауза") : tr("Воспроизвести")}
         </Button>
-        <Button title="Сменить скорость воспроизведения" onClick={() => setSpeed(speed >= 16 ? 1 : speed * 2)}>
-          Скорость: ×{speed}
+        <Button title={tr("Сменить скорость воспроизведения")} onClick={() => setSpeed(speed >= 16 ? 1 : speed * 2)}>
+          
+          {tr("Скорость: ×")}{speed}
         </Button>
         <Button
           icon={<ReloadOutlined />}
@@ -153,11 +155,12 @@ export function TerminalPlayer({ events, width, height, startedAt }: { events: T
             seek(events.length);
           }}
         >
-          Показать всё
+          
+          {tr("Показать всё")}
         </Button>
-        <Checkbox label="Сокращать паузы" checked={shorten} onChange={(_, data) => setShorten(data.checked)} />
+        <Checkbox label={tr("Сокращать паузы")} checked={shorten} onChange={(_, data) => setShorten(data.checked)} />
         <Muted>
-          {clock(current)} из {clock(duration)} · событий {events.length}
+          {clock(current)} {tr("из")} {clock(duration)} {tr("· событий")} {events.length}
         </Muted>
       </div>
     </div>

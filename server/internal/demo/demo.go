@@ -47,6 +47,8 @@ const (
 	author       = "demo-fixture"
 	demoGroup    = "Демонстрационные"
 	demoScenario = "Синтетический сценарий для демонстрации интерфейса"
+	// stoppedDevice is the one of the three silent devices whose agent was removed: «Агент удалён или остановлен».
+	stoppedDevice = 23
 )
 
 type rule struct {
@@ -98,6 +100,10 @@ func seed(t *core.Tx) (bool, error) {
 			IP: fmt.Sprintf("192.0.2.%d", j+10), OS: "Windows 11 Enterprise (DEMO)", AgentVersion: version, Department: departments[j%5],
 			Group: demoGroup, EnrolledAt: core.Now(), LastSeen: core.Stamp(time.Now().Add(-silence)), Enabled: true,
 			TokenHash: core.Digest(core.Token(32)), PolicyState: core.ToJSON(core.M{}), Capabilities: core.ToJSON([]string{"usb.audit", "file.audit"}), Registered: true}
+		if j == stoppedDevice {
+			// The last the server heard of this one is that its agent was removed with the password of the DLP administrator.
+			endpoint.LastEventType, endpoint.LastEventAt, endpoint.LastEventReceived = "agent.stop_authorized", endpoint.LastSeen, endpoint.LastSeen
+		}
 		if err := core.Insert(t, "endpoints", endpoint); err != nil {
 			return false, err
 		}
@@ -143,6 +149,9 @@ func seed(t *core.Tx) (bool, error) {
 			if err := core.Insert(t, "incidents", &incident); err != nil {
 				return false, err
 			}
+			if err := core.HoldEvent(t, event.ID); err != nil {
+				return false, err
+			}
 			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, event.ID); err != nil {
 				return false, err
 			}
@@ -151,6 +160,13 @@ func seed(t *core.Tx) (bool, error) {
 				return false, err
 			}
 		}
+	}
+	stopped := &endpoints[stoppedDevice]
+	removal := core.Event{ID: core.UID(), EndpointID: stopped.ID, EventType: "agent.stop_authorized", OccurredAt: stopped.LastSeen, ReceivedAt: stopped.LastSeen,
+		Username: stopped.Username, Severity: "low", Outcome: "audit", Details: core.ToJSON(core.M{"synthetic": true, "purpose": "uninstall", "by": "password"}),
+		Matches: core.ToJSON([]core.M{})}
+	if err := core.Insert(t, "dlp_events", &removal); err != nil {
+		return false, err
 	}
 	return true, core.SignedAudit(t, author, "demo.seeded", "", core.M{"synthetic": true, "endpoints": 24})
 }

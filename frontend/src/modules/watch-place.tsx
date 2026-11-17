@@ -4,6 +4,7 @@ import { useLoader } from '../services/hooks';
 import { watchBasisLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Button, ErrorBar, Field, FormGrid, Input, KeyValues, Modal, Note, Select, Stack, Textarea } from '../components/ui';
+import { locale, tr } from '../services/i18n';
 
 /** What the dialog already knows when it is opened from a device card or an incident card. */
 export interface WatchPreset {
@@ -20,22 +21,23 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
   const incidents = useLoader<Row[]>(() => (can('read') ? api('/incidents') : Promise.resolve([])), []);
   const [basis, setBasis] = useState(preset.incidentId ? 'open_incident' : 'internal_review');
   const [busy, setBusy] = useState(false);
+  const [video, setVideo] = useState(false);
   const openIncidents = (incidents.data ?? []).filter((incident) => !['closed', 'false_positive'].includes(incident.status) || incident.id === preset.incidentId);
 
   return (
     <Modal
-      title={extend ? `Продление особого контроля ${extend.number}` : 'Постановка под особый контроль'}
+      title={extend ? tr("Продление особого контроля {0}", extend.number) : tr("Постановка под особый контроль")}
       onClose={onClose}
       onSubmit={async (target) => {
         const values = formValues(target);
-        const body: Row = { basis, reason: values.reason, days: Number(values.days), interval_seconds: Number(values.interval_seconds) };
+        const body: Row = { basis, reason: values.reason, days: Number(values.days), interval_seconds: video ? 1 : Number(values.interval_seconds) };
         if (basis === 'open_incident') body.incident_id = values.incident_id;
         if (extend) body.extends_id = extend.id;
         else Object.assign(body, { username: values.username.trim(), endpoint_id: values.endpoint_id });
         setBusy(true);
         try {
           const order = await api<Row>('/watch/orders', 'POST', body);
-          notify(`Постановка ${order.number} введена в действие`, 'success');
+          notify(tr("Постановка {0} введена в действие", order.number), 'success');
           onSaved?.(order);
           onClose();
         } catch (problem) {
@@ -46,7 +48,8 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
       }}
       actions={
         <Button appearance="primary" type="submit" disabled={busy}>
-          Ввести в действие
+          
+          {tr("Ввести в действие")}
         </Button>
       }
     >
@@ -55,19 +58,19 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
         {extend ? (
           <KeyValues
             items={[
-              ['Пользователь', extend.username || 'любой пользователь компьютера'],
-              ['Компьютер', extend.hostname || 'любой, где работает пользователь'],
-              ['Действует до', new Date(extend.expires_at).toLocaleString('ru-RU')],
+              [tr("Пользователь"), extend.username || tr("любой пользователь компьютера")],
+              [tr("Компьютер"), extend.hostname || tr("любой, где работает пользователь")],
+              [tr("Действует до"), new Date(extend.expires_at).toLocaleString(locale)],
             ]}
           />
         ) : (
           <FormGrid>
-            <Field label="Учётная запись Windows" hint="Без домена. Пусто — любой пользователь выбранного компьютера.">
-              <Input name="username" defaultValue={preset.username ?? ''} maxLength={200} placeholder="например, a.ivanov" />
+            <Field label={tr("Учётная запись Windows")} hint={tr("Без домена. Пусто — любой пользователь выбранного компьютера.")}>
+              <Input name="username" defaultValue={preset.username ?? ''} maxLength={200} placeholder={tr("например, a.ivanov")} />
             </Field>
-            <Field label="Компьютер" hint="Можно не выбирать: тогда запись идёт там, где работает пользователь.">
+            <Field label={tr("Компьютер")} hint={tr("Можно не выбирать: тогда запись идёт там, где работает пользователь.")}>
               <Select name="endpoint_id" defaultValue={preset.endpointId ?? ''}>
-                <option value="">Любой компьютер</option>
+                <option value="">{tr("Любой компьютер")}</option>
                 {(endpoints.data ?? []).map((endpoint) => (
                   <option key={endpoint.id} value={endpoint.id}>
                     {endpoint.hostname}
@@ -79,7 +82,7 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
           </FormGrid>
         )}
         <FormGrid>
-          <Field label="Основание">
+          <Field label={tr("Основание")}>
             <Select value={basis} onChange={(_, data) => setBasis(data.value)}>
               {Object.entries(watchBasisLabel).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -89,9 +92,9 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
             </Select>
           </Field>
           {basis === 'open_incident' && (
-            <Field label="Инцидент" required>
+            <Field label={tr("Инцидент")} required>
               <Select name="incident_id" required defaultValue={preset.incidentId ?? ''} key={openIncidents.length}>
-                <option value="">Выберите инцидент</option>
+                <option value="">{tr("Выберите инцидент")}</option>
                 {openIncidents.map((incident) => (
                   <option key={incident.id} value={incident.id}>
                     {incident.number} · {incident.title}
@@ -100,17 +103,25 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
               </Select>
             </Field>
           )}
-          <Field label="Срок, дней" required hint="Не более 30. Продление — новая постановка.">
+          <Field label={tr("Срок, дней")} required hint={tr("Не более 30. Продление — новая постановка.")}>
             <Input name="days" type="number" min={1} max={30} defaultValue={14} required />
           </Field>
-          <Field label="Интервал снимков, секунд" required hint="От 5 до 300.">
-            <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={rules.data?.interval_seconds ?? 15} key={rules.data?.interval_seconds ?? 0} required />
+          <Field label={tr("Запись экрана")} hint={video ? tr("Кадр каждую секунду; кадры без изменений не сохраняются. Объём записи больше.") : undefined}>
+            <Select value={video ? 'video' : 'snapshots'} onChange={(_, data) => setVideo(data.value === 'video')}>
+              <option value="snapshots">{tr("Снимки через интервал")}</option>
+              <option value="video">{tr("Непрерывная видеозапись")}</option>
+            </Select>
           </Field>
+          {!video && (
+            <Field label={tr("Интервал снимков, секунд")} required hint={tr("От 5 до 300.")}>
+              <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={rules.data?.interval_seconds ?? 15} key={rules.data?.interval_seconds ?? 0} required />
+            </Field>
+          )}
         </FormGrid>
-        <Field label="Обоснование" required hint="Что произошло и что предстоит проверить. Текст сохраняется в реестре и в журнале аудита.">
+        <Field label={tr("Обоснование")} required hint={tr("Что произошло и что предстоит проверить. Текст сохраняется в реестре и в журнале аудита.")}>
           <Textarea name="reason" required minLength={10} maxLength={2000} rows={4} />
         </Field>
-        <Note>Постановка вступает в силу сразу: агент начнёт запись при следующем обращении к серверу. Срок отсчитывается от момента постановки.</Note>
+        <Note>{tr("Постановка вступает в силу сразу: агент начнёт запись при следующем обращении к серверу. Срок отсчитывается от момента постановки.")}</Note>
       </Stack>
     </Modal>
   );

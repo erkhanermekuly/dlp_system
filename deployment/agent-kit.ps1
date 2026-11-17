@@ -1,5 +1,5 @@
 ﻿# Папка с агентом для пробного запуска на другом компьютере той же локальной сети (без установки, без прав
-# администратора). В папку попадают: программа агента, сертификат центра сертификации этой установки (открытые
+# администратора). В папку попадают: программа агента (папка agent), сертификат центра сертификации этой установки (открытые
 # данные: агент доверяет серверу только по нему), сценарий запуска и памятка. Ключей и паролей в папке нет;
 # токен регистрации вводится на том компьютере при первом запуске.
 #
@@ -27,18 +27,19 @@ if (!$ServerUrl) {
 if (([uri]$ServerUrl).Scheme -ne 'https') { throw 'Агент на другом компьютере работает только по HTTPS' }
 
 if (!$AgentDirectory) {
-    $dotnet = Join-Path $root 'data\dotnet\dotnet.exe'
-    if (!(Test-Path $dotnet)) { $found = Get-Command dotnet.exe -ErrorAction SilentlyContinue; if ($found) { $dotnet = $found.Source } else { throw 'Нет .NET SDK: укажите -AgentDirectory с опубликованным агентом' } }
-    $AgentDirectory = Join-Path ([IO.Path]::GetTempPath()) ('dlp-agent-publish-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-    $env:DOTNET_ROOT = Split-Path -Parent $dotnet
-    & $dotnet publish (Join-Path $root 'agent-windows') -c Release -r win-x64 --self-contained true -o $AgentDirectory -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'Агент не собран' }
+    # Комплект агента на Rust: программа, модуль анализа содержимого, OCR (собирает agent\package.ps1).
+    $AgentDirectory = Join-Path $root 'agent\dist'
+    if (!(Test-Path (Join-Path $AgentDirectory 'dlp-agent.exe'))) { & (Join-Path $root 'agent\package.ps1') | Out-Null }
 }
-$agent = Join-Path $AgentDirectory 'UniversityDlp.Agent.exe'
+$agent = Join-Path $AgentDirectory 'dlp-agent.exe'
 if (!(Test-Path $agent)) { throw "Нет $agent" }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
-Copy-Item -LiteralPath $agent -Destination (Join-Path $Out 'UniversityDlp.Agent.exe') -Force
+# Прежний агент на C# в этой папке больше не нужен.
+Remove-Item -LiteralPath (Join-Path $Out 'UniversityDlp.Agent.exe') -Force -ErrorAction SilentlyContinue
+$program = Join-Path $Out 'agent'
+if (Test-Path $program) { Remove-Item -Recurse -Force $program }
+Copy-Item -Path $AgentDirectory -Destination $program -Recurse
 Copy-Item -LiteralPath $authority -Destination (Join-Path $Out 'server-ca.pem') -Force
 # Расширение браузера: проверяет файлы перед отправкой на сайты (веб-мессенджеры, почта, облачные диски).
 $extension = Join-Path $Out 'browser-extension'
@@ -75,7 +76,7 @@ Write-Host ''
 Write-Host "Агент работает. Сервер: $env:DLP_SERVER_URL"
 Write-Host 'Не закрывайте это окно: пока оно открыто, агент работает. Остановить: закройте окно.'
 Write-Host ''
-& (Join-Path $here 'UniversityDlp.Agent.exe')
+& (Join-Path $here 'agent\dlp-agent.exe')
 '@
 Set-Content -LiteralPath (Join-Path $Out 'agent.ps1') -Value $run.Replace('__URL__', $ServerUrl) -Encoding UTF8
 
@@ -102,6 +103,7 @@ University DLP: пробный запуск агента на этом комп�
  в) нажмите «Загрузить распакованное» и выберите папку browser-extension из этой папки;
  г) если расширение уже было установлено — нажмите на его карточке «Перезагрузить» (↻).
 Расширение работает только вместе с запущенным агентом. Отдельные программы-мессенджеры (не в браузере) оно не видит.
+Запуск настольных мессенджеров может быть запрещён политикой: тогда агент закрывает программу и сообщает причину.
 
 Что делает агент: записывает подключение съёмных носителей и файлы, которые на них копируют, проверяет их
 содержимое по политикам сервера и убирает запрещённые файлы с носителя в карантин на этом компьютере.
@@ -128,4 +130,8 @@ Set-Content -LiteralPath (Join-Path $Out 'ПРОЧТИ.txt') -Value $readme.Repl
 
 Write-Host "Папка с агентом: $Out"
 Write-Host "Адрес сервера для агента: $ServerUrl"
-Get-ChildItem $Out | ForEach-Object { '  {0}  {1:N0} байт' -f $_.Name, $_.Length }
+Get-ChildItem $Out | ForEach-Object {
+    # У папки своего размера нет: показывается сумма файлов в ней.
+    $size = if ($_.PSIsContainer) { (Get-ChildItem -LiteralPath $_.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum } else { $_.Length }
+    '  {0}  {1:N0} байт' -f $_.Name, $size
+}

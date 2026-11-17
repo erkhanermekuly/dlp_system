@@ -8,7 +8,8 @@
  * every start begins from the same seeded state. The console is served from frontend/dist, so build it first.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +19,14 @@ const work = mkdtempSync(join(tmpdir(), 'dlp-browser-fixture-'));
 const windows = process.platform === 'win32';
 const binary = process.env.DLP_SERVER_BINARY ?? join(work, windows ? 'dlp-server.exe' : 'dlp-server');
 const port = process.env.DLP_FIXTURE_PORT ?? '8001';
+// The key that signs agent releases for this fixture: the server trusts its public half, and the scenario of the
+// rollout signs its synthetic release with the private half it reads from this file (tests/helpers.ts).
+const releaseKeyFile = join(tmpdir(), `dlp-fixture-release-key-${port}.pem`);
 
-const cleanUp = () => rmSync(work, { recursive: true, force: true });
+const cleanUp = () => {
+  rmSync(work, { recursive: true, force: true });
+  rmSync(releaseKeyFile, { force: true });
+};
 const fail = (message) => {
   console.error(message);
   cleanUp();
@@ -37,8 +44,12 @@ if (!process.env.DLP_SERVER_BINARY) {
   if (built.status !== 0) fail('The server could not be built (go build).');
 }
 
+const releaseKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+writeFileSync(releaseKeyFile, releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+
 const env = {
   ...process.env,
+  DLP_RELEASE_PUBLIC_KEY: releaseKey.publicKey.export({ type: 'spki', format: 'pem' }),
   DATABASE_URL: 'sqlite:///' + join(work, 'fixture.db').replaceAll('\\', '/'),
   // Synthetic credential of the throwaway fixture; tests/helpers.ts uses the same constant.
   DLP_ADMIN_PASSWORD: process.env.DLP_FIXTURE_PASSWORD ?? 'Browser-Fixture-Password-123!',

@@ -206,7 +206,14 @@ func grants(app *core.App) error {
 				return err
 			}
 		}
-		_, err = t.Exec("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dlp_runtime")
+		if _, err = t.Exec("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO dlp_runtime"); err != nil {
+			return err
+		}
+		// The months of the partitioned table of events are kept by a function with the rights of the schema owner.
+		if exists, err := core.Scalar[string](t, "SELECT to_regprocedure('dlp_event_partitions(text)')::text"); err != nil || exists == "" {
+			return err
+		}
+		_, err = t.Exec("GRANT EXECUTE ON FUNCTION dlp_event_partitions(text) TO dlp_runtime")
 		return err
 	})
 	if err != nil {

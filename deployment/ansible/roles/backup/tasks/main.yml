@@ -1,0 +1,40 @@
+---
+# Daily encrypted database backup. The backup key is made once and kept with the other keys, apart from the
+# archives: without it the archives cannot be read, with it anybody can.
+- name: Backup key (made once; contents never shown)
+  ansible.builtin.command:
+    argv: ["{{ dlp_bin_dir }}/dlp-backup-report", keygen, --out, "{{ dlp_keys_dir }}/backup.key"]
+    creates: "{{ dlp_keys_dir }}/backup.key"
+
+- name: Folder of the archives (root only)
+  ansible.builtin.file:
+    path: "{{ dlp_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Backup script
+  ansible.builtin.copy:
+    src: backup.sh
+    dest: "{{ dlp_libexec_dir }}/backup.sh"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Backup service and its timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [university-dlp-backup.service, university-dlp-backup.timer]
+  register: dlp_backup_units
+
+- name: The daily backup is scheduled
+  ansible.builtin.systemd:
+    name: university-dlp-backup.timer
+    enabled: true
+    state: "{{ 'restarted' if dlp_backup_units is changed else 'started' }}"
+    daemon_reload: "{{ dlp_backup_units is changed }}"

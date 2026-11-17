@@ -3,6 +3,7 @@ import { api, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, formatNumber, severityLabel } from '../services/labels';
 import { Busy, ErrorBar, KeyValues, Muted, Note, Page, Panel, Stack, ToneBadge, RefreshButton, Button } from '../components/ui';
+import { tr } from '../services/i18n';
 
 /** Platform state: version, database, access settings, audit chain and outgoing mail. */
 export function DiagnosticsPage() {
@@ -18,8 +19,8 @@ export function DiagnosticsPage() {
   };
   return (
     <Page
-      title="Диагностика"
-      description="Состояние платформы и целостность журнала аудита."
+      title={tr("Диагностика")}
+      description={tr("Состояние платформы и целостность журнала аудита.")}
       actions={
         <RefreshButton onClick={status.reload} />
       }
@@ -28,58 +29,59 @@ export function DiagnosticsPage() {
       {!data && !status.error && <Busy />}
       {data && (
         <>
-          <Panel title="Платформа">
+          <Panel title={tr("Платформа")}>
             <KeyValues
               items={[
-                ['Версия сервера', data.version],
-                ['Целевая версия агента', data.agent_target_version],
-                ['База данных', data.database],
-                ['Двухфакторная аутентификация', data.mfa_mode === 'off' ? 'Выключена на этом сервере' : data.mfa_required ? 'Обязательна для администраторов' : 'Не обязательна'],
-                ['Защищённые cookie', data.secure_cookies ? 'Включены' : 'Выключены (локальный HTTP)'],
-                ['Устройств', formatNumber(data.counts.endpoints)],
-                ['Событий', formatNumber(data.counts.events)],
-                ['Инцидентов', formatNumber(data.counts.incidents)],
-                ['Доказательств', formatNumber(data.counts.evidence)],
+                [tr("Версия сервера"), data.version],
+                [tr("Целевая версия агента"), data.agent_target_version],
+                [tr("База данных"), data.database],
+                [tr("Двухфакторная аутентификация"), data.mfa_mode === 'off' ? tr("Выключена на этом сервере") : data.mfa_required ? tr("Обязательна для администраторов") : tr("Не обязательна")],
+                [tr("Защищённые cookie"), data.secure_cookies ? tr("Включены") : tr("Выключены (локальный HTTP)")],
+                [tr("Устройств"), formatNumber(data.counts.endpoints)],
+                [tr("Событий"), formatNumber(data.counts.events)],
+                [tr("Инцидентов"), formatNumber(data.counts.incidents)],
+                [tr("Доказательств"), formatNumber(data.counts.evidence)],
               ]}
             />
           </Panel>
           <Panel
-            title="Журнал аудита"
-            description="Каждая запись подписана и связана с предыдущей"
+            title={tr("Журнал аудита")}
+            description={tr("Каждая запись подписана и связана с предыдущей")}
             actions={
               <Button icon={<DownloadOutlined />} onClick={downloadCheckpoint}>
-                Скачать контрольную точку
+                
+                {tr("Скачать контрольную точку")}
               </Button>
             }
           >
             <Stack>
-              <div>{data.audit.valid ? <ToneBadge tone="success">Подписи проверены</ToneBadge> : <ToneBadge tone="danger">НАРУШЕНИЕ ЦЕЛОСТНОСТИ</ToneBadge>}</div>
+              <div>{data.audit.valid ? <ToneBadge tone="success">{tr("Подписи проверены")}</ToneBadge> : <ToneBadge tone="danger">{tr("НАРУШЕНИЕ ЦЕЛОСТНОСТИ")}</ToneBadge>}</div>
               <KeyValues
                 items={[
-                  ['Подписано записей', formatNumber(data.audit.sealed)],
-                  ['Исторических неподписанных', formatNumber(data.audit.legacy_unsigned)],
-                  ['Причина сбоя', data.audit.reason],
+                  [tr("Подписано записей"), formatNumber(data.audit.sealed)],
+                  [tr("Исторических неподписанных"), formatNumber(data.audit.legacy_unsigned)],
+                  [tr("Причина сбоя"), data.audit.reason],
                 ]}
               />
-              <Muted>Храните контрольную точку вне сервера: по ней обнаруживается откат журнала к более раннему состоянию.</Muted>
+              <Muted>{tr("Храните контрольную точку вне сервера: по ней обнаруживается откат журнала к более раннему состоянию.")}</Muted>
             </Stack>
           </Panel>
-          <Panel title="Почтовые предупреждения" description="Письмо аналитикам о новом инциденте; настраивается переменными DLP_SMTP_*">
+          <Panel title={tr("Почтовые предупреждения")} description={tr("Письмо аналитикам о новом инциденте; настраивается переменными DLP_SMTP_*")}>
             {data.mail.enabled ? (
               <KeyValues
                 items={[
-                  ['Состояние', <ToneBadge key="state" tone={data.mail.last_error ? 'warning' : 'success'}>{data.mail.last_error ? 'Последняя отправка не удалась' : 'Включены'}</ToneBadge>],
-                  ['Получателей', data.mail.recipients],
-                  ['Минимальная критичность', severityLabel[data.mail.minimum_severity] ?? data.mail.minimum_severity],
-                  ['STARTTLS', data.mail.starttls ? 'Да' : 'Нет'],
-                  ['Отправлено', formatNumber(data.mail.sent)],
-                  ['Не доставлено', formatNumber(data.mail.failed)],
-                  ['Последняя отправка', formatDateTime(data.mail.last_sent_at)],
-                  ['Последняя ошибка', data.mail.last_error],
+                  [tr("Состояние"), <ToneBadge key="state" tone={data.mail.last_error ? 'warning' : 'success'}>{data.mail.last_error ? tr("Последняя отправка не удалась") : tr("Включены")}</ToneBadge>],
+                  [tr("Получателей"), data.mail.recipients],
+                  [tr("Минимальная критичность"), severityLabel[data.mail.minimum_severity] ?? data.mail.minimum_severity],
+                  ['STARTTLS', data.mail.starttls ? tr("Да") : tr("Нет")],
+                  [tr("Отправлено"), formatNumber(data.mail.sent)],
+                  [tr("Не доставлено"), formatNumber(data.mail.failed)],
+                  [tr("Последняя отправка"), formatDateTime(data.mail.last_sent_at)],
+                  [tr("Последняя ошибка"), data.mail.last_error],
                 ]}
               />
             ) : (
-              <Note>Почтовый сервер не настроен: предупреждения показываются только в консоли. Параметры описаны в docs/installation.md.</Note>
+              <Note>{tr("Почтовый сервер не настроен: предупреждения показываются только в консоли. Параметры описаны в docs/installation.md.")}</Note>
             )}
           </Panel>
         </>

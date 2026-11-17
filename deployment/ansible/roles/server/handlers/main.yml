@@ -1,0 +1,8 @@
+---
+# A server that this very run started already has the new programs and configuration: it is not restarted again.
+- name: Restart the server
+  ansible.builtin.systemd:
+    name: university-dlp.service
+    state: restarted
+    daemon_reload: true
+  when: dlp_server_state.stdout | default('') == 'active'

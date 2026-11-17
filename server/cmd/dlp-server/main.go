@@ -5,6 +5,7 @@
 //	dlp-server inspect-worker  internal: parse one document from standard input
 //	dlp-server healthcheck     exit code 0 when the server on DLP_LISTEN answers (container health probe)
 //	dlp-server tls-init DIR NAME...  make the certificate authority of the installation and a server certificate
+//	dlp-server agent-ca              print the certificate of the authority of the agents (mutual TLS)
 //	                                 for the given names and addresses (DLP_TLS_CERT_FILE, DLP_TLS_KEY_FILE)
 //	dlp-server version
 package main
@@ -12,6 +13,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -118,6 +120,20 @@ func main() {
 	if err := core.Bootstrap(app); err != nil {
 		fatal(err)
 	}
+	// "dlp-server agent-ca" prints the certificate of the authority of the agents, for a gateway that checks their
+	// client certificates (nginx: ssl_client_certificate).
+	if command == "agent-ca" {
+		if err := app.DB.InTx(func(t *core.Tx) error {
+			authority, err := core.AgentCA(t)
+			if err == nil {
+				fmt.Print(authority.PEM)
+			}
+			return err
+		}); err != nil {
+			fatal(err)
+		}
+		return
+	}
 	if handled, err := runCommand(command, app); handled {
 		if err != nil {
 			fatal(err)
@@ -131,8 +147,23 @@ func main() {
 	registerModules(app)
 
 	address := listenAddress()
+	// Mutual TLS of the agents (AG-03): the encrypted address asks for a client certificate of the authority of the
+	// agents. TLS itself does not insist; the mode «agent_mtls» decides per request (core.Agent).
+	var clients *x509.CertPool
+	if certificate != "" {
+		if err := app.DB.InTx(func(t *core.Tx) (err error) { clients, err = core.AgentCAPool(t); return err }); err != nil {
+			fatal(err)
+		}
+	}
 	listener := func(at string) *http.Server {
-		return &http.Server{Addr: at, Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: tlsConfig()}
+		config := tlsConfig()
+		if clients != nil {
+			config.ClientAuth, config.ClientCAs = tls.VerifyClientCertIfGiven, clients
+			// A resumed session keeps the certificates of the session it resumes: an agent that got its certificate
+			// after its first connection would go on without one. Every connection makes a full handshake.
+			config.SessionTicketsDisabled = true
+		}
+		return &http.Server{Addr: at, Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, TLSConfig: config}
 	}
 	server := listener(address)
 	servers := []*http.Server{server}

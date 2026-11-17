@@ -37,6 +37,29 @@ sealed class BrowserGate
         ["eds_key"] = "ключ ЭЦП",
         ["student_records"] = "учебная ведомость",
         ["confidential_marker"] = "гриф конфиденциальности",
+        ["kz_bin"] = "БИН",
+        ["kz_phone"] = "номер телефона",
+        ["personal_data_marker"] = "персональные данные",
+        ["medical_data"] = "медицинские сведения",
+    };
+
+    /// <summary>What was found, in words for the person who sends it.</summary>
+    static string Finding(string id) => ClassifierNames.TryGetValue(id, out var name) ? Texts.Say(name) : ContentSets.Current.Describe(id) ?? id;
+
+    /// <summary>Why a file could not be read, in words for the person who sends it.</summary>
+    public static readonly Dictionary<string, string> UnreadReasons = new()
+    {
+        ["encrypted"] = "файл или архив защищён паролем",
+        ["damaged"] = "файл повреждён",
+        ["unsupported_format"] = "формат файла не поддерживается",
+        ["size_limit"] = "файл слишком большой для проверки",
+        ["archive_limit"] = "в архиве слишком много файлов",
+        ["archive_depth"] = "в архиве слишком много вложенных архивов",
+        ["time_limit"] = "проверка не уложилась во время",
+        ["timeout"] = "проверка не уложилась во время",
+        ["no_extractable_text"] = "в файле нет текста",
+        ["ocr_unavailable"] = "на компьютере не установлено распознавание текста",
+        ["parser_failed"] = "файл не удалось прочитать",
     };
 
     readonly TcpListener listener;
@@ -56,6 +79,12 @@ sealed class BrowserGate
     }
 
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+
+    /// <summary>Special control (WT-04): a copy of every file on its way to a site — the kept file, its name, the site.</summary>
+    public Action<string, string, string, bool>? Shadow { get; set; }
+
+    /// <summary>Special control (WT-04): a page the person opened — its address and title. Recorded only under an order.</summary>
+    public Action<string, string>? Visit { get; set; }
 
     /// <summary>The extension of a browser on this computer talked to the gate within the last minutes.</summary>
     public bool ExtensionPresent => DateTimeOffset.UtcNow.Ticks - Interlocked.Read(ref lastSeenTicks) < TimeSpan.FromMinutes(5).Ticks;
@@ -81,7 +110,8 @@ sealed class BrowserGate
         IReadOnlyDictionary<string, int> classifications,
         string? content,
         IReadOnlyList<string>? recipients = null,
-        bool letter = false
+        bool letter = false,
+        string? unread = null
     )
     {
         if (!ForWeb(policy))
@@ -117,6 +147,11 @@ sealed class BrowserGate
             case "classifier":
                 int minimum = policy.TryGetProperty("minimum_matches", out var m) && m.TryGetInt32(out int n) ? Math.Max(n, 1) : 1;
                 return classifications.TryGetValue(rule, out int count) && count >= minimum;
+            case "uninspected":
+                // A letter is decided by its text only; a file that could not be read by the reasons the rule names.
+                return !letter && content == null && RemovableBlock.Unread(rule, unread);
+            case "fingerprint" or "edm":
+                return RemovableBlock.FoundInSet(policy, classifications);
             case "keyword":
                 return rule.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Any(term => haystack.Contains(term.ToLowerInvariant()) || (content?.Contains(term, StringComparison.OrdinalIgnoreCase) ?? false));
@@ -147,13 +182,11 @@ sealed class BrowserGate
         string status = result.GetProperty("status").GetString() ?? "not_inspected";
         string reason = result.TryGetProperty("reason", out var why) ? why.GetString() ?? "" : "";
         string content = status == "inspected" ? result.GetProperty("text").GetString() ?? "" : "";
-        var counts = status == "inspected" ? ContentInspection.Counts(content) : new Dictionary<string, int>();
-        var keyContainers =
-            status == "inspected" && result.TryGetProperty("key_containers", out var kinds) && kinds.ValueKind == JsonValueKind.Array
-                ? kinds.EnumerateArray().Select(k => k.GetString() ?? "").Where(k => k.Length > 0).ToArray()
-                : [];
-        if (keyContainers.Length > 0)
-            counts[ContentInspection.KeyClassifier] = keyContainers.Length;
+        // Counted in the parser over every document of the file (an archive holds many), key containers included.
+        var counts = ContentInspection.CountsOf(result);
+        var keyContainers = ContentInspection.KeyContainersOf(result);
+        if (status == "inspected")
+            ContentSets.Current.AddMatches(content, counts);
         if (truncated && keyContainers.Length == 0)
         {
             // Only the beginning of a large file came: enough to know a key container, not to read a document.
@@ -163,7 +196,8 @@ sealed class BrowserGate
             content = "";
         }
         string? read = status == "inspected" ? content : null;
-        var matched = web.Where(p => Matches(p, filename, site, counts, read)).ToArray();
+        string? unread = status == "inspected" ? null : reason;
+        var matched = web.Where(p => Matches(p, filename, site, counts, read, unread: unread)).ToArray();
         var blocking = matched.Where(Blocks).ToArray();
         // Rules on words or expressions that matched in the content: the server cannot see the content, so it is told.
         var local = matched
@@ -171,35 +205,39 @@ sealed class BrowserGate
             .Select(p => new { policy_id = Text(p, "id"), version = p.GetProperty("version").GetInt32() })
             .ToArray();
         if (matched.Length > 0 || status != "inspected")
-            report(
-                "web.upload",
-                new Dictionary<string, object?>
-                {
-                    ["filename"] = filename,
-                    ["domain"] = site,
-                    ["how"] = how,
-                    ["size"] = size,
-                    ["inspection_status"] = status,
-                    ["reason"] = reason,
-                    ["classifications"] = counts.Select(c => new { id = c.Key, count = c.Value }).ToArray(),
-                    ["key_containers"] = keyContainers,
-                    ["local_rule_matches"] = local,
-                    ["enforcement_status"] = blocking.Length > 0 ? "blocked" : "audit",
-                    ["enforcement_mechanism"] = "browser.extension",
-                    ["blocked_by"] = blocking.Select(p => new { policy_id = Text(p, "id"), version = p.GetProperty("version").GetInt32() }).ToArray(),
-                },
-                matched.Length > 0 ? 2 : 1
-            );
-        string[] findings = counts.Keys.Select(id => ClassifierNames.GetValueOrDefault(id, id)).ToArray();
+        {
+            var details = new Dictionary<string, object?>
+            {
+                ["filename"] = filename,
+                ["domain"] = site,
+                ["how"] = how,
+                ["size"] = size,
+                ["inspection_status"] = status,
+                ["reason"] = reason,
+                ["classifications"] = counts.Select(c => new { id = c.Key, count = c.Value }).ToArray(),
+                ["key_containers"] = keyContainers,
+                ["local_rule_matches"] = local,
+                ["enforcement_status"] = blocking.Length > 0 ? "blocked" : "audit",
+                ["enforcement_mechanism"] = "browser.extension",
+                ["blocked_by"] = blocking.Select(p => new { policy_id = Text(p, "id"), version = p.GetProperty("version").GetInt32() }).ToArray(),
+            };
+            // The type told by the bytes and, for an archive, how many of its documents were read.
+            ContentInspection.Describe(result, details);
+            report("web.upload", details, matched.Length > 0 ? 2 : 1);
+        }
+        string[] findings = counts.Keys.Select(Finding).ToArray();
         if (blocking.Length == 0)
             return new Answer(true, status == "inspected" ? "clean" : "not_inspected", findings, [], "");
-        string what = findings.Length > 0 ? " Найдено: " + string.Join(", ", findings) + "." : "";
+        string what =
+            findings.Length > 0 ? Texts.Say(" Найдено: {0}.", string.Join(", ", findings))
+            : unread != null ? Texts.Say(" Содержимое не проверено: {0}.", UnreadReasons.TryGetValue(unread, out var cause) ? Texts.Say(cause) : unread)
+            : "";
         return new Answer(
             false,
             "blocked",
             findings,
             blocking.Select(p => Text(p, "name")).ToArray(),
-            $"Файл «{filename}» не отправлен: это запрещено политикой «{Text(blocking[0], "name")}».{what} Обратитесь в службу информационной безопасности."
+            Texts.Say("Файл «{0}» не отправлен: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.", filename, Text(blocking[0], "name"), what)
         );
     }
 
@@ -241,6 +279,9 @@ sealed class BrowserGate
             inspected = false;
         }
         string content = Bounded(string.Join("\n", subject, text, htmlText, quoted));
+        // A part of a reference document or rows of an export written into the letter.
+        if (inspected)
+            ContentSets.Current.AddMatches(content, counts);
         // A truncated list of recipients must never spare a letter: a recipient that was dropped could be an outside one.
         var forSparing = recipientsTruncated ? null : recipients;
         var matched = inspected ? web.Where(p => Matches(p, "", site, counts, content, forSparing, letter: true)).ToArray() : [];
@@ -275,17 +316,17 @@ sealed class BrowserGate
                 },
                 2
             );
-        string[] findings = counts.Keys.Select(id => ClassifierNames.GetValueOrDefault(id, id)).ToArray();
+        string[] findings = counts.Keys.Select(Finding).ToArray();
         if (blocking.Length == 0)
             return new Answer(true, inspected ? "clean" : "not_inspected", findings, [], "");
-        string what = findings.Length > 0 ? " Найдено: " + string.Join(", ", findings) + "." : "";
-        string named = title.Length > 0 ? $"Письмо «{title}»" : "Письмо без темы";
+        string what = findings.Length > 0 ? Texts.Say(" Найдено: {0}.", string.Join(", ", findings)) : "";
+        string named = title.Length > 0 ? Texts.Say("Письмо «{0}»", title) : Texts.Say("Письмо без темы");
         return new Answer(
             false,
             "blocked",
             findings,
             blocking.Select(p => Text(p, "name")).ToArray(),
-            $"{named} не отправлено: это запрещено политикой «{Text(blocking[0], "name")}».{what} Обратитесь в службу информационной безопасности."
+            Texts.Say("{0} не отправлено: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.", named, Text(blocking[0], "name"), what)
         );
     }
 
@@ -305,6 +346,35 @@ sealed class BrowserGate
             }
             _ = Task.Run(() => Serve(client, token), token);
         }
+    }
+
+    /// <summary>
+    /// The address of a page the person opened (WT-04). Read only to hand it to special control; the gate keeps
+    /// nothing, and without an order in force the address goes nowhere.
+    /// </summary>
+    async Task ServeVisit(NetworkStream stream, Dictionary<string, string> headers, byte[] leftover, CancellationToken token)
+    {
+        if (!int.TryParse(headers.GetValueOrDefault("content-length", ""), out int length) || length < 0 || length > 16 * 1024)
+        {
+            await Reply(stream, 413, new { error = "too_large" }, token);
+            return;
+        }
+        var body = new byte[length];
+        int have = Math.Min(leftover.Length, length);
+        leftover.AsSpan(0, have).CopyTo(body);
+        while (have < length)
+        {
+            int read = await stream.ReadAsync(body.AsMemory(have, length - have), token);
+            if (read == 0)
+                return;
+            have += read;
+        }
+        using var visit = JsonDocument.Parse(body);
+        string url = visit.RootElement.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
+        string title = visit.RootElement.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
+        if (Uri.TryCreate(url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
+            Visit?.Invoke(Clean(address.GetLeftPart(UriPartial.Path), 300), Clean(title, 200));
+        await Reply(stream, 200, new { ok = true }, token);
     }
 
     async Task Serve(TcpClient client, CancellationToken token)
@@ -341,6 +411,11 @@ sealed class BrowserGate
             if (method == "POST" && path == "/v1/message")
             {
                 await ServeLetter(stream, headers, leftover, limit.Token);
+                return;
+            }
+            if (method == "POST" && path == "/v1/visit")
+            {
+                await ServeVisit(stream, headers, leftover, limit.Token);
                 return;
             }
             if (method != "POST" || path != "/v1/inspect")
@@ -394,6 +469,11 @@ sealed class BrowserGate
             {
                 slots.Release();
             }
+            try
+            {
+                Shadow?.Invoke(temporary, filename, site, truncated);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException) { }
             await Reply(stream, 200, new { allowed = answer.Allowed, status = answer.Status, findings = answer.Findings, policies = answer.Policies, message = answer.Message }, limit.Token);
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or JsonException or UnauthorizedAccessException or UriFormatException) { }

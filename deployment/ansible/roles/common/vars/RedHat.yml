@@ -1,0 +1,12 @@
+---
+# AlmaLinux 9 (and Rocky / RHEL 9)
+dlp_os_id: el9
+dlp_packages: [postgresql-server, nginx, firewalld, policycoreutils-python-utils, python3-libselinux]
+dlp_modules:
+  - {name: postgresql, stream: "{{ dlp_postgresql_stream }}"}
+  - {name: nginx, stream: "{{ dlp_nginx_stream }}"}
+dlp_nginx_user: nginx
+dlp_postgresql_service: postgresql
+dlp_pg_data: /var/lib/pgsql/data
+dlp_pg_hba: /var/lib/pgsql/data/pg_hba.conf
+dlp_firewall_kind: firewalld

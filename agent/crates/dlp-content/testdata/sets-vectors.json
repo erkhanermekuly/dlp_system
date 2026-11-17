@@ -1,0 +1,843 @@
+{
+ "key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+ "words": [
+  {
+   "text": "",
+   "words": []
+  },
+  {
+   "text": "  ...  ",
+   "words": []
+  },
+  {
+   "text": "Положение о защите персональных данных",
+   "words": [
+    "положение",
+    "о",
+    "защите",
+    "персональных",
+    "данных"
+   ]
+  },
+  {
+   "text": "Ёлка, ёж и ЕЩЁ: всё-таки «подъём»!",
+   "words": [
+    "елка",
+    "еж",
+    "и",
+    "еще",
+    "все",
+    "таки",
+    "подъем"
+   ]
+  },
+  {
+   "text": "Білім алушылар мен қызметкерлердің ДЕРБЕС деректерін қорғау",
+   "words": [
+    "білім",
+    "алушылар",
+    "мен",
+    "қызметкерлердің",
+    "дербес",
+    "деректерін",
+    "қорғау"
+   ]
+  },
+  {
+   "text": "snake_case, kebab-case, dotted.name, e-mail@example.com, 3.14, 1 000",
+   "words": [
+    "snake",
+    "case",
+    "kebab",
+    "case",
+    "dotted",
+    "name",
+    "e",
+    "mail",
+    "example",
+    "com",
+    "3",
+    "14",
+    "1",
+    "000"
+   ]
+  },
+  {
+   "text": "ИИН900515300018г. №12/34-AB",
+   "words": [
+    "иин900515300018г",
+    "12",
+    "34",
+    "ab"
+   ]
+  },
+  {
+   "text": "x² + Ⅷ глава + ① пункт + ½",
+   "words": [
+    "x",
+    "глава",
+    "пункт"
+   ]
+  },
+  {
+   "text": "cafés and naïve",
+   "words": [
+    "cafe",
+    "s",
+    "and",
+    "nai",
+    "ve"
+   ]
+  },
+  {
+   "text": "İstanbul İSTANBUL ǅungla ẞSTRASSE ΟΔΟΣ ΣΑΣ",
+   "words": [
+    "istanbul",
+    "i",
+    "stanbul",
+    "ǆungla",
+    "ßstrasse",
+    "οδοσ",
+    "σασ"
+   ]
+  },
+  {
+   "text": "٣٤٥ ๑๒ １２３ ١٢٣abc",
+   "words": [
+    "٣٤٥",
+    "๑๒",
+    "１２３",
+    "١٢٣abc"
+   ]
+  },
+  {
+   "text": "𝐀𝐁 😀 emoji😀split 日本語 テキスト",
+   "words": [
+    "𝐀𝐁",
+    "emoji",
+    "split",
+    "日本語",
+    "テキスト"
+   ]
+  },
+  {
+   "text": "tab\tnew\nline\r\nno break wide",
+   "words": [
+    "tab",
+    "new",
+    "line",
+    "no",
+    "break",
+    "wide"
+   ]
+  },
+  {
+   "text": "ΑΒΓ άέή ÀÉÎ ŠŽ ǅ ǈ",
+   "words": [
+    "αβγ",
+    "άέή",
+    "àéî",
+    "šž",
+    "ǆ",
+    "ǉ"
+   ]
+  }
+ ],
+ "shingles": [
+  {
+   "text": "Положение о защите персональных данных обучающихся и работников университета. Настоящее положение определяет порядок обработки, хранения и передачи персональных данных. Доступ к персональным данным имеют только работники, которым он необходим для исполнения обязанностей. Білім алушылар мен қызметкерлердің дербес деректерін қорғау туралы ереже. Персональные данные не передаются третьим лицам без письменного согласия субъекта, кроме случаев, установленных законом. Ответственность за нарушение порядка обработки несут руководители структурных подразделений.",
+   "hashes": [
+    "05bef2127f12a4cc",
+    "0b2ca3f75b33eac8",
+    "1316d15ce2159d74",
+    "302313eec6f6ee0c",
+    "47cb68a66909ef9c",
+    "67510274775f8104",
+    "6774c3afe5fc7a00",
+    "7f5bbdea93f1e694",
+    "875a7db0509b82e4",
+    "967015be7dd003f4",
+    "a813735d358390c0",
+    "ac485010c6d60e1c",
+    "b1c8a7d22c725030",
+    "d9b42bda13e78410",
+    "db49a3b8667429fc",
+    "e6a41decff88dd64",
+    "e73d55e731c94fd0",
+    "ec0fc2f1125aa004",
+    "ff078ef847e2520c"
+   ]
+  },
+  {
+   "text": "Устав университета утверждён решением учёного совета. University charter: the rights and duties of students, teachers and staff are set by this charter and by the law of the Republic of Kazakhstan. Университет жарғысы білім алушылардың, оқытушылар мен қызметкерлердің құқықтары мен міндеттерін белгілейді.",
+   "hashes": [
+    "057466f924e3c628",
+    "2f3dca4f76ec9928",
+    "4049861ab01f5a80",
+    "5316b217798c0584",
+    "6ceaeb23df69bbe0",
+    "8394d964747a0cb4",
+    "89204cff546872f4",
+    "8c86279105ddb284",
+    "cac897775d180ebc"
+   ]
+  },
+  {
+   "text": "пять слов это ещё мало",
+   "hashes": []
+  },
+  {
+   "text": "ровно шесть слов дают один шингл",
+   "hashes": []
+  },
+  {
+   "text": "Ровно   ШЕСТЬ, слов; дают — один... шингл!",
+   "hashes": []
+  },
+  {
+   "text": "один два три четыре пять шесть семь восемь девять десять один два три четыре пять шесть семь восемь девять десять",
+   "hashes": [
+    "7f82a0ec92e1162c",
+    "9f9060002b0eedbc"
+   ]
+  },
+  {
+   "text": "",
+   "hashes": []
+  }
+ ],
+ "normalize": [
+  {
+   "kind": "iin",
+   "value": "9005 1530 0018",
+   "normalized": "900515300018"
+  },
+  {
+   "kind": "iin",
+   "value": "900515300018",
+   "normalized": "900515300018"
+  },
+  {
+   "kind": "iin",
+   "value": "ИИН: 900515-300018.",
+   "normalized": "900515300018"
+  },
+  {
+   "kind": "iin",
+   "value": "12345",
+   "normalized": ""
+  },
+  {
+   "kind": "iin",
+   "value": "9005153000180",
+   "normalized": ""
+  },
+  {
+   "kind": "iin",
+   "value": "",
+   "normalized": ""
+  },
+  {
+   "kind": "iin",
+   "value": "٩٠٠٥١٥٣٠٠٠١٨",
+   "normalized": ""
+  },
+  {
+   "kind": "phone",
+   "value": "+7 (701) 123-45-67",
+   "normalized": "7011234567"
+  },
+  {
+   "kind": "phone",
+   "value": "87011234567",
+   "normalized": "7011234567"
+  },
+  {
+   "kind": "phone",
+   "value": "701 123 45 67",
+   "normalized": "7011234567"
+  },
+  {
+   "kind": "phone",
+   "value": "123 45 67",
+   "normalized": ""
+  },
+  {
+   "kind": "phone",
+   "value": "+7 701 123 45 67 доб. 12",
+   "normalized": "1123456712"
+  },
+  {
+   "kind": "phone",
+   "value": "",
+   "normalized": ""
+  },
+  {
+   "kind": "number",
+   "value": "KZ-2024/0042",
+   "normalized": "20240042"
+  },
+  {
+   "kind": "number",
+   "value": "123",
+   "normalized": ""
+  },
+  {
+   "kind": "number",
+   "value": "1234",
+   "normalized": "1234"
+  },
+  {
+   "kind": "number",
+   "value": "12345678901234567890",
+   "normalized": "12345678901234567890"
+  },
+  {
+   "kind": "number",
+   "value": "123456789012345678901",
+   "normalized": ""
+  },
+  {
+   "kind": "number",
+   "value": "№ 00-17",
+   "normalized": "0017"
+  },
+  {
+   "kind": "number",
+   "value": "без цифр",
+   "normalized": ""
+  },
+  {
+   "kind": "email",
+   "value": " Ivanov.P@Kaztbu.Edu.KZ ",
+   "normalized": "ivanov.p@kaztbu.edu.kz"
+  },
+  {
+   "kind": "email",
+   "value": " ИВАНОВ@ПОЧТА.КЗ\t",
+   "normalized": "иванов@почта.кз"
+  },
+  {
+   "kind": "email",
+   "value": "not an address",
+   "normalized": ""
+  },
+  {
+   "kind": "email",
+   "value": "@",
+   "normalized": "@"
+  },
+  {
+   "kind": "email",
+   "value": "",
+   "normalized": ""
+  },
+  {
+   "kind": "email",
+   "value": "A@B İ",
+   "normalized": "a@b i"
+  },
+  {
+   "kind": "text",
+   "value": "  Иванов   Пётр ",
+   "normalized": "иванов петр"
+  },
+  {
+   "kind": "text",
+   "value": "ИВАНОВ",
+   "normalized": "иванов"
+  },
+  {
+   "kind": "text",
+   "value": "Иванов Пётр Сергеевич",
+   "normalized": "иванов петр сергеевич"
+  },
+  {
+   "kind": "text",
+   "value": "Иванов Пётр Сергеевич младший",
+   "normalized": ""
+  },
+  {
+   "kind": "text",
+   "value": "Ёлкина-Палкина",
+   "normalized": "елкина палкина"
+  },
+  {
+   "kind": "text",
+   "value": "О'Нил",
+   "normalized": "о нил"
+  },
+  {
+   "kind": "text",
+   "value": " - ",
+   "normalized": ""
+  },
+  {
+   "kind": "text",
+   "value": "",
+   "normalized": ""
+  },
+  {
+   "kind": "text",
+   "value": "группа ИС-21",
+   "normalized": "группа ис 21"
+  },
+  {
+   "kind": "text",
+   "value": "İZMİR",
+   "normalized": "izmir"
+  },
+  {
+   "kind": "date",
+   "value": "01.02.2024",
+   "normalized": ""
+  },
+  {
+   "kind": "",
+   "value": "значение",
+   "normalized": ""
+  },
+  {
+   "kind": "IIN",
+   "value": "900515300018",
+   "normalized": ""
+  }
+ ],
+ "keyed": [
+  {
+   "kind": "iin",
+   "normalized": "900515300018",
+   "hash": "b30ab4b6129a2a08"
+  },
+  {
+   "kind": "phone",
+   "normalized": "7011234567",
+   "hash": "cdbc79a4e1066c3d"
+  },
+  {
+   "kind": "number",
+   "normalized": "20240042",
+   "hash": "f5cb87528fe1ee27"
+  },
+  {
+   "kind": "email",
+   "normalized": "ivanov.p@kaztbu.edu.kz",
+   "hash": "526781dbc07eae83"
+  },
+  {
+   "kind": "text",
+   "normalized": "иванов петр",
+   "hash": "5cfa045ce6446883"
+  },
+  {
+   "kind": "text",
+   "normalized": "иванов",
+   "hash": "aa55ed0bf78e4f67"
+  },
+  {
+   "kind": "text",
+   "normalized": "",
+   "hash": "cb7b1954d758714a"
+  },
+  {
+   "kind": "other",
+   "normalized": "значение",
+   "hash": "1375f0cfd89ffbf2"
+  }
+ ],
+ "candidates": [
+  {
+   "text": "",
+   "hashes": []
+  },
+  {
+   "text": "Список: Иванов, ИИН 900515300018, тел. 8 701 123 45 67. Петрова — без номера.",
+   "hashes": [
+    "00f054b4e0b0d3cc",
+    "068b6668d8fb6b57",
+    "0d3d3e1c7e4503b9",
+    "10393830699ccf07",
+    "1964ba8ef78386f4",
+    "1e7547abeee232c4",
+    "26d33f8804e1d82a",
+    "2abbb8ac040fccec",
+    "31d29730c7a03e16",
+    "32b7984682942e80",
+    "3782435dc10ec08d",
+    "39f98c43e4c422ac",
+    "3f9e9c335df3e230",
+    "4210dcff025dc3d7",
+    "451365d2ae401a10",
+    "45c4eb38812cd57e",
+    "488765b14f2e4045",
+    "4ba21c2618e022ce",
+    "5d05f227b5ba23ae",
+    "70651e880741ff6a",
+    "7370e941e7acf9f3",
+    "79c7f60a8faa1704",
+    "8de3bd9cd451a926",
+    "9cb24ca6fd667b36",
+    "9e3d083b358f95f2",
+    "a5fd351297bbf95d",
+    "a6b7260bf1ae98f3",
+    "a836abf3d5c3a034",
+    "aa55ed0bf78e4f67",
+    "ab3ca55bf6ffa823",
+    "b0822801fe183141",
+    "b0cf1fcd7aa4e409",
+    "b30ab4b6129a2a08",
+    "c3295f8ab6c9f2ac",
+    "c374c0d5bdf3377f",
+    "c4f2974f01ad8da9",
+    "c6a0247718f277da",
+    "cc349a02a2695ae3",
+    "cdbc79a4e1066c3d",
+    "ef2ce6e549805fa1",
+    "f4b898ee2d9d2272"
+   ]
+  },
+  {
+   "text": "Почта Ivanov.P@Kaztbu.Edu.KZ; договор № KZ-2024/0042 от 01.02.2024, сумма 1 250 000 тг.",
+   "hashes": [
+    "03180fd352fa7371",
+    "14eb7266fe113c8e",
+    "15198d2fbb7a7cb2",
+    "196b6f775b5f84a6",
+    "2dc48b8a909bb6a1",
+    "3536565ef36ef166",
+    "3538273cc2630ca7",
+    "3672686e2058fee8",
+    "40548b788a9c8631",
+    "42c318fcfd550d53",
+    "454931ef16e21f38",
+    "4dba029bba1a0d2c",
+    "526781dbc07eae83",
+    "5a1969a11a3bbfa9",
+    "5cdc4d705bb78511",
+    "5e9f1a10d352f82f",
+    "63962e091bbb9152",
+    "6397c67c554a8a11",
+    "6f802ab72e960321",
+    "7272bb9b29266442",
+    "733ae99c27e8c34d",
+    "7486eeed0a676153",
+    "7688ca7d56da5377",
+    "79e5d320858f53b9",
+    "7f40ed01aa1223cf",
+    "7f4d081eb3242a22",
+    "8151f8ff72c0a6fe",
+    "88632215d8dce4ec",
+    "895eae1f6d6b8673",
+    "90b71f8eb450e378",
+    "955701294d65da60",
+    "960c75f6d7e55bbb",
+    "9d03e64f039f4708",
+    "a0f5590b04ce88d4",
+    "a301bac8933d33c1",
+    "a56c729d3dc435a8",
+    "a8a1bc9905288f90",
+    "b03a1a79fd0a1444",
+    "b82fd007b379112a",
+    "b8d198c4254c95aa",
+    "bea5126b6df62162",
+    "bf97b82553474de9",
+    "c4fc995587731167",
+    "cd8faf5b3f13a6e8",
+    "d03fa2f8c2f557e3",
+    "d1ce23aabc630589",
+    "d242e49e8e93562a",
+    "e3e2f44a5024a38b",
+    "eb32e3febf17181e",
+    "eceeaabf4b26cbd3",
+    "ee74f8ef32412ab6",
+    "f2961bcc0bea129f",
+    "f29d534d63efd711",
+    "f3f7d041575091e0",
+    "f8cfd1061dbee98d",
+    "face743b80104053"
+   ]
+  },
+  {
+   "text": "+7 (701) 123-45-67",
+   "hashes": [
+    "10393830699ccf07",
+    "2c3e7129692133ac",
+    "31d29730c7a03e16",
+    "451365d2ae401a10",
+    "48adda848eb70253",
+    "51ce60699a33636e",
+    "79c7f60a8faa1704",
+    "947330e9715e9e8a",
+    "9e3d083b358f95f2",
+    "a5fd351297bbf95d",
+    "c374c0d5bdf3377f",
+    "c6a0247718f277da",
+    "cdbc79a4e1066c3d",
+    "f4b898ee2d9d2272"
+   ]
+  },
+  {
+   "text": "12 345 6 7890123456789012345678901234567890",
+   "hashes": [
+    "0601a0fadae32037",
+    "095a4affe5a7902c",
+    "2b27f60c2ea983aa",
+    "6c594008534787df",
+    "6dd1108632a2d710",
+    "72bca548ec5fad45",
+    "760ef3a317b4c34b",
+    "7f8cbd50cc007b43",
+    "909ba441933695fa",
+    "d3ead16f6b60753e",
+    "d6ff2ce70b74d260",
+    "ec1b07f33081babb"
+   ]
+  },
+  {
+   "text": "a@b.cd x@y почта@пример.рф first.last+tag@sub.example.org.",
+   "hashes": [
+    "00d544b84f000e97",
+    "0751d8aeb909a7fc",
+    "085c1cb6d5c0e371",
+    "1d50d26ccb97b68a",
+    "1ed65dfcc7bacb4a",
+    "23558f76dc21834e",
+    "2745c628c4cbed63",
+    "2f03c916d7dd4ddb",
+    "38d08689e11072cb",
+    "390fc9fc2fad5a05",
+    "3b6461e163b4ddaf",
+    "46d76ac189b25f09",
+    "4f8297422c4b8d89",
+    "52b30c46c89f0b6a",
+    "5ee82b10616def60",
+    "682459046166d1a8",
+    "6b9d11682c90981c",
+    "7272bb9b29266442",
+    "76462cf42a3321c8",
+    "78af207b56e61ea3",
+    "79c4d73fdc36ca8f",
+    "7fb290b2cf9d14f8",
+    "8215a43b63709f61",
+    "918d33648d95e5a5",
+    "94dfb584b61bab1d",
+    "a0e3f4188281ab9a",
+    "ae997e7276caa33a",
+    "b421f5a8907284ea",
+    "b4aadac3191a8149",
+    "ba3b25449a48e881",
+    "baba60eccff9b203",
+    "bdbf6e19361a15dd",
+    "c25800396b5f8f82",
+    "c68cf97952d72a2f",
+    "caebcd35952b4946",
+    "d47064e9646ac8e9",
+    "d9f56fc4c3a083d4",
+    "e4503b9afd19ceb2",
+    "e88868e38a055e30",
+    "fd3112e901350af6",
+    "fff9f1c873e4d6f5"
+   ]
+  },
+  {
+   "text": "Ёлкина Алия Серікқызы, группа ИС-21, зачётка 20210042",
+   "hashes": [
+    "074043eb903804d2",
+    "16b4abc3e0ca54d1",
+    "1d98605349b9209b",
+    "280f11e71465eeb9",
+    "28323c4ce238b3ed",
+    "28b56633feac1c56",
+    "40b4a1a76a2c58c8",
+    "4ebf4323540fa389",
+    "4ec4e06f49aa5f2c",
+    "53710d0bc26f59f2",
+    "62d2629b6680e34f",
+    "822680d178dc3ed0",
+    "9462a42e303940a6",
+    "9b7207daaaa3dcfb",
+    "a2222a809285abba",
+    "ab19e4f49e1505c8",
+    "ab98f3f812fbdcd4",
+    "b756dbbed537eec3",
+    "c91f4872c015e849",
+    "c968310dd5896edf",
+    "e1f1a5532cb9deb2",
+    "f82afb9bdaeedd50"
+   ]
+  },
+  {
+   "text": "одно",
+   "hashes": [
+    "843e645578f56fc2"
+   ]
+  }
+ ],
+ "answer": {
+  "edm_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "sets": [
+   {
+    "columns": 0,
+    "hashes": "Bb7yEn8SpMwLLKP3WzPqyBMW0VziFZ10MCMT7sb27gxHy2imaQnvnGdRAnR3X4EEZ3TDr+X8egB/W73qk/HmlIdafbBQm4LklnAVvn3QA/SoE3NdNYOQwKxIUBDG1g4cscin0ixyUDDZtCvaE+eEENtJo7hmdCn85qQd7P+I3WTnPVXnMclP0OwPwvESWqAE/weO+EfiUgw=",
+    "id": "0b5a7c1e-0000-4000-8000-000000000001",
+    "kind": "fingerprint",
+    "minimum_fields": 0,
+    "name": "Положение о ПДн"
+   },
+   {
+    "columns": 0,
+    "hashes": "BXRm+STjxigvPcpPduyZKEBJhhqwH1qAUxayF3mMBYRs6usj32m74IOU2WR0egy0iSBM/1RocvSMhieRBd2yhMrIl3ddGA68",
+    "id": "0b5a7c1e-0000-4000-8000-000000000002",
+    "kind": "fingerprint",
+    "minimum_fields": 0,
+    "name": "Устав"
+   },
+   {
+    "columns": 3,
+    "hashes": "swq0thKaKgiqVe0L945PZ828eaThBmw97Arxd/jBOQlIh2WxTy5ARQAAAAAAAAAAiRh21PLkhkBAtKGnaixYyCkSr4Sy7vXh",
+    "id": "0b5a7c1e-0000-4000-8000-000000000003",
+    "kind": "edm",
+    "minimum_fields": 2,
+    "name": "Студенты"
+   },
+   {
+    "columns": 2,
+    "hashes": "UmeB28B+roP1y4dSj+HuJ7J87DFt4s8semXNMzJyssYAAAAAAAAAALxMqCKq5cGv",
+    "id": "0b5a7c1e-0000-4000-8000-000000000004",
+    "kind": "edm",
+    "minimum_fields": 1,
+    "name": "Сотрудники"
+   },
+   {
+    "columns": 2,
+    "hashes": "UmeB28B+roP1y4dSj+HuJ7J87DFt4s8semXNMzJyssYAAAAAAAAAALxMqCKq5cGv",
+    "id": "0b5a7c1e-0000-4000-8000-000000000005",
+    "kind": "edm",
+    "minimum_fields": 5,
+    "name": "Сотрудники, оба поля"
+   },
+   {
+    "columns": 3,
+    "hashes": "swq0thKaKgiqVe0L945PZ828eaThBmw97Arxd/jBOQlIh2WxTy5ARQAAAAAAAAAAiRh21PLkhkBAtKGnaixYyCkSr4Sy7vXh",
+    "id": "0b5a7c1e-0000-4000-8000-000000000006",
+    "kind": "edm",
+    "minimum_fields": 0,
+    "name": "Студенты, любое поле"
+   },
+   {
+    "columns": 0,
+    "hashes": "",
+    "id": "0b5a7c1e-0000-4000-8000-000000000007",
+    "kind": "fingerprint",
+    "minimum_fields": 0,
+    "name": "Пустой документ"
+   }
+  ],
+  "version": "c2V0cy12ZWN0b3Jz"
+ },
+ "matches": [
+  {
+   "name": "a whole copy of a reference document inside a letter",
+   "text": "Сопроводительное письмо. Положение о защите персональных данных обучающихся и работников университета. Настоящее положение определяет порядок обработки, хранения и передачи персональных данных. Доступ к персональным данным имеют только работники, которым он необходим для исполнения обязанностей. Білім алушылар мен қызметкерлердің дербес деректерін қорғау туралы ереже. Персональные данные не передаются третьим лицам без письменного согласия субъекта, кроме случаев, установленных законом. Ответственность за нарушение порядка обработки несут руководители структурных подразделений. С уважением, отдел кадров.",
+   "counts": {
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000001": 100
+   }
+  },
+  {
+   "name": "half of a document in capitals with other punctuation",
+   "text": "ПОЛОЖЕНИЕ ; О ; ЗАЩИТЕ ; ПЕРСОНАЛЬНЫХ ; ДАННЫХ ; ОБУЧАЮЩИХСЯ ; И ; РАБОТНИКОВ ; УНИВЕРСИТЕТА. ; НАСТОЯЩЕЕ ; ПОЛОЖЕНИЕ ; ОПРЕДЕЛЯЕТ ; ПОРЯДОК ; ОБРАБОТКИ, ; ХРАНЕНИЯ ; И ; ПЕРЕДАЧИ ; ПЕРСОНАЛЬНЫХ ; ДАННЫХ. ; ДОСТУП ; К ; ПЕРСОНАЛЬНЫМ ; ДАННЫМ ; ИМЕЮТ ; ТОЛЬКО ; РАБОТНИКИ, ; КОТОРЫМ ; ОН ; НЕОБХОДИМ ; ДЛЯ ; ИСПОЛНЕНИЯ ; ОБЯЗАННОСТЕЙ.",
+   "counts": {
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000001": 52
+   }
+  },
+  {
+   "name": "the last third of a document",
+   "text": "данные не передаются третьим лицам без письменного согласия субъекта, кроме случаев, установленных законом. Ответственность за нарушение порядка обработки несут руководители структурных подразделений.",
+   "counts": {
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000001": 31
+   }
+  },
+  {
+   "name": "two documents in one text",
+   "text": "Устав университета утверждён решением учёного совета. University charter: the rights and duties of students, teachers and staff are set by this charter and by the law of the Republic of Kazakhstan. Университет жарғысы білім алушылардың, оқытушылар мен қызметкерлердің құқықтары мен міндеттерін белгілейді.\n\nПоложение о защите персональных данных обучающихся и работников университета. Настоящее положение определяет порядок обработки, хранения и передачи персональных данных. Доступ к персональным данным имеют только работники, которым он необходим для исполнения обязанностей. Білім алушылар мен қызметкерлердің дербес деректерін қорғау туралы ереже. Персональные данные не передаются третьим лицам без письменного согласия субъекта, кроме случаев, установленных законом. Ответственность за нарушение порядка обработки несут руководители структурных подразделений.",
+   "counts": {
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000001": 100,
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000002": 100
+   }
+  },
+  {
+   "name": "a document with every ё written е and line ends for spaces",
+   "text": "Устав\nуниверситета\nутвержден\nрешением\nученого\nсовета.\nUniversity\ncharter:\nthe\nrights\nand\nduties\nof\nstudents,\nteachers\nand\nstaff\nare\nset\nby\nthis\ncharter\nand\nby\nthe\nlaw\nof\nthe\nRepublic\nof\nKazakhstan.\nУниверситет\nжарғысы\nбілім\nалушылардың,\nоқытушылар\nмен\nқызметкерлердің\nқұқықтары\nмен\nміндеттерін\nбелгілейді.",
+   "counts": {
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000002": 100
+   }
+  },
+  {
+   "name": "a few words of a document",
+   "text": "Положение о защите персональных данных обучающихся",
+   "counts": {}
+  },
+  {
+   "name": "a row of an export found by IIN and surname",
+   "text": "Список: Иванов, ИИН 900515300018, тел. 8 701 123 45 67. Петрова — без номера.",
+   "counts": {
+    "edm:0b5a7c1e-0000-4000-8000-000000000003": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000006": 2
+   }
+  },
+  {
+   "name": "rows found by one value each",
+   "text": "Петрова; Ёлкина Алия; 880101400025",
+   "counts": {
+    "edm:0b5a7c1e-0000-4000-8000-000000000003": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000006": 2
+   }
+  },
+  {
+   "name": "a row found by phone and name in another form",
+   "text": "ЕЛКИНА  АЛИЯ, +7 705 111 22 33",
+   "counts": {
+    "edm:0b5a7c1e-0000-4000-8000-000000000003": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000006": 1
+   }
+  },
+  {
+   "name": "staff found by address and by number",
+   "text": "Пишите: IVANOV.P@KAZTBU.EDU.KZ. Договоры 2024/0043 и 20240044.",
+   "counts": {
+    "edm:0b5a7c1e-0000-4000-8000-000000000004": 2
+   }
+  },
+  {
+   "name": "a number of an export inside a longer number",
+   "text": "120240042, 202400431",
+   "counts": {}
+  },
+  {
+   "name": "a document and rows together",
+   "text": "Положение о защите персональных данных обучающихся и работников университета. Настоящее положение определяет порядок обработки, хранения и передачи персональных данных. Доступ к персональным данным имеют только работники, которым он необходим для исполнения обязанностей. Білім алушылар мен қызметкерлердің дербес деректерін қорғау туралы ереже. Персональные данные не передаются третьим лицам без письменного согласия субъекта, кроме случаев, установленных законом. Ответственность за нарушение порядка обработки несут руководители структурных подразделений. Приложение: Иванов 900515300018, dean@kaztbu.edu.kz, 2024-0043.",
+   "counts": {
+    "edm:0b5a7c1e-0000-4000-8000-000000000003": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000004": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000005": 1,
+    "edm:0b5a7c1e-0000-4000-8000-000000000006": 1,
+    "fingerprint:0b5a7c1e-0000-4000-8000-000000000001": 100
+   }
+  },
+  {
+   "name": "a text that holds nothing of the sets",
+   "text": "Расписание занятий на осенний семестр: понедельник, среда, пятница. Аудитория 204.",
+   "counts": {}
+  },
+  {
+   "name": "an empty text",
+   "text": "",
+   "counts": {}
+  },
+  {
+   "name": "a text of spaces only",
+   "text": " \n\t ",
+   "counts": {}
+  }
+ ]
+}

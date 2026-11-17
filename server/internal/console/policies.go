@@ -54,6 +54,9 @@ func createPolicy(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := core.CheckContentSetReference(c.Tx, &config); err != nil {
+		return nil, err
+	}
 	policy := core.Policy{ID: core.UID(), Name: config.Name, Status: "draft", Version: 1, Config: core.ToJSON(config), UpdatedAt: core.Now()}
 	if err := core.Insert(c.Tx, "policies", &policy); err != nil {
 		return nil, err
@@ -91,6 +94,9 @@ func editPolicy(c *core.Ctx) (any, error) {
 	}
 	config, err := core.BindPolicy(c.Body)
 	if err != nil {
+		return nil, err
+	}
+	if err := core.CheckContentSetReference(c.Tx, &config); err != nil {
 		return nil, err
 	}
 	policy, err := lockedPolicy(c)
