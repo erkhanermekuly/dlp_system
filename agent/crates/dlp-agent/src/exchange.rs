@@ -177,12 +177,12 @@ impl Exchange {
         Ok(answer)
     }
 
-    /// Tells the server the agent is alive, who is at the computer, which version of each policy it applies and
-    /// with what result, and what it is able to do.
-    pub fn heartbeat(&self, username: &str, policy_state: &Value, capabilities: &[String]) -> Result<Value, ExchangeError> {
+    /// Tells the server the agent is alive, who is at the computer and in which groups of the directory, which
+    /// version of each policy it applies and with what result, and what it is able to do.
+    pub fn heartbeat(&self, username: &str, groups: &[String], policy_state: &Value, capabilities: &[String]) -> Result<Value, ExchangeError> {
         let reply = self.client.post_json(
             "api/v1/agents/heartbeat",
-            &json!({ "username": username, "agent_version": AGENT_VERSION, "policy_state": policy_state, "capabilities": capabilities }),
+            &json!({ "username": username, "user_groups": groups, "agent_version": AGENT_VERSION, "policy_state": policy_state, "capabilities": capabilities }),
         )?;
         if !reply.ok() {
             return Err(ExchangeError::Server(refusal("Heartbeat refused", &reply)));

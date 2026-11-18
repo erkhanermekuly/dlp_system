@@ -37,10 +37,12 @@ type WatchOrder struct {
 	History         JSON    `db:"history"`
 }
 
-// WatchExclusions lists what must not be recorded: programs and words in window titles.
+// WatchExclusions lists what must not be recorded (WT-06): programs, words in window titles and sites (domains,
+// with their subdomains), the last told to the agent by the browser extension about the page in front.
 type WatchExclusions struct {
 	Processes []string `json:"processes"`
 	Titles    []string `json:"titles"`
+	Sites     []string `json:"sites"`
 }
 
 // WatchRules are the installation-wide settings of screen recording and of the live view: the indicator on the
@@ -68,6 +70,9 @@ func WatchProcedure(t *Tx) (WatchRules, error) {
 	}
 	if rules.Exclusions.Titles == nil {
 		rules.Exclusions.Titles = []string{}
+	}
+	if rules.Exclusions.Sites == nil {
+		rules.Exclusions.Sites = []string{}
 	}
 	return rules, nil
 }

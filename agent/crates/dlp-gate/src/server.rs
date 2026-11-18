@@ -425,8 +425,13 @@ impl BrowserGate {
         };
         let Some(body) = connection.read_body(head, length as usize)? else { return Ok(()) };
         let visit: Value = serde_json::from_slice(&body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        if let (Some(address), Some(visited)) = (page_address(json::text(&visit, "url")), &self.visit) {
-            visited(&clean(&address, 300), &clean(json::text(&visit, "title"), 200));
+        let Some(address) = page_address(json::text(&visit, "url")) else {
+            return connection.reply(200, &json!({"ok": true}));
+        };
+        // «active»: a tab or a window came to the front (WT-06); otherwise a page was opened (WT-04).
+        let told = if visit.get("active").and_then(Value::as_bool) == Some(true) { &self.active } else { &self.visit };
+        if let Some(told) = told {
+            told(&clean(&address, 300), &clean(json::text(&visit, "title"), 200));
         }
         connection.reply(200, &json!({"ok": true}))
     }

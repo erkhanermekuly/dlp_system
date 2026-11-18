@@ -717,7 +717,7 @@ mod tests {
         // The helper of the open session finds its identifier and settings; a closed or refused one finds none.
         let unit = SessionState::for_helper(&root, 3, 134_073_252_000_000_000, now).unwrap();
         assert_eq!((unit.unit.id.as_str(), unit.interval_seconds, unit.show_indicator), (kept, 5, true));
-        assert_eq!(unit.exclusions, WatchExclusions { processes: vec!["keepass.exe".into()], titles: vec!["банк".into()] });
+        assert_eq!(unit.exclusions, WatchExclusions { processes: vec!["keepass.exe".into()], titles: vec!["банк".into()], sites: Vec::new() });
         assert_eq!(id_of(&root, 4, 134_073_252_600_000_000, now), None);
         assert_eq!(id_of(&root, 5, 0, now), None);
         let state = SessionState::new(&root, now);

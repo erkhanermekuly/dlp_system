@@ -163,3 +163,30 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   }).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener((tabId) => lastVisit.delete(tabId));
+
+// Special control (WT-06): the page that comes to the front of the browser — another tab, another window, a new
+// title of the page in front — goes to the agent too. The agent keeps it only while the person is under special
+// control, and pauses the recording of the screen while it is on a site the university excluded from recording.
+function reportActive(tab) {
+  if (!tab || !tab.url || !/^https?:/.test(tab.url)) return;
+  let address;
+  try {
+    const url = new URL(tab.url);
+    address = url.origin + url.pathname;
+  } catch {
+    return;
+  }
+  fetch(AGENT + '/v1/visit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: address, title: String(tab.title || '').slice(0, 200), active: true }),
+  }).catch(() => {});
+}
+chrome.tabs.onActivated.addListener(({ tabId }) => chrome.tabs.get(tabId).then(reportActive, () => {}));
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  chrome.tabs.query({ active: true, windowId }).then(([tab]) => reportActive(tab), () => {});
+});
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  if (tab.active && (change.status === 'complete' || change.title !== undefined)) reportActive(tab);
+});

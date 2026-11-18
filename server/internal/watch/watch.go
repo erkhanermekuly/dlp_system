@@ -147,6 +147,18 @@ func putProcedure(c *core.Ctx) (any, error) {
 	}
 	body.Exclusions.Processes, body.Exclusions.Titles = cleanList(body.Exclusions.Processes), cleanList(body.Exclusions.Titles)
 	var v core.Check
+	sites, problem := core.CheckSites(body.Exclusions.Sites)
+	for _, site := range sites {
+		if strings.HasPrefix(site, core.CategoryPrefix) {
+			problem = "Сайт указывается доменом, например homebank.kz: " + site
+		}
+	}
+	v.That(problem == "", "exclusions", problem)
+	body.Exclusions.Sites = sites
+	if body.Exclusions.Sites == nil {
+		body.Exclusions.Sites = []string{}
+	}
+	v.Max("exclusions", len(body.Exclusions.Sites), 100)
 	v.Range("interval_seconds", body.IntervalSeconds, 5, 300)
 	v.Max("exclusions", len(body.Exclusions.Processes), 100)
 	v.Max("exclusions", len(body.Exclusions.Titles), 100)
@@ -162,7 +174,7 @@ func putProcedure(c *core.Ctx) (any, error) {
 	}
 	if err := c.Audit(c.User.Username, "watch.procedure_updated", "", core.M{
 		"show_indicator": body.ShowIndicator, "interval_seconds": body.IntervalSeconds,
-		"excluded_processes": len(body.Exclusions.Processes), "excluded_titles": len(body.Exclusions.Titles),
+		"excluded_processes": len(body.Exclusions.Processes), "excluded_titles": len(body.Exclusions.Titles), "excluded_sites": len(body.Exclusions.Sites),
 	}); err != nil {
 		return nil, err
 	}

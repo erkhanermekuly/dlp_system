@@ -259,7 +259,7 @@ pub fn probe() -> ActiveWindow {
         if known.0 != process {
             *known = (process, program_name(process));
         }
-        ActiveWindow { handle: window.0 as isize, process: known.1.clone(), title: String::from_utf16_lossy(&title[..length]) }
+        ActiveWindow { handle: window.0 as isize, process: known.1.clone(), title: String::from_utf16_lossy(&title[..length]), site: String::new() }
     }
 }
 

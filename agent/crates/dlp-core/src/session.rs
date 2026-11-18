@@ -21,11 +21,12 @@ mod imp {
     use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows::Win32::Security::{
-        GetTokenInformation, IsWellKnownSid, LookupAccountNameW, TokenUser, WinLocalSystemSid, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+        GetTokenInformation, IsWellKnownSid, LookupAccountNameW, LookupAccountSidW, TokenGroups, TokenUser, WinLocalSystemSid, PSID, SID_NAME_USE,
+        TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
     };
     use windows::Win32::System::RemoteDesktop::{
-        ProcessIdToSessionId, WTSDomainName, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSUserName,
-        WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS,
+        ProcessIdToSessionId, WTSDomainName, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSQueryUserToken,
+        WTSUserName, WTS_CURRENT_SERVER_HANDLE, WTS_INFO_CLASS,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcessToken};
 
@@ -98,6 +99,74 @@ mod imp {
         }
     }
 
+    fn sid_text(sid: PSID) -> Option<String> {
+        let mut text = PWSTR::null();
+        // SAFETY: the string the API allocates is freed with LocalFree.
+        unsafe {
+            ConvertSidToStringSidW(sid, &mut text).ok()?;
+            let value = text.to_string().ok();
+            let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+            value
+        }
+    }
+
+    fn sid_name(sid: PSID) -> Option<String> {
+        let mut name = vec![0u16; 256];
+        let mut name_size = name.len() as u32;
+        let mut domain = vec![0u16; 256];
+        let mut domain_size = domain.len() as u32;
+        let mut kind = SID_NAME_USE::default();
+        // SAFETY: every buffer is valid for the size passed with it.
+        unsafe {
+            LookupAccountSidW(PCWSTR::null(), sid, Some(PWSTR(name.as_mut_ptr())), &mut name_size, Some(PWSTR(domain.as_mut_ptr())), &mut domain_size, &mut kind)
+                .ok()?;
+        }
+        let name = String::from_utf16_lossy(&name[..name_size as usize]);
+        let domain = String::from_utf16_lossy(&domain[..domain_size as usize]);
+        Some(if domain.is_empty() { name } else { format!("{domain}\\{name}") })
+    }
+
+    /// The token of the person of a session: a service of the system may take it; a plain process reads its own
+    /// when it runs in that session.
+    fn session_token(session: u32) -> Option<HANDLE> {
+        let mut token = HANDLE::default();
+        // SAFETY: token is a valid out pointer; the caller closes the handle.
+        unsafe {
+            if WTSQueryUserToken(session, &mut token).is_ok() {
+                return Some(token);
+            }
+            if current_session() == session && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_ok() {
+                return Some(token);
+            }
+        }
+        None
+    }
+
+    pub fn session_groups(session: u32) -> Vec<String> {
+        let Some(token) = session_token(session) else { return Vec::new() };
+        let mut size = 0u32;
+        // SAFETY: the first call asks for the size; the buffer (8-byte aligned) holds what the second one writes;
+        // the token handle is closed before the groups are read.
+        unsafe {
+            let _ = GetTokenInformation(token, TokenGroups, None, 0, &mut size);
+            let mut buffer = vec![0u64; (size as usize).div_ceil(8) + 1];
+            let read = size > 0 && GetTokenInformation(token, TokenGroups, Some(buffer.as_mut_ptr().cast()), (buffer.len() * 8) as u32, &mut size).is_ok();
+            let _ = CloseHandle(token);
+            if !read {
+                return Vec::new();
+            }
+            let groups = &*(buffer.as_ptr() as *const TOKEN_GROUPS);
+            let entries = std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize);
+            // Groups of a domain and of this computer only (S-1-5-21-…): not «Everyone», «Users», the logon of the
+            // session or other groups every account has.
+            let mut names: Vec<String> =
+                entries.iter().filter(|entry| sid_text(entry.Sid).is_some_and(|text| text.starts_with("S-1-5-21-"))).filter_map(|entry| sid_name(entry.Sid)).collect();
+            names.sort();
+            names.dedup();
+            names
+        }
+    }
+
     pub fn is_system() -> bool {
         let mut token = HANDLE::default();
         // SAFETY: the token handle is closed below; the buffer is valid for its size.
@@ -132,6 +201,9 @@ mod imp {
     pub fn account_sid(_account: &str) -> Option<String> {
         None
     }
+    pub fn session_groups(_session: u32) -> Vec<String> {
+        Vec::new()
+    }
     pub fn is_system() -> bool {
         false
     }
@@ -162,6 +234,17 @@ pub fn account_sid(account: &str) -> Option<String> {
     imp::account_sid(account)
 }
 
+/// The groups of the person of a session (PL-02): «DOMAIN\group» of the domain and of this computer, from the token of
+/// the session, sorted. Empty when nobody is logged on or the token cannot be read.
+pub fn session_groups(session: u32) -> Vec<String> {
+    imp::session_groups(session)
+}
+
+/// The groups of the person at the console.
+pub fn interactive_groups() -> Vec<String> {
+    console_session().map(session_groups).unwrap_or_default()
+}
+
 /// Whether the agent runs as the service account of the system (installed as a service), not as a person.
 pub fn is_system() -> bool {
     imp::is_system()
@@ -170,6 +253,19 @@ pub fn is_system() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The groups of the person running the tests, read from the token of their own session: names with a domain
+    /// (the computer's or the domain's), none of the groups every account has.
+    #[cfg(windows)]
+    #[test]
+    fn the_groups_of_a_session_are_named_with_their_domain() {
+        let groups = session_groups(current_session());
+        assert!(groups.iter().all(|group| group.contains('\\')), "{groups:?}");
+        assert!(groups.iter().all(|group| !group.ends_with("\\Everyone") && !group.starts_with("BUILTIN\\")), "{groups:?}");
+        let mut sorted = groups.clone();
+        sorted.sort();
+        assert_eq!(groups, sorted);
+    }
 
     #[test]
     fn the_account_name_loses_its_domain() {

@@ -138,8 +138,25 @@ def test_orders_need_no_document(client, staff):
     assert r.status_code == 200, r.text
     saved = r.json()
     assert saved["recorded_by"] == staff["first"].username and "document" not in saved
-    assert saved["exclusions"] == {"processes": ["keepass.exe"], "titles": ["интернет-банк"]}
+    assert saved["exclusions"] == {"processes": ["keepass.exe"], "titles": ["интернет-банк"], "sites": []}
     assert audited("watch.procedure_updated", "") >= 1
+
+
+def test_sites_excluded_from_recording_reach_the_agent(client, ready):
+    """WT-06: sites (domains with their subdomains) the recording pauses on, along with programs and titles."""
+    officer = ready["first"]
+    for wrong in (["category:cloud"], ["не домен"]):
+        assert officer.put("/api/v1/watch/procedure", json=SETTINGS | {"exclusions": {"sites": wrong}}).status_code == 422, wrong
+    r = officer.put("/api/v1/watch/procedure", json=SETTINGS | {"exclusions": {"processes": [], "titles": [],
+                                                                                 "sites": ["https://Online.Homebank.kz/login", "homebank.kz", "homebank.kz"]}})
+    assert r.status_code == 200, r.text
+    assert r.json()["exclusions"]["sites"] == ["online.homebank.kz", "homebank.kz"]
+    name = "ivanov-" + uuid4().hex[:6]
+    _, headers = watched_agent(client, "KAZUTB\\" + name)
+    in_force(ready, username=name)
+    watch = client.get("/api/v1/agents/policy", headers=headers).json()["watch"]
+    assert watch[0]["exclusions"]["sites"] == ["online.homebank.kz", "homebank.kz"]
+    assert officer.put("/api/v1/watch/procedure", json=SETTINGS).status_code == 200
 
 
 def test_order_needs_reason_and_term_and_takes_effect_at_once(client, ready):

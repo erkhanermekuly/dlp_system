@@ -888,7 +888,7 @@ function Rules({ rules }: { rules: Loader<Row> }) {
               await api('/watch/procedure', 'PUT', {
                 interval_seconds: Number(values.interval_seconds),
                 show_indicator: 'show_indicator' in values,
-                exclusions: { processes: lines(values.processes), titles: lines(values.titles) },
+                exclusions: { processes: lines(values.processes), titles: lines(values.titles), sites: lines(values.sites) },
               });
               await rules.reload();
               notify(tr("Настройки сохранены"), 'success');
@@ -910,6 +910,9 @@ function Rules({ rules }: { rules: Loader<Row> }) {
           </Field>
           <Field label={tr("Слова в заголовке окна, при которых запись приостанавливается")} hint={tr("По одному в строке: например, «интернет-банк».")}>
             <Textarea name="titles" defaultValue={(data.exclusions?.titles ?? []).join('\n')} disabled={!editable} placeholder={tr("интернет-банк")} />
+          </Field>
+          <Field label={tr("Сайты, на которых запись приостанавливается")} hint={tr("Домены, по одному в строке; поддомены тоже. Какая страница на экране, агенту сообщает расширение браузера DLP.")}>
+            <Textarea name="sites" defaultValue={(data.exclusions?.sites ?? []).join('\n')} disabled={!editable} placeholder="homebank.kz" />
           </Field>
           {editable ? (
             <div>

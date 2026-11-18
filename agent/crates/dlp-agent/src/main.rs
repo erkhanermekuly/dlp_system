@@ -12,12 +12,14 @@
 //! * `--ocr-image` — reads the text of a picture given on the input with the OCR of Windows, for the content module;
 //! * `--idle-probe` — started by the service inside the session of the person: tells, by its exit code, how long
 //!   ago they last touched the keyboard or the mouse (the search for data at rest waits while they work);
+//! * `--print-journal` — the last printed documents as the agent reads them from the journal of the print service;
 //! * `--self-test`, `--test-notice`, `--version` — checks an administrator runs on a workstation.
 
 mod channels;
 mod exchange;
 mod extension_watch;
 mod files;
+mod printing;
 mod selftest;
 mod service;
 mod settings;
@@ -117,6 +119,17 @@ fn test_notice() -> i32 {
     i32::from(!shown)
 }
 
+#[cfg(windows)]
+fn print_journal() -> i32 {
+    printing::show(&printing::WindowsJournal)
+}
+
+#[cfg(not(windows))]
+fn print_journal() -> i32 {
+    eprintln!("dlp-agent: the print journal is read on Windows only");
+    2
+}
+
 fn main() {
     // The probe of the idle time answers by its exit code: it runs before anything that could end the process
     // with a code of its own.
@@ -137,6 +150,7 @@ fn main() {
             None => 2,
         },
         Some("--ocr-image") => dlp_content::ocr::serve_stdin(),
+        Some("--print-journal") => print_journal(),
         Some("--self-test") => selftest::run(),
         Some("--test-notice") => test_notice(),
         Some("--version") => {

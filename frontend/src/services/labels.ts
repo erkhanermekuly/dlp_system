@@ -256,6 +256,7 @@ export const eventTypeLabel: Record<string, string> = {
   'app.launch_blocked': tr("Запуск программы заблокирован"),
   'app.launched': tr("Запуск программы"),
   'app.file_transfer': tr("Передача файла в мессенджере"),
+  'print.document': tr("Печать документа"),
   'agent.stop_authorized': tr("Агент остановлен или удалён с разрешения"),
   'agent.tamper.stopped': tr("Служба агента остановлена без разрешения"),
   'agent.tamper.killed': tr("Процесс агента завершён без разрешения"),
@@ -529,6 +530,18 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     add(tr("Как разрешено"), stopByLabel[String(details?.by)] ?? details?.by);
     return rows;
   }
+  if (type === 'print.document') {
+    // PR-01: what the journal of the print service of the computer tells about a printed document.
+    add(tr("Документ"), details?.document);
+    add(tr("Принтер"), details?.printer);
+    add(tr("Страниц"), details?.pages);
+    if (typeof details?.size === 'number' && details.size > 0) add(tr("Размер"), formatBytes(details.size));
+    add(tr("Чьё задание"), details?.owner);
+    add(tr("С компьютера"), details?.client);
+    add(tr("Порт принтера"), details?.port);
+    add(tr("Номер задания"), details?.job_id);
+    return rows;
+  }
   if (!type.startsWith('app.')) return rows;
   add(tr("Программа"), programName(details));
   add(tr("Файл программы"), details?.program);
@@ -557,6 +570,9 @@ export function eventSubject(details: Record<string, unknown>): string {
     return file && file.toLowerCase() !== details.program.toLowerCase() ? `${programName(details)} · ${file}` : programName(details);
   }
   if (typeof details?.purpose === 'string' && stopPurposeLabel[details.purpose]) return stopPurposeLabel[details.purpose];
+  if (typeof details?.printer === 'string' && typeof details?.document === 'string') {
+    return tr("{0} → {1}, страниц: {2}", details.document || tr("Документ без названия"), details.printer, details.pages ?? '?');
+  }
   // Text pasted into a messenger or an AI service, or a message sent there (MS-01, WB-05): the site only.
   if (details?.how === 'paste' && typeof details?.domain === 'string') return tr("Вставка текста → {0}", details.domain);
   if (details?.how === 'message' && typeof details?.domain === 'string') return tr("Сообщение → {0}", details.domain);

@@ -222,7 +222,9 @@ impl Agent {
             }
         }
 
-        self.exchange.heartbeat(&user, &Value::Object(state), &capabilities)?;
+        // PL-02: the groups of the person at the computer decide the rules limited to groups of the directory.
+        let groups = if user.is_empty() { Vec::new() } else { session::interactive_groups() };
+        self.exchange.heartbeat(&user, &groups, &Value::Object(state), &capabilities)?;
         // The new version has talked to its server: the update is confirmed and will not be rolled back.
         if let Ok(Some(version)) = update::confirm_update(&self.root) {
             log::info!("Update to {version} confirmed");
@@ -377,6 +379,8 @@ pub fn run(stop: StopToken) {
         Ok(mut gate) => {
             let shadow = hooks.shadow.clone();
             gate.on_shadow(move |path: &Path, filename: &str, site: &str, truncated: bool| shadow(path, "web", filename, site, truncated));
+            let in_front = tap.clone();
+            gate.on_active(move |url: &str, title: &str| in_front.active_page(url, title));
             let (tap, user) = (tap.clone(), user.clone());
             gate.on_visit(move |url: &str, title: &str| {
                 let who = user.read().unwrap_or_else(|e| e.into_inner()).clone();
@@ -414,6 +418,13 @@ pub fn run(stop: StopToken) {
     {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("volume-scan", Box::new(move || channels.run_volume_scan(&stop)));
+    }
+    // PR-01: printed documents, from the journal of the print service; under special control a print asks for a
+    // frame (WT-03).
+    #[cfg(windows)]
+    {
+        let (root, emit, frame, stop) = (root.clone(), emit.clone(), hooks.frame.clone(), stop.clone());
+        start("print", Box::new(move || crate::printing::run(root, Arc::new(crate::printing::WindowsJournal), emit, frame, &stop)));
     }
 
     // The search for protected data at rest: tasks come with the policies, scans run in the background.

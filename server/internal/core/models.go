@@ -77,6 +77,7 @@ type Endpoint struct {
 	TokenHash    string `db:"token_hash"`
 	PolicyState  JSON   `db:"policy_state"`
 	Capabilities JSON   `db:"capabilities"`
+	UserGroups   JSON   `db:"user_groups"` // the groups of the directory of the person at the computer (PL-02)
 	Registered   bool   `db:"registered"`
 	UpdateState  JSON   `db:"update_state"`
 	// CertSHA256 and CertExpiresAt: the client certificate of the agent (mutual TLS, AG-03); empty before the first.

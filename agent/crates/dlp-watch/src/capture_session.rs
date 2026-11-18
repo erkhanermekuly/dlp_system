@@ -37,7 +37,7 @@ const TITLE_SETTLE_MILLISECONDS: u64 = 1500;
 const JOURNAL_FLUSH_MILLISECONDS: u64 = 15_000;
 const MARKER_MILLISECONDS: u64 = 10_000;
 const MEASURE_MILLISECONDS: u64 = 20_000;
-const FRAME_SIGNALS: [&str; 2] = ["policy", "media"];
+const FRAME_SIGNALS: [&str; 3] = ["policy", "media", "print"];
 
 const RECORDING_CAPTION: &str = "Ведётся запись экрана (особый контроль)";
 const LIVE_CAPTION: &str = "Экран просматривается службой ИБ (контроль)";
@@ -49,6 +49,16 @@ pub struct ActiveWindow {
     pub handle: isize,
     pub process: String,
     pub title: String,
+    /// The site of the page the window shows (WT-06), empty for any other window.
+    pub site: String,
+}
+
+/// The window with the site of the page it shows, when it shows the page the browser extension reported (WT-06).
+fn with_site(mut window: ActiveWindow, spool: &WatchSpool) -> ActiveWindow {
+    if !window.title.is_empty() {
+        window.site = orders::page_site(&window.title, spool.active_page().as_ref());
+    }
+    window
 }
 
 /// What the helper sees of the session it runs in. Read by polling; nothing is hooked or injected, and nothing
@@ -137,7 +147,7 @@ impl Recorder {
         if window.handle == 0 {
             return;
         }
-        let excluded = orders::excluded(&self.unit.exclusions, &window.process, &window.title);
+        let excluded = orders::excluded(&self.unit.exclusions, &window.process, &window.title, &window.site);
         if excluded != self.paused {
             self.paused = excluded;
             self.window_frame_pending = !excluded;
@@ -203,7 +213,7 @@ pub struct CaptureSession<D: Desktop, S: Sign> {
     desktop: D,
     sign: S,
     recorders: Vec<Recorder>,
-    signals: [Option<SystemTime>; 2],
+    signals: [Option<SystemTime>; FRAME_SIGNALS.len()],
     stop_signal: Option<SystemTime>,
     last_orders: Vec<WatchOrder>,
     /// Live control: the request of the agent while the officer watches, and when the next picture is due.
@@ -288,7 +298,7 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
         if self.recorders.is_empty() && self.live.is_none() {
             return Ok(None);
         }
-        let window = self.desktop.probe();
+        let window = self.look();
         for recorder in &mut self.recorders {
             recorder.observe(&window, now);
         }
@@ -309,6 +319,11 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
         let watched = self.live.as_ref().is_some_and(|request| request.show_indicator);
         self.sign.set(recording || watched, &texts::say(if recording { RECORDING_CAPTION } else { LIVE_CAPTION }, &[]))?;
         Ok(Some(if self.live.is_some() { LIVE_TICK } else { TICK }))
+    }
+
+    /// The window in front, with the site of the page it shows (WT-06).
+    fn look(&mut self) -> ActiveWindow {
+        with_site(self.desktop.probe(), &self.spool)
     }
 
     /// The end of the helper: the sign goes, the live pictures of this session go, every journal gets its «stopped».
@@ -404,10 +419,10 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
             }
         };
         // WT-06: a window that must not be recorded may have come to the front while the picture was taken.
-        let after = self.desktop.probe();
+        let after = self.look();
         for (index, trigger) in due {
             let recorder = &mut self.recorders[index];
-            if after.handle != 0 && orders::excluded(&recorder.unit.exclusions, &after.process, &after.title) {
+            if after.handle != 0 && orders::excluded(&recorder.unit.exclusions, &after.process, &after.title, &after.site) {
                 continue;
             }
             for frame in &frames {
@@ -466,13 +481,13 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
         let mut shot = None;
         let state = if !self.desktop.user_desktop_shown() {
             "locked"
-        } else if window.handle != 0 && orders::excluded(&request.exclusions, &window.process, &window.title) {
+        } else if window.handle != 0 && orders::excluded(&request.exclusions, &window.process, &window.title, &window.site) {
             "paused"
         } else {
             match self.desktop.capture_live(window.handle) {
                 Ok(taken) => {
-                    let after = self.desktop.probe();
-                    if after.handle != 0 && orders::excluded(&request.exclusions, &after.process, &after.title) {
+                    let after = with_site(self.desktop.probe(), &self.spool);
+                    if after.handle != 0 && orders::excluded(&request.exclusions, &after.process, &after.title, &after.site) {
                         "paused"
                     } else {
                         shot = Some(taken);
@@ -671,7 +686,7 @@ mod tests {
     }
 
     fn window(handle: isize, process: &str, title: &str) -> ActiveWindow {
-        ActiveWindow { handle, process: process.into(), title: title.into() }
+        ActiveWindow { handle, process: process.into(), title: title.into(), site: String::new() }
     }
 
     type Helper = CaptureSession<Staged, Told>;
@@ -773,12 +788,17 @@ mod tests {
         helper.turn(4500).unwrap();
         let kept = frames(&root);
         assert_eq!(kept.iter().filter(|frame| frame.trigger == "policy").count(), 2);
+        // A document was printed (WT-03): the frame of that moment too.
+        WatchSpool::new(&root).unwrap().signal("print");
+        helper.turn(4550).unwrap();
+        let kept = frames(&root);
+        assert_eq!(kept.iter().filter(|frame| frame.trigger == "print").count(), 2);
         // Another window comes to the front: a frame of it, at once, though the pace is not due.
         helper.desktop.window = window(200, "excel.exe", "Ведомость.xlsx - Excel");
         helper.turn(4600).unwrap();
         let kept = frames(&root);
         assert_eq!(kept.iter().filter(|frame| frame.trigger == "window" && frame.process == "excel.exe").count(), 2);
-        assert_eq!(kept.len(), 7);
+        assert_eq!(kept.len(), 9);
         // A window that changes again within the gap waits for it.
         helper.desktop.window = window(300, "notepad.exe", "Заметки");
         helper.turn(4700).unwrap();
@@ -820,6 +840,37 @@ mod tests {
         let journal = journal(&root);
         assert_eq!(journal, ["started", "app winword.exe Отчёт.docx - Word", "paused keepass.exe", "resumed winword.exe Отчёт.docx - Word", "paused chrome.exe", "stopped"]);
         assert!(journal.iter().all(|entry| !entry.contains("KeePass") && !entry.contains("Банк")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_excluded_site_in_front_of_a_browser_pauses_the_recording_and_another_page_resumes_it() {
+        let root = scratch("helper-site");
+        let mut placed = one_order(1);
+        placed[0]["exclusions"]["sites"] = json!(["homebank.kz"]);
+        order(&root, placed);
+        let mut helper = helper(&root);
+        helper.turn(0).unwrap();
+        // The extension told the agent that a page of the bank came to the front of the browser.
+        let spool = WatchSpool::new(&root).unwrap();
+        spool.set_active_page(Some(&orders::ActivePage { host: "online.homebank.kz".into(), title: "Homebank: вход".into() }));
+        helper.desktop.window = window(400, "chrome.exe", "Homebank: вход - Google Chrome");
+        helper.desktop.monitors[0] = vec![0xFF, 0xD8, 0xFF, 4];
+        for now in [1000, 2000, 3000] {
+            helper.turn(now).unwrap();
+        }
+        assert_eq!(frames(&root).len(), 1, "a page of an excluded site was recorded");
+        // Another tab comes to the front: its page is not excluded, recording resumes.
+        spool.set_active_page(Some(&orders::ActivePage { host: "mail.kaztbu.edu.kz".into(), title: "Входящие".into() }));
+        helper.desktop.window = window(400, "chrome.exe", "Входящие - Google Chrome");
+        helper.turn(4000).unwrap();
+        assert_eq!(frames(&root).len(), 2);
+        helper.finish(5000).unwrap();
+        let journal = journal(&root);
+        assert_eq!(journal, ["started", "app winword.exe Отчёт.docx - Word", "paused chrome.exe", "resumed chrome.exe Входящие - Google Chrome", "stopped"]);
+        // Without an order the agent keeps no page in front.
+        spool.set_active_page(None);
+        assert_eq!(spool.active_page(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1007,7 +1058,7 @@ mod tests {
             until: clock::now() + time::Duration::seconds(15),
             interval_ms: 500,
             show_indicator: true,
-            exclusions: crate::orders::WatchExclusions { processes: exclusions.iter().map(|name| name.to_string()).collect(), titles: Vec::new() },
+            exclusions: crate::orders::WatchExclusions { processes: exclusions.iter().map(|name| name.to_string()).collect(), ..Default::default() },
             session,
         };
         assert!(live::write_request(root, &request));

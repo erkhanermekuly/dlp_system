@@ -22,6 +22,7 @@ type PolicyConfig struct {
 	Value       string   `json:"value"`
 	Department  string   `json:"department"`
 	Group       string   `json:"group"`
+	ADGroups    []string `json:"ad_groups"` // PL-02: people of these groups of the directory («DOMAIN\group» or «group»)
 	EndpointIDs []string `json:"endpoint_ids"`
 	Exceptions  []string `json:"exceptions"`
 	Severity    string   `json:"severity"` // low | medium | high | critical
@@ -45,7 +46,7 @@ type PolicyConfig struct {
 
 // DefaultPolicy holds the values of fields a request or an older stored version does not carry.
 func DefaultPolicy() PolicyConfig {
-	return PolicyConfig{Channel: "usb", Category: "confidential", Condition: "untrusted", EndpointIDs: []string{}, Exceptions: []string{}, Severity: "high", Mode: "alert", CreateIncident: true, MinimumMatches: 1, USBAction: "observe", Location: "any", Sites: []string{}}
+	return PolicyConfig{Channel: "usb", Category: "confidential", Condition: "untrusted", EndpointIDs: []string{}, ADGroups: []string{}, Exceptions: []string{}, Severity: "high", Mode: "alert", CreateIncident: true, MinimumMatches: 1, USBAction: "observe", Location: "any", Sites: []string{}}
 }
 
 // ParsePolicy reads a stored configuration; missing fields take their defaults.
@@ -57,6 +58,9 @@ func ParsePolicy(raw JSON) PolicyConfig {
 	}
 	if config.Exceptions == nil {
 		config.Exceptions = []string{}
+	}
+	if config.ADGroups == nil {
+		config.ADGroups = []string{}
 	}
 	if config.Sites == nil {
 		config.Sites = []string{}
@@ -94,6 +98,11 @@ func (p *PolicyConfig) Validate() error {
 	p.Sites = sites
 	var v Check
 	v.Len("name", p.Name, 3, 200)
+	p.ADGroups = cleanGroups(p.ADGroups)
+	v.Max("ad_groups", len(p.ADGroups), 50)
+	for _, group := range p.ADGroups {
+		v.Len("ad_groups", group, 1, 256)
+	}
 	v.Len("description", p.Description, 0, 2000)
 	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print", "app")
 	v.Len("category", p.Category, 0, 100)
@@ -190,17 +199,50 @@ func (p *PolicyConfig) SameRule(other *PolicyConfig) bool {
 		return true
 	}
 	return p.Channel == other.Channel && p.Condition == other.Condition && p.Value == other.Value && p.Department == other.Department &&
-		p.Group == other.Group && same(p.EndpointIDs, other.EndpointIDs) && same(p.Exceptions, other.Exceptions) &&
+		p.Group == other.Group && same(p.EndpointIDs, other.EndpointIDs) && same(p.ADGroups, other.ADGroups) && same(p.Exceptions, other.Exceptions) &&
 		p.MinimumMatches == other.MinimumMatches && p.InspectContent == other.InspectContent && p.USBAction == other.USBAction && p.Location == other.Location &&
 		same(SiteDomains(p.Sites), SiteDomains(other.Sites))
 }
 
-// Assigned reports whether the policy applies to the device: department, group and explicit list all have to agree.
+// cleanGroups trims the groups of a rule and drops repeats (the case of a name in the directory does not matter).
+func cleanGroups(groups []string) []string {
+	out, seen := []string{}, map[string]bool{}
+	for _, group := range groups {
+		group = strings.TrimSpace(group)
+		if key := strings.ToLower(group); group != "" && !seen[key] {
+			seen[key] = true
+			out = append(out, group)
+		}
+	}
+	return out
+}
+
+// InDirectoryGroups says whether the person of the groups `member` («DOMAIN\group», as the agent read them) is in one
+// of the groups of a rule. A group of the rule without a domain matches that group of any domain.
+func InDirectoryGroups(wanted []string, member []string) bool {
+	for _, group := range wanted {
+		group = strings.ToLower(strings.TrimSpace(group))
+		for _, held := range member {
+			held = strings.ToLower(held)
+			_, name, hasDomain := strings.Cut(held, "\\")
+			if held == group || (!strings.Contains(group, "\\") && hasDomain && name == group) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Assigned reports whether the policy applies to the device: department, group, the groups of the directory of the
+// person at it (PL-02) and explicit list all have to agree.
 func Assigned(config *PolicyConfig, endpoint *Endpoint) bool {
 	if config.Department != "" && config.Department != endpoint.Department {
 		return false
 	}
 	if config.Group != "" && !endpoint.InGroup(config.Group) {
+		return false
+	}
+	if len(config.ADGroups) > 0 && !InDirectoryGroups(config.ADGroups, endpoint.UserGroups.Strings()) {
 		return false
 	}
 	if len(config.EndpointIDs) > 0 {
@@ -352,8 +394,9 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 	if eventType == LetterEvent && (config.Condition == "any" || config.Condition == "extension") {
 		return false, nil
 	}
-	parts := make([]string, 0, 6)
-	for _, key := range []string{"path", "filename", "text", "domain", "serial", "device_type"} {
+	parts := make([]string, 0, 7)
+	// The printer of a printed document (PR-01) too: a rule may spare a printer of the office by an exception.
+	for _, key := range []string{"path", "filename", "text", "domain", "serial", "device_type", "printer"} {
 		parts = append(parts, text(details[key]))
 	}
 	haystack := strings.ToLower(strings.Join(parts, " "))

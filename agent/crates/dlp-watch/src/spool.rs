@@ -27,7 +27,7 @@ use time::{Duration, OffsetDateTime};
 
 use dlp_core::{clock, dpapi, fsx};
 
-use crate::orders::{is_uuid, WatchExclusions};
+use crate::orders::{is_uuid, ActivePage, WatchExclusions};
 use crate::stamp;
 
 /// What a folder of the spool records for.
@@ -387,7 +387,31 @@ impl WatchSpool {
         self.root.join(format!("signal-{kind}"))
     }
 
-    /// Asks every capture helper for a frame now («policy», «media») or to end («stop»).
+    fn page_path(&self) -> PathBuf {
+        self.root.join("active-page")
+    }
+
+    /// WT-06: the page in front of a browser while an order is in force (written by the service from what the
+    /// extension tells it); None forgets it. Kept protected, like everything of the recording.
+    pub fn set_active_page(&self, page: Option<&ActivePage>) {
+        match page {
+            Some(page) => {
+                let _ = fsx::write_protected(&self.page_path(), serde_json::json!({"host": page.host, "title": page.title}).to_string().as_bytes());
+            }
+            None => {
+                let _ = fs::remove_file(self.page_path());
+            }
+        }
+    }
+
+    /// The page in front of a browser, read by the capture helpers.
+    pub fn active_page(&self) -> Option<ActivePage> {
+        let clear = fsx::read_protected(&self.page_path()).ok()??;
+        let value: serde_json::Value = serde_json::from_slice(&clear).ok()?;
+        Some(ActivePage { host: dlp_core::json::text(&value, "host").to_string(), title: dlp_core::json::text(&value, "title").to_string() })
+    }
+
+    /// Asks every capture helper for a frame now («policy», «media», «print») or to end («stop»).
     pub fn signal(&self, kind: &str) {
         // Two events at the same instant: the signal of the other writer is the same request.
         let _ = fs::write(self.signal_path(kind), clock::now_iso());

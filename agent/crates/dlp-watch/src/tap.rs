@@ -12,7 +12,7 @@ use serde_json::json;
 
 use dlp_core::{clock, Emit};
 
-use crate::orders::{matching, WatchState};
+use crate::orders::{matching, ActivePage, WatchState};
 use crate::sessions::SessionState;
 use crate::spool::{clip, ActivityItem, RecordingRef, ShadowInfo, WatchSpool};
 
@@ -97,6 +97,16 @@ impl WatchTap {
                 _ => "IOException",
             };
             (self.emit)("watch.shadow_failed", json!({"channel": channel, "reason": reason}), None);
+        }
+    }
+
+    /// WT-06: the page now in front of a browser, told by the extension when a tab or a window comes to the front.
+    /// The capture helpers pause the recording while it is on an excluded site. Kept only while an order is in force.
+    pub fn active_page(&self, url: &str, title: &str) {
+        if self.orders.any() {
+            self.spool.set_active_page(Some(&ActivePage { host: host(url), title: title.to_string() }));
+        } else {
+            self.spool.set_active_page(None);
         }
     }
 

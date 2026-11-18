@@ -3,6 +3,7 @@ package console
 import (
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"universitydlp/internal/core"
@@ -293,6 +294,7 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {
 		Username     string   `json:"username"`
+		UserGroups   []string `json:"user_groups"`
 		AgentVersion string   `json:"agent_version"`
 		PolicyState  core.M   `json:"policy_state"`
 		Capabilities []string `json:"capabilities"`
@@ -305,8 +307,16 @@ func heartbeat(c *core.Ctx) (any, error) {
 	v.Len("agent_version", body.AgentVersion, 0, 50)
 	v.Max("policy_state", len(body.PolicyState), 200)
 	v.Max("capabilities", len(body.Capabilities), 40)
+	v.Max("user_groups", len(body.UserGroups), 500)
 	if err := v.Err(); err != nil {
 		return nil, err
+	}
+	// PL-02: the groups of the person at the computer; an agent that does not tell them leaves none known.
+	groups := []string{}
+	for _, group := range body.UserGroups {
+		if group = strings.TrimSpace(group); group != "" && len(group) <= 256 {
+			groups = append(groups, group)
+		}
 	}
 	if body.PolicyState == nil {
 		body.PolicyState = core.M{}
@@ -317,8 +327,8 @@ func heartbeat(c *core.Ctx) (any, error) {
 			capabilities = append(capabilities, capability)
 		}
 	}
-	if _, err := c.Tx.Exec("UPDATE endpoints SET last_seen=?, username=?, agent_version=?, policy_state=?, capabilities=?, ip=? WHERE id=?",
-		core.Now(), body.Username, body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), c.Endpoint.ID); err != nil {
+	if _, err := c.Tx.Exec("UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=? WHERE id=?",
+		core.Now(), body.Username, core.ToJSON(groups), body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), c.Endpoint.ID); err != nil {
 		return nil, err
 	}
 	if err := core.NoteVersion(c.Tx, body.AgentVersion); err != nil {

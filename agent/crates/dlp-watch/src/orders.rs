@@ -23,13 +23,23 @@ pub const WINDOW_FRAME_GAP_MILLISECONDS: i64 = 2000;
 const DEFAULT_INTERVAL_SECONDS: i32 = 15;
 const LONGEST_INTERVAL_SECONDS: i32 = 3600;
 
-/// What must not be recorded: names of programs and words in window titles (WT-06).
+/// What must not be recorded: names of programs, words in window titles and sites (WT-06).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchExclusions {
     #[serde(default)]
     pub processes: Vec<String>,
     #[serde(default)]
     pub titles: Vec<String>,
+    /// Domains: the site and its subdomains.
+    #[serde(default)]
+    pub sites: Vec<String>,
+}
+
+/// The page in front of a browser, as its extension told the agent last (WT-06): the host and the title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActivePage {
+    pub host: String,
+    pub title: String,
 }
 
 impl WatchExclusions {
@@ -45,7 +55,8 @@ impl WatchExclusions {
                 .map(str::to_string)
                 .collect()
         };
-        WatchExclusions { processes: strings("processes"), titles: strings("titles") }
+        let sites = strings("sites").into_iter().map(|site| site.to_lowercase()).collect();
+        WatchExclusions { processes: strings("processes"), titles: strings("titles"), sites }
     }
 }
 
@@ -124,11 +135,31 @@ fn program(name: &str) -> String {
     file.strip_suffix(".exe").map(str::to_string).unwrap_or(file)
 }
 
+/// The site of the window in front: the host of the page the extension reported, when this window shows it —
+/// a browser names its window after the title of the page in front («Вход — Google Chrome»), and a page without a
+/// title after its address. Empty for any other window.
+pub fn page_site(window_title: &str, page: Option<&ActivePage>) -> String {
+    let Some(page) = page else { return String::new() };
+    let window = window_title.to_lowercase();
+    let page_title = page.title.trim().to_lowercase();
+    let shown = (!page_title.is_empty() && window.starts_with(&page_title)) || (!page.host.is_empty() && window.contains(&page.host));
+    if shown {
+        page.host.clone()
+    } else {
+        String::new()
+    }
+}
+
 /// WT-06: true while the active window must not be recorded. Programs are compared by file name, titles by a
-/// part of them; case is ignored.
-pub fn excluded(exclusions: &WatchExclusions, process: &str, title: &str) -> bool {
+/// part of them, sites by domain with their subdomains; case is ignored. `site` is the site of the window
+/// (`page_site`), empty when it shows none.
+pub fn excluded(exclusions: &WatchExclusions, process: &str, title: &str, site: &str) -> bool {
     let active = program(process);
     if !active.is_empty() && exclusions.processes.iter().any(|listed| program(listed) == active) {
+        return true;
+    }
+    let site = site.trim_end_matches('.').to_lowercase();
+    if !site.is_empty() && exclusions.sites.iter().any(|listed| site == *listed || site.ends_with(&format!(".{listed}"))) {
         return true;
     }
     let title = title.to_lowercase();
@@ -293,7 +324,7 @@ mod tests {
         assert_eq!(orders[0].username, "ivanov");
         assert_eq!(orders[0].interval_seconds, 15);
         assert!(orders[0].show_indicator);
-        assert_eq!(orders[0].exclusions, WatchExclusions { processes: vec!["KeePass.exe".into()], titles: vec!["интернет-банк".into()] });
+        assert_eq!(orders[0].exclusions, WatchExclusions { processes: vec!["KeePass.exe".into()], titles: vec!["интернет-банк".into()], sites: Vec::new() });
         assert_eq!((orders[1].username.as_str(), orders[1].interval_seconds, orders[1].show_indicator), ("", 1, false));
         assert!(parse_orders(&Value::Null).is_empty());
         assert!(parse_orders(&json!({"order_id": FIRST})).is_empty());
@@ -325,13 +356,33 @@ mod tests {
     #[test]
     fn excluded_programs_and_titles_are_recognised_whatever_their_case_or_path() {
         let order = &parse_orders(&reply())[0];
-        assert!(excluded(&order.exclusions, "keepass.exe", "Database.kdbx - KeePass"));
-        assert!(excluded(&order.exclusions, "chrome.exe", "Вход — ИНТЕРНЕТ-БАНК — Google Chrome"));
-        let by_path = WatchExclusions { processes: vec!["C:\\Program Files\\KeePass\\keepass".into()], titles: Vec::new() };
-        assert!(excluded(&by_path, "KEEPASS.EXE", ""));
-        assert!(!excluded(&order.exclusions, "winword.exe", "Отчёт.docx - Word"));
-        assert!(!excluded(&order.exclusions, "keepassxc.exe", ""));
-        assert!(!excluded(&order.exclusions, "", ""));
+        assert!(excluded(&order.exclusions, "keepass.exe", "Database.kdbx - KeePass", ""));
+        assert!(excluded(&order.exclusions, "chrome.exe", "Вход — ИНТЕРНЕТ-БАНК — Google Chrome", ""));
+        let by_path = WatchExclusions { processes: vec!["C:\\Program Files\\KeePass\\keepass".into()], ..WatchExclusions::default() };
+        assert!(excluded(&by_path, "KEEPASS.EXE", "", ""));
+        assert!(!excluded(&order.exclusions, "winword.exe", "Отчёт.docx - Word", ""));
+        assert!(!excluded(&order.exclusions, "keepassxc.exe", "", ""));
+        assert!(!excluded(&order.exclusions, "", "", ""));
+    }
+
+    #[test]
+    fn a_site_is_excluded_with_its_subdomains_while_its_page_is_in_front() {
+        let exclusions = WatchExclusions::read(Some(&serde_json::json!({"sites": ["HomeBank.kz", " "]})));
+        assert_eq!(exclusions.sites, ["homebank.kz"]);
+        let page = ActivePage { host: "online.homebank.kz".into(), title: "Вход в Homebank".into() };
+        // The browser window shows the page the extension reported last.
+        let site = page_site("Вход в Homebank - Google Chrome", Some(&page));
+        assert_eq!(site, "online.homebank.kz");
+        assert!(excluded(&exclusions, "chrome.exe", "Вход в Homebank - Google Chrome", &site));
+        // Another window, or another page in front: not this site.
+        assert_eq!(page_site("Отчёт.docx - Word", Some(&page)), "");
+        assert_eq!(page_site("Почта — Google Chrome", Some(&page)), "");
+        assert_eq!(page_site("Почта — Google Chrome", None), "");
+        // A page without a title is named by its address.
+        let bare = ActivePage { host: "homebank.kz".into(), title: String::new() };
+        assert_eq!(page_site("homebank.kz/login - Google Chrome", Some(&bare)), "homebank.kz");
+        assert!(!excluded(&exclusions, "chrome.exe", "Почта", "nothomebank.kz"));
+        assert!(!excluded(&exclusions, "chrome.exe", "Почта", ""));
     }
 
     #[test]

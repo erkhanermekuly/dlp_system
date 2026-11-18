@@ -36,7 +36,7 @@ pub type Shadow = dyn Fn(&Path, &str, &str, &str, bool) + Send + Sync;
 /// leaves by a controlled channel. Without an order in force both do nothing.
 #[derive(Clone)]
 pub struct Hooks {
-    /// «policy»: a rule matched; «media»: a medium was connected or taken away.
+    /// «policy»: a rule matched; «media»: a medium was connected or taken away; «print»: a document was printed.
     pub frame: Arc<dyn Fn(&str) + Send + Sync>,
     /// A copy of a file: its path, the channel («usb», «web»), its name, where it goes, whether it was cut.
     pub shadow: Arc<Shadow>,

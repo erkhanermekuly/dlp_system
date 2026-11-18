@@ -126,7 +126,7 @@ def test_nothing_is_recorded_until_switched_on(client, staff):
     assert r.status_code == 200 and r.json()["active"] is True, r.text
     block = client.get("/api/v1/agents/policy", headers=headers).json()["sessions"]
     assert block["scope"] == "all" and block["accounts"] == [] and block["interval_seconds"] == 5 and block["show_indicator"] is True
-    assert set(block["exclusions"]) == {"processes", "titles"}
+    assert set(block["exclusions"]) == {"processes", "titles", "sites"}
     assert audited("watch.sessions_settings_updated", "") >= 1
 
 

@@ -77,6 +77,7 @@ pub struct BrowserGate {
     last_seen: Mutex<Option<Instant>>,
     shadow: Option<Shadow>,
     visit: Option<Visit>,
+    active: Option<Visit>,
 }
 
 impl BrowserGate {
@@ -98,6 +99,7 @@ impl BrowserGate {
             last_seen: Mutex::new(None),
             shadow: None,
             visit: None,
+            active: None,
         })
     }
 
@@ -115,6 +117,12 @@ impl BrowserGate {
     /// Special control (WT-04): called with a page the person opened — its address without the query, its title.
     pub fn on_visit(&mut self, visit: impl Fn(&str, &str) + Send + Sync + 'static) {
         self.visit = Some(Box::new(visit));
+    }
+
+    /// Special control (WT-06): called with the page that came to the front of a browser — a tab or a window was
+    /// switched to.
+    pub fn on_active(&mut self, active: impl Fn(&str, &str) + Send + Sync + 'static) {
+        self.active = Some(Box::new(active));
     }
 
     /// The extension of a browser on this computer talked to the gate within the last minutes.

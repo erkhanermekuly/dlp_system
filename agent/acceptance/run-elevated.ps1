@@ -278,6 +278,43 @@ try {
         'закрыта через {0:N1} с' -f ((Get-Date) - $since).TotalSeconds
     }
 
+    # --- PR-01, WT-03: печать регистрируется по журналу службы печати, который агент включает сам ---
+    Check 'Печать документа регистрируется: пользователь, компьютер, документ, принтер, время, страницы (PR-01)' {
+        Wait-Until { (Get-WinEvent -ListLog 'Microsoft-Windows-PrintService/Operational').IsEnabled } 60 'включение журнала печати агентом' | Out-Null
+        # Принтер «Microsoft Print To PDF» с портом-файлом печатает без окна выбора файла.
+        $printFile = Join-Path $work 'dlp-acceptance-print.pdf'
+        $printer = 'University DLP acceptance printer'
+        Add-PrinterPort -Name $printFile
+        Add-Printer -Name $printer -DriverName 'Microsoft Print To PDF' -PortName $printFile
+        $document = 'Приёмка печати ' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+        try {
+            Add-Type -AssemblyName System.Drawing
+            $job = New-Object System.Drawing.Printing.PrintDocument
+            $job.DocumentName = $document
+            $job.PrinterSettings.PrinterName = $printer
+            $script:printedPages = 0
+            $job.add_PrintPage({
+                param($source, $page)
+                $page.Graphics.DrawString('University DLP: приёмка печати', (New-Object System.Drawing.Font('Arial', 20)), [System.Drawing.Brushes]::Black, 100, 100)
+                $script:printedPages++
+                $page.HasMorePages = $script:printedPages -lt 2
+            })
+            $job.Print()
+            $printedEvent = Wait-Until {
+                $found = Api GET "/api/v1/events?channel=print&endpoint_id=$script:endpointId"
+                @($(if ($found.items) { $found.items } else { $found })) | Where-Object { $_.details.document -eq $document } | Select-Object -First 1
+            } 120 'событие печати на сервере'
+            if ($printedEvent.details.printer -ne $printer) { throw "принтер в событии: $($printedEvent.details.printer)" }
+            if ([int]$printedEvent.details.pages -lt 1) { throw "страниц в событии: $($printedEvent.details.pages)" }
+            if (-not $printedEvent.username) { throw 'в событии нет пользователя' }
+            'документ «{0}», принтер «{1}», страниц {2}, пользователь {3}, время {4}' -f $printedEvent.details.document, $printedEvent.details.printer, $printedEvent.details.pages, $printedEvent.username, $printedEvent.occurred_at
+        } finally {
+            Remove-Printer -Name $printer -ErrorAction SilentlyContinue
+            Remove-PrinterPort -Name $printFile -ErrorAction SilentlyContinue
+            Remove-Item $printFile -ErrorAction SilentlyContinue
+        }
+    }
+
     # --- AG-08: удаление только с паролем администратора DLP или по разрешению из консоли ---
     $passwordSetAt = Get-Date
     Api PUT '/api/v1/settings/agent-protection' @{ password = $uninstallPassword } | Out-Null

@@ -115,9 +115,9 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 		"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "ip": endpoint.IP, "os": endpoint.OS,
 		"agent_version": endpoint.AgentVersion, "department": endpoint.Department, "group": endpoint.Group,
 		"enrolled_at": endpoint.EnrolledAt, "last_seen": endpoint.LastSeen, "enabled": endpoint.Enabled, "registered": endpoint.Registered,
-		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "update_state": endpoint.UpdateState,
+		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "user_groups": endpoint.UserGroups.Strings(), "update_state": endpoint.UpdateState,
 		"status": EndpointStatus(endpoint, offlineSeconds), "groups": endpoint.GroupNames(),
-		"certificate": M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
+		"certificate":             M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
 		"uninstall_allowed_until": endpoint.UninstallAllowedUntil,
 	}
 }

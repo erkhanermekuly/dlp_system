@@ -457,7 +457,7 @@ mod tests {
             until: now + time::Duration::seconds(15),
             interval_ms: 500,
             show_indicator: true,
-            exclusions: WatchExclusions { processes: vec!["keepass.exe".into()], titles: Vec::new() },
+            exclusions: WatchExclusions { processes: vec!["keepass.exe".into()], ..Default::default() },
             session: Some(3),
         };
         assert!(write_request(&root, &wanted));

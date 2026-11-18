@@ -78,6 +78,7 @@ const blank: Row = {
   department: '',
   group: '',
   endpoint_ids: [],
+  ad_groups: [],
   exceptions: [],
   sites: [],
   severity: 'high',
@@ -98,7 +99,12 @@ const split = (text: string) =>
     .filter(Boolean);
 
 function scope(policy: Row): string {
-  const parts = [policy.department, policy.group && tr("группа ") + policy.group, policy.endpoint_ids?.length && tr("устройств: {0}", policy.endpoint_ids.length)].filter(Boolean);
+  const parts = [
+    policy.department,
+    policy.group && tr("группа ") + policy.group,
+    policy.ad_groups?.length && tr("группы AD: {0}", policy.ad_groups.join(', ')),
+    policy.endpoint_ids?.length && tr("устройств: {0}", policy.endpoint_ids.length),
+  ].filter(Boolean);
   return parts.length ? parts.join(' · ') : tr("Все устройства");
 }
 
@@ -377,6 +383,9 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               </Field>
               <Field label={tr("Группа устройств")}>
                 <Input value={policy.group} list="policy-groups" placeholder={tr("Все группы")} onChange={(_, data) => set('group', data.value)} />
+              </Field>
+              <Field label={tr("Группы пользователей AD")} hint={tr("Через запятую: «ДОМЕН\\группа» или «группа». Правило действует, пока за компьютером работает человек из одной из групп; агент сообщает группы при каждом выходе на связь.")}>
+                <Input value={(policy.ad_groups ?? []).join(', ')} placeholder={tr("Все пользователи")} onChange={(_, data) => set('ad_groups', split(data.value))} />
               </Field>
               <Field label={tr("Устройства: UUID через запятую")} hint={tr("Режим Block требует явный список испытанных устройств.")}>
                 <Input value={(policy.endpoint_ids ?? []).join(', ')} onChange={(_, data) => set('endpoint_ids', split(data.value))} />
