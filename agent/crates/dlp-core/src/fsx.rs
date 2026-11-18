@@ -4,6 +4,29 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The largest file whose SHA-256 is computed for an event (FL-02, US-05, WB-02): larger files are named without it.
+pub const HASHED_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The SHA-256 of a file in hex, when it can be read and is not larger than `HASHED_BYTES`.
+pub fn sha256_hex(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > HASHED_BYTES {
+        return None;
+    }
+    let mut reader = std::io::BufReader::with_capacity(1 << 16, file);
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let read = reader.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        context.update(&buffer[..read]);
+    }
+    Some(context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 use crate::dpapi;
 
 /// The folder of the agent's data: `DLP_AGENT_DATA`, otherwise [`standard_root`].
@@ -75,5 +98,17 @@ mod tests {
         remove(&file).unwrap();
         remove(&file).unwrap();
         fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    #[test]
+    fn a_file_is_named_by_the_sha256_of_its_content() {
+        let path = std::env::temp_dir().join(format!("dlp-hash-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(super::sha256_hex(&path).as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(super::sha256_hex(&path), None);
     }
 }

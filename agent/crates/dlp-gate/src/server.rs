@@ -407,6 +407,11 @@ impl BrowserGate {
                 recipients: &all,
                 site: &site,
                 recipients_truncated: truncated,
+                how: match json::text(&letter, "kind") {
+                    "paste" => "paste",
+                    "message" => "message",
+                    _ => "send",
+                },
             })
         };
         connection.reply(200, &answer.to_json())

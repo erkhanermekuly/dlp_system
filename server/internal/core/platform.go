@@ -122,12 +122,37 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 	}
 }
 
+// EnforcementStatuses are the values of «enforcement_status» in the API (ТЗ, AP-05).
+var EnforcementStatuses = []string{"audit", "allowed", "blocked", "approval_pending", "failed", "not_inspected"}
+
+// EnforcementStatus is what was done about an event, in the vocabulary of AP-05: «blocked» only when a block
+// mechanism confirmed it (the outcome the server recorded), «failed» when enforcement failed, «approval_pending» while a
+// person waits for the officer, «not_inspected» when the content could not be read, «audit» when a rule recorded the
+// action without stopping it, «allowed» when no rule was concerned. The stored outcome stays as it was («unverified»:
+// the agent claimed a block no published rule asked for; it reads as «audit» here).
+func EnforcementStatus(event *Event) string {
+	details := event.Details.Map()
+	switch {
+	case event.Outcome == "blocked":
+		return "blocked"
+	case event.Outcome == "failed":
+		return "failed"
+	case event.EventType == "usb.access_requested" || details["enforcement_status"] == "approval_pending":
+		return "approval_pending"
+	case details["inspection_status"] == "not_inspected" && text(details["reason"]) != "":
+		return "not_inspected"
+	case len(event.Matches.List()) == 0:
+		return "allowed"
+	}
+	return "audit"
+}
+
 // EventJSON is the public form of an event with the device it came from.
 func EventJSON(event *Event, hostname, department string) M {
 	return M{
 		"id": event.ID, "endpoint_id": event.EndpointID, "event_type": event.EventType, "occurred_at": event.OccurredAt,
 		"received_at": event.ReceivedAt, "username": event.Username, "severity": event.Severity, "outcome": event.Outcome,
-		"details": event.Details.Map(), "matches": event.Matches.List(), "hostname": hostname, "department": department,
+		"enforcement_status": EnforcementStatus(event), "details": event.Details.Map(), "matches": event.Matches.List(), "hostname": hostname, "department": department,
 	}
 }
 

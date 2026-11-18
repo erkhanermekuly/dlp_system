@@ -157,6 +157,9 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await row.getByRole('button', { name: 'Область и порог…' }).click();
   const rollout = page.getByRole('dialog', { name: 'Раскатка релиза v' + version });
   await choose(rollout.getByLabel('Группы устройств этапа'), group);
+  // A list of several choices stays open after a choice; a click on the title of the dialog closes it.
+  await rollout.getByText('Раскатка релиза v' + version, { exact: true }).click();
+  await expect(page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')).toHaveCount(0);
   await rollout.getByLabel('Порог остановки, компьютеров').fill('1');
   await rollout.getByRole('button', { name: 'Сохранить' }).click();
   await expect(row).toContainText(group);

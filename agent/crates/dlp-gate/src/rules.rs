@@ -49,6 +49,11 @@ pub fn matches(policy: &Value, sending: &Sending) -> bool {
     if sending.letter && matches!(condition, "any" | "extension") {
         return false;
     }
+    // WB-04: a rule limited to sites (domains, and the categories the server expanded into domains) concerns only
+    // those sites and their subdomains.
+    if !on_listed_site(policy, sending.site) {
+        return false;
+    }
     let haystack = rules::lower(&format!("{} {}", sending.filename, sending.site));
     let exceptions = rules::exceptions(policy);
     if exceptions.iter().any(|exception| haystack.contains(exception.as_str())) {
@@ -79,9 +84,30 @@ pub fn matches(policy: &Value, sending: &Sending) -> bool {
     }
 }
 
+/// Whether the site is among the sites of the rule («site_domains»); a rule without them concerns every site.
+pub fn on_listed_site(policy: &Value, site: &str) -> bool {
+    let Some(domains) = policy.get("site_domains").and_then(Value::as_array).filter(|list| !list.is_empty()) else {
+        return true;
+    };
+    let site = rules::lower(site.trim_end_matches('.'));
+    domains.iter().filter_map(Value::as_str).map(rules::lower).any(|domain| !domain.is_empty() && (site == domain || site.ends_with(&format!(".{domain}"))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_limited_to_sites_concerns_those_sites_and_their_subdomains_only() {
+        let rule = serde_json::json!({"site_domains": ["drive.google.com", "dropbox.com"]});
+        assert!(on_listed_site(&rule, "drive.google.com"));
+        assert!(on_listed_site(&rule, "www.Dropbox.com"));
+        assert!(!on_listed_site(&rule, "notdropbox.com"));
+        assert!(!on_listed_site(&rule, "dropbox.com.evil.org"));
+        assert!(!on_listed_site(&rule, "mail.kaztbu.edu.kz"));
+        assert!(on_listed_site(&serde_json::json!({}), "anything.example"));
+        assert!(on_listed_site(&serde_json::json!({"site_domains": []}), "anything.example"));
+    }
     use dlp_media::feedback;
     use serde_json::json;
 

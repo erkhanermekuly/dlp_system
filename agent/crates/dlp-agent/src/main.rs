@@ -16,6 +16,7 @@
 
 mod channels;
 mod exchange;
+mod extension_watch;
 mod files;
 mod selftest;
 mod service;

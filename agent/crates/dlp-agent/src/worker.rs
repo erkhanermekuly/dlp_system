@@ -94,6 +94,8 @@ struct Agent {
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
+    /// WB-01: a browser running without its extension is told as an attempt to get round the protection.
+    extension_watch: crate::extension_watch::ExtensionWatch,
     reported_drops: i64,
     update_settings: update::Settings,
 }
@@ -188,6 +190,16 @@ impl Agent {
         dlp_protect::gate::cache(answer.get("protection"), &self.root);
 
         let extension = self.gate.as_ref().is_some_and(|gate| gate.extension_present());
+        if self.gate.is_some() {
+            let watched = policies.iter().any(|policy| json::text(policy, "channel") == "web");
+            let programs: Vec<String> = if watched { dlp_protect::programs::running().into_iter().map(|process| process.program).collect() } else { Vec::new() };
+            let browser = crate::extension_watch::running_browser(&programs);
+            match self.extension_watch.look(std::time::Instant::now(), browser.as_deref(), extension, watched) {
+                Some(crate::extension_watch::Change::Missing(details)) => (self.emit)("agent.tamper.browser_extension", details, None),
+                Some(crate::extension_watch::Change::Back(details)) => (self.emit)("web.extension_restored", details, None),
+                None => {}
+            }
+        }
         let mut state = Map::new();
         for policy in &policies {
             state.insert(
@@ -485,6 +497,7 @@ pub fn run(stop: StopToken) {
         can_watch,
         https,
         last_purge: None,
+        extension_watch: Default::default(),
         reported_drops: queue.dropped(),
         update_settings: update::Settings::from_env(),
     };

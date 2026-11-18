@@ -73,3 +73,35 @@ def test_policy_on_a_set_of_documents(client):
     bad = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule | {"condition": "regex", "value": "(["})}, files=files[:1])
     assert bad.status_code == 422
     assert client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}).status_code == 422
+
+
+def test_rule_limited_to_sites_and_categories(client):
+    """WB-04: a rule of the channel «web» limited to sites — domains and categories — concerns only those sites; the agent
+    gets the categories as domains."""
+    from test_system import make_agent
+
+    department = "Sites " + uuid4().hex[:6]
+    identity, headers, _ = make_agent(client, department=department)
+    bad = {"name": "Сайты " + uuid4().hex[:4], "channel": "web", "condition": "any", "department": department}
+    assert client.post("/api/v1/policies", json=bad | {"sites": ["category:nonsense"]}).status_code == 422
+    assert client.post("/api/v1/policies", json=bad | {"sites": ["not a domain"]}).status_code == 422
+    assert client.post("/api/v1/policies", json=bad | {"channel": "usb", "condition": "untrusted", "sites": ["dropbox.com"]}).status_code == 422
+    rule = make_policy(client, name="Облака " + uuid4().hex[:4], channel="web", condition="any", department=department, create_incident=False,
+                       sites=["category:cloud", "https://Files.Example.KZ/upload"])
+    assert rule["sites"] == ["category:cloud", "files.example.kz"]
+    assert client.post("/api/v1/policies/" + rule["id"] + "/status", json={"status": "active"}).status_code == 200
+    try:
+        delivered = next(p for p in client.get("/api/v1/agents/policy", headers=headers).json()["policies"] if p["id"] == rule["id"])
+        assert "drive.google.com" in delivered["site_domains"] and "files.example.kz" in delivered["site_domains"]
+        sent = []
+        for domain in ["drive.google.com", "www.dropbox.com", "files.example.kz", "mail.kaztbu.edu.kz", "dropbox.com.evil.org"]:
+            event = {"event_id": str(uuid4()), "event_type": "web.upload", "occurred_at": __import__("app.database", fromlist=["now"]).now(),
+                     "details": {"filename": "отчёт.docx", "domain": domain}}
+            sent.append((domain, event["event_id"]))
+            assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [event]}).status_code == 200
+        events = {e["id"]: e for e in client.get("/api/v1/events", params={"endpoint_id": identity["endpoint_id"]}).json()["items"]}
+        matched = {domain for domain, eid in sent if any(m["id"] == rule["id"] for m in events[eid]["matches"])}
+        assert matched == {"drive.google.com", "www.dropbox.com", "files.example.kz"}, matched
+        assert any(c["key"] == "ai" for c in client.get("/api/v1/site-categories").json())
+    finally:
+        client.post("/api/v1/policies/" + rule["id"] + "/status", json={"status": "paused"})

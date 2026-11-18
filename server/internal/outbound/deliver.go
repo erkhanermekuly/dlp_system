@@ -164,7 +164,7 @@ func collect(t *core.Tx, target *Target, settle time.Duration) (items []Item, ne
 			}
 			items = append(items, Item{Stream: "events", Kind: r.EventType, ID: r.ID, At: parse(r.OccurredAt), Severity: severity,
 				Title: r.EventType, Fields: core.M{"hostname": devices[r.EndpointID].Hostname, "endpoint_id": r.EndpointID, "username": r.Username,
-					"outcome": r.Outcome, "received_at": r.ReceivedAt, "details": details, "matches": matches}})
+					"outcome": r.Outcome, "enforcement_status": core.EnforcementStatus(&r), "received_at": r.ReceivedAt, "details": details, "matches": matches}})
 		}
 	}
 	slices.SortStableFunc(items, func(a, b Item) int { return a.At.Compare(b.At) })

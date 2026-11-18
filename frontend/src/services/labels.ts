@@ -239,7 +239,9 @@ export const eventTypeLabel: Record<string, string> = {
   'file.removable_write': tr("Запись на съёмный носитель"),
   'web.request_observed': tr("Веб-запрос (журнал прокси)"),
   'web.upload': tr("Отправка файла через браузер"),
-  'web.message': tr("Отправка письма через браузер"),
+  'web.message': tr("Отправка письма или текста через браузер"),
+  'agent.tamper.browser_extension': tr("Браузер работает без расширения DLP"),
+  'web.extension_restored': tr("Расширение DLP снова работает в браузере"),
   'usb.media_blocked': tr("Съёмный носитель заблокирован"),
   'usb.access_requested': tr("Запрошен доступ к носителю"),
   'email.delivery_observed': tr("Отправка почты (журнал сервера)"),
@@ -549,6 +551,9 @@ export function eventSubject(details: Record<string, unknown>): string {
     return file && file.toLowerCase() !== details.program.toLowerCase() ? `${programName(details)} · ${file}` : programName(details);
   }
   if (typeof details?.purpose === 'string' && stopPurposeLabel[details.purpose]) return stopPurposeLabel[details.purpose];
+  // Text pasted into a messenger or an AI service, or a message sent there (MS-01, WB-05): the site only.
+  if (details?.how === 'paste' && typeof details?.domain === 'string') return tr("Вставка текста → {0}", details.domain);
+  if (details?.how === 'message' && typeof details?.domain === 'string') return tr("Сообщение → {0}", details.domain);
   if (typeof details?.subject === 'string' && typeof details?.domain === 'string' && details.domain) {
     const recipients = Array.isArray(details.recipients) ? (details.recipients as unknown[]).filter((r) => typeof r === 'string') : [];
     const to = recipients.length ? ` → ${recipients.slice(0, 3).join(', ')}${recipients.length > 3 ? ` +${recipients.length - 3}` : ''}` : ` → ${details.domain}`;

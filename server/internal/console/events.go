@@ -433,9 +433,10 @@ func exportEvents(format string) core.Handler {
 		lines := make([][]string, 0, len(rows))
 		for _, row := range rows {
 			device := devices[row.EndpointID]
-			lines = append(lines, []string{row.ID, row.OccurredAt, device.Hostname, device.Department, row.Username, row.EventType, row.Severity, row.Outcome})
+			lines = append(lines, []string{row.ID, row.OccurredAt, device.Hostname, device.Department, row.Username, row.EventType, row.Severity, row.Outcome,
+				core.EnforcementStatus(&row)})
 		}
-		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат"}
+		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат", "enforcement_status"}
 		if err := c.Audit(c.User.Username, "report.exported", "events."+format, core.M{"rows": len(rows)}); err != nil {
 			return nil, err
 		}
@@ -443,7 +444,7 @@ func exportEvents(format string) core.Handler {
 			return core.CSV("events.csv", header, lines), nil
 		}
 		doc := pdfdoc.New("События", "строк: "+itoa(len(lines)), true)
-		doc.Table(header, []float64{2.2, 1.5, 1.1, 1.2, 1.2, 1.4, 0.8, 0.9}, lines)
+		doc.Table(header, []float64{2.2, 1.5, 1.1, 1.2, 1.2, 1.4, 0.8, 0.9, 1}, lines)
 		data, err := doc.Bytes()
 		if err != nil {
 			return nil, err

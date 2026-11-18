@@ -104,6 +104,9 @@ pub struct Letter<'a> {
     pub site: &'a str,
     /// The list of recipients was cut: there were more than are named.
     pub recipients_truncated: bool,
+    /// How the text leaves: "send" (a letter of web mail), "paste" (text pasted into a messenger or an AI service),
+    /// "message" (a message sent there with Enter or its send button) — MS-01, WB-05.
+    pub how: &'a str,
 }
 
 /// What the event tells of the rules: which matched by words or expressions in the content — the server cannot
@@ -182,6 +185,12 @@ impl BrowserGate {
             details.insert("domain".into(), upload.site.into());
             details.insert("how".into(), upload.how.into());
             details.insert("size".into(), upload.size.into());
+            // WB-02: the file is named by its content too, when all of it came.
+            if !upload.truncated {
+                if let Some(hash) = dlp_core::fsx::sha256_hex(upload.file) {
+                    details.insert("sha256".into(), hash.into());
+                }
+            }
             details.insert("inspection_status".into(), status.into());
             details.insert("reason".into(), reason.as_str().into());
             details.insert("classifications".into(), Inspection::classifications(&counts));
@@ -261,7 +270,7 @@ impl BrowserGate {
             let details = json!({
                 "subject": title,
                 "domain": letter.site,
-                "how": "send",
+                "how": letter.how,
                 // All of them: the server decides the exceptions by every recipient, as the agent did.
                 "recipients": letter.recipients,
                 "recipients_count": letter.recipients.len(),
@@ -284,7 +293,12 @@ impl BrowserGate {
             return Answer::passed("clean", findings);
         };
         let what = if findings.is_empty() { String::new() } else { texts::say(" Найдено: {0}.", &[&findings.join(", ")]) };
-        let named = if title.is_empty() { texts::say("Письмо без темы", &[]) } else { texts::say("Письмо «{0}»", &[&title]) };
+        let named = match letter.how {
+            "paste" => texts::say("Вставленное содержимое", &[]),
+            "message" => texts::say("Сообщение", &[]),
+            _ if title.is_empty() => texts::say("Письмо без темы", &[]),
+            _ => texts::say("Письмо «{0}»", &[&title]),
+        };
         Answer {
             allowed: false,
             status: "blocked".to_string(),

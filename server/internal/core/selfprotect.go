@@ -94,6 +94,8 @@ var TamperTitles = map[string]string{
 	"agent.tamper.firewall":         "Самозащита агента: брандмауэр блокирует связь агента",
 	"agent.tamper.uninstall_denied": "Самозащита агента: попытка удалить агент без пароля",
 	"agent.tamper.unlock_denied":    "Самозащита агента: неверный пароль администратора DLP",
+	// WB-01: a browser runs for minutes without the extension that checks what is sent to sites.
+	"agent.tamper.browser_extension": "Самозащита: браузер работает без расширения DLP (отключено или удалено)",
 }
 
 // TamperTitle is the title of the incident of a tamper event.

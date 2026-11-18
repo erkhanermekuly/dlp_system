@@ -336,6 +336,10 @@ func agentPolicy(c *core.Ctx) (any, error) {
 	var trusted []string
 	for i := range assigned {
 		policy := assigned[i].JSON()
+		// WB-04: the agent gets the sites of a rule as domains, its categories expanded.
+		if sites := assigned[i].Config.Sites; len(sites) > 0 {
+			policy["site_domains"] = core.SiteDomains(sites)
+		}
 		// A rule that blocks on removable media is decided by the agent on the spot; it needs the trusted list.
 		if config := assigned[i].Config; config.BlocksOnRemovable() && (config.Location == "untrusted_removable" || config.Condition == "untrusted") {
 			if trusted == nil {

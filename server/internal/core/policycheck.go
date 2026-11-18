@@ -47,6 +47,16 @@ func detectsSame(a, b *PolicyConfig) bool {
 		!(a.Location == "removable" || b.Location == "removable") {
 		return false
 	}
+	if len(a.Sites) > 0 && len(b.Sites) > 0 {
+		shared := false
+		bDomains := SiteDomains(b.Sites)
+		for _, domain := range SiteDomains(a.Sites) {
+			shared = shared || OnSite(domain, bDomains)
+		}
+		if !shared {
+			return false
+		}
+	}
 	if a.Condition == "any" || b.Condition == "any" {
 		return true
 	}

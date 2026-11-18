@@ -297,6 +297,11 @@ pub fn decide<'a>(processes: &'a [Process], policies: &'a [Value], exempt: &Exem
 }
 
 /// The running programs and the way to close one: Windows, or a table made for a check.
+/// The programs running in the sessions of people on this computer (not session 0).
+pub fn running() -> Vec<Process> {
+    imp::Windows::default().list()
+}
+
 pub trait ProcessTable: Send + Sync {
     /// The programs of the sessions of people (not session 0).
     fn list(&self) -> Vec<Process>;

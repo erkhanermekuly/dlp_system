@@ -257,8 +257,12 @@ fn a_file_with_an_iin_is_refused_over_the_loopback_gate_and_a_clean_one_passes()
     assert_eq!(events.len(), 1, "only the refusal concerns a rule");
     let (event_type, details, priority) = &events[0];
     assert_eq!((event_type.as_str(), *priority), ("web.upload", Some(2)));
+    // WB-02: the file is named by the SHA-256 of what came.
+    let mut details = details.clone();
+    let hash = details.as_object_mut().unwrap().remove("sha256");
+    assert_eq!(hash.as_ref().and_then(Value::as_str).map(str::len), Some(64), "the event names the file by its hash");
     assert_eq!(
-        *details,
+        details,
         json!({
             "filename": "ведомость.txt", "domain": "web.whatsapp.com", "how": "drop", "size": content.len(),
             "inspection_status": "inspected", "reason": "",
@@ -693,4 +697,26 @@ fn a_fault_while_one_file_is_served_ends_that_request_and_not_the_gate() {
     assert_eq!(letter["allowed"], json!(true));
     assert_eq!(stand.kept(), 0, "a file stayed on the disk after a fault");
     assert!(stand.events().is_empty());
+}
+
+#[test]
+fn text_pasted_or_sent_in_a_messenger_is_decided_like_a_letter_and_says_what_it_was() {
+    // MS-01, WB-05: the extension hands text pasted into a messenger or an AI service, and a message sent there, as a
+    // letter without subject and recipients, with its kind.
+    let stand = Stand::new(vec![iin_rule()]);
+    let (_, pasted) = stand.letter(json!({"text": format!("Студент ИИН {IIN}"), "recipients": [], "site": "chatgpt.com", "kind": "paste"}));
+    assert_eq!(pasted["allowed"], json!(false));
+    assert!(pasted["message"].as_str().unwrap().starts_with("Вставленное содержимое не отправлено: это запрещено политикой «ИИН в браузере»."), "{pasted}");
+    let (_, sent) = stand.letter(json!({"text": format!("ИИН {IIN}"), "recipients": [], "site": "web.whatsapp.com", "kind": "message"}));
+    assert!(sent["message"].as_str().unwrap().starts_with("Сообщение не отправлено:"), "{sent}");
+    let (_, clean) = stand.letter(json!({"text": "Подготовь план занятия", "recipients": [], "site": "chatgpt.com", "kind": "paste"}));
+    assert_eq!(clean["allowed"], json!(true));
+    // Anything else the page might claim is a letter.
+    let (_, other) = stand.letter(json!({"text": format!("ИИН {IIN}"), "recipients": [], "site": "chatgpt.com", "kind": "anything"}));
+    assert!(other["message"].as_str().unwrap().starts_with("Письмо без темы"));
+    let events = stand.events();
+    let hows: Vec<&str> = events.iter().map(|event| event.1["how"].as_str().unwrap()).collect();
+    assert_eq!(hows, ["paste", "message", "send"]);
+    assert_eq!(events[0].1["domain"], json!("chatgpt.com"));
+    assert!(events.iter().all(|event| !event.1.to_string().contains(IIN)), "the text itself is never in the event");
 }

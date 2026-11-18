@@ -67,6 +67,19 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
   };
 </script>`;
 
+// A messenger or an AI service (MS-01, WB-05): text is pasted into the box and sent with Enter or the send button.
+const CHAT = `<!doctype html><meta charset="utf-8"><title>chat test</title>
+<textarea id="chat"></textarea><button id="send" aria-label="Send message">&gt;</button>
+<script>
+  window.pasted = [];
+  window.messages = [];
+  const box = document.getElementById('chat');
+  box.addEventListener('paste', (e) => window.pasted.push(e.clipboardData.getData('text/plain')));
+  const send = () => { if (box.value.trim()) window.messages.push(box.value); box.value = ''; };
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  document.getElementById('send').addEventListener('click', send);
+</script>`;
+
 const IIN = 'Ведомость. Студент Сейткали Алия, ИИН 900515300018\n';
 const files = {
   'ведомость.txt': Buffer.from(IIN, 'utf8'),
@@ -166,7 +179,7 @@ try {
       });
       return;
     }
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE);
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(request.url.startsWith('/chat') ? CHAT : PAGE);
   });
   await new Promise((done) => site.listen(0, '127.0.0.1', done));
   const pageUrl = `http://localhost:${site.address().port}/`;
@@ -300,6 +313,51 @@ try {
     await clearNotices();
   }
 
+  console.log('Text in a messenger or an AI service:');
+  {
+    const chat = await context.newPage();
+    await chat.goto(pageUrl + 'chat?dlp-text-test');
+    await sleep(1500);
+    const told = async () => (await chat.locator('[role=alert]').count()) > 0;
+    const untold = () => chat.evaluate(() => document.querySelectorAll('[role=alert]').forEach((n) => n.remove()));
+    const paste = (text) =>
+      chat.evaluate((value) => {
+        const box = document.getElementById('chat');
+        box.focus();
+        const data = new DataTransfer();
+        data.setData('text/plain', value);
+        box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+      }, text);
+    const state = () => chat.evaluate(() => ({ pasted: window.pasted.splice(0), messages: window.messages.splice(0), value: document.getElementById('chat').value }));
+    await paste('Студент Сейткали Алия, ИИН 900515300018');
+    await sleep(3000);
+    let now = await state();
+    check(now.pasted.length === 0 && now.value === '' && (await told()), `pasted text with an IIN: the page received nothing and the person was told (${JSON.stringify(now)})`);
+    await untold();
+    await paste('Подготовь план занятия по истории');
+    for (let attempt = 0; attempt < 20 && !(await chat.evaluate(() => window.pasted.length)); attempt++) await sleep(250);
+    now = await state();
+    check(now.pasted.length === 1 && now.value.includes('Подготовь план занятия') && !(await told()), `ordinary pasted text reached the page (${JSON.stringify(now)})`);
+    await chat.fill('#chat', 'Студент ИИН 900515300018');
+    await chat.press('#chat', 'Enter');
+    await sleep(3000);
+    now = await state();
+    check(now.messages.length === 0 && (await told()), `a message with an IIN sent with Enter: not sent, the person was told (${JSON.stringify(now)})`);
+    await untold();
+    await chat.fill('#chat', 'ИИН 900515300018 для справки');
+    await chat.click('#send');
+    await sleep(3000);
+    now = await state();
+    check(now.messages.length === 0 && (await told()), `a message with an IIN sent with the button: not sent (${JSON.stringify(now)})`);
+    await untold();
+    await chat.fill('#chat', 'Встречаемся в 15:00');
+    await chat.press('#chat', 'Enter');
+    for (let attempt = 0; attempt < 20 && !(await chat.evaluate(() => window.messages.length)); attempt++) await sleep(250);
+    now = await state();
+    check(now.messages.length === 1 && now.messages[0] === 'Встречаемся в 15:00', `an ordinary message was sent (${JSON.stringify(now)})`);
+    await chat.close();
+  }
+
   console.log('The scripts put into an open tab once more (as after an update of the extension):');
   // The extension puts its scripts into tabs that were open before it was installed or updated. A tab that already
   // has them must not get a second checker: one check per file, one event, one notice.
@@ -341,6 +399,11 @@ try {
   check(
     messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Отчёт'),
     'the letter with an IIN only in its HTML body is blocked',
+  );
+  check(
+    messages.some((e) => e.outcome === 'blocked' && e.details.how === 'paste' && e.details.domain === 'localhost') &&
+      messages.some((e) => e.outcome === 'blocked' && e.details.how === 'message'),
+    `refused text pasted or sent in a messenger is recorded as blocked, with how it was sent (${messages.map((e) => e.details.how).join(', ')})`,
   );
   const incidents = (await api('GET', '/incidents')).filter((i) => i.endpoint_id === endpoint.id);
   check(incidents.length >= 3, `incidents were opened (${incidents.length})`);

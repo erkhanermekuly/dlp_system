@@ -60,6 +60,14 @@ import {
 } from '../components/ui';
 import { tr } from '../services/i18n';
 
+const siteCategoryLabel: Record<string, string> = {
+  cloud: tr("облачные хранилища"),
+  webmail: tr("веб-почта"),
+  ai: tr("ИИ-сервисы"),
+  filesharing: tr("файлообменники"),
+  messengers: tr("веб-мессенджеры"),
+};
+
 const blank: Row = {
   name: '',
   description: '',
@@ -71,6 +79,7 @@ const blank: Row = {
   group: '',
   endpoint_ids: [],
   exceptions: [],
+  sites: [],
   severity: 'high',
   mode: 'alert',
   create_incident: true,
@@ -127,6 +136,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
   const versions = useLoader<Row[]>(() => (selected ? api('/policies/' + selected.id + '/versions') : Promise.resolve([])), [selected?.id, selected?.version]);
   const departments = useLoader<Row[]>(() => api('/departments'), []);
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
+  const siteCategories = useLoader<Row[]>(() => (policy.channel === 'web' ? api('/site-categories') : Promise.resolve([])), [policy.channel]);
   // Reference documents and exports for the conditions on them; asked only when such a condition is chosen.
   const sets = useLoader<Row[]>(() => (['fingerprint', 'edm'].includes(policy.condition) ? api('/content-sets') : Promise.resolve([])), [policy.condition]);
   const set = (key: string, value: unknown) => setPolicy((now) => ({ ...now, [key]: value }));
@@ -371,6 +381,22 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               <Field label={tr("Устройства: UUID через запятую")} hint={tr("Режим Block требует явный список испытанных устройств.")}>
                 <Input value={(policy.endpoint_ids ?? []).join(', ')} onChange={(_, data) => set('endpoint_ids', split(data.value))} />
               </Field>
+              {policy.channel === 'web' && (
+                <Field label={tr("Сайты")} hint={tr("Пусто — все сайты. Категория или домен: правило действует на этих сайтах и их поддоменах.")}>
+                  <MultiSelect
+                    allowNew
+                    placeholder={tr("Категория или домен")}
+                    value={policy.sites ?? []}
+                    onChange={(values) => set('sites', values.map((item) => item.trim().toLowerCase()).filter(Boolean))}
+                  >
+                    {(siteCategories.data ?? []).map((category) => (
+                      <option key={category.key} value={'category:' + category.key}>
+                        {tr("Категория: {0}", siteCategoryLabel[category.key] ?? category.name)}
+                      </option>
+                    ))}
+                  </MultiSelect>
+                </Field>
+              )}
               <Field label={tr("Исключения")} hint={tr("Подстроки пути, имени файла, домена или серийного номера через запятую.")}>
                 <Input value={(policy.exceptions ?? []).join(', ')} onChange={(_, data) => set('exceptions', split(data.value))} />
               </Field>

@@ -605,6 +605,10 @@ impl Channels {
             "reason": inspection.reason,
         }));
         inspection.describe(&mut details);
+        // FL-02, US-05: the file is named by its content too.
+        if let Some(hash) = dlp_core::fsx::sha256_hex(path) {
+            details.insert("sha256".into(), hash.into());
+        }
         if let Some(device) = self.volume_of(&name) {
             dlp_media::add_medium(&mut details, &device);
             if rule_errors.is_empty() {

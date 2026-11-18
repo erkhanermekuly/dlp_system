@@ -39,11 +39,13 @@ type PolicyConfig struct {
 	EffectiveFrom string `json:"effective_from"`
 	// NotifyUser asks the agent to show the workstation user a notice when the rule matches.
 	NotifyUser bool `json:"notify_user"`
+	// Sites limits a rule of the channel «web» to these domains and categories («category:cloud»), WB-04.
+	Sites []string `json:"sites"`
 }
 
 // DefaultPolicy holds the values of fields a request or an older stored version does not carry.
 func DefaultPolicy() PolicyConfig {
-	return PolicyConfig{Channel: "usb", Category: "confidential", Condition: "untrusted", EndpointIDs: []string{}, Exceptions: []string{}, Severity: "high", Mode: "alert", CreateIncident: true, MinimumMatches: 1, USBAction: "observe", Location: "any"}
+	return PolicyConfig{Channel: "usb", Category: "confidential", Condition: "untrusted", EndpointIDs: []string{}, Exceptions: []string{}, Severity: "high", Mode: "alert", CreateIncident: true, MinimumMatches: 1, USBAction: "observe", Location: "any", Sites: []string{}}
 }
 
 // ParsePolicy reads a stored configuration; missing fields take their defaults.
@@ -55,6 +57,9 @@ func ParsePolicy(raw JSON) PolicyConfig {
 	}
 	if config.Exceptions == nil {
 		config.Exceptions = []string{}
+	}
+	if config.Sites == nil {
+		config.Sites = []string{}
 	}
 	return config
 }
@@ -76,6 +81,17 @@ func (p *PolicyConfig) Validate() error {
 	if p.Exceptions == nil {
 		p.Exceptions = []string{}
 	}
+	if p.Sites == nil {
+		p.Sites = []string{}
+	}
+	sites, problem := CheckSites(p.Sites)
+	if problem != "" {
+		return Invalid("sites", problem)
+	}
+	if len(sites) > 0 && p.Channel != "web" {
+		return Invalid("sites", "Сайты задаются только у политик канала «Веб и облака»")
+	}
+	p.Sites = sites
 	var v Check
 	v.Len("name", p.Name, 3, 200)
 	v.Len("description", p.Description, 0, 2000)
@@ -175,7 +191,8 @@ func (p *PolicyConfig) SameRule(other *PolicyConfig) bool {
 	}
 	return p.Channel == other.Channel && p.Condition == other.Condition && p.Value == other.Value && p.Department == other.Department &&
 		p.Group == other.Group && same(p.EndpointIDs, other.EndpointIDs) && same(p.Exceptions, other.Exceptions) &&
-		p.MinimumMatches == other.MinimumMatches && p.InspectContent == other.InspectContent && p.USBAction == other.USBAction && p.Location == other.Location
+		p.MinimumMatches == other.MinimumMatches && p.InspectContent == other.InspectContent && p.USBAction == other.USBAction && p.Location == other.Location &&
+		same(SiteDomains(p.Sites), SiteDomains(other.Sites))
 }
 
 // Assigned reports whether the policy applies to the device: department, group and explicit list all have to agree.
@@ -326,6 +343,10 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 		if trusted, isBool := details["trusted"].(bool); config.Location == "untrusted_removable" && (!isBool || trusted) {
 			return false, nil
 		}
+	}
+	// WB-04: a rule limited to sites concerns only those sites and their subdomains.
+	if len(config.Sites) > 0 && !OnSite(text(details["domain"]), SiteDomains(config.Sites)) {
+		return false, nil
 	}
 	// A letter sent from web mail has no file: it is decided by its content only, never by «any file» or an extension.
 	if eventType == LetterEvent && (config.Condition == "any" || config.Condition == "extension") {
