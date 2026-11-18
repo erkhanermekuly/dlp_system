@@ -137,8 +137,15 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [university-dlp-migrate.service, university-dlp.service]
+  loop: [university-dlp-migrate.service, university-dlp.service, university-dlp-inspect.socket, university-dlp-inspect@.service]
   notify: Restart the server
+
+- name: Isolated document parsers listen (CI-10)
+  ansible.builtin.systemd:
+    name: university-dlp-inspect.socket
+    enabled: true
+    state: started
+    daemon_reload: true
 
 - name: The server runs and starts with the system (the migration step runs first)
   ansible.builtin.systemd:

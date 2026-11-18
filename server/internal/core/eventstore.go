@@ -34,6 +34,9 @@ type EventStore interface {
 	CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, error)
 	// Newest is the latest receiving time among the events that match q, "" when there are none.
 	Newest(t *Tx, q EventQuery) (string, error)
+	// Moments gives the moment and the receiving time of the events that match q, latest received first, at most
+	// q.Limit of them: how long events take to reach the server (DP-06).
+	Moments(t *Tx, q EventQuery) ([]EventMoments, error)
 	// Expired counts the events received before the moment that retention may remove: not held, not linked to an incident.
 	Expired(t *Tx, before string) (int64, error)
 	// Purge removes what Expired counts.
@@ -65,6 +68,13 @@ type EventQuery struct {
 	Order EventOrder
 	// Limit 0 means no limit.
 	Limit, Offset int
+}
+
+// EventMoments is when an event happened on a computer and when the server received it.
+type EventMoments struct {
+	EndpointID string `db:"endpoint_id"`
+	OccurredAt string `db:"occurred_at"`
+	ReceivedAt string `db:"received_at"`
 }
 
 // EventCursor is a position in receiving order.

@@ -1,0 +1,19 @@
+# Managed by the University DLP installation (deployment/ansible).
+# The parsers of documents (TZ 2.1, CI-10): the server hands every document to this socket, and systemd starts for it
+# a separate confined process (university-dlp-inspect@.service) — no network, its own throwaway account, limited
+# memory and processor time. Only the account of the server may connect. The server itself opens at most
+# dlp_inspect_concurrency connections at a time (DLP_INSPECT_CONCURRENCY); the margin covers a parser that is still
+# being stopped after its time ran out.
+[Unit]
+Description=University DLP document parsers (isolated)
+
+[Socket]
+ListenStream=/run/university-dlp-inspect.sock
+Accept=yes
+SocketUser={{ dlp_user }}
+SocketGroup={{ dlp_user }}
+SocketMode=0600
+MaxConnections={{ (dlp_inspect_concurrency | int) * 2 }}
+
+[Install]
+WantedBy=sockets.target

@@ -1,0 +1,10 @@
+# Managed by the University DLP installation (deployment/ansible).
+[Unit]
+Description=University DLP quarterly restore check
+
+[Timer]
+OnCalendar={{ dlp_restore_check_on_calendar }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

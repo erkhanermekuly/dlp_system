@@ -1,6 +1,8 @@
 # Managed by the University DLP installation (deployment/ansible); changes here are overwritten.
 # TYPE  DATABASE                USER                                  ADDRESS          METHOD
 local   all                     postgres                                               peer
+# The daily base backup (pg_basebackup as postgres, DP-03): the replication protocol over the Unix socket only.
+local   replication             postgres                                               peer
 # University DLP: the schema owner and the runtime role, with their passwords, over the Unix socket only.
 local   "{{ dlp_db_name }}"     "{{ dlp_db_owner }}",dlp_runtime                       scram-sha-256
 host    "{{ dlp_db_name }}"     "{{ dlp_db_owner }}",dlp_runtime     all              reject

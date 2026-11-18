@@ -44,6 +44,40 @@ if [ "$dumped" -ne 0 ] || [ "$sealed" -ne 0 ]; then
 fi
 echo "Encrypted database backup created: $archive ($(du -h "$archive" | cut -f1))"
 
+# DP-03: the daily full physical copy (base backup). With the archived write-ahead log (wal-archive.sh) it restores
+# the database to any moment after it; restore-check.sh proves it every quarter.
+if [ -n "${DLP_WAL_DIR:-}" ]; then
+    base="$destination/base-$(date -u +%Y%m%d-%H%M%S).tar.sealed"
+    work=$(mktemp -d)
+    pipe="$work/base"
+    mkfifo -m 600 "$pipe"
+    setpriv --reuid=postgres --regid=postgres --clear-groups \
+        pg_basebackup -h /var/run/postgresql -D - -Ft -X fetch --checkpoint=fast > "$pipe" &
+    copier=$!
+    sealed=0
+    "$tool" seal --key-file "$key" --in "$pipe" --out "$base" || sealed=$?
+    copied=0
+    wait "$copier" || copied=$?
+    rm -rf "$work"
+    if [ "$copied" -ne 0 ] || [ "$sealed" -ne 0 ]; then
+        rm -f "$base"
+        report_result failed || true
+        echo "Base backup failed (pg_basebackup $copied, encryption $sealed)." >&2
+        exit 1
+    fi
+    echo "Encrypted base backup created: $base ($(du -h "$base" | cut -f1))"
+    if [ "$keep_days" -gt 0 ]; then
+        find "$destination" -maxdepth 1 -type f -name 'base-*.tar.sealed' -mtime +"$keep_days" -print -delete
+        # The log older than the oldest kept base backup restores nothing any more (a day of margin is kept).
+        # The folder belongs to PostgreSQL alone (this service keeps no right to read other accounts' folders).
+        oldest=$(ls -1tr "$destination"/base-*.tar.sealed 2>/dev/null | head -n 1)
+        if [ -n "$oldest" ]; then
+            setpriv --reuid=postgres --regid=postgres --clear-groups \
+                find "$DLP_WAL_DIR" -maxdepth 1 -type f -name '*.sealed' ! -newermt "@$(( $(stat -c %Y "$oldest") - 86400 ))" -delete
+        fi
+    fi
+fi
+
 if [ "$keep_days" -gt 0 ]; then
     find "$destination" -maxdepth 1 -type f -name 'dlp-*.dump.sealed*' -mtime +"$keep_days" -print -delete
 fi

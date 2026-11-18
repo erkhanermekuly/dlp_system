@@ -67,6 +67,11 @@ dlp_smtp_min_severity: high
 # and dlp-server uses the languages listed here that are present in its tessdata. false = no OCR.
 dlp_ocr: true
 dlp_ocr_languages: kaz+rus+eng
+# The parsers of documents run as separate confined processes (CI-10): how many at once, and the memory and the share
+# of a processor each may take.
+dlp_inspect_concurrency: 4
+dlp_inspect_memory: 1G
+dlp_inspect_cpu: 100%
 # Any other variable of dlp-server (docs/installation.md), e.g. {DLP_TELEGRAM_API: "https://..."}.
 dlp_server_extra_env: {}
 
@@ -76,6 +81,17 @@ dlp_backup_dir: /var/backups/university-dlp
 dlp_backup_on_calendar: "*-*-* 02:00:00"
 # Archives older than this are removed after a successful backup; 0 keeps every archive.
 dlp_backup_keep_days: 30
+# Continuous archiving of the write-ahead log of PostgreSQL (DP-03): every finished segment is sealed into this folder
+# (key in dlp_wal_key_dir, readable by PostgreSQL only); a segment is closed at the latest after archive_timeout seconds.
+# With the daily base backup it restores the database to any moment. false switches the archiving off.
+dlp_wal_archive: true
+dlp_wal_dir: /var/backups/university-dlp-wal
+dlp_wal_key_dir: /etc/university-dlp/wal
+dlp_wal_archive_timeout: 300
+# Proof that the backups restore (DP-05): after the installation and then every quarter the newest base backup is
+# restored with the archived log into a temporary PostgreSQL and checked; the result is shown in the console.
+dlp_restore_check_on_calendar: "*-01,04,07,10-01 04:30:00"
+dlp_restore_check_at_install: true
 # Retention maintenance ("dlp-server maintenance --apply") deletes data past the periods set in the console
 # (Администрирование → Хранение данных) every night. It deletes for good, so it is off until you switch it on.
 dlp_maintenance_timer_enabled: false

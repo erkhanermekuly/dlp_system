@@ -199,13 +199,17 @@ var MonitorDefaults = map[string]int{
 	"offline_seconds":        180,
 	"delivery_grace_seconds": 180,
 	"backup_max_hours":       24,
-	"restore_max_days":       30,
+	"restore_max_days":       100, // DP-05: the restore check runs every quarter; a quarter and a few days
 	"critical_minutes":       240,
 	"high_minutes":           1440,
 	"medium_minutes":         4320,
 	"low_minutes":            10080,
 	// IN-02: events of one user under one policy within this many minutes are gathered into one open incident.
 	"incident_group_minutes": 60,
+	// DP-06: free share of a disk of the installation below which an alert opens, and the delay of events
+	// (the median over the computers) above which it does.
+	"disk_free_percent":   10,
+	"event_delay_seconds": 600,
 	// DR-03: silence of an agent is counted only in working hours when work_hours_enabled is 1. The working day runs
 	// from work_day_start_minute to work_day_end_minute (minutes after midnight) on the days of work_days_mask
 	// (bit 0 Monday … bit 6 Sunday), local time UTC + work_utc_offset_minutes (Kazakhstan: +5 hours).

@@ -465,6 +465,10 @@ export const alertKindLabel: Record<string, string> = {
   enforcement_review: tr("Нужно повторное испытание Block"),
   duplicate_hostname: tr("Повторная регистрация компьютера"),
   release_paused: tr("Раскатка обновления остановлена"),
+  disk_low: tr("Мало места на диске"),
+  event_delay: tr("Задержка событий"),
+  recipient_failing: tr("Получатель не принимает данные"),
+  parsers_unavailable: tr("Разбор документов недоступен"),
 };
 
 export const alertStatusLabel: Record<string, string> = { open: tr("Новая"), acknowledged: tr("Принята в работу"), resolved: tr("Условие исчезло") };

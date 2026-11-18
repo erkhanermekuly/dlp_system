@@ -9,4 +9,6 @@ dlp_nginx_user: nginx
 dlp_postgresql_service: postgresql
 dlp_pg_data: /var/lib/pgsql/data
 dlp_pg_hba: /var/lib/pgsql/data/pg_hba.conf
+# The folder of the database files, whose disk the monitoring watches (DP-06).
+dlp_pg_root: /var/lib/pgsql
 dlp_firewall_kind: firewalld

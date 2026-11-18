@@ -5,4 +5,6 @@ dlp_packages: [postgresql, nginx, ufw, python3-apt]
 dlp_nginx_user: www-data
 dlp_postgresql_service: postgresql
 dlp_pg_hba: /etc/postgresql/16/main/pg_hba.conf
+# The folder of the database files, whose disk the monitoring watches (DP-06).
+dlp_pg_root: /var/lib/postgresql
 dlp_firewall_kind: ufw

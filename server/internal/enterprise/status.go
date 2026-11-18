@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/inspect"
 )
 
 func auditIntegrity(c *core.Ctx) (any, error) { return core.AuditIntegrity(c.Tx) }
@@ -152,6 +153,34 @@ func serviceMetrics(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	lines = append(lines, fmt.Sprintf("dlp_endpoints_offline %d", offline))
+	// DP-06: room on the disks of the installation, how long events take to arrive, recipients and parsers.
+	for _, space := range core.DiskUsage() {
+		path := strings.ReplaceAll(strings.ReplaceAll(space.Paths[0], `\`, `\\`), `"`, `\"`)
+		lines = append(lines, fmt.Sprintf(`dlp_disk_free_bytes{path="%s"} %d`, path, space.Free), fmt.Sprintf(`dlp_disk_size_bytes{path="%s"} %d`, path, space.Total))
+	}
+	config, err := core.MonitorConfiguration(t)
+	if err != nil {
+		return nil, err
+	}
+	delay, err := core.MeasureEventDelay(t, time.Now(), time.Duration(config["event_delay_seconds"])*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, fmt.Sprintf("dlp_events_received_recent %d", delay.Events),
+		fmt.Sprintf(`dlp_event_delay_seconds{quantile="0.5"} %d`, int64(delay.Median.Seconds())),
+		fmt.Sprintf(`dlp_event_delay_seconds{quantile="0.95"} %d`, int64(delay.P95.Seconds())))
+	stalled, err := core.StalledRecipients(t, time.Now(), time.Duration(config["delivery_grace_seconds"])*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	lines = append(lines, fmt.Sprintf("dlp_recipients_failing %d", len(stalled)))
+	if os.Getenv("DLP_INSPECT_SOCKET") != "" {
+		up := 1
+		if inspect.ParsersFailure() != "" {
+			up = 0
+		}
+		lines = append(lines, fmt.Sprintf("dlp_parsers_up %d", up))
+	}
 	alerts, err := t.Query("SELECT severity, status, count(*) FROM operational_alerts GROUP BY severity, status ORDER BY severity, status")
 	if err != nil {
 		return nil, err

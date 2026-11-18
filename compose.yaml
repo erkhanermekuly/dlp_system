@@ -57,10 +57,14 @@ services:
       DLP_PUBLIC_URL: ${DLP_PUBLIC_URL:-}
       DLP_MFA: required
       COOKIE_SECURE: "true"
+      # Documents are read in the container «inspect» (CI-10), not by children of the server.
+      DLP_INSPECT_SOCKET: /run/inspect/inspect.sock
+      DLP_INSPECT_CONCURRENCY: "4"
     depends_on:
       migrate: {condition: service_completed_successfully}
+      inspect: {condition: service_started}
     networks: [database, application]
-    volumes: ["recordings:/var/lib/dlp/recordings"]
+    volumes: ["recordings:/var/lib/dlp/recordings", "inspect:/run/inspect"]
     read_only: true
     tmpfs: ["/tmp:size=64m"]
     cap_drop: [ALL]
@@ -70,6 +74,26 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    restart: unless-stopped
+  # The parsers of documents (TZ 2.1, CI-10): a container with no network at all, read-only, without privileges and
+  # with bounded memory and processor. Every document is read by a short-lived process of its own; the server hands
+  # documents over the socket on the volume «inspect».
+  inspect:
+    build:
+      context: .
+      dockerfile: deployment/Dockerfile
+    command: ["inspect-serve", "/run/inspect/inspect.sock"]
+    environment:
+      DLP_INSPECT_CONCURRENCY: "4"
+    network_mode: none
+    volumes: ["inspect:/run/inspect"]
+    read_only: true
+    tmpfs: ["/tmp:size=256m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 64
     restart: unless-stopped
   gateway:
     image: nginx:1.28-alpine
@@ -83,6 +107,7 @@ services:
 volumes:
   postgres:
   recordings:
+  inspect:
 networks:
   database: {internal: true}
   application:

@@ -21,7 +21,10 @@
 | Пароли и токены | `/etc/university-dlp/secrets` | только root |
 | Сертификат | `/etc/university-dlp/tls` | свой сертификат или центр сертификации установки |
 | Данные | `/var/lib/university-dlp` | записи экрана и рабочие файлы сервера |
-| Резервные копии | `/var/backups/university-dlp` | каждый день в 02:00, зашифрованы ключом `keys/backup.key`; хранятся 30 дней |
+| Разбор документов | `university-dlp-inspect.socket` | каждый документ читает отдельный процесс `university-dlp-inspect@`: без сети, со своей временной учётной записью, без доступа к данным и ключам сервера, с ограничением памяти (1 ГБ) и процессора; на документ — 15 с, одновременно — 4 документа, остальные ждут очереди (ТЗ CI-10) |
+| Резервные копии | `/var/backups/university-dlp` | каждый день в 02:00: логическая копия базы и полная физическая копия (base backup), обе зашифрованы ключом `keys/backup.key`; хранятся 30 дней |
+| Архив журнала PostgreSQL | `/var/backups/university-dlp-wal` | каждый заполненный сегмент журнала — сразу, и не реже раза в 5 минут; зашифрован ключом `/etc/university-dlp/wal/wal.key`, который читает только PostgreSQL. Вместе с ежедневной физической копией восстанавливает базу на любой момент (ТЗ DP-03) |
+| Проверка восстановления | таймер `university-dlp-restore-check` | после установки и затем раз в квартал свежая физическая копия с архивом журнала восстанавливается во временный PostgreSQL и проверяется; результат — в консоли (ТЗ DP-05) |
 | Очистка по срокам хранения | таймер `university-dlp-maintenance` | выключен, пока вы его не включите (удаляет данные безвозвратно) |
 | Межсетевой экран | ufw (Ubuntu) или firewalld (AlmaLinux) | входящие соединения закрыты, кроме TCP 443; SSH — только из сетей, которые вы укажете |
 
@@ -167,7 +170,11 @@ curl --cacert /etc/university-dlp/tls/ca.pem https://<имя сервера>/api
 #   {"status":"ok","version":"0.9.0"}
 systemctl list-timers 'university-dlp-*'                 # следующее резервное копирование
 sudo systemctl start university-dlp-backup               # пробная резервная копия
-ls -l /var/backups/university-dlp                        # dlp-…dump.sealed
+ls -l /var/backups/university-dlp                        # dlp-…dump.sealed и base-…tar.sealed
+sudo ls /var/backups/university-dlp-wal | tail -3         # архив журнала: …sealed
+sudo systemctl start university-dlp-restore-check        # проверка восстановления
+journalctl -u university-dlp-restore-check -n 3           # Restore check passed: …
+systemctl status university-dlp-inspect.socket           # разбор документов: active (listening)
 sudo nginx -t                                            # настройка шлюза верна
 sudo TESSDATA_PREFIX=/opt/university-dlp/ocr/tessdata /opt/university-dlp/ocr/tesseract --list-langs   # eng, kaz, rus
 sudo ufw status          # Ubuntu: открыт только 443/tcp (и SSH для ваших сетей)
@@ -246,6 +253,7 @@ nano inventory/group_vars/all.yml                         # обязательн
 | `keys/audit.key` | подписывает журнал аудита | подписи прежних записей не проверить |
 | `keys/recordings.key` | шифрует записи экрана | записи не прочитать |
 | `keys/backup.key` | шифрует резервные копии | копии не прочитать |
+| `/etc/university-dlp/wal/wal.key` | шифрует архив журнала PostgreSQL | восстановление только на ночь последней копии |
 | `secrets/admin.password` | первый пароль `admin` | не нужен после смены пароля |
 | `secrets/db-owner.password`, `db-runtime.password` | пароли ролей базы | можно задать заново |
 | `secrets/metrics.token`, `backup-report.token` | токены мониторинга и отчёта о копиях | можно задать заново |

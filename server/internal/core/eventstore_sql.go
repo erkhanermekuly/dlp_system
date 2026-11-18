@@ -196,6 +196,15 @@ func (s SQLEvents) Newest(t *Tx, q EventQuery) (string, error) {
 	return Scalar[string](t, "SELECT max(received_at) FROM "+eventTable+where, args...)
 }
 
+func (s SQLEvents) Moments(t *Tx, q EventQuery) ([]EventMoments, error) {
+	where, args := s.where(q)
+	tail := ""
+	if q.Limit > 0 {
+		tail = " LIMIT " + strconv.Itoa(q.Limit)
+	}
+	return Select[EventMoments](t, "SELECT endpoint_id, occurred_at, received_at FROM "+eventTable+where+" ORDER BY received_at DESC"+tail, args...)
+}
+
 const expiredEvents = " WHERE received_at < ? AND held = ? AND NOT EXISTS (SELECT 1 FROM incident_events WHERE incident_events.event_id = " + eventTable + ".id)"
 
 func (SQLEvents) Expired(t *Tx, before string) (int64, error) {

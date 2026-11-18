@@ -118,13 +118,15 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 		MediumMinutes        int `json:"medium_minutes"`
 		LowMinutes           int `json:"low_minutes"`
 		IncidentGroupMinutes int `json:"incident_group_minutes"`
+		DiskFreePercent      int `json:"disk_free_percent"`
+		EventDelaySeconds    int `json:"event_delay_seconds"`
 		WorkHoursEnabled     int `json:"work_hours_enabled"`
 		WorkDayStartMinute   int `json:"work_day_start_minute"`
 		WorkDayEndMinute     int `json:"work_day_end_minute"`
 		WorkDaysMask         int `json:"work_days_mask"`
 		WorkUTCOffsetMinutes int `json:"work_utc_offset_minutes"`
 	}{d["offline_seconds"], d["delivery_grace_seconds"], d["backup_max_hours"], d["restore_max_days"], d["critical_minutes"], d["high_minutes"], d["medium_minutes"], d["low_minutes"],
-		d["incident_group_minutes"], d["work_hours_enabled"], d["work_day_start_minute"], d["work_day_end_minute"], d["work_days_mask"], d["work_utc_offset_minutes"]}
+		d["incident_group_minutes"], d["disk_free_percent"], d["event_delay_seconds"], d["work_hours_enabled"], d["work_day_start_minute"], d["work_day_end_minute"], d["work_days_mask"], d["work_utc_offset_minutes"]}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
@@ -138,6 +140,8 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 	v.Range("medium_minutes", body.MediumMinutes, 15, 86400)
 	v.Range("low_minutes", body.LowMinutes, 15, 129600)
 	v.Range("incident_group_minutes", body.IncidentGroupMinutes, 5, 10080)
+	v.Range("disk_free_percent", body.DiskFreePercent, 1, 50)
+	v.Range("event_delay_seconds", body.EventDelaySeconds, 60, 86400)
 	v.Range("work_hours_enabled", body.WorkHoursEnabled, 0, 1)
 	v.Range("work_day_start_minute", body.WorkDayStartMinute, 0, 1439)
 	v.Range("work_day_end_minute", body.WorkDayEndMinute, 1, 1440)

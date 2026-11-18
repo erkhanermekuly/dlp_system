@@ -3,6 +3,8 @@
 //	dlp-server                 migrate the database if needed and serve
 //	dlp-server migrate         only bring the database schema up to date
 //	dlp-server inspect-worker  internal: parse one document from standard input
+//	dlp-server inspect-serve SOCKET  parse the documents handed to the socket, each in a process of its own (the parser
+//	                                 container of Docker, CI-10; DLP_INSPECT_CONCURRENCY at a time, by default 4)
 //	dlp-server healthcheck     exit code 0 when the server on DLP_LISTEN answers (container health probe)
 //	dlp-server tls-init DIR NAME...  make the certificate authority of the installation and a server certificate
 //	dlp-server agent-ca              print the certificate of the authority of the agents (mutual TLS)
@@ -14,11 +16,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -62,6 +66,14 @@ func main() {
 		return
 	case "inspect-worker":
 		inspect.Worker(os.Stdin, os.Stdout)
+		return
+	case "inspect-serve":
+		if len(os.Args) != 3 {
+			fatal(fmt.Errorf("usage: dlp-server inspect-serve <socket>"))
+		}
+		if err := serveParsers(os.Args[2]); err != nil {
+			fatal(err)
+		}
 		return
 	case "tls-init":
 		if len(os.Args) < 4 {
@@ -207,4 +219,31 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(err)
 	}
+}
+
+// serveParsers listens on the socket shared with the server container: only the account of the server opens it.
+func serveParsers(path string) error {
+	_ = os.Remove(path) // left by the previous run of the container
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
+	}
+	limit, err := strconv.Atoi(os.Getenv("DLP_INSPECT_CONCURRENCY"))
+	if err != nil || limit < 1 {
+		limit = 4
+	}
+	go func() {
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+		<-signals
+		listener.Close()
+	}()
+	fmt.Println("Разбор документов:", path)
+	if err := inspect.Serve(listener, limit, inspect.ChildWorker); err != nil && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
 }

@@ -1,0 +1,59 @@
+# Managed by the University DLP installation (deployment/ansible).
+# One document, one process (TZ 2.1, CI-10): started by university-dlp-inspect.socket for each connection; the request
+# comes on standard input, the answer goes to standard output. Nothing of the server is visible here: no network, no
+# data folder, no keys, a throwaway account, bounded memory, processor and time.
+[Unit]
+Description=University DLP document parser (one document)
+
+[Service]
+ExecStart={{ dlp_bin_dir }}/dlp-server inspect-worker
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+DynamicUser=yes
+Environment=PATH=/usr/bin:/bin
+{% if dlp_ocr | bool %}
+Environment=DLP_TESSERACT={{ dlp_ocr_dir }}/tesseract
+Environment=TESSDATA_PREFIX={{ dlp_ocr_dir }}/tessdata
+Environment=DLP_OCR_LANGUAGES={{ dlp_ocr_languages }}
+{% else %}
+Environment=DLP_TESSERACT=off
+{% endif %}
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+MemoryMax={{ dlp_inspect_memory }}
+MemorySwapMax=0
+CPUQuota={{ dlp_inspect_cpu }}
+TasksMax=32
+# The server waits 15 s for the answer; a parser still running after that is stopped.
+RuntimeMaxSec=20
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+InaccessiblePaths=-{{ dlp_state_dir }} -{{ dlp_etc_dir }} -/var/lib/postgresql -/var/lib/pgsql
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077

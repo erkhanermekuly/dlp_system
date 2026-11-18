@@ -13,6 +13,7 @@ import (
 	"golang.org/x/text/cases"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/inspect"
 )
 
 // The operational monitor evaluates observable conditions (a silent agent, a policy nobody confirmed,
@@ -367,7 +368,50 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 				details: core.M{"run_id": last.ID, "occurred_at": last.OccurredAt, "kind": kind}})
 		}
 	}
+	if err := serviceConditions(t, clock, config, found); err != nil {
+		return nil, err
+	}
 	return found, nil
+}
+
+// serviceConditions are the conditions of the installation itself (ТЗ 2.1, DP-06): room on its disks, how long
+// events take to reach it, outbound recipients that stopped taking data, the isolated parsers of documents.
+func serviceConditions(t *core.Tx, clock time.Time, config map[string]int, found *findings) error {
+	for _, space := range core.DiskUsage() {
+		if space.FreePercent() >= float64(config["disk_free_percent"]) {
+			continue
+		}
+		found.add(finding{key: "disk:" + space.Paths[0], kind: "disk_low", title: "Мало места на диске: " + strings.Join(space.Paths, ", "), severity: "high",
+			details: core.M{"paths": space.Paths, "free_bytes": space.Free, "total_bytes": space.Total, "free_percent": float64(int(space.FreePercent()*10)) / 10,
+				"threshold_percent": config["disk_free_percent"],
+				"action":            "Освободите место или расширьте диск: когда он заполнится, перестанут сохраняться события, записи экрана и резервные копии"}})
+	}
+	limit := time.Duration(config["event_delay_seconds"]) * time.Second
+	delay, err := core.MeasureEventDelay(t, clock, limit)
+	if err != nil {
+		return err
+	}
+	if delay.Events >= 20 && delay.Median > limit {
+		found.add(finding{key: "event-delay", kind: "event_delay", title: "События приходят на сервер с задержкой", severity: "medium",
+			details: core.M{"median_seconds": int(delay.Median.Seconds()), "p95_seconds": int(delay.P95.Seconds()), "threshold_seconds": config["event_delay_seconds"],
+				"events": delay.Events, "computers": delay.Computers, "delayed_computers": delay.Delayed, "window_minutes": int(core.EventDelayWindow.Minutes()),
+				"action": "Проверьте сеть между компьютерами и сервером, нагрузку на сервер и базу данных"}})
+	}
+	stalled, err := core.StalledRecipients(t, clock, time.Duration(config["delivery_grace_seconds"])*time.Second)
+	if err != nil {
+		return err
+	}
+	for _, target := range stalled {
+		found.add(finding{key: "recipient:" + target.ID, kind: "recipient_failing", title: "Получатель не принимает данные: " + target.Name, severity: "high",
+			details: core.M{"recipient_id": target.ID, "kind": target.Kind, "last_ok_at": target.LastOKAt, "last_error": target.LastError, "last_error_at": target.LastErrorAt,
+				"action": "Данные копятся и будут отправлены, когда получатель снова их примет: проверьте его адрес и доступность («Интеграции → Получатели»)"}})
+	}
+	if failure := inspect.ParsersFailure(); failure != "" {
+		found.add(finding{key: "parsers", kind: "parsers_unavailable", title: "Разбор документов на сервере недоступен", severity: "high",
+			details: core.M{"reason": failure, "socket": os.Getenv("DLP_INSPECT_SOCKET"),
+				"action": "Документы на сервере не проверяются: проверьте службу university-dlp-inspect.socket (systemctl status) или контейнер inspect"}})
+	}
+	return nil
 }
 
 // evaluate is one pass of the monitor: it opens an alert for every new condition, reopens a resolved
@@ -456,6 +500,7 @@ func monitorLoop(ctx context.Context, app *core.App, interval time.Duration) {
 			return
 		case <-time.After(interval):
 		}
+		inspect.CheckParsers() // may wait for the parsers: outside the transaction
 		err := app.DB.InTx(func(t *core.Tx) error {
 			// The loop may have been stopped while this pass waited for the database.
 			if err := ctx.Err(); err != nil {
