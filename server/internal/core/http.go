@@ -85,6 +85,8 @@ type App struct {
 	mu      sync.Mutex
 	mfaMode string
 	windows map[string][]time.Time
+	// routes is the route table, for the description in OpenAPI (AP-01).
+	routes []routeInfo
 }
 
 func NewApp(db *DB, cfg *Config, mfaMode string) *App {
@@ -405,6 +407,12 @@ func writeError(w http.ResponseWriter, err *Error) {
 
 // Route registers a handler. pattern is "METHOD /path" in net/http form, for example "GET /api/v1/users/{user_id}".
 func (a *App) Route(pattern string, auth Auth, handler Handler) {
+	if method, path, found := strings.Cut(pattern, " "); found {
+		module, operation := routeName(handler)
+		a.mu.Lock()
+		a.routes = append(a.routes, routeInfo{method: method, path: path, operation: operation, module: module, auth: auth})
+		a.mu.Unlock()
+	}
 	a.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		c := &Ctx{App: a, W: w, R: r, ID: UID()}
 		w.Header().Set("X-Request-ID", c.ID)
@@ -477,6 +485,20 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 			return err
 		}
 	case 2:
+		// IG-03: an external system with its token instead of a person's session.
+		token, err := apiTokenOf(c)
+		if err != nil {
+			return err
+		}
+		if token != nil {
+			c.User = apiUser(token)
+			if err := authorizeToken(token, auth.permission); err != nil {
+				_ = c.Tx.Commit()
+				c.Tx = nil
+				return err
+			}
+			break
+		}
 		if c.User, err = CurrentUser(c); err != nil {
 			return err
 		}

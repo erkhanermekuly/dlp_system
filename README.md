@@ -131,7 +131,7 @@ cd agent\e2e; ..\..\.venv\Scripts\python -m pytest -q
 - [Установка](docs/installation.md), [агент: установка, раскатка, обновление, удаление](docs/agent-deployment.md), [размещение на Proxmox](deployment/proxmox/README.md), [эксплуатация](docs/operations.md), [руководство аналитика](docs/analyst-guide.md), [политики и правила](docs/policies.md).
 - [Архитектура/API](docs/architecture.md), [структура базы данных](docs/data-model.md), [безопасность](docs/security.md), [оформление консоли](docs/branding.md).
 - [Интеграции](docs/integrations.md), [USB и испытания](docs/usb-enforcement.md), [подписанные обновления](docs/updates.md), [буфер обмена и снимки экрана: оценка](docs/feasibility-clipboard-screenshots.md).
-- API: `/docs`, `/openapi.json`; статическая схема — `docs/openapi.json`.
+- API: `/api/v1/openapi.json` (описание строит сам сервер), снимок — `docs/openapi.json`, для внешних систем — `docs/api.md`.
 - Архив исходников — `output/university-dlp-0.5.0-source.zip`; Windows-поставка — `agent-windows/publish/` и `output/university-dlp-agent-0.3.0-win-x64.zip`.
 - Git: ветка `main` — версия 0.4.0, ветка `release-0.5.0` — эта версия.
 

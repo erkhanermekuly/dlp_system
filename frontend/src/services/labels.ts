@@ -319,6 +319,8 @@ export const auditActionLabel: Record<string, string> = {
   'report.privileged_roles_kept': tr("Сохранён квартальный отчёт о привилегированных ролях"),
   'incident.breach_notice_saved': tr("Сохранены сведения для уполномоченного органа"),
   'incident.breach_notice_exported': tr("Выгружены сведения для уполномоченного органа"),
+  'api_token.created': tr("Выдан токен API внешней системы"),
+  'api_token.revoked': tr("Отозван токен API внешней системы"),
   'evidence.hold_changed': tr("Изменён запрет автоудаления"),
   'report.exported': tr("Выгружен отчёт"),
   'content.inspected': tr("Проверен документ"),

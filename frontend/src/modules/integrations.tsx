@@ -5,6 +5,7 @@ import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { OutboundPanel } from './outbound';
+import { APITokensPanel } from './apitokens';
 import { Cell, CopyButton, DataTable, EmptyState, ErrorBar, Modal, Mono, Muted, Note, Page, Panel, Secret, Stack, ToneBadge, type Column, Button, Field, Input, Select } from '../components/ui';
 import { tr } from '../services/i18n';
 
@@ -61,6 +62,7 @@ export function IntegrationsPage() {
         <DataTable label={tr("Интеграции")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Источников пока нет")} />} />
       </Panel>
       <OutboundPanel />
+      <APITokensPanel />
       {create && !token && (
         <Modal
           title={tr("Подключить источник")}

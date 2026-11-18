@@ -20,6 +20,8 @@ type User struct {
 	// Emergency: the local account kept for when sign-in through the directory fails; whatever it does is told to
 	// the head of information security at once (PV-06).
 	Emergency bool `db:"emergency"`
+	// APIPermissions: the rights of the token of an external system this user stands for (IG-03); not stored.
+	APIPermissions []string
 }
 
 // FromDirectory tells whether the account's password is checked by the university directory.

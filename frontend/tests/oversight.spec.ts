@@ -133,3 +133,29 @@ test('policies: test on a set of control documents and the check before publicat
   await check.getByRole('button', { name: 'Отмена' }).click();
   expect(errors).toEqual([]);
 });
+
+test('integrations: a token of an external system is issued once, works with its rights and is revoked', async ({ page, playwright }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+  const system = 'Service Desk ' + Date.now();
+  await open(page, 'Интеграции');
+  await page.getByRole('button', { name: 'Выдать токен' }).click();
+  const issue = page.getByRole('dialog', { name: 'Токен API для внешней системы' });
+  await issue.getByLabel('Система').fill(system);
+  await issue.getByRole('button', { name: 'Выдать' }).click();
+  const shown = page.getByRole('dialog', { name: 'Токен выдан' });
+  const token = (await shown.locator('.dlp-mono').first().innerText()).trim();
+  expect(token).toMatch(/^dlpapi_/);
+  await capture(page, 'api-token');
+  await shown.getByRole('button', { name: 'Отмена' }).click();
+  // The external system reads events with the token, without a session.
+  const outside = await playwright.request.newContext({ baseURL: page.url().replace(/#.*$/, '') });
+  expect((await outside.get('/api/v1/events', { headers: { Authorization: 'Bearer ' + token } })).status()).toBe(200);
+  expect((await outside.get('/api/v1/users', { headers: { Authorization: 'Bearer ' + token } })).status()).toBe(403);
+  const row = page.locator('tbody tr').filter({ hasText: system });
+  await row.getByRole('button', { name: 'Отозвать' }).click();
+  await expect(row).toContainText('Отозван');
+  expect((await outside.get('/api/v1/events', { headers: { Authorization: 'Bearer ' + token } })).status()).toBe(401);
+  await outside.dispose();
+  expect(errors).toEqual([]);
+});

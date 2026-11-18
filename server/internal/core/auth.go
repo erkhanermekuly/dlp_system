@@ -150,6 +150,14 @@ func SyncRBAC(t *Tx) error {
 
 // Effective returns the roles and the permissions of a user: the primary role plus the additional ones.
 func Effective(t *Tx, user *User) (roles map[string]bool, permissions map[string]bool, err error) {
+	if user.Source == "api" {
+		// The token of an external system holds exactly the rights it was given (IG-03).
+		permissions = map[string]bool{}
+		for _, permission := range user.APIPermissions {
+			permissions[permission] = true
+		}
+		return map[string]bool{"api": true}, permissions, nil
+	}
 	roles = map[string]bool{user.Role: true}
 	extra, err := Column[string](t, "SELECT role_id FROM user_roles WHERE user_id=?", user.ID)
 	if err != nil {
