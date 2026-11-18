@@ -362,15 +362,44 @@ try {
   // The extension puts its scripts into tabs that were open before it was installed or updated. A tab that already
   // has them must not get a second checker: one check per file, one event, one notice.
   const uploads = async () => (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.upload').length;
+  const texts = async () => (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.message' && e.details.how === 'message').length;
   const [worker] = context.serviceWorkers();
   if (worker) {
-    await worker.evaluate(() => protectOpenTabs());
+    // A messenger tab open at that moment gets the text checker too (text.js), once.
+    const chat = await context.newPage();
+    await chat.goto(pageUrl + 'chat?dlp-text-test');
+    await sleep(1500);
+    const injected = await worker.evaluate(async () => {
+      const files = [];
+      const original = chrome.scripting.executeScript;
+      chrome.scripting.executeScript = (details) => {
+        files.push(...details.files);
+        return original.call(chrome.scripting, details);
+      };
+      try {
+        await protectOpenTabs();
+      } finally {
+        chrome.scripting.executeScript = original;
+      }
+      return [...new Set(files)];
+    });
+    check(['page.js', 'mail.js', 'text.js', 'bridge.js'].every((file) => injected.includes(file)), `open tabs get every script, the text checker too (${injected.join(', ')})`);
     await sleep(7000); // the events of the earlier steps reach the server
     const before = await uploads();
     await page.setInputFiles('#attached', path('ведомость.txt'));
     await expectRefused('file with an IIN after the scripts were put in again');
     await sleep(7000);
     check((await uploads()) - before === 1, `the file was checked once (${(await uploads()) - before} events)`);
+    const textsBefore = await texts();
+    await chat.fill('#chat', 'ИИН 900515300018, ещё раз');
+    await chat.press('#chat', 'Enter');
+    await sleep(3000);
+    const shown = await chat.locator('[role=alert]').count();
+    const sentNow = await chat.evaluate(() => window.messages.splice(0));
+    check(sentNow.length === 0 && shown === 1, `a message with an IIN in that tab: not sent, one notice (${shown} notices, ${JSON.stringify(sentNow)})`);
+    await sleep(7000);
+    check((await texts()) - textsBefore === 1, `the message was checked once (${(await texts()) - textsBefore} events)`);
+    await chat.close();
   } else check(false, 'the service worker of the extension was found');
 
   console.log('What the server knows:');

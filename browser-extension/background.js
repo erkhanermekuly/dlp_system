@@ -32,7 +32,9 @@ async function agent(force) {
 }
 
 // Tabs opened before the extension was installed or updated have none of its scripts: the browser puts them only
-// into pages loaded afterwards. They get them now, so that a WhatsApp or Telegram tab left open is checked without a reload.
+// into pages loaded afterwards. They get them now, so that a WhatsApp or Telegram tab left open is checked without a reload:
+// its files and, with text.js, the text pasted or sent there. Every script keeps one copy per page, so a tab that
+// already has them is not checked twice.
 async function protectOpenTabs() {
   let tabs = [];
   try {
@@ -44,6 +46,7 @@ async function protectOpenTabs() {
     for (const [file, world] of [
       ['page.js', 'MAIN'],
       ['mail.js', 'MAIN'],
+      ['text.js', 'MAIN'],
       ['bridge.js', 'ISOLATED'],
     ]) {
       try {
