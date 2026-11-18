@@ -2,7 +2,6 @@ package recorder
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Identity is the registration of this server with the DLP server. The file holds the device's token and is
@@ -94,9 +95,7 @@ func Enroll(ctx context.Context, server, token, hostname, osName, caFile, path s
 	}
 	if len(key) != 64 {
 		var random [32]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, err
-		}
+		cryptomod.Read(random[:])
 		key = hex.EncodeToString(random[:])
 		if err := WriteFileAtomic(pending, []byte(key), 0o600); err != nil {
 			return nil, err

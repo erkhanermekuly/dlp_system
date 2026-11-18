@@ -141,7 +141,7 @@ func readiness(c *core.Ctx) (*report, error) {
 				row.EnabledIntegrations++
 			}
 		}
-		latest, err := core.Scalar[string](t, "SELECT max(received_at) FROM dlp_events WHERE event_type LIKE ?", channel+".%")
+		latest, err := core.Events().Newest(t, core.EventQuery{Channel: channel})
 		if err != nil {
 			return nil, err
 		}

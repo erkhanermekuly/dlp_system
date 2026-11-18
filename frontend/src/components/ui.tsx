@@ -999,6 +999,7 @@ export function FileField({
   hint,
   accept,
   required = false,
+  multiple = false,
   onSelect,
 }: {
   label: string;
@@ -1006,6 +1007,8 @@ export function FileField({
   hint?: string;
   accept?: string;
   required?: boolean;
+  /** Several files at once (a set of documents); the field then says how many are chosen. */
+  multiple?: boolean;
   onSelect?: (file: File | null) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -1030,16 +1033,18 @@ export function FileField({
             name={name}
             accept={accept}
             required={required}
+            multiple={multiple}
             tabIndex={-1}
             onChange={(event) => {
-              const file = event.target.files?.[0] ?? null;
-              setChosen(file?.name ?? '');
+              const files = event.target.files;
+              const file = files?.[0] ?? null;
+              setChosen(files && files.length > 1 ? tr("Выбрано файлов: {0}", files.length) : (file?.name ?? ''));
               onSelect?.(file);
             }}
           />
           <AntButton icon={<PaperClipOutlined aria-hidden />} onClick={() => input.current?.click()}>
             
-            {tr("Выбрать файл")}
+            {multiple ? tr("Выбрать файлы") : tr("Выбрать файл")}
           </AntButton>
           <span className={chosen ? undefined : 'dlp-muted'} style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
             {chosen || tr("Файл не выбран")}
@@ -1077,12 +1082,12 @@ export function QrCode({ value, label, size = 208 }: { value: string; label: str
 }
 
 /** Search field of a list. Its size never depends on focus, so the table below stays where the pointer is. */
-export function Search({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+export function Search({ value, onChange, placeholder, label }: { value: string; onChange: (value: string) => void; placeholder: string; label?: string }) {
   return (
     <AntInput
       className="dlp-search"
       type="search"
-      aria-label={tr("Поиск")}
+      aria-label={label ?? tr("Поиск")}
       placeholder={placeholder}
       prefix={<SearchOutlined aria-hidden />}
       allowClear={{ clearIcon: <CloseOutlined aria-label={tr("Очистить поиск")} /> }}

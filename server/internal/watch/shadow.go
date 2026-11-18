@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Copies of the files that left by a controlled channel while a person was under special control (ТЗ 2.1, WT-04):
@@ -94,7 +94,7 @@ func uploadShadow(c *core.Ctx) (any, error) {
 	if err := putRecording(key, content); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(content)
+	sum := cryptomod.Sum(content)
 	if _, err := t.Exec("INSERT INTO watch_shadow_copies (id, order_id, endpoint_id, username, at, channel, filename, destination, size, stored, truncated, sha256, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		id, order.ID, c.Endpoint.ID, core.AccountName(form("username")), at, form("channel"), core.Truncate(path.Base(strings.ReplaceAll(form("filename"), "\\", "/")), 260),
 		core.Truncate(form("destination"), 300), size, len(content), form("truncated") == "1" || int64(len(content)) < size, hex.EncodeToString(sum[:]), key); err != nil {

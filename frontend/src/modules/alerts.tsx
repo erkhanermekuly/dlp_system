@@ -31,8 +31,10 @@ import {
   FilterSelect,
   RefreshButton,
   Button,
+  Checkbox,
   Field,
   Input,
+  Select,
   Tab,
   TabList,
 } from '../components/ui';
@@ -212,7 +214,15 @@ const thresholds: Array<[string, string, number, number]> = [
   ['high_minutes', tr("Высокая критичность, минут"), 15, 43200],
   ['medium_minutes', tr("Средняя критичность, минут"), 15, 86400],
   ['low_minutes', tr("Низкая критичность, минут"), 15, 129600],
+  ['incident_group_minutes', tr("Объединять события пользователя в один инцидент, минут"), 5, 10080],
 ];
+
+const weekdays = [tr("Пн"), tr("Вт"), tr("Ср"), tr("Чт"), tr("Пт"), tr("Сб"), tr("Вс")];
+const clockText = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+const clockMinutes = (text: string) => {
+  const [hours, minutes] = text.split(':').map(Number);
+  return hours * 60 + (minutes || 0);
+};
 
 function Thresholds() {
   const form = useFormStyles();
@@ -227,7 +237,15 @@ function Thresholds() {
           key={JSON.stringify(config.data)}
           onSubmit={async (event) => {
             event.preventDefault();
-            const values = Object.fromEntries(Object.entries(formValues(event.currentTarget)).map(([key, value]) => [key, Number(value)]));
+            const target = event.currentTarget;
+            const values: Record<string, number> = Object.fromEntries(thresholds.map(([key]) => [key, Number((target.elements.namedItem(key) as HTMLInputElement).value)]));
+            // DR-03: the working hours in which a silent agent counts.
+            const data = new FormData(target);
+            values.work_hours_enabled = data.get('work_hours_enabled') ? 1 : 0;
+            values.work_day_start_minute = clockMinutes(String(data.get('work_start') || '09:00'));
+            values.work_day_end_minute = clockMinutes(String(data.get('work_end') || '18:00'));
+            values.work_days_mask = weekdays.reduce((mask, _, index) => (data.get('work_day_' + index) ? mask | (1 << index) : mask), 0);
+            values.work_utc_offset_minutes = Number(data.get('work_offset') ?? 300);
             try {
               await api('/operations/monitor-config', 'PUT', values);
               await config.reload();
@@ -244,6 +262,31 @@ function Thresholds() {
               </Field>
             ))}
           </FormGrid>
+          <SectionTitle>{tr("Рабочие часы")}</SectionTitle>
+          <Checkbox name="work_hours_enabled" label={tr("Считать молчание агента только в рабочие часы")} defaultChecked={config.data.work_hours_enabled === 1} />
+          <Muted>{tr("Компьютер, выключенный на ночь или выходные, не поднимает тревогу «Нет связи»: учитывается только время молчания, пришедшееся на рабочие часы.")}</Muted>
+          <FormGrid>
+            <Field label={tr("Начало рабочего дня")}>
+              <Input name="work_start" type="time" defaultValue={clockText(config.data.work_day_start_minute)} />
+            </Field>
+            <Field label={tr("Конец рабочего дня")}>
+              <Input name="work_end" type="time" defaultValue={clockText(config.data.work_day_end_minute)} />
+            </Field>
+            <Field label={tr("Часовой пояс")}>
+              <Select name="work_offset" defaultValue={String(config.data.work_utc_offset_minutes)}>
+                {[180, 240, 300, 360].map((offset) => (
+                  <option key={offset} value={String(offset)}>
+                    UTC+{offset / 60}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </FormGrid>
+          <Actions>
+            {weekdays.map((day, index) => (
+              <Checkbox key={day} name={'work_day_' + index} label={day} defaultChecked={(config.data!.work_days_mask & (1 << index)) !== 0} />
+            ))}
+          </Actions>
           <div>
             <Button appearance="primary" type="submit">
               

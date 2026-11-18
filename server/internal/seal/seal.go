@@ -15,10 +15,7 @@ package seal
 
 import (
 	"bytes"
-	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -26,6 +23,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"universitydlp/internal/cryptomod"
 )
 
 const (
@@ -45,10 +44,7 @@ var (
 
 // NewKey makes a key and returns it as the text of a key file.
 func NewKey() (string, error) {
-	key := make([]byte, KeySize)
-	if _, err := rand.Read(key); err != nil {
-		return "", err
-	}
+	key := cryptomod.RandomBytes(KeySize)
 	return base64.StdEncoding.EncodeToString(key) + "\n", nil
 }
 
@@ -71,16 +67,11 @@ func ReadKey(path string) ([]byte, error) {
 }
 
 func keyID(key []byte) []byte {
-	sum := sha256.Sum256(key)
-	return sum[:8]
+	return cryptomod.Sum(key)[:8]
 }
 
 func aead(key []byte) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return cryptomod.Current().AEAD(key)
 }
 
 func chunkData(header []byte, n uint32, last bool) (nonce, ad []byte) {
@@ -107,9 +98,7 @@ func Seal(w io.Writer, r io.Reader, key []byte) (int64, error) {
 	header := make([]byte, headerLen)
 	copy(header, magic)
 	copy(header[8:16], keyID(key))
-	if _, err := rand.Read(header[16:24]); err != nil {
-		return 0, err
-	}
+	cryptomod.Read(header[16:24])
 	if _, err := w.Write(header); err != nil {
 		return 0, err
 	}

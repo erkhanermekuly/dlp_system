@@ -80,6 +80,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
   diagnostics: section(async () => ({ DiagnosticsPage: (await import('./modules/diagnostics')).DiagnosticsPage }), 'DiagnosticsPage'),
   audit: section(async () => ({ AuditPage: (await import('./pages/AuditPage')).AuditPage }), 'AuditPage'),
+  oversight: section(async () => ({ OversightPage: (await import('./modules/oversight')).OversightPage }), 'OversightPage'),
   account: section(async () => ({ AccountPage: (await import('./pages/AccountPage')).AccountPage }), 'AccountPage'),
 };
 

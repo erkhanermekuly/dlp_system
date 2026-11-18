@@ -6,7 +6,6 @@ package sso
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -22,6 +21,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 func init() {
@@ -394,7 +394,7 @@ func callback(c *core.Ctx) (any, error) {
 	var f flow
 	plain, err := core.Decrypt(key, []byte(cookie.Value))
 	if err != nil || json.Unmarshal(plain, &f) != nil || time.Now().Unix() > f.Expires || f.State == "" ||
-		subtle.ConstantTimeCompare([]byte(f.State), []byte(query.Get("state"))) != 1 {
+		!cryptomod.Equal([]byte(f.State), []byte(query.Get("state"))) {
 		return failed(c, "expired"), nil
 	}
 	s, err := load(c.Tx)
@@ -507,7 +507,7 @@ func exchange(ctx context.Context, c *core.Ctx, s *Settings, secret string, f fl
 	if err != nil {
 		return nil, "", "", err
 	}
-	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(f.Nonce)) != 1 {
+	if !cryptomod.Equal([]byte(idToken.Nonce), []byte(f.Nonce)) {
 		return nil, "", "", errors.New("the nonce of the ID token does not match")
 	}
 	var claims map[string]any

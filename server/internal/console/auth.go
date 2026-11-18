@@ -43,6 +43,8 @@ func Register(app *core.App) {
 	app.Route("GET /api/v1/policies/{policy_id}/versions", core.Permission("read"), policyVersions)
 	app.Route("POST /api/v1/policies/{policy_id}/rollback/{version}", core.Permission("policies"), rollbackPolicy)
 	app.Route("POST /api/v1/policies/test", core.Permission("policies"), testPolicy)
+	app.Route("POST /api/v1/policies/check", core.Permission("policies"), checkPolicy)
+	app.Route("POST /api/v1/policies/corpus-test", core.Permission("policies"), corpusTest)
 	app.Route("GET /api/v1/policy-templates", core.Permission("read"), policyTemplates)
 	app.Route("POST /api/v1/policy-templates/apply", core.Permission("publish"), applyPolicyTemplates)
 
@@ -52,7 +54,8 @@ func Register(app *core.App) {
 	app.Route("POST /api/v1/incidents/{incident_id}/actions", core.Permission("investigate"), incidentAction)
 	app.Route("GET /api/v1/audit-log", core.Permission("audit"), auditLog)
 	app.Route("GET /api/v1/reports/summary", core.Permission("reports"), summary)
-	app.Route("GET /api/v1/reports/events.csv", core.Permission("export"), exportEvents)
+	app.Route("GET /api/v1/reports/events.csv", core.Permission("export"), exportEvents("csv"))
+	app.Route("GET /api/v1/reports/events.pdf", core.Permission("export"), exportEvents("pdf"))
 	app.Route("GET /api/v1/health", core.Public, health)
 	app.Route("POST /api/v1/inspection", core.Permission("policies"), inspectDocument)
 	app.Route("GET /api/v1/metrics", core.Permission("audit"), metrics)

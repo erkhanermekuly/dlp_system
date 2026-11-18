@@ -21,7 +21,7 @@ function OneRole() {
 function Users() {
   const { me, notify } = useApp();
   const list = useLoader<Row[]>(() => api('/users'), []);
-  const [dialog, setDialog] = useState<{ kind: 'create' | 'access' | 'password'; user?: Row } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'create' | 'access' | 'password' | 'emergency'; user?: Row } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async (work: () => Promise<unknown>, done: string) => {
@@ -53,7 +53,17 @@ function Users() {
     },
     { key: 'department', title: tr("Подразделение"), render: (u) => u.department || '—', sort: (u) => u.department },
     { key: 'mfa', title: 'MFA', render: (u) => <ToneBadge tone={u.mfa_enabled ? 'success' : u.mfa_required ? 'danger' : 'subtle'}>{u.mfa_enabled ? tr("Включена") : tr("Не настроена")}</ToneBadge>, width: '130px' },
-    { key: 'state', title: tr("Доступ"), render: (u) => <ToneBadge tone={u.enabled ? 'success' : 'subtle'}>{u.enabled ? tr("Включён") : tr("Отключён")}</ToneBadge>, width: '110px' },
+    {
+      key: 'state',
+      title: tr("Доступ"),
+      render: (u) => (
+        <Actions>
+          <ToneBadge tone={u.enabled ? 'success' : 'subtle'}>{u.enabled ? tr("Включён") : tr("Отключён")}</ToneBadge>
+          {u.emergency && <ToneBadge tone="danger">{tr("Аварийная")}</ToneBadge>}
+        </Actions>
+      ),
+      width: '190px',
+    },
     {
       key: 'actions',
       title: '',
@@ -72,6 +82,11 @@ function Users() {
               
               {tr("Изменить доступ")}
             </Button>
+            {(u.source ?? 'local') === 'local' && (
+              <Button size="small" onClick={() => setDialog({ kind: 'emergency', user: u })}>
+                {u.emergency ? tr("Снять «аварийная»") : tr("Сделать аварийной")}
+              </Button>
+            )}
             {(u.source ?? 'local') === 'local' && (
               <Button size="small" onClick={() => setDialog({ kind: 'password', user: u })}>
                 
@@ -173,6 +188,33 @@ function Users() {
               <Textarea name="reason" minLength={5} required resize="vertical" />
             </Field>
             <Note>{tr("Изменение завершает все сессии пользователя и записывается в аудит. Устаревшая форма не перезапишет более новое изменение.")}</Note>
+          </Stack>
+        </Modal>
+      )}
+
+      {dialog?.kind === 'emergency' && dialog.user && (
+        <Modal
+          title={dialog.user.emergency ? tr("Снять признак аварийной: {0}", dialog.user.name) : tr("Аварийная учётная запись: {0}", dialog.user.name)}
+          onClose={() => setDialog(null)}
+          onSubmit={(target) =>
+            void submit(
+              () => api('/users/' + dialog.user!.id + '/emergency', 'PUT', { emergency: !dialog.user!.emergency, reason: formValues(target).reason }),
+              dialog.user!.emergency ? tr("Признак снят") : tr("Учётная запись стала аварийной"),
+            )
+          }
+          actions={
+            <Button appearance="primary" type="submit" disabled={busy}>
+              {dialog.user.emergency ? tr("Снять признак") : tr("Сделать аварийной")}
+            </Button>
+          }
+        >
+          <Stack>
+            <Note intent="warning">
+              {tr("Аварийная — локальная учётная запись на случай, когда вход через каталог AD или Keycloak недоступен. О каждом её действии сразу сообщается руководителю ИБ: письмом, тревогой в SIEM и Telegram, записью в журнале аудита.")}
+            </Note>
+            <Field label={tr("Основание")} required>
+              <Textarea name="reason" minLength={3} required resize="vertical" />
+            </Field>
           </Stack>
         </Modal>
       )}

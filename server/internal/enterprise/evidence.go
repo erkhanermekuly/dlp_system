@@ -1,13 +1,14 @@
 package enterprise
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Evidence is stored encrypted (core.EvidenceKey) next to the SHA-256 of the original, so a download
@@ -72,7 +73,7 @@ func evidenceUpload(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(data)
+	sum := cryptomod.Sum(data)
 	row := core.Evidence{ID: core.UID(), IncidentID: c.Param("incident_id"), Filename: evidenceName(filename), SHA256: hex.EncodeToString(sum[:]),
 		Size: int64(len(data)), Encrypted: encrypted, CreatedAt: core.Now(), Author: c.User.Username}
 	if err := core.Insert(c.Tx, "evidence", &row); err != nil {
@@ -99,7 +100,13 @@ func quote(text string) string {
 	return out.String()
 }
 
+// evidenceDownload opens a piece of evidence. AC-04: the officer states why (?reason=), and the reason is written
+// to the audit log with the download.
 func evidenceDownload(c *core.Ctx) (any, error) {
+	reason := strings.TrimSpace(c.Query("reason"))
+	if n := utf8.RuneCountInString(reason); n < 3 || n > 500 {
+		return nil, core.Invalid("reason", "Укажите основание просмотра доказательства (от 3 до 500 символов)")
+	}
 	row, err := core.Get[core.Evidence](c.Tx, "SELECT * FROM evidence WHERE id=?", c.Param("evidence_id"))
 	if err != nil {
 		return nil, err
@@ -115,10 +122,10 @@ func evidenceDownload(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, core.Fail(http.StatusConflict, "Ошибка целостности или недоступен ключ доказательств")
 	}
-	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != row.SHA256 {
+	if sum := cryptomod.Sum(data); hex.EncodeToString(sum) != row.SHA256 {
 		return nil, core.Fail(http.StatusConflict, "Контрольная сумма не совпадает")
 	}
-	if err := c.Audit(c.User.Username, "evidence.downloaded", row.ID, nil); err != nil {
+	if err := c.Audit(c.User.Username, "evidence.downloaded", row.ID, core.M{"reason": reason, "incident_id": row.IncidentID, "filename": row.Filename}); err != nil {
 		return nil, err
 	}
 	return &core.Response{Raw: data, ContentType: "application/octet-stream", Headers: map[string]string{

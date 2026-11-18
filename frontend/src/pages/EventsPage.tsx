@@ -29,6 +29,7 @@ import {
   FilterSelect,
   RefreshButton,
   Button,
+  Input,
 } from '../components/ui';
 import { tr } from '../services/i18n';
 
@@ -95,18 +96,34 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
   );
 }
 
+/** A day of a date field as the bounds of the stored moments (UTC). */
+const dayStart = (day: string) => (day ? day + 'T00:00:00.000000+00:00' : '');
+const dayEnd = (day: string) => (day ? day + 'T23:59:59.999999+00:00' : '');
+const hashShape = /^[0-9a-fA-F]{8,64}$/;
+
 export function EventsPage() {
   const { can } = useApp();
   const [search, setSearch] = useState('');
   const [params] = useState(routeParams);
   const [severity, setSeverity] = useState(params.get('severity') ?? '');
   const [channel, setChannel] = useState(params.get('channel') ?? '');
+  const [person, setPerson] = useState(params.get('username') ?? '');
+  const [hashText, setHashText] = useState(params.get('hash') ?? '');
+  const [policy, setPolicy] = useState(params.get('policy_id') ?? '');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<Row | null>(null);
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
-  useEffect(() => setOffset(0), [q, severity, channel]);
-  const list = useLoader<Row>(() => api('/events' + query({ q, severity, channel, offset, limit: PAGE })), [q, severity, channel, offset], 60);
+  const username = useDebounced(person);
+  const typedHash = useDebounced(hashText.trim());
+  // A hash is sent once it has the shape the server accepts; a shorter one waits for more characters.
+  const hash = hashShape.test(typedHash) ? typedHash : '';
+  const policies = useLoader<Row[]>(() => api('/policies'), [], 0);
+  const filter = { q, severity, channel, username, hash, policy_id: policy, since: dayStart(from), until: dayEnd(to) };
+  useEffect(() => setOffset(0), [q, severity, channel, username, hash, policy, from, to]);
+  const list = useLoader<Row>(() => api('/events' + query({ ...filter, offset, limit: PAGE })), [q, severity, channel, username, hash, policy, from, to, offset], 60);
   return (
     <Page
       title={tr("События")}
@@ -114,9 +131,14 @@ export function EventsPage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.csv' + query({ q, severity, channel }))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/events.csv' + query(filter))} icon={<DownloadOutlined />}>
               
               {tr("Экспорт CSV")}
+            </Button>
+          )}
+          {can('export') && (
+            <Button as="a" href={fileUrl('/reports/events.pdf' + query(filter))} icon={<DownloadOutlined />}>
+              {tr("Экспорт PDF")}
             </Button>
           )}
           <RefreshButton onClick={list.reload} />
@@ -130,6 +152,18 @@ export function EventsPage() {
         actions={
           <Filters>
             <Search placeholder={tr("Компьютер, пользователь или тип")} value={search} onChange={setSearch} />
+            <Search label={tr("Пользователь")} placeholder={tr("Пользователь (учётная запись)")} value={person} onChange={setPerson} />
+            <Search label={tr("Хеш файла")} placeholder={tr("Хеш файла SHA-256")} value={hashText} onChange={setHashText} />
+            <FilterSelect aria-label={tr("Политика")} value={policy} onChange={(_, data) => setPolicy(data.value)}>
+              <option value="">{tr("Любая политика")}</option>
+              {(policies.data ?? []).map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </FilterSelect>
+            <Input type="date" aria-label={tr("Период с")} value={from} onChange={(_, data) => setFrom(data.value)} />
+            <Input type="date" aria-label={tr("Период по")} value={to} onChange={(_, data) => setTo(data.value)} />
             <FilterSelect aria-label={tr("Критичность")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
               <option value="">{tr("Любая критичность")}</option>
               {Object.entries(severityLabel).map(([value, label]) => (

@@ -2,7 +2,6 @@ package watch
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"io"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 const (
@@ -163,7 +163,7 @@ func storeFrame(t *core.Tx, f picture, image []byte) error {
 	if err := putRecording(key, image); err != nil {
 		return err
 	}
-	sum := sha256.Sum256(image)
+	sum := cryptomod.Sum(image)
 	if _, err := t.Exec("INSERT INTO recording_frames (id, recording_id, order_id, captured_at, trigger_kind, monitor, process, window_title, width, height, size, sha256, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		f.ID, recordingID, f.OrderID, f.Moment, f.Trigger, f.Monitor, core.Truncate(f.Process, 200), core.Truncate(f.Title, 300),
 		f.Width, f.Height, len(image), hex.EncodeToString(sum[:]), key); err != nil {
@@ -401,12 +401,12 @@ func timeline(c *core.Ctx) (any, error) {
 		devices = append(devices, *order.EndpointID)
 	}
 	list, args := core.In(devices)
-	type eventRow struct {
-		core.Event
-		Hostname string `db:"hostname"`
+	events, err := core.Events().Find(t, core.EventQuery{ByEndpoint: true, Endpoints: devices, OccurredFrom: from, OccurredBefore: to,
+		Order: core.OldestFirst, Limit: 2000})
+	if err != nil {
+		return nil, err
 	}
-	events, err := core.Select[eventRow](t, "SELECT e.*, x.hostname AS hostname FROM dlp_events e JOIN endpoints x ON x.id = e.endpoint_id WHERE e.endpoint_id IN ("+list+") AND e.occurred_at>=? AND e.occurred_at<? ORDER BY e.occurred_at LIMIT 2000",
-		append(args, from, to)...)
+	names, err := core.EventDevices(t, events)
 	if err != nil {
 		return nil, err
 	}
@@ -416,7 +416,7 @@ func timeline(c *core.Ctx) (any, error) {
 			continue
 		}
 		eventList = append(eventList, core.M{"id": event.ID, "occurred_at": event.OccurredAt, "event_type": event.EventType, "severity": event.Severity,
-			"outcome": event.Outcome, "hostname": event.Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
+			"outcome": event.Outcome, "hostname": names[event.EndpointID].Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
 	}
 	incidents, err := core.Select[core.Incident](t, "SELECT * FROM incidents WHERE endpoint_id IN ("+list+") AND created_at>=? AND created_at<? ORDER BY created_at LIMIT 500", append(args, from, to)...)
 	if err != nil {

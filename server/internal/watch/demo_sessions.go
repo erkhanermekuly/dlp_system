@@ -1,13 +1,13 @@
 package watch
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Synthetic sessions on servers for the demo fixture: two made-up servers (Windows and Linux), the rules with a
@@ -202,6 +202,5 @@ func storeTerminalPart(t *core.Tx, session *adminSession, seq int, started time.
 }
 
 func digest(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(cryptomod.Sum(data))
 }

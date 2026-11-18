@@ -81,25 +81,16 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	for i, event := range batch.Events {
 		ids[i] = event.EventID
 	}
-	list, args := In(ids)
-	rows, err := t.Query("SELECT id, endpoint_id FROM dlp_events WHERE id IN ("+list+")", args...)
+	owners, err := eventStore.Owners(t, ids)
 	if err != nil {
 		return nil, err
 	}
-	owners := map[string]string{}
-	for rows.Next() {
-		var id, owner string
-		if err := rows.Scan(&id, &owner); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		owners[id] = owner
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+
+	monitor, err := MonitorConfiguration(t)
+	if err != nil {
 		return nil, err
 	}
-
+	grouping := monitor["incident_group_minutes"]
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	// Special control: for a watched user every rule counts from the first match, and any match is an
@@ -278,7 +269,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		}
 		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
 			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
-		if err := Insert(t, "dlp_events", &event); err != nil {
+		if err := eventStore.Add(t, &event); err != nil {
 			if IsUnique(err) {
 				return nil, Fail(http.StatusConflict, "Конкурирующая доставка. Повторите весь пакет.")
 			}
@@ -311,11 +302,23 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					incidentSeverity = "high"
 				}
 			}
-			incident := open[policy.ID]
+			// IN-02: the events of one user under one policy within the grouping period make one incident, from any
+			// computer; events that name no user are gathered per computer.
+			account := AccountName(item.Username)
+			groupKey := policy.ID + "|" + account
+			if account == "" {
+				groupKey += "|" + endpoint.ID
+			}
+			incident := open[groupKey]
 			if incident == nil {
-				cutoff := Stamp(time.Now().Add(-time.Hour))
-				incident, err = Get[Incident](t, "SELECT * FROM incidents WHERE endpoint_id=? AND policy_id=? AND status IN ('new','assigned','investigating','waiting') AND created_at>=?"+t.ForUpdate(),
-					endpoint.ID, policy.ID, cutoff)
+				cutoff := Stamp(time.Now().Add(-time.Duration(grouping) * time.Minute))
+				if account != "" {
+					incident, err = Get[Incident](t, "SELECT * FROM incidents WHERE policy_id=? AND username=? AND status IN ('new','assigned','investigating','waiting') AND created_at>=? ORDER BY created_at DESC LIMIT 1"+t.ForUpdate(),
+						policy.ID, account, cutoff)
+				} else {
+					incident, err = Get[Incident](t, "SELECT * FROM incidents WHERE endpoint_id=? AND policy_id=? AND username='' AND status IN ('new','assigned','investigating','waiting') AND created_at>=? ORDER BY created_at DESC LIMIT 1"+t.ForUpdate(),
+						endpoint.ID, policy.ID, cutoff)
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -333,7 +336,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				opened := Now()
 				incident = &Incident{ID: UID(), Number: "INC-" + strings.ToUpper(UID()[:8]), Title: policy.Name, EndpointID: endpoint.ID, PolicyID: policy.ID,
 					Severity: incidentSeverity, Status: "new", CreatedAt: opened, UpdatedAt: opened, EventIDs: ToJSON([]string{item.EventID}),
-					History: ToJSON([]M{{"at": opened, "actor": "system", "status": "new", "comment": comment}})}
+					History: ToJSON([]M{{"at": opened, "actor": "system", "status": "new", "comment": comment}}), Username: account}
 				if err := Insert(t, "incidents", incident); err != nil {
 					return nil, err
 				}
@@ -349,7 +352,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 						"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": opened})
 				}
 			}
-			open[policy.ID] = incident
+			open[groupKey] = incident
 			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, item.EventID); err != nil {
 				return nil, err
 			}

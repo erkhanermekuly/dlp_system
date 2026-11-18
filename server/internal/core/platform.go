@@ -137,7 +137,7 @@ func IncidentJSON(incident *Incident, hostname, department string) M {
 		"id": incident.ID, "number": incident.Number, "title": incident.Title, "endpoint_id": incident.EndpointID,
 		"policy_id": incident.PolicyID, "severity": incident.Severity, "status": incident.Status, "assignee": incident.Assignee,
 		"created_at": incident.CreatedAt, "updated_at": incident.UpdatedAt, "resolution": incident.Resolution,
-		"event_ids": incident.EventIDs.List(), "history": incident.History.List(), "hostname": hostname, "department": department,
+		"event_ids": incident.EventIDs.List(), "history": incident.History.List(), "hostname": hostname, "department": department, "username": incident.Username,
 	}
 }
 
@@ -179,6 +179,53 @@ var MonitorDefaults = map[string]int{
 	"high_minutes":           1440,
 	"medium_minutes":         4320,
 	"low_minutes":            10080,
+	// IN-02: events of one user under one policy within this many minutes are gathered into one open incident.
+	"incident_group_minutes": 60,
+	// DR-03: silence of an agent is counted only in working hours when work_hours_enabled is 1. The working day runs
+	// from work_day_start_minute to work_day_end_minute (minutes after midnight) on the days of work_days_mask
+	// (bit 0 Monday … bit 6 Sunday), local time UTC + work_utc_offset_minutes (Kazakhstan: +5 hours).
+	"work_hours_enabled":      0,
+	"work_day_start_minute":   480,
+	"work_day_end_minute":     1140,
+	"work_days_mask":          31,
+	"work_utc_offset_minutes": 300,
+}
+
+// WorkingElapsed is how much of [from, to) falls in the working hours of the configuration; the whole span when
+// working hours are not set (DR-03).
+func WorkingElapsed(config map[string]int, from, to time.Time) time.Duration {
+	if !to.After(from) {
+		return 0
+	}
+	if config["work_hours_enabled"] != 1 {
+		return to.Sub(from)
+	}
+	zone := time.FixedZone("work", config["work_utc_offset_minutes"]*60)
+	start, end, mask := config["work_day_start_minute"], config["work_day_end_minute"], config["work_days_mask"]
+	if end <= start || mask&127 == 0 {
+		return 0
+	}
+	local, until := from.In(zone), to.In(zone)
+	total := time.Duration(0)
+	// Day by day; a silence of a year is 366 steps.
+	for day := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, zone); day.Before(until); day = day.AddDate(0, 0, 1) {
+		weekday := (int(day.Weekday()) + 6) % 7 // Monday 0 … Sunday 6
+		if mask&(1<<weekday) == 0 {
+			continue
+		}
+		open := day.Add(time.Duration(start) * time.Minute)
+		shut := day.Add(time.Duration(end) * time.Minute)
+		if open.Before(local) {
+			open = local
+		}
+		if shut.After(until) {
+			shut = until
+		}
+		if shut.After(open) {
+			total += shut.Sub(open)
+		}
+	}
+	return total
 }
 
 // MonitorConfiguration returns the thresholds in force (setting "operational_monitor" over the defaults).

@@ -354,3 +354,37 @@ def test_offline_threshold_is_shared_by_registry_and_monitor(client):
         assert client.get("/api/v1/endpoints?q=" + hostname).json()[0]["status"] == "offline"
     finally:
         client.put("/api/v1/operations/monitor-config", json=config)
+
+
+def test_offline_alarm_counts_working_hours_only(client):
+    """DR-03: a computer silent outside working hours is not an alarm; the part of the silence in working hours is."""
+    config = client.get("/api/v1/operations/monitor-config").json()
+    assert config["work_hours_enabled"] == 0  # off until the university sets its hours
+    i, h, _ = make_agent(client, "Working hours")
+    with Session() as db:
+        endpoint = db.get(Endpoint, i["endpoint_id"])
+        endpoint.last_seen = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+        db.commit()
+    key = "offline:" + i["endpoint_id"]
+
+    def alarmed():
+        with Session() as db:
+            return bool(db.scalar(select(OperationalAlert).where(OperationalAlert.key == key, OperationalAlert.status != "resolved")))
+
+    local_weekday = (datetime.now(timezone.utc) + timedelta(hours=5)).weekday()
+    other_days = 127 & ~(1 << local_weekday) & ~(1 << ((local_weekday - 1) % 7))
+    try:
+        bad = config | {"work_hours_enabled": 1, "work_day_start_minute": 600, "work_day_end_minute": 540}
+        assert client.put("/api/v1/operations/monitor-config", json=bad).status_code == 422
+        # Working days are neither today nor yesterday: three hours of silence fell outside them.
+        quiet = config | {"work_hours_enabled": 1, "work_day_start_minute": 0, "work_day_end_minute": 1440, "work_days_mask": other_days}
+        assert client.put("/api/v1/operations/monitor-config", json=quiet).status_code == 200
+        run_monitor()
+        assert not alarmed()
+        # Every hour of every day is working time: the same silence is an alarm.
+        assert client.put("/api/v1/operations/monitor-config", json=quiet | {"work_days_mask": 127}).status_code == 200
+        run_monitor()
+        assert alarmed()
+    finally:
+        client.put("/api/v1/operations/monitor-config", json=config)
+        run_monitor()

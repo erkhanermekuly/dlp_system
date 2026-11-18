@@ -1,7 +1,6 @@
 package watch
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Recording of administrators' sessions on protected servers (specification 7.17, PV-01, PV-09): every logon
@@ -694,7 +694,7 @@ func uploadSessionFrame(c *core.Ctx) (any, error) {
 	if err := putRecording(key, f.Image); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(f.Image)
+	sum := cryptomod.Sum(f.Image)
 	if _, err := t.Exec("INSERT INTO admin_session_frames (id, session_id, captured_at, trigger_kind, monitor, process, window_title, width, height, size, sha256, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		f.FrameID, session.ID, f.Moment, f.Trigger, f.Monitor, core.Truncate(f.Process, 200), core.Truncate(f.Title, 300), f.Width, f.Height,
 		len(f.Image), hex.EncodeToString(sum[:]), key); err != nil {
@@ -862,7 +862,7 @@ func uploadTerminal(c *core.Ctx) (any, error) {
 	if err := putRecording(key, sealed); err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(sealed)
+	sum := cryptomod.Sum(sealed)
 	if _, err := t.Exec("INSERT INTO admin_session_terminal (session_id, seq, started_at, duration_ms, width, height, events, size, sha256, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		session.ID, *body.Seq, part.StartedAt, int(last*1000), body.Width, body.Height, len(part.Events), len(sealed), hex.EncodeToString(sum[:]), key); err != nil {
 		return nil, err
@@ -997,7 +997,8 @@ func sessionTimeline(c *core.Ctx) (any, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	events, err := core.Select[core.Event](t, "SELECT * FROM dlp_events WHERE endpoint_id=? AND occurred_at>=? AND occurred_at<? ORDER BY occurred_at LIMIT 2000", row.EndpointID, from, to)
+	events, err := core.Events().Find(t, core.EventQuery{ByEndpoint: true, Endpoints: []string{row.EndpointID}, OccurredFrom: from, OccurredBefore: to,
+		Order: core.OldestFirst, Limit: 2000})
 	if err != nil {
 		return nil, err
 	}

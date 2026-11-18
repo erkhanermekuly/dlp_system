@@ -1,13 +1,11 @@
 package core
 
 import (
-	"crypto/pbkdf2"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"strings"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Self-protection of the agent (ТЗ 2.1, SP-01 … SP-05, AG-08). The agent refuses to be stopped, changed or removed
@@ -124,16 +122,13 @@ type UninstallSecret struct {
 
 // UninstallHash hashes the password the way the agent checks it (agent-windows/Protection.cs).
 func UninstallHash(password string, salt []byte, iterations int) []byte {
-	key, _ := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
+	key, _ := cryptomod.Current().DeriveKey([]byte(password), salt, iterations, 32)
 	return key
 }
 
 // SetUninstallPassword stores the hash of a new uninstall password.
 func SetUninstallPassword(t *Tx, password, by string) error {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return err
-	}
+	salt := cryptomod.RandomBytes(16)
 	return PutSetting(t, uninstallSetting, UninstallSecret{Salt: base64.StdEncoding.EncodeToString(salt), Iterations: UninstallIterations,
 		Hash: base64.StdEncoding.EncodeToString(UninstallHash(password, salt, UninstallIterations)), SetBy: by, SetAt: Now()})
 }
@@ -158,5 +153,5 @@ func CheckUninstallPassword(secret *UninstallSecret, password string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare(UninstallHash(password, salt, secret.Iterations), want) == 1
+	return cryptomod.Equal(UninstallHash(password, salt, secret.Iterations), want)
 }

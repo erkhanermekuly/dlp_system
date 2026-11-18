@@ -72,10 +72,13 @@ func operationsStatus(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	counts := core.M{}
-	for name, table := range map[string]string{"endpoints": "endpoints", "events": "dlp_events", "incidents": "incidents", "evidence": "evidence"} {
+	for name, table := range map[string]string{"endpoints": "endpoints", "incidents": "incidents", "evidence": "evidence"} {
 		if counts[name], err = core.Scalar[int64](c.Tx, "SELECT count(*) FROM "+table); err != nil {
 			return nil, err
 		}
+	}
+	if counts["events"], err = core.Events().Count(c.Tx, core.EventQuery{}); err != nil {
+		return nil, err
 	}
 	database := c.Tx.Dialect()
 	if c.Tx.Postgres() {
@@ -84,6 +87,8 @@ func operationsStatus(c *core.Ctx) (any, error) {
 	return core.M{
 		"version":                core.Version,
 		"database":               database,
+		"event_store":            core.Events().Name(),
+		"crypto":                 core.CryptoDescription(),
 		"mfa_required":           c.App.MFARequired(),
 		"mfa_mode":               c.App.MFAMode(),
 		"secure_cookies":         c.App.Cfg.CookieSecure,
@@ -125,8 +130,14 @@ func serviceMetrics(c *core.Ctx) (any, error) {
 	}
 	t := c.Tx
 	var lines []string
-	for _, total := range [][2]string{{"endpoints_total", "endpoints"}, {"events_total", "dlp_events"}, {"incidents_total", "incidents"}} {
-		count, err := core.Scalar[int64](t, "SELECT count(*) FROM "+total[1])
+	for _, total := range [][2]string{{"endpoints_total", "endpoints"}, {"events_total", ""}, {"incidents_total", "incidents"}} {
+		var count int64
+		var err error
+		if total[1] == "" {
+			count, err = core.Events().Count(t, core.EventQuery{})
+		} else {
+			count, err = core.Scalar[int64](t, "SELECT count(*) FROM "+total[1])
+		}
 		if err != nil {
 			return nil, err
 		}

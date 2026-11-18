@@ -7,37 +7,72 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/pdfdoc"
 )
 
-type eventRow struct {
-	core.Event
-	Hostname   string `db:"hostname"`
-	Department string `db:"department"`
+// eventFilter reads the search of the event list and its exports (UI-03): text, user, computer, department,
+// channel, policy, severity, period and file hash.
+func eventFilter(c *core.Ctx) (core.EventQuery, error) {
+	q := core.EventQuery{
+		Severity: c.Query("severity"), Channel: core.Truncate(c.Query("channel"), 20), Username: core.Truncate(c.Query("username"), 200),
+		Policy: core.Truncate(c.Query("policy_id"), 64), OccurredFrom: c.Query("since"), OccurredUntil: c.Query("until"),
+	}
+	if text := core.Truncate(c.Query("q"), 200); text != "" {
+		q.Text = text
+		named, err := core.EndpointsNamed(c.Tx, text)
+		if err != nil {
+			return q, err
+		}
+		q.TextEndpoints = named
+	}
+	if hash := strings.TrimSpace(c.Query("hash")); hash != "" {
+		if !core.IsFileHash(hash) {
+			return q, core.Invalid("hash", "Хеш файла — SHA-256 в шестнадцатеричном виде или его первые 8 и более знаков")
+		}
+		q.Hash = hash
+	}
+	if endpoint := c.Query("endpoint_id"); endpoint != "" {
+		q.ByEndpoint, q.Endpoints = true, []string{endpoint}
+	}
+	if department := c.Query("department"); department != "" {
+		ids, err := core.EndpointsOfDepartment(c.Tx, department)
+		if err != nil {
+			return q, err
+		}
+		if q.ByEndpoint {
+			ids = intersect(q.Endpoints, ids)
+		}
+		q.ByEndpoint, q.Endpoints = true, ids
+	}
+	return q, nil
 }
 
-const eventColumns = "e.id, e.endpoint_id, e.event_type, e.occurred_at, e.received_at, e.username, e.severity, e.outcome, e.details, e.matches, x.hostname AS hostname, x.department AS department"
-
-// eventFilter builds the FROM ... WHERE part shared by the event list and its CSV export.
-func eventFilter(c *core.Ctx) (string, []any) {
-	from, args := "FROM dlp_events e JOIN endpoints x ON e.endpoint_id = x.id WHERE 1=1", []any{}
-	if q := core.Truncate(c.Query("q"), 200); q != "" {
-		from += " AND (" + core.Like("e.username", q, &args) + " OR " + core.Like("x.hostname", q, &args) + " OR " + core.Like("e.event_type", q, &args) + ")"
+func intersect(a, b []string) []string {
+	in := map[string]bool{}
+	for _, item := range b {
+		in[item] = true
 	}
-	add := func(condition, value string) {
-		if value != "" {
-			from += " AND " + condition
-			args = append(args, value)
+	out := []string{}
+	for _, item := range a {
+		if in[item] {
+			out = append(out, item)
 		}
 	}
-	add("e.severity=?", c.Query("severity"))
-	if channel := core.Truncate(c.Query("channel"), 20); channel != "" {
-		add("e.event_type LIKE ?", channel+".%")
+	return out
+}
+
+// eventItems is the public form of events with their computers.
+func eventItems(t *core.Tx, events []core.Event) ([]core.M, error) {
+	devices, err := core.EventDevices(t, events)
+	if err != nil {
+		return nil, err
 	}
-	add("x.department=?", c.Query("department"))
-	add("e.endpoint_id=?", c.Query("endpoint_id"))
-	add("e.occurred_at>=?", c.Query("since"))
-	add("e.occurred_at<=?", c.Query("until"))
-	return from, args
+	items := []core.M{}
+	for i := range events {
+		device := devices[events[i].EndpointID]
+		items = append(items, core.EventJSON(&events[i], device.Hostname, device.Department))
+	}
+	return items, nil
 }
 
 func listEvents(c *core.Ctx) (any, error) {
@@ -49,19 +84,22 @@ func listEvents(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	from, args := eventFilter(c)
-	total, err := core.Scalar[int](c.Tx, "SELECT count(*) "+from, args...)
+	q, err := eventFilter(c)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := core.Select[eventRow](c.Tx, "SELECT "+eventColumns+" "+from+" ORDER BY e.occurred_at DESC LIMIT ? OFFSET ?",
-		append(args, min(max(limit, 1), 500), max(0, offset))...)
+	total, err := core.Events().Count(c.Tx, q)
 	if err != nil {
 		return nil, err
 	}
-	items := []core.M{}
-	for i := range rows {
-		items = append(items, core.EventJSON(&rows[i].Event, rows[i].Hostname, rows[i].Department))
+	q.Limit, q.Offset = min(max(limit, 1), 500), max(0, offset)
+	events, err := core.Events().Find(c.Tx, q)
+	if err != nil {
+		return nil, err
+	}
+	items, err := eventItems(c.Tx, events)
+	if err != nil {
+		return nil, err
 	}
 	return core.M{"items": items, "total": total}, nil
 }
@@ -72,7 +110,7 @@ type incidentRow struct {
 	Department string `db:"department"`
 }
 
-const incidentColumns = "i.id, i.number, i.title, i.endpoint_id, i.policy_id, i.severity, i.status, i.assignee, i.created_at, i.updated_at, i.resolution, i.event_ids, i.history, x.hostname AS hostname, x.department AS department"
+const incidentColumns = "i.id, i.number, i.title, i.endpoint_id, i.policy_id, i.severity, i.status, i.assignee, i.created_at, i.updated_at, i.resolution, i.event_ids, i.history, i.username, x.hostname AS hostname, x.department AS department"
 
 func listIncidents(c *core.Ctx) (any, error) {
 	where, args := "WHERE 1=1", []any{}
@@ -110,10 +148,12 @@ func incidentDetail(c *core.Ctx) (any, error) {
 	if row == nil {
 		return nil, core.NotFound()
 	}
-	list, args := core.In(row.EventIDs.Strings())
-	events, err := core.Select[core.Event](c.Tx, "SELECT * FROM dlp_events WHERE id IN ("+list+")", args...)
-	if err != nil {
-		return nil, err
+	ids := row.EventIDs.Strings()
+	events := []core.Event{}
+	if len(ids) > 0 {
+		if events, err = core.Events().Find(c.Tx, core.EventQuery{IDs: ids}); err != nil {
+			return nil, err
+		}
 	}
 	items := []core.M{}
 	for i := range events {
@@ -208,25 +248,6 @@ func auditLog(c *core.Ctx) (any, error) {
 	return out, nil
 }
 
-// counts runs "SELECT key, count(*) ... GROUP BY key" and returns the result as a map.
-func counts(c *core.Ctx, query string, args ...any) (map[string]int, error) {
-	rows, err := c.Tx.Query(query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var key string
-		var count int
-		if err := rows.Scan(&key, &count); err != nil {
-			return nil, err
-		}
-		out[key] = count
-	}
-	return out, rows.Err()
-}
-
 // summary is the overview of the console. Everything is aggregated in the database: the page polls it
 // every minute, so events are never loaded one by one. Events, warnings and incidents are counted separately.
 func summary(c *core.Ctx) (any, error) {
@@ -274,19 +295,35 @@ func summary(c *core.Ctx) (any, error) {
 			outdated++
 		}
 	}
-	events := "FROM dlp_events e JOIN endpoints x ON e.endpoint_id = x.id WHERE e.occurred_at>=?" + scope
+	period := core.EventQuery{OccurredFrom: cutoff}
+	departmentOf := map[string]string{}
+	for i := range endpoints {
+		departmentOf[endpoints[i].ID] = endpoints[i].Department
+	}
+	if limited {
+		period.ByEndpoint = true
+		for i := range endpoints {
+			period.Endpoints = append(period.Endpoints, endpoints[i].ID)
+		}
+	}
 	eventArgs := append([]any{cutoff}, scopeArgs...)
-	byDay, err := counts(c, "SELECT substr(e.occurred_at, 1, 10), count(*) "+events+" GROUP BY substr(e.occurred_at, 1, 10)", eventArgs...)
+	byDay, err := core.Events().CountBy(t, period, core.ByDay)
 	if err != nil {
 		return nil, err
 	}
-	byType, err := counts(c, "SELECT e.event_type, count(*) "+events+" GROUP BY e.event_type", eventArgs...)
+	byType, err := core.Events().CountBy(t, period, core.ByType)
 	if err != nil {
 		return nil, err
 	}
-	byDepartment, err := counts(c, "SELECT x.department, count(*) "+events+" GROUP BY x.department", eventArgs...)
+	byComputer, err := core.Events().CountBy(t, period, core.ByComputer)
 	if err != nil {
 		return nil, err
+	}
+	byDepartment := map[string]int{}
+	for id, count := range byComputer {
+		if department, known := departmentOf[id]; known {
+			byDepartment[department] += count
+		}
 	}
 	type recentIncident struct {
 		Severity   string `db:"severity"`
@@ -321,22 +358,9 @@ func summary(c *core.Ctx) (any, error) {
 	}
 	policies := []core.M{}
 	if !limited {
-		hits := map[string]int{}
-		// Only events that matched a rule are read, and only their match list.
-		matched, err := core.Column[core.JSON](t, "SELECT e.matches "+events+" AND CAST(e.matches AS TEXT) <> '[]'", eventArgs...)
+		hits, err := core.Events().CountBy(t, period, core.ByPolicy)
 		if err != nil {
 			return nil, err
-		}
-		for _, list := range matched {
-			seen := map[string]bool{}
-			for _, entry := range list.List() {
-				if match, ok := entry.(core.M); ok {
-					if id, _ := match["id"].(string); !seen[id] {
-						seen[id] = true
-						hits[id]++
-					}
-				}
-			}
 		}
 		all, err := core.Select[core.Policy](t, "SELECT * FROM policies")
 		if err != nil {
@@ -387,20 +411,45 @@ func summary(c *core.Ctx) (any, error) {
 	}, nil
 }
 
-func exportEvents(c *core.Ctx) (any, error) {
-	from, args := eventFilter(c)
-	rows, err := core.Select[eventRow](c.Tx, "SELECT "+eventColumns+" "+from+" ORDER BY e.occurred_at DESC LIMIT 10000", args...)
-	if err != nil {
-		return nil, err
+// exportEvents serves the filtered events as CSV or PDF (UI-05); the download is written to the audit log.
+func exportEvents(format string) core.Handler {
+	return func(c *core.Ctx) (any, error) {
+		q, err := eventFilter(c)
+		if err != nil {
+			return nil, err
+		}
+		q.Limit = 10000
+		if format == "pdf" {
+			q.Limit = 2000 // a document of this many rows is already some hundred pages
+		}
+		rows, err := core.Events().Find(c.Tx, q)
+		if err != nil {
+			return nil, err
+		}
+		devices, err := core.EventDevices(c.Tx, rows)
+		if err != nil {
+			return nil, err
+		}
+		lines := make([][]string, 0, len(rows))
+		for _, row := range rows {
+			device := devices[row.EndpointID]
+			lines = append(lines, []string{row.ID, row.OccurredAt, device.Hostname, device.Department, row.Username, row.EventType, row.Severity, row.Outcome})
+		}
+		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат"}
+		if err := c.Audit(c.User.Username, "report.exported", "events."+format, core.M{"rows": len(rows)}); err != nil {
+			return nil, err
+		}
+		if format == "csv" {
+			return core.CSV("events.csv", header, lines), nil
+		}
+		doc := pdfdoc.New("События", "строк: "+itoa(len(lines)), true)
+		doc.Table(header, []float64{2.2, 1.5, 1.1, 1.2, 1.2, 1.4, 0.8, 0.9}, lines)
+		data, err := doc.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		return core.File("events.pdf", "application/pdf", data), nil
 	}
-	lines := make([][]string, 0, len(rows))
-	for _, row := range rows {
-		lines = append(lines, []string{row.ID, row.OccurredAt, row.Hostname, row.Department, row.Username, row.EventType, row.Severity, row.Outcome})
-	}
-	if err := c.Audit(c.User.Username, "report.exported", "events.csv", core.M{"rows": len(rows)}); err != nil {
-		return nil, err
-	}
-	return core.CSV("events.csv", []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат"}, lines), nil
 }
 
 func health(c *core.Ctx) (any, error) {
@@ -412,12 +461,18 @@ func health(c *core.Ctx) (any, error) {
 
 func metrics(c *core.Ctx) (any, error) {
 	var out strings.Builder
-	for _, item := range [][2]string{{"endpoints_total", "endpoints"}, {"events_total", "dlp_events"}, {"incidents_total", "incidents"}} {
-		count, err := core.Scalar[int](c.Tx, "SELECT count(*) FROM "+item[1])
+	for _, item := range [][2]string{{"endpoints_total", "endpoints"}, {"events_total", ""}, {"incidents_total", "incidents"}} {
+		var count int64
+		var err error
+		if item[1] == "" {
+			count, err = core.Events().Count(c.Tx, core.EventQuery{})
+		} else {
+			count, err = core.Scalar[int64](c.Tx, "SELECT count(*) FROM "+item[1])
+		}
 		if err != nil {
 			return nil, err
 		}
-		out.WriteString("dlp_" + item[0] + " " + itoa(count) + "\n")
+		out.WriteString("dlp_" + item[0] + " " + itoa(int(count)) + "\n")
 	}
 	return &core.Response{Raw: []byte(out.String()), ContentType: "text/plain; charset=utf-8"}, nil
 }

@@ -5,6 +5,7 @@ import {
   AlertOutlined,
   ApartmentOutlined,
   ApiOutlined,
+  AuditOutlined,
   CloudServerOutlined,
   ContactsOutlined,
   KeyOutlined,
@@ -120,6 +121,13 @@ export const navigation: NavGroup[] = [
       { id: 'retention', label: tr("Хранение данных"), icon: DatabaseOutlined, permission: 'settings', description: tr("Сроки хранения и контролируемая очистка.") },
       { id: 'diagnostics', label: tr("Диагностика"), icon: MedicineBoxOutlined, permission: 'settings', description: tr("Состояние платформы и целостность журнала аудита.") },
       { id: 'audit', label: tr("Журнал аудита"), icon: HistoryOutlined, permission: 'audit', description: tr("Действия администраторов и пользователей системы.") },
+      {
+        id: 'oversight',
+        label: tr("Надзор за администраторами"),
+        icon: AuditOutlined,
+        permission: 'audit',
+        description: tr("Прямые обращения к базе данных, аварийная учётная запись, квартальный отчёт о привилегированных ролях."),
+      },
     ],
   },
 ];

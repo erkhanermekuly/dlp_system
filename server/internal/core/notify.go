@@ -58,6 +58,9 @@ func mailConfiguration() mailConfig {
 
 func (c mailConfig) enabled() bool { return c.host != "" && c.sender != "" && len(c.recipients) > 0 }
 
+// canSend: the mail server is configured, whoever the recipients are.
+func (c mailConfig) canSend() bool { return c.host != "" && c.sender != "" }
+
 var mail = struct {
 	sync.Mutex
 	queue                 chan M
@@ -100,6 +103,11 @@ func compose(config mailConfig, incident M) []byte {
 		"Зарегистрирован (UTC): " + field(incident, "created_at"),
 		"",
 		"Срабатывание правила требует проверки и не подтверждает утечку.",
+	}
+	if field(incident, "kind") == "notice" {
+		// A notice for named people (the head of information security about an emergency account, PV-06).
+		subject = Truncate(field(incident, "subject"), 200)
+		lines, _ = incident["lines"].([]string)
 	}
 	if field(incident, "kind") == "session" {
 		// A logon to a protected server, or a recording that stopped answering. Who and where only: no content.
@@ -184,6 +192,9 @@ func deliver(config mailConfig, message []byte) error {
 func mailWorker() {
 	for incident := range mail.queue {
 		config := mailConfiguration()
+		if to, named := incident["to"].([]string); named && len(to) > 0 {
+			config.recipients = to
+		}
 		if !config.enabled() {
 			mail.Lock()
 			mail.pending--
@@ -216,7 +227,12 @@ func MailSessionNotice(notice M) bool {
 }
 
 func queueMail(message M) bool {
-	if !mailConfiguration().enabled() {
+	config := mailConfiguration()
+	if to, named := message["to"].([]string); named && len(to) > 0 {
+		if !config.canSend() {
+			return false
+		}
+	} else if !config.enabled() {
 		return false
 	}
 	mail.Lock()
@@ -233,6 +249,11 @@ func queueMail(message M) bool {
 		mail.dropped++
 		return false
 	}
+}
+
+// MailNotice queues a letter to named recipients (or, when to is empty, to the recipients of incident warnings).
+func MailNotice(to []string, subject string, lines []string) bool {
+	return queueMail(M{"kind": "notice", "to": to, "subject": subject, "lines": lines})
 }
 
 // MailNotify queues a warning about a newly opened incident. It reports whether the warning was queued.

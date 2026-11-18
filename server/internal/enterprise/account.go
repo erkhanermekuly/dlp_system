@@ -1,12 +1,12 @@
 package enterprise
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"net/http"
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // securityRow returns the security record of an account, creating it on first use.
@@ -142,10 +142,7 @@ func recoveryCodes(c *core.Ctx) (any, error) {
 	}
 	codes, hashes := make([]string, 8), make([]string, 8)
 	for i := range codes {
-		raw := make([]byte, 8)
-		if _, err := rand.Read(raw); err != nil {
-			return nil, err
-		}
+		raw := cryptomod.RandomBytes(8)
 		codes[i] = hex.EncodeToString(raw)
 		hashes[i] = core.Digest(codes[i])
 	}

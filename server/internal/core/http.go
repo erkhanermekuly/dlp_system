@@ -358,7 +358,7 @@ var limited = map[string]bool{
 }
 
 // largeUploads are the routes that accept up to 100 MiB instead of 2 MiB.
-var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true}
+var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true, "/api/v1/policies/corpus-test": true}
 
 func (a *App) tooMany(key string) bool {
 	a.mu.Lock()
@@ -488,6 +488,16 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 		}
 	case 3:
 		if c.Endpoint, err = CurrentAgent(c); err != nil {
+			return err
+		}
+	}
+	// PV-06: every request of an emergency account is recorded, also one that changes nothing or is refused, and the
+	// record is committed before the request is served.
+	if c.User != nil && c.User.Emergency {
+		if err := c.Audit(c.User.Username, "emergency.request", path, M{"method": r.Method, "ip": c.ClientIP()}); err != nil {
+			return err
+		}
+		if err := c.Commit(); err != nil {
 			return err
 		}
 	}

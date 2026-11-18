@@ -33,6 +33,9 @@ type DB struct {
 	Path    string // file of a SQLite database, empty otherwise
 }
 
+// ApplicationName is how the sessions of the server introduce themselves to PostgreSQL.
+const ApplicationName = "dlp-server"
+
 // Open understands the addresses the installation scripts already use:
 // sqlite:///./data/local.db, postgresql+psycopg://user:password@host/name, postgres://...
 func Open(address string) (*DB, error) {
@@ -65,6 +68,14 @@ func Open(address string) (*DB, error) {
 		return &DB{SQL: handle, Dialect: "sqlite", Path: absolute}, handle.Ping()
 	case strings.HasPrefix(address, "postgres"):
 		rest := address[strings.Index(address, "://"):]
+		// The sessions of the server name themselves: the database tells them from direct access by people (PV-03).
+		if !strings.Contains(rest, "application_name=") {
+			separator := "?"
+			if strings.Contains(rest, "?") {
+				separator = "&"
+			}
+			rest += separator + "application_name=" + ApplicationName
+		}
 		handle, err := sql.Open("pgx", "postgres"+rest)
 		if err != nil {
 			return nil, err
@@ -126,12 +137,33 @@ type Tx struct {
 	tx     *sql.Tx
 	db     *DB
 	points int
+	// committed runs once the transaction is durable (OnCommit).
+	committed []func()
 }
 
 func (t *Tx) Dialect() string { return t.db.Dialect }
 func (t *Tx) Postgres() bool  { return t.db.Dialect == "postgres" }
-func (t *Tx) Commit() error   { return t.tx.Commit() }
-func (t *Tx) Rollback() error { return t.tx.Rollback() }
+
+// Commit makes the transaction durable, then runs what OnCommit registered.
+func (t *Tx) Commit() error {
+	if err := t.tx.Commit(); err != nil {
+		return err
+	}
+	for _, work := range t.committed {
+		work()
+	}
+	t.committed = nil
+	return nil
+}
+
+func (t *Tx) Rollback() error {
+	t.committed = nil
+	return t.tx.Rollback()
+}
+
+// OnCommit runs work after the transaction commits, never when it is rolled back (sending a notice about a record
+// that would otherwise not exist).
+func (t *Tx) OnCommit(work func()) { t.committed = append(t.committed, work) }
 
 // ForUpdate is appended to a SELECT that must lock its rows. SQLite already holds the write lock.
 func (t *Tx) ForUpdate() string {
@@ -501,6 +533,36 @@ func (d *DB) migrations() ([]migration, error) {
 	return out, nil
 }
 
+// splitStatements cuts a migration into statements at a semicolon that ends a line. A semicolon inside a
+// dollar-quoted body ($$ … $$ or $name$ … $name$, the bodies of PostgreSQL functions) does not end a statement.
+func splitStatements(script string) []string {
+	var out []string
+	start, quote := 0, ""
+	for i := 0; i < len(script); i++ {
+		switch {
+		case script[i] == '$':
+			end := strings.IndexByte(script[i+1:], '$')
+			if end < 0 {
+				continue
+			}
+			tag := script[i : i+end+2]
+			if strings.ContainsAny(tag[1:len(tag)-1], " \t\n;'\"()") {
+				continue // a positional parameter or text, not a quote tag
+			}
+			if quote == "" {
+				quote = tag
+			} else if quote == tag {
+				quote = ""
+			}
+			i += len(tag) - 1
+		case quote == "" && script[i] == ';' && i+1 < len(script) && script[i+1] == '\n':
+			out = append(out, script[start:i])
+			start = i + 2
+		}
+	}
+	return append(out, script[start:])
+}
+
 func (d *DB) tableExists(t *Tx, name string) (bool, error) {
 	if d.Dialect == "postgres" {
 		found, err := Scalar[string](t, "SELECT to_regclass(?)::text", name)
@@ -586,7 +648,7 @@ func (d *DB) Migrate() ([]string, error) {
 			if step.version <= current {
 				continue
 			}
-			for _, statement := range strings.Split(step.script, ";\n") {
+			for _, statement := range splitStatements(step.script) {
 				if statement = strings.TrimSpace(statement); statement == "" || strings.HasPrefix(statement, "--") && !strings.Contains(statement, "\n") {
 					continue
 				}

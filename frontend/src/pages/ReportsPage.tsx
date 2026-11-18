@@ -35,6 +35,18 @@ export function ReportsPage() {
               ]}
             />
           )}
+          {can('export') && (
+            <MenuButton
+              label={tr("Экспорт PDF")}
+              icon={<DownloadOutlined />}
+              items={[
+                { key: 'operational', label: tr("Этот отчёт"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
+                { key: 'events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },
+                { key: 'incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.pdf')) },
+                { key: 'endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.pdf')) },
+              ]}
+            />
+          )}
           <RefreshButton onClick={() => Promise.all([summary.reload(), report.reload()])} />
         </>
       }
@@ -177,6 +189,28 @@ export function ReportsPage() {
               empty={<EmptyState title={tr("Завершённых расследований за период нет")} />}
             />
           </Panel>
+          {r.false_positives.length > 0 && (
+            <Panel flush title={tr("Доля ложных срабатываний по политикам")} description={tr("Из инцидентов, по которым принято решение: подтверждён, закрыт или ложное срабатывание")}>
+              <DataTable
+                label={tr("Доля ложных срабатываний по политикам")}
+                pageSize={10}
+                columns={[
+                  { key: 'policy', title: tr("Политика"), render: (p: Row) => p.policy, sort: (p: Row) => p.policy },
+                  { key: 'incidents', title: tr("Инциденты"), render: (p: Row) => formatNumber(p.incidents), sort: (p: Row) => p.incidents },
+                  { key: 'decided', title: tr("С решением"), render: (p: Row) => formatNumber(p.decided), sort: (p: Row) => p.decided },
+                  { key: 'false', title: tr("Ложные"), render: (p: Row) => formatNumber(p.false_positive), sort: (p: Row) => p.false_positive },
+                  {
+                    key: 'share',
+                    title: tr("Доля ложных"),
+                    render: (p: Row) => (p.share_percent === null ? '—' : <ToneBadge tone={p.share_percent >= 50 ? 'danger' : p.share_percent >= 20 ? 'warning' : 'success'}>{p.share_percent} %</ToneBadge>),
+                    sort: (p: Row) => p.share_percent ?? -1,
+                  },
+                ]}
+                rows={r.false_positives}
+                rowKey={(row) => row.policy_id}
+              />
+            </Panel>
+          )}
           {r.admin_actions.length > 0 && (
             <Panel flush title={tr("Действия администраторов")} description={tr("Количество записанных действий за период")}>
               <DataTable

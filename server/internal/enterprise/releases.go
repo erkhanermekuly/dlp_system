@@ -1,9 +1,6 @@
 package enterprise
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -17,6 +14,7 @@ import (
 	"strings"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // An agent release is a package with a manifest {version, sha256, size, platform, ...} signed by the
@@ -113,8 +111,7 @@ func verifiedManifest(public, manifest, signature string, data []byte) (core.M, 
 	if err != nil {
 		return nil, false
 	}
-	key, isECDSA := parsed.(*ecdsa.PublicKey)
-	if !isECDSA || key.Curve != elliptic.P256() {
+	if !cryptomod.Current().AcceptsPublicKey(parsed) {
 		return nil, false
 	}
 	// The standard decoder skips line breaks; a signature is one unbroken base64 value.
@@ -125,15 +122,14 @@ func verifiedManifest(public, manifest, signature string, data []byte) (core.M, 
 	if err != nil {
 		return nil, false
 	}
-	signed := sha256.Sum256(core.Canonical(payload))
-	if !ecdsa.VerifyASN1(key, signed[:], encoded) {
+	if !cryptomod.Current().Verify(parsed, cryptomod.Sum(core.Canonical(payload)), encoded) {
 		return nil, false
 	}
 	version, _ := payload["version"].(string)
 	digest, _ := payload["sha256"].(string)
 	size, _ := payload["size"].(json.Number)
 	declared, err := size.Float64()
-	actual := sha256.Sum256(data)
+	actual := cryptomod.Sum(data)
 	if !releaseVersionShape.MatchString(version) || payload["platform"] != "win-x64" || digest != hex.EncodeToString(actual[:]) || err != nil || declared != float64(len(data)) {
 		return nil, false
 	}

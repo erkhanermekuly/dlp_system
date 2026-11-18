@@ -128,7 +128,7 @@ func seed(t *core.Tx) (bool, error) {
 				Username: endpoint.Username, Severity: item.severity, Outcome: "audit",
 				Details: core.ToJSON(core.M{"synthetic": true, "filename": "Демонстрационный документ.xlsx", "inspection_status": "not_inspected"}),
 				Matches: core.ToJSON([]core.M{{"id": item.id, "name": item.name, "version": 1, "mode": "alert"}})}
-			if err := core.Insert(t, "dlp_events", &event); err != nil {
+			if err := core.Events().Add(t, &event); err != nil {
 				return false, err
 			}
 			if j >= 2 || day >= 4 {
@@ -165,7 +165,7 @@ func seed(t *core.Tx) (bool, error) {
 	removal := core.Event{ID: core.UID(), EndpointID: stopped.ID, EventType: "agent.stop_authorized", OccurredAt: stopped.LastSeen, ReceivedAt: stopped.LastSeen,
 		Username: stopped.Username, Severity: "low", Outcome: "audit", Details: core.ToJSON(core.M{"synthetic": true, "purpose": "uninstall", "by": "password"}),
 		Matches: core.ToJSON([]core.M{})}
-	if err := core.Insert(t, "dlp_events", &removal); err != nil {
+	if err := core.Events().Add(t, &removal); err != nil {
 		return false, err
 	}
 	return true, core.SignedAudit(t, author, "demo.seeded", "", core.M{"synthetic": true, "endpoints": 24})

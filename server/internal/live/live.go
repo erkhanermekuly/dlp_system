@@ -33,7 +33,6 @@ package live
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"io"
@@ -44,6 +43,7 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 func init() {
@@ -824,7 +824,7 @@ func agentFrame(c *core.Ctx) (any, error) {
 	// The fingerprint of the picture: a recording keeps it only when it differs from the last one kept.
 	sum := ""
 	if len(shown.image) > 0 {
-		digest := sha256.Sum256(shown.image)
+		digest := cryptomod.Sum(shown.image)
 		sum = hex.EncodeToString(digest[:])
 	}
 	now := time.Now()

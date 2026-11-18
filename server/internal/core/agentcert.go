@@ -1,22 +1,20 @@
 package core
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
+	"crypto"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Mutual TLS of the agents (ТЗ 2.1, AG-03). After enrolment an agent makes a key of its own (in the TPM of the
@@ -39,7 +37,7 @@ const AgentCertificateDays = 365
 
 type agentAuthority struct {
 	Certificate *x509.Certificate
-	Key         *ecdsa.PrivateKey
+	Key         crypto.Signer
 	PEM         string
 }
 
@@ -83,18 +81,18 @@ func AgentCA(t *Tx) (*agentAuthority, error) {
 		if err != nil {
 			return nil, errors.New("agent_ca: the key cannot be opened (was the evidence key replaced?)")
 		}
-		key, err := x509.ParseECPrivateKey(keyDER)
+		key, err := cryptomod.Current().ParseSigningKey(keyDER)
 		if err != nil {
 			return nil, err
 		}
 		authorityCache = &agentAuthority{certificate, key, stored.Certificate}
 		return authorityCache, nil
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := cryptomod.Current().NewSigningKey()
 	if err != nil {
 		return nil, err
 	}
-	number, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 126))
+	number, err := cryptomod.SerialNumber()
 	if err != nil {
 		return nil, err
 	}
@@ -104,11 +102,11 @@ func AgentCA(t *Tx) (*agentAuthority, error) {
 		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(10, 0, 0), IsCA: true, BasicConstraintsValid: true, MaxPathLen: 0, MaxPathLenZero: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(cryptomod.Random(), template, template, key.Public(), key)
 	if err != nil {
 		return nil, err
 	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyDER, err := cryptomod.Current().MarshalSigningKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -146,16 +144,14 @@ func IssueAgentCertificate(t *Tx, endpoint *Endpoint, requestDER []byte) (string
 	if err != nil || request.CheckSignature() != nil {
 		return "", "", "", Invalid("csr", "Неверный запрос сертификата")
 	}
-	if _, ok := request.PublicKey.(*ecdsa.PublicKey); !ok {
-		if request.PublicKeyAlgorithm != x509.RSA {
-			return "", "", "", Invalid("csr", "Ключ должен быть ECDSA или RSA")
-		}
+	if request.PublicKeyAlgorithm != x509.ECDSA && request.PublicKeyAlgorithm != x509.RSA {
+		return "", "", "", Invalid("csr", "Ключ должен быть ECDSA или RSA")
 	}
 	authority, err := AgentCA(t)
 	if err != nil {
 		return "", "", "", err
 	}
-	number, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 126))
+	number, err := cryptomod.SerialNumber()
 	if err != nil {
 		return "", "", "", err
 	}
@@ -165,11 +161,11 @@ func IssueAgentCertificate(t *Tx, endpoint *Endpoint, requestDER []byte) (string
 		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(0, 0, AgentCertificateDays),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, authority.Certificate, request.PublicKey, authority.Key)
+	der, err := x509.CreateCertificate(cryptomod.Random(), template, authority.Certificate, request.PublicKey, authority.Key)
 	if err != nil {
 		return "", "", "", err
 	}
-	sum := sha256.Sum256(der)
+	sum := cryptomod.Sum(der)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), hex.EncodeToString(sum[:]), Stamp(template.NotAfter), nil
 }
 
@@ -217,8 +213,7 @@ func presentedCertificate(c *Ctx) (fingerprint string, presented bool, err error
 	if _, err := certificate.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return "", true, Fail(http.StatusUnauthorized, "Сертификат агента выдан не этой установкой или истёк")
 	}
-	sum := sha256.Sum256(der)
-	return hex.EncodeToString(sum[:]), true, nil
+	return hex.EncodeToString(cryptomod.Sum(der)), true, nil
 }
 
 // plainLoopback: a request to the plain address of the server from this very computer (the agent of the server

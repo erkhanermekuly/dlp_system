@@ -1,8 +1,9 @@
 package core
 
 import (
-	"crypto/hmac"
 	"sync"
+
+	"universitydlp/internal/cryptomod"
 )
 
 var (
@@ -36,9 +37,27 @@ func SignedAudit(t *Tx, actor, action, target string, details any) error {
 	if details == nil {
 		details = M{}
 	}
+	// PV-06: what an emergency account does is marked and told to the head of information security.
+	emergency, err := emergencyActor(t, actor)
+	if err != nil {
+		return err
+	}
+	if emergency {
+		marked := ToJSON(details).Map()
+		if marked == nil {
+			marked = M{"details": details}
+		}
+		marked["emergency_account"] = true
+		details = marked
+	}
 	row := Audit{ID: UID(), CreatedAt: Now(), Actor: Truncate(actor, 200), Action: action, Target: Truncate(target, 200), Details: ToJSON(details)}
 	if err := Insert(t, "audit_log", &row); err != nil {
 		return err
+	}
+	if emergency || action == "auth.break_glass" {
+		if err := noticeEmergency(t, &row); err != nil {
+			return err
+		}
 	}
 	previous, err := Scalar[string](t, "SELECT signature FROM audit_seals ORDER BY sequence DESC LIMIT 1")
 	if err != nil {
@@ -80,7 +99,7 @@ func AuditIntegrity(t *Tx) (M, error) {
 		}
 		row := Audit{ID: *id, CreatedAt: *createdAt, Actor: *actor, Action: *action, Target: *target, Details: details}
 		expected := HMACHex(key, append([]byte(previous), auditPayload(&row)...))
-		if !hmac.Equal([]byte(expected), []byte(seal.Signature)) {
+		if !cryptomod.Equal([]byte(expected), []byte(seal.Signature)) {
 			return M{"valid": false, "failed_sequence": seal.Sequence, "reason": "Подпись записи не совпадает"}, nil
 		}
 		previous = seal.Signature

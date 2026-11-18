@@ -17,6 +17,7 @@ import {
 } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { PlaceWatchDialog } from '../modules/watch-place';
+import { BreachNotice } from '../modules/breach';
 import {
   Actions,
   Busy,
@@ -52,7 +53,7 @@ import {
   Checkbox,
   Field,
   Input,
-  Link,
+  Modal,
   Select,
   Text,
   Textarea,
@@ -78,14 +79,51 @@ export const incidentColumns: Column<Row>[] = [
   { key: 'created', title: tr("Обнаружен"), render: (i) => formatDateTime(i.created_at, true), sort: (i) => i.created_at, width: '130px' },
 ];
 
+/** AC-04: a piece of evidence opens only with a reason, which the audit log keeps with the download. */
+function EvidenceReason({ item, onClose }: { item: Row; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const ready = reason.trim().length >= 3;
+  return (
+    <Modal
+      title={tr("Основание просмотра доказательства")}
+      onClose={onClose}
+      onSubmit={() => {
+        if (!ready) return;
+        // The file comes as an attachment: the console stays where it is.
+        const link = document.createElement('a');
+        link.href = fileUrl('/evidence/' + item.id + '/download' + query({ reason: reason.trim() }));
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        onClose();
+      }}
+      actions={
+        <Button appearance="primary" type="submit" disabled={!ready} icon={<DownloadOutlined />}>
+          {tr("Скачать")}
+        </Button>
+      }
+    >
+      <Stack>
+        <Muted>{tr("Файл «{0}». Основание записывается в журнал аудита вместе со скачиванием.", item.filename)}</Muted>
+        <Field label={tr("Основание")} required hint={tr("Например: расследование инцидента, запрос руководителя ИБ")}>
+          <Textarea name="reason" required minLength={3} maxLength={500} value={reason} onChange={(_, data) => setReason(data.value)} />
+        </Field>
+      </Stack>
+    </Modal>
+  );
+}
+
 /** Encrypted attachments of an incident: list, upload, download and the keep-beyond-retention switch. */
 function Evidence({ incidentId }: { incidentId: string }) {
   const form = useFormStyles();
   const { notify } = useApp();
   const list = useLoader<Row[]>(() => api('/incidents/' + incidentId + '/evidence'), [incidentId]);
   const [held, setHeld] = useState<Record<string, boolean>>({});
+  const [opening, setOpening] = useState<Row | null>(null);
   return (
     <Stack>
+      {opening && <EvidenceReason item={opening} onClose={() => setOpening(null)} />}
       <ErrorBar message={list.error} onRetry={list.reload} />
       {(list.data ?? []).map((item) => (
         <div key={item.id}>
@@ -102,7 +140,9 @@ function Evidence({ incidentId }: { incidentId: string }) {
             <Mono>SHA-256 {item.sha256}</Mono>
           </div>
           <Actions>
-            <Link href={fileUrl('/evidence/' + item.id + '/download')}>{tr("Скачать")}</Link>
+            <Button size="small" icon={<DownloadOutlined />} onClick={() => setOpening(item)}>
+              {tr("Скачать…")}
+            </Button>
             <Checkbox
               label={tr("Запрет автоудаления")}
               checked={held[item.id] ?? item.legal_hold}
@@ -160,6 +200,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   const incident = useLoader<Row>(() => api('/incidents/' + incidentId), [incidentId]);
   const [busy, setBusy] = useState(false);
   const [watch, setWatch] = useState(false);
+  const [breach, setBreach] = useState(false);
   // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
   const data = incident.data?.id === incidentId ? incident.data : undefined;
 
@@ -190,6 +231,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
             </Actions>
             <Actions>
+              {can('investigate') && <Button onClick={() => setBreach(true)}>{tr("Сведения для уполномоченного органа…")}</Button>}
               {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
               {can('investigate') && isActive(data) && data.assignee !== me.name && (
                 <Button
@@ -211,6 +253,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
             <Stack>
               <KeyValues
                 items={[
+                  [tr("Пользователь"), data.username || tr("не определён")],
                   [tr("Устройство"), data.hostname],
                   [tr("Подразделение"), data.department],
                   [tr("Обнаружен"), formatDateTime(data.created_at)],
@@ -307,6 +350,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
           </div>
         </Stack>
       )}
+      {data && breach && <BreachNotice incidentId={data.id} onClose={() => setBreach(false)} />}
       {data && watch && (
         <PlaceWatchDialog
           preset={{
@@ -357,6 +401,11 @@ export function IncidentsPage() {
                 {tr("Экспорт CSV")}
               </Button>
             </Tooltip>
+          )}
+          {can('export') && (
+            <Button as="a" href={fileUrl('/reports/incidents.pdf' + query({ severity, status }))} icon={<DownloadOutlined />}>
+              {tr("Экспорт PDF")}
+            </Button>
           )}
           <RefreshButton onClick={list.reload} />
         </>

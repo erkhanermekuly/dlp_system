@@ -116,6 +116,14 @@ func main() {
 	if secureAddress != "" && certificate == "" {
 		fatal(fmt.Errorf("DLP_TLS_LISTEN требует DLP_TLS_CERT_FILE и DLP_TLS_KEY_FILE"))
 	}
+	// AR-04: the store of events (DLP_EVENT_STORE, by default the database of the server).
+	if err := core.SelectEventStore(); err != nil {
+		fatal(err)
+	}
+	// SC-07: the cryptographic module (DLP_CRYPTO_PROVIDER, by default the one built into the server).
+	if err := core.SelectCryptoProvider(); err != nil {
+		fatal(err)
+	}
 	app := core.NewApp(db, cfg, mfaMode)
 	if err := core.Bootstrap(app); err != nil {
 		fatal(err)

@@ -12,8 +12,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -26,6 +24,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 type report struct {
@@ -53,8 +53,7 @@ func check(err error) {
 
 func uuid4() string {
 	var b [16]byte
-	_, err := rand.Read(b[:])
-	check(err)
+	cryptomod.Read(b[:])
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -82,7 +81,7 @@ func samePath(a, b string) bool {
 
 // describe computes the report of a finished job from the archive on disk. A failed job may have left no archive.
 func describe(archive, kind, status, verification string) report {
-	digest := sha256.New()
+	digest := cryptomod.NewDigest()
 	var size int64
 	file, err := os.Open(archive)
 	switch {

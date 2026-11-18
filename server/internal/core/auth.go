@@ -1,12 +1,13 @@
 package core
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Roles is the built-in access model: permissions per role. By decision of the project owner (12 November 2026)
@@ -52,7 +53,7 @@ var PermissionNames = map[string]string{
 var Privileged = map[string]bool{AdminRole: true}
 
 // ServiceActors are names the platform itself writes to the audit log; people cannot register them as logins.
-var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "maintenance", "demo-fixture"}
+var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "maintenance", "demo-fixture", "database"}
 
 const (
 	SessionCookie   = "dlp_session"
@@ -313,7 +314,7 @@ func AccessVersion(t *Tx, user *User) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department, "enabled": user.Enabled, "revision": revision, "roles": Keys(roles)}))
+	sum := cryptomod.Sum(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department, "enabled": user.Enabled, "revision": revision, "roles": Keys(roles)}))
 	return hex.EncodeToString(sum[:]), nil
 }
 
@@ -354,6 +355,7 @@ func UserJSON(c *Ctx, user *User) (M, error) {
 		"department":           user.Department,
 		"enabled":              user.Enabled,
 		"mfa_enabled":          user.MFAEnabled,
+		"emergency":            user.Emergency,
 		"source":               user.SourceName(),
 		"external_dn":          user.ExternalDN,
 		"mfa_required":         c.App.MFARequired() && privileged && !user.FromSSO(),

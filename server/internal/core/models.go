@@ -17,6 +17,9 @@ type User struct {
 	LastTOTP    int64  `db:"last_totp"`
 	Source      string `db:"source"`      // "local" ("" in rows of old releases), "directory" or "sso"
 	ExternalDN  string `db:"external_dn"` // the distinguished name of a directory account; issuer#subject of an SSO one
+	// Emergency: the local account kept for when sign-in through the directory fails; whatever it does is told to
+	// the head of information security at once (PV-06).
+	Emergency bool `db:"emergency"`
 }
 
 // FromDirectory tells whether the account's password is checked by the university directory.
@@ -143,12 +146,6 @@ type Event struct {
 	Held bool `db:"held"`
 }
 
-// HoldEvent marks an event linked to an incident: retention keeps it as long as the investigation record exists.
-func HoldEvent(t *Tx, eventID string) error {
-	_, err := t.Exec("UPDATE dlp_events SET held=? WHERE id=? AND held=?", true, eventID, false)
-	return err
-}
-
 type Incident struct {
 	ID         string `db:"id"`
 	Number     string `db:"number"`
@@ -163,6 +160,9 @@ type Incident struct {
 	Resolution string `db:"resolution"`
 	EventIDs   JSON   `db:"event_ids"`
 	History    JSON   `db:"history"`
+	// Username: the account (as AccountName reads it) whose events the incident gathers (IN-02); empty when the
+	// events named nobody, then they are gathered per computer.
+	Username string `db:"username"`
 }
 
 type Audit struct {

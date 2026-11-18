@@ -134,7 +134,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 		}
 		ids := []string{}
 		for i := range events {
-			if err := core.Insert(t, "dlp_events", &events[i]); err != nil {
+			if err := core.Events().Add(t, &events[i]); err != nil {
 				return err
 			}
 			ids = append(ids, events[i].ID)

@@ -1,9 +1,6 @@
 package core
 
 import (
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -11,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Reference documents and exports of exact data (ТЗ 2.1, CI-06 and CI-07). Neither keeps a word of what it was made
@@ -41,8 +40,7 @@ func Words(text string) []string {
 }
 
 func hash64(data []byte) uint64 {
-	sum := sha256.Sum256(data)
-	return binary.BigEndian.Uint64(sum[:8])
+	return binary.BigEndian.Uint64(cryptomod.Sum(data)[:8])
 }
 
 // Shingles gives the sampled hashes of the shingles of a text, each once, in ascending order.
@@ -126,9 +124,7 @@ func EDMNormalize(kind, value string) string {
 
 // EDMHash is the keyed hash of a normalised value of a kind: HMAC-SHA-256 with the key of the installation, first 8 bytes.
 func EDMHash(key []byte, kind, normalized string) uint64 {
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(kind + ":" + normalized))
-	return binary.BigEndian.Uint64(mac.Sum(nil)[:8])
+	return binary.BigEndian.Uint64(cryptomod.MAC(key, []byte(kind+":"+normalized))[:8])
 }
 
 var (
@@ -231,10 +227,7 @@ func EDMKey(t *Tx) ([]byte, error) {
 	if key, err := base64.StdEncoding.DecodeString(stored); err == nil && len(key) == 32 {
 		return key, nil
 	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
+	key := cryptomod.RandomBytes(32)
 	if err := PutSetting(t, "edm_key", base64.StdEncoding.EncodeToString(key)); err != nil {
 		return nil, err
 	}
@@ -368,7 +361,7 @@ func ContentSetsVersion(t *Tx, ids []string) (string, error) {
 		}
 	}
 	sort.Strings(parts)
-	sum := sha256.Sum256([]byte(strings.Join(parts, ";")))
+	sum := cryptomod.Sum([]byte(strings.Join(parts, ";")))
 	return base64.RawURLEncoding.EncodeToString(sum[:12]), nil
 }
 

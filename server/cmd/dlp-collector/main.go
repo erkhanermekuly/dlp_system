@@ -12,7 +12,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -29,6 +28,7 @@ import (
 	"unicode/utf8"
 
 	"universitydlp/internal/collector"
+	"universitydlp/internal/cryptomod"
 )
 
 // maxLine is the longest log line accepted, with its line break.
@@ -203,7 +203,7 @@ func pass(o options, source string, position *checkpoint, out *sender) error {
 			return fmt.Errorf("the line at offset %d is not UTF-8; checkpoint not advanced", offset)
 		}
 		// The place of the line and its content name the event: the same line always gives the same identifier.
-		place := fmt.Sprintf("%s:%s:%d:%x", o.integration, name, offset, sha256.Sum256(raw))
+		place := fmt.Sprintf("%s:%s:%d:%x", o.integration, name, offset, cryptomod.Sum(raw))
 		event, err := collector.ParseLine(o.format, string(raw), place)
 		if err != nil {
 			return fmt.Errorf("the line at offset %d: %w", offset, err)

@@ -3,12 +3,14 @@
 package reports
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/pdfdoc"
 )
 
 func init() {
@@ -17,8 +19,11 @@ func init() {
 
 func register(app *core.App) {
 	app.Route("GET /api/v1/reports/operational", core.Permission("reports"), operational)
-	app.Route("GET /api/v1/reports/incidents.csv", core.Permission("export"), incidentsCSV)
-	app.Route("GET /api/v1/reports/endpoints.csv", core.Permission("export"), endpointsCSV)
+	app.Route("GET /api/v1/reports/incidents.csv", core.Permission("export"), exported(incidentTable, "csv"))
+	app.Route("GET /api/v1/reports/incidents.pdf", core.Permission("export"), exported(incidentTable, "pdf"))
+	app.Route("GET /api/v1/reports/endpoints.csv", core.Permission("export"), exported(endpointTable, "csv"))
+	app.Route("GET /api/v1/reports/endpoints.pdf", core.Permission("export"), exported(endpointTable, "pdf"))
+	app.Route("GET /api/v1/reports/operational.pdf", core.Permission("export"), operationalPDF)
 }
 
 // scopedEndpoints returns the devices the user may see and the department limit that was applied.
@@ -84,7 +89,7 @@ type incidentRow struct {
 	Department string `db:"department"`
 }
 
-const incidentColumns = "i.id, i.number, i.title, i.endpoint_id, i.policy_id, i.severity, i.status, i.assignee, i.created_at, i.updated_at, i.resolution, i.event_ids, i.history, x.hostname AS hostname, x.department AS department"
+const incidentColumns = "i.id, i.number, i.title, i.endpoint_id, i.policy_id, i.severity, i.status, i.assignee, i.created_at, i.updated_at, i.resolution, i.event_ids, i.history, i.username, x.hostname AS hostname, x.department AS department"
 
 func operational(c *core.Ctx) (any, error) {
 	days, err := c.QueryInt("days", 30)
@@ -219,6 +224,71 @@ func operational(c *core.Ctx) (any, error) {
 			"resolution": item.incident.Resolution, "closed_at": item.action.At, "hours_to_close": hours(item.hours)})
 	}
 
+	// UI-04: incidents by severity and by department, events by day, the share of false positives of every policy.
+	bySeverity, byDepartment := map[string]int{}, map[string]int{}
+	type verdicts struct{ incidents, falsePositive, decided int }
+	perPolicy := map[string]*verdicts{}
+	for i := range incidents {
+		incident := &incidents[i]
+		bySeverity[incident.Severity]++
+		byDepartment[incident.Department]++
+		tally := perPolicy[incident.PolicyID]
+		if tally == nil {
+			tally = &verdicts{}
+			perPolicy[incident.PolicyID] = tally
+		}
+		tally.incidents++
+		switch incident.Status {
+		case "false_positive":
+			tally.falsePositive++
+			tally.decided++
+		case "confirmed", "closed":
+			tally.decided++
+		}
+	}
+	falsePositives := []core.M{}
+	if !limited {
+		named, err := core.Select[core.Policy](t, "SELECT id, name FROM policies")
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]string{}
+		for _, policy := range named {
+			names[policy.ID] = policy.Name
+		}
+		for id, tally := range perPolicy {
+			var share any
+			if tally.decided > 0 {
+				share = tenth(100 * float64(tally.falsePositive) / float64(tally.decided))
+			}
+			name := names[id]
+			if name == "" {
+				name = id
+			}
+			falsePositives = append(falsePositives, core.M{"policy_id": id, "policy": name, "incidents": tally.incidents, "decided": tally.decided,
+				"false_positive": tally.falsePositive, "share_percent": share})
+		}
+		sort.SliceStable(falsePositives, func(i, j int) bool {
+			return falsePositives[i]["incidents"].(int) > falsePositives[j]["incidents"].(int)
+		})
+	}
+	scopeQuery := core.EventQuery{OccurredFrom: cutoff}
+	if limited {
+		scopeQuery.ByEndpoint = true
+		for i := range endpoints {
+			scopeQuery.Endpoints = append(scopeQuery.Endpoints, endpoints[i].ID)
+		}
+	}
+	eventsByDay, err := core.Events().CountBy(t, scopeQuery, core.ByDay)
+	if err != nil {
+		return nil, err
+	}
+	eventDays := []core.M{}
+	for j := days - 1; j >= 0; j-- {
+		date := clock.AddDate(0, 0, -j).Format("2006-01-02")
+		eventDays = append(eventDays, core.M{"date": date, "events": eventsByDay[date]})
+	}
+
 	admin := []core.M{}
 	if canAudit {
 		if admin, err = adminActions(t, cutoff); err != nil {
@@ -230,17 +300,21 @@ func operational(c *core.Ctx) (any, error) {
 		scope = department
 	}
 	return core.M{
-		"days":                 days,
-		"generated_at":         core.Stamp(clock),
-		"scope":                scope,
-		"agent_target_version": target,
-		"offline":              offline[:min(len(offline), 500)],
-		"outdated":             outdated[:min(len(outdated), 500)],
-		"policy_application":   application,
-		"policy_errors":        failures[:min(len(failures), 500)],
-		"investigations":       core.M{"total": len(incidents), "by_status": byStatus, "average_hours_to_close": average, "results": results},
-		"admin_actions":        admin,
-		"note":                 "Подтверждение политики агентом означает доставку конфигурации, а не доказанное предотвращение действия.",
+		"days":                    days,
+		"generated_at":            core.Stamp(clock),
+		"scope":                   scope,
+		"agent_target_version":    target,
+		"offline":                 offline[:min(len(offline), 500)],
+		"outdated":                outdated[:min(len(outdated), 500)],
+		"policy_application":      application,
+		"policy_errors":           failures[:min(len(failures), 500)],
+		"investigations":          core.M{"total": len(incidents), "by_status": byStatus, "average_hours_to_close": average, "results": results},
+		"incidents_by_severity":   bySeverity,
+		"incidents_by_department": byDepartment,
+		"events_by_day":           eventDays,
+		"false_positives":         falsePositives,
+		"admin_actions":           admin,
+		"note":                    "Подтверждение политики агентом означает доставку конфигурации, а не доказанное предотвращение действия.",
 	}, nil
 }
 
@@ -296,7 +370,39 @@ func adminActions(t *core.Tx, cutoff string) ([]core.M, error) {
 	return out, nil
 }
 
-func incidentsCSV(c *core.Ctx) (any, error) {
+// table is an export: its title, columns with their widths in the PDF, and rows (UI-05: CSV and PDF).
+type table struct {
+	name, title string
+	header      []string
+	widths      []float64
+	rows        [][]string
+}
+
+// exported serves a table as CSV or PDF; the download is written to the audit log either way.
+func exported(build func(c *core.Ctx) (*table, error), format string) core.Handler {
+	return func(c *core.Ctx) (any, error) {
+		out, err := build(c)
+		if err != nil {
+			return nil, err
+		}
+		file := out.name + "." + format
+		if err := c.Audit(c.User.Username, "report.exported", file, core.M{"rows": len(out.rows)}); err != nil {
+			return nil, err
+		}
+		if format == "csv" {
+			return core.CSV(file, out.header, out.rows), nil
+		}
+		doc := pdfdoc.New(out.title, "строк: "+strconv.Itoa(len(out.rows)), true)
+		doc.Table(out.header, out.widths, out.rows)
+		data, err := doc.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		return core.File(file, "application/pdf", data), nil
+	}
+}
+
+func incidentTable(c *core.Ctx) (*table, error) {
 	t := c.Tx
 	department, limited, err := core.DepartmentScope(t, c.User)
 	if err != nil {
@@ -328,9 +434,6 @@ func incidentsCSV(c *core.Ctx) (any, error) {
 	for _, policy := range policies {
 		names[policy.ID] = policy.Name
 	}
-	if err := c.Audit(c.User.Username, "report.exported", "incidents.csv", core.M{"rows": len(rows)}); err != nil {
-		return nil, err
-	}
 	lines := make([][]string, 0, len(rows))
 	for _, row := range rows {
 		policy, known := names[row.PolicyID]
@@ -340,11 +443,11 @@ func incidentsCSV(c *core.Ctx) (any, error) {
 		lines = append(lines, []string{row.Number, row.CreatedAt, row.Hostname, row.Department, policy, row.Severity, row.Status,
 			row.Assignee, row.Resolution, strconv.Itoa(len(row.EventIDs.List())), row.UpdatedAt})
 	}
-	return core.CSV("incidents.csv", []string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус",
-		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, lines), nil
+	return &table{name: "incidents", title: "Инциденты", header: []string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус",
+		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, widths: []float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, rows: lines}, nil
 }
 
-func endpointsCSV(c *core.Ctx) (any, error) {
+func endpointTable(c *core.Ctx) (*table, error) {
 	endpoints, _, _, err := scopedEndpoints(c)
 	if err != nil {
 		return nil, err
@@ -355,9 +458,6 @@ func endpointsCSV(c *core.Ctx) (any, error) {
 	}
 	target, err := core.TargetVersion(c.Tx)
 	if err != nil {
-		return nil, err
-	}
-	if err := c.Audit(c.User.Username, "report.exported", "endpoints.csv", core.M{"rows": len(endpoints)}); err != nil {
 		return nil, err
 	}
 	sort.SliceStable(endpoints, func(i, j int) bool { return endpoints[i].Hostname < endpoints[j].Hostname })
@@ -373,6 +473,97 @@ func endpointsCSV(c *core.Ctx) (any, error) {
 		lines = append(lines, []string{endpoint.Hostname, endpoint.Department, strings.Join(groups, "; "), core.EndpointStatus(endpoint, offlineSeconds),
 			endpoint.Username, endpoint.IP, endpoint.OS, endpoint.AgentVersion, stale, endpoint.EnrolledAt, endpoint.LastSeen})
 	}
-	return core.CSV("endpoints.csv", []string{"Компьютер", "Подразделение", "Группы", "Статус", "Пользователь", "IP", "ОС", "Версия агента",
-		"Устарела", "Зарегистрирован UTC", "Последняя связь UTC"}, lines), nil
+	return &table{name: "endpoints", title: "Устройства", header: []string{"Компьютер", "Подразделение", "Группы", "Статус", "Пользователь", "IP", "ОС", "Версия агента",
+		"Устарела", "Зарегистрирован UTC", "Последняя связь UTC"}, widths: []float64{1.2, 1.2, 1.2, 0.9, 1, 0.9, 1.2, 0.8, 0.7, 1.4, 1.4}, rows: lines}, nil
+}
+
+var statusTitle = map[string]string{"new": "новый", "assigned": "назначен", "investigating": "расследуется", "waiting": "ожидает", "confirmed": "подтверждён",
+	"false_positive": "ложное срабатывание", "closed": "закрыт"}
+
+var severityTitle = map[string]string{"low": "низкая", "medium": "средняя", "high": "высокая", "critical": "критическая"}
+
+func counted(m map[string]int, titles map[string]string) [][]string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	rows := [][]string{}
+	for _, key := range keys {
+		name := key
+		if titles != nil && titles[key] != "" {
+			name = titles[key]
+		}
+		if name == "" {
+			name = "—"
+		}
+		rows = append(rows, []string{name, strconv.Itoa(m[key])})
+	}
+	return rows
+}
+
+// operationalPDF is the operational report as a document (UI-04, UI-05).
+func operationalPDF(c *core.Ctx) (any, error) {
+	answer, err := operational(c)
+	if err != nil {
+		return nil, err
+	}
+	report := answer.(core.M)
+	if err := c.Audit(c.User.Username, "report.exported", "operational.pdf", core.M{"days": report["days"]}); err != nil {
+		return nil, err
+	}
+	doc := pdfdoc.New("Операционный отчёт", fmt.Sprintf("%v · за %v дн.", report["scope"], report["days"]), true)
+	investigations := report["investigations"].(core.M)
+	doc.Fields([][2]string{{"Инцидентов за период", strconv.Itoa(investigations["total"].(int))},
+		{"Среднее время до закрытия, ч", fmt.Sprint(investigations["average_hours_to_close"])}, {"Примечание", fmt.Sprint(report["note"])}})
+	doc.Heading("События по дням")
+	dayRows := [][]string{}
+	for _, day := range report["events_by_day"].([]core.M) {
+		dayRows = append(dayRows, []string{day["date"].(string), strconv.Itoa(day["events"].(int))})
+	}
+	doc.Table([]string{"Дата (UTC)", "События"}, []float64{1, 1}, dayRows)
+	doc.Heading("Инциденты по критичности")
+	doc.Table([]string{"Критичность", "Инциденты"}, []float64{1, 1}, counted(report["incidents_by_severity"].(map[string]int), severityTitle))
+	doc.Heading("Нарушения по подразделениям")
+	doc.Table([]string{"Подразделение", "Инциденты"}, []float64{2, 1}, counted(report["incidents_by_department"].(map[string]int), nil))
+	doc.Heading("Ход расследований")
+	doc.Table([]string{"Статус", "Инциденты"}, []float64{1, 1}, counted(investigations["by_status"].(map[string]int), statusTitle))
+	doc.Heading("Доля ложных срабатываний по политикам")
+	fpRows := [][]string{}
+	for _, row := range report["false_positives"].([]core.M) {
+		share := "—"
+		if value, ok := row["share_percent"].(float64); ok {
+			share = strconv.FormatFloat(value, 'f', 1, 64) + " %"
+		}
+		fpRows = append(fpRows, []string{row["policy"].(string), strconv.Itoa(row["incidents"].(int)), strconv.Itoa(row["decided"].(int)),
+			strconv.Itoa(row["false_positive"].(int)), share})
+	}
+	doc.Table([]string{"Политика", "Инциденты", "Решено", "Ложные", "Доля ложных"}, []float64{3, 1, 1, 1, 1}, fpRows)
+	doc.Heading("Устройства без связи")
+	offlineRows := [][]string{}
+	for _, row := range report["offline"].([]core.M) {
+		offlineRows = append(offlineRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["department"]), fmt.Sprint(row["last_seen"])})
+	}
+	doc.Table([]string{"Компьютер", "Подразделение", "Последняя связь (UTC)"}, []float64{1.5, 1.5, 1.5}, offlineRows)
+	doc.Heading("Ошибки применения политик")
+	errorRows := [][]string{}
+	for _, row := range report["policy_errors"].([]core.M) {
+		errorRows = append(errorRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["policy"]), fmt.Sprint(row["expected_version"]), fmt.Sprint(row["reported_status"])})
+	}
+	doc.Table([]string{"Компьютер", "Политика", "Ожидается версия", "Ответ агента"}, []float64{1.4, 2, 1, 1.4}, errorRows)
+	doc.Heading("Действия администраторов")
+	adminRows := [][]string{}
+	for _, row := range report["admin_actions"].([]core.M) {
+		top := []string{}
+		for _, item := range row["top_actions"].([][]any) {
+			top = append(top, fmt.Sprintf("%v: %v", item[0], item[1]))
+		}
+		adminRows = append(adminRows, []string{fmt.Sprint(row["actor"]), strconv.Itoa(row["total"].(int)), strings.Join(top, ", ")})
+	}
+	doc.Table([]string{"Кто", "Действий", "Чаще всего"}, []float64{1, 0.6, 4}, adminRows)
+	data, err := doc.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return core.File("operational.pdf", "application/pdf", data), nil
 }

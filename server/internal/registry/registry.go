@@ -301,7 +301,8 @@ func history(c *core.Ctx) (any, error) {
 	if len(changes) > 200 {
 		changes = changes[:200]
 	}
-	recent, err := core.Select[core.Event](t, "SELECT * FROM dlp_events WHERE endpoint_id=? ORDER BY occurred_at DESC LIMIT 50", endpoint.ID)
+	ofComputer := core.EventQuery{ByEndpoint: true, Endpoints: []string{endpoint.ID}}
+	recent, err := core.Events().Find(t, core.EventQuery{ByEndpoint: true, Endpoints: []string{endpoint.ID}, Limit: 50})
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +310,7 @@ func history(c *core.Ctx) (any, error) {
 	for i := range recent {
 		events = append(events, core.EventJSON(&recent[i], endpoint.Hostname, endpoint.Department))
 	}
-	total, err := core.Scalar[int](t, "SELECT count(*) FROM dlp_events WHERE endpoint_id=?", endpoint.ID)
+	total, err := core.Events().Count(t, ofComputer)
 	if err != nil {
 		return nil, err
 	}

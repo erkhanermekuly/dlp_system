@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -101,7 +102,11 @@ func breakGlass(args []string, app *core.App) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println("Account recovered; sessions revoked; operation audited.")
+	// PV-06: the head of information security is mailed about the recovery; the command waits for the letter.
+	if !core.MailIdle(30 * time.Second) {
+		fmt.Println("The letter to the head of information security is still being sent: check the mail server.")
+	}
+	fmt.Println("Account recovered; sessions revoked; operation audited; the head of information security notified.")
 	return nil
 }
 
@@ -195,8 +200,10 @@ func grants(app *core.App) error {
 		for _, table := range tables {
 			privileges := "SELECT, INSERT, UPDATE, DELETE"
 			switch table {
-			case "audit_log", "audit_seals":
+			case "audit_log", "audit_seals", "report_snapshots":
 				privileges = "SELECT, INSERT"
+			case "db_access_log":
+				privileges = "SELECT, INSERT, UPDATE" // the record of direct access is never deleted by the server (PV-03)
 			case "schema_version":
 				privileges = "SELECT" // the server only reads which migrations were applied
 			case "alembic_version":
@@ -213,8 +220,21 @@ func grants(app *core.App) error {
 		if exists, err := core.Scalar[string](t, "SELECT to_regprocedure('dlp_event_partitions(text)')::text"); err != nil || exists == "" {
 			return err
 		}
-		_, err = t.Exec("GRANT EXECUTE ON FUNCTION dlp_event_partitions(text) TO dlp_runtime")
-		return err
+		if _, err = t.Exec("GRANT EXECUTE ON FUNCTION dlp_event_partitions(text) TO dlp_runtime"); err != nil {
+			return err
+		}
+		// PV-03: the server sees the queries of other sessions only as a member of pg_read_all_stats. Granting it needs
+		// the right to grant that role; without it the sessions are still recorded, their queries are not.
+		_ = t.Savepoint(func() error {
+			_, err := t.Exec(`DO $$ BEGIN
+				IF pg_has_role(current_user, 'pg_read_all_stats', 'USAGE') OR (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) THEN
+					GRANT pg_read_all_stats TO dlp_runtime;
+				END IF;
+			EXCEPTION WHEN insufficient_privilege THEN NULL;
+			END $$`)
+			return err
+		})
+		return nil
 	})
 	if err != nil {
 		return err

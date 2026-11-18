@@ -117,7 +117,14 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 		HighMinutes          int `json:"high_minutes"`
 		MediumMinutes        int `json:"medium_minutes"`
 		LowMinutes           int `json:"low_minutes"`
-	}{d["offline_seconds"], d["delivery_grace_seconds"], d["backup_max_hours"], d["restore_max_days"], d["critical_minutes"], d["high_minutes"], d["medium_minutes"], d["low_minutes"]}
+		IncidentGroupMinutes int `json:"incident_group_minutes"`
+		WorkHoursEnabled     int `json:"work_hours_enabled"`
+		WorkDayStartMinute   int `json:"work_day_start_minute"`
+		WorkDayEndMinute     int `json:"work_day_end_minute"`
+		WorkDaysMask         int `json:"work_days_mask"`
+		WorkUTCOffsetMinutes int `json:"work_utc_offset_minutes"`
+	}{d["offline_seconds"], d["delivery_grace_seconds"], d["backup_max_hours"], d["restore_max_days"], d["critical_minutes"], d["high_minutes"], d["medium_minutes"], d["low_minutes"],
+		d["incident_group_minutes"], d["work_hours_enabled"], d["work_day_start_minute"], d["work_day_end_minute"], d["work_days_mask"], d["work_utc_offset_minutes"]}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
@@ -130,6 +137,13 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 	v.Range("high_minutes", body.HighMinutes, 15, 43200)
 	v.Range("medium_minutes", body.MediumMinutes, 15, 86400)
 	v.Range("low_minutes", body.LowMinutes, 15, 129600)
+	v.Range("incident_group_minutes", body.IncidentGroupMinutes, 5, 10080)
+	v.Range("work_hours_enabled", body.WorkHoursEnabled, 0, 1)
+	v.Range("work_day_start_minute", body.WorkDayStartMinute, 0, 1439)
+	v.Range("work_day_end_minute", body.WorkDayEndMinute, 1, 1440)
+	v.Range("work_days_mask", body.WorkDaysMask, 1, 127)
+	v.Range("work_utc_offset_minutes", body.WorkUTCOffsetMinutes, -720, 840)
+	v.That(body.WorkDayStartMinute < body.WorkDayEndMinute, "work_day_end_minute", "Рабочий день должен заканчиваться позже, чем начинается")
 	v.That(body.CriticalMinutes <= body.HighMinutes && body.HighMinutes <= body.MediumMinutes && body.MediumMinutes <= body.LowMinutes,
 		"", "Сроки расследования должны возрастать от critical к low")
 	if err := v.Err(); err != nil {

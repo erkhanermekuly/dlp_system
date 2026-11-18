@@ -1,20 +1,19 @@
 package core
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Screen recordings (special control, sessions on protected servers, recorded live viewings) are files, not
 // database rows: a recorded screen produces a few hundred megabytes a working day. Every file is sealed with
-// AES-256-GCM; the key (DLP_RECORDING_KEY or its key file, by default data/recordings.key) is kept apart from the
+// the authenticated encryption of the cryptographic module (AES-256-GCM with the built-in one); the key (DLP_RECORDING_KEY or its key file, by default data/recordings.key) is kept apart from the
 // recordings folder (DLP_RECORDINGS_DIR, by default data/recordings). The functions below are the whole interface
 // to the storage, so another backend can replace the folder later.
 
@@ -34,14 +33,9 @@ func recordingSealer() (cipher.AEAD, error) {
 	key, err := hex.DecodeString(strings.TrimSpace(string(secret)))
 	if err != nil || len(key) != 32 {
 		// A key given in another form is still a secret: derive the 32 bytes from it.
-		sum := sha256.Sum256(secret)
-		key = sum[:]
+		key = cryptomod.Sum(secret)
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
+	return cryptomod.Current().AEAD(key)
 }
 
 // RecordingPath resolves a storage key ("<order>/<day>/<frame>.bin", "live/<recording>/<seq>.bin") inside the
@@ -65,10 +59,7 @@ func PutRecording(key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return err
-	}
+	nonce := cryptomod.RandomBytes(aead.NonceSize())
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}

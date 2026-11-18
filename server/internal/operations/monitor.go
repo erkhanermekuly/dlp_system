@@ -178,9 +178,12 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 			capabilities[capability] = true
 		}
 		age := clock.Sub(lastSeen).Seconds()
-		if age > offline {
+		// DR-03: with working hours set, a computer switched off for the night or the weekend is not an alarm; the
+		// silence that counts is the part of it that fell in working hours.
+		if working := core.WorkingElapsed(config, lastSeen, clock).Seconds(); working > offline {
 			found.add(finding{key: "offline:" + e.ID, kind: "agent_offline", title: "Нет связи: " + e.Hostname, severity: "high", endpointID: &e.ID,
-				details: core.M{"last_seen": e.LastSeen, "seconds_since_heartbeat": int64(age)}})
+				details: core.M{"last_seen": e.LastSeen, "seconds_since_heartbeat": int64(age), "working_seconds_silent": int64(working),
+					"working_hours": config["work_hours_enabled"] == 1}})
 		}
 		scoped := []*core.ActivePolicy{}
 		for j := range publications {
@@ -280,9 +283,8 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 				details: core.M{"created_at": incident.CreatedAt, "target_minutes": minutes, "assignee": incident.Assignee}})
 		}
 	}
-	failures, err := core.Select[core.Event](t, `SELECT id, endpoint_id, event_type, received_at FROM dlp_events
-		WHERE event_type IN ('agent.queue_overflow', 'agent.inspection_overflow', 'agent.enforcement_failed', 'agent.policy_error', 'agent.watcher_error')
-		AND received_at>=? ORDER BY received_at DESC LIMIT 5000`, format(clock.Add(-time.Hour)))
+	failures, err := core.Events().Find(t, core.EventQuery{Types: []string{"agent.queue_overflow", "agent.inspection_overflow", "agent.enforcement_failed",
+		"agent.policy_error", "agent.watcher_error"}, ReceivedFrom: format(clock.Add(-time.Hour)), Order: core.LatestReceived, Limit: 5000})
 	if err != nil {
 		return nil, err
 	}
@@ -298,8 +300,8 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 	}
 	// Special control: the agent reports when screen recording is ordered but does not run (the capture helper
 	// could not start or ended) or when unsent pictures were dropped. Other capability reports are not alerts.
-	capability, err := core.Select[core.Event](t, `SELECT id, endpoint_id, event_type, received_at, details FROM dlp_events
-		WHERE event_type='agent.capability_error' AND received_at>=? ORDER BY received_at DESC LIMIT 2000`, format(clock.Add(-time.Hour)))
+	capability, err := core.Events().Find(t, core.EventQuery{Types: []string{"agent.capability_error"}, ReceivedFrom: format(clock.Add(-time.Hour)),
+		Order: core.LatestReceived, Limit: 2000})
 	if err != nil {
 		return nil, err
 	}

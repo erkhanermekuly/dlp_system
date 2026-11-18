@@ -148,7 +148,13 @@ def test_evidence_encryption_download_hold_and_rbac(client):
     with Session() as db:
         stored = db.get(Evidence, eid)
         assert stored.encrypted != blob and blob not in stored.encrypted
-    downloaded = client.get("/api/v1/evidence/" + eid + "/download")
+    # AC-04: evidence opens only with a reason, which the audit log keeps.
+    assert client.get("/api/v1/evidence/" + eid + "/download").status_code == 422
+    downloaded = client.get("/api/v1/evidence/" + eid + "/download", params={"reason": "Проверка по инциденту " + i["number"]})
+    assert downloaded.status_code == 200, downloaded.text
+    with Session() as db:
+        record = db.scalars(select(Audit).where(Audit.action == "evidence.downloaded", Audit.target == eid)).one()
+        assert record.details["reason"] == "Проверка по инциденту " + i["number"]
     assert downloaded.content == blob and downloaded.headers["x-content-sha256"] == hashlib.sha256(blob).hexdigest()
     assert (
         client.patch(
@@ -157,7 +163,7 @@ def test_evidence_encryption_download_hold_and_rbac(client):
         == 200
     )
     client.post("/api/v1/auth/logout")
-    assert client.get("/api/v1/evidence/" + eid + "/download").status_code == 401
+    assert client.get("/api/v1/evidence/" + eid + "/download", params={"reason": "after logout"}).status_code == 401
     assert client.get("/api/v1/incidents/" + i["id"] + "/evidence").status_code == 401
 
 
@@ -253,7 +259,7 @@ def test_retention_hold_protects_evidence(client):
     assert (
         client.post("/api/v1/settings/retention/purge", json={"confirmation": "DELETE_EXPIRED_DATA"}).status_code == 200
     )
-    assert client.get("/api/v1/evidence/" + eid + "/download").status_code == 200
+    assert client.get("/api/v1/evidence/" + eid + "/download", params={"reason": "after retention"}).status_code == 200
 
 
 def test_metrics_service_token(client, monkeypatch):

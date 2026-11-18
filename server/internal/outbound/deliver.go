@@ -3,8 +3,6 @@ package outbound
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +18,7 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Item is one thing to send.
@@ -35,7 +34,7 @@ type Item struct {
 
 // alarmActions are the audit records sent on the stream "alarms".
 var alarmActions = []string{"watch.session_unrecorded", "watch.session_lost", "watch.session_started", "watch.approved", "watch.ended",
-	"rbac.single_role", "audit.integrity_failed"}
+	"rbac.single_role", "audit.integrity_failed", "db.direct_access", "db.audit_disabled", "auth.break_glass", "user.emergency_changed"}
 
 var alarmTitle = map[string]string{
 	"watch.session_unrecorded": "Вход на сервер мимо записи",
@@ -45,9 +44,26 @@ var alarmTitle = map[string]string{
 	"watch.ended":              "Особый контроль снят",
 	"rbac.single_role":         "Роли сведены к одной",
 	"audit.integrity_failed":   "Нарушена целостность журнала аудита",
+	"db.direct_access":         "Прямое обращение к базе данных в обход системы",
+	"db.audit_disabled":        "Отключено наблюдение за базой данных",
+	"auth.break_glass":         "Аварийное восстановление учётной записи",
+	"user.emergency_changed":   "Изменён признак аварийной учётной записи",
+	emergencyAlarm:             "Действие аварийной учётной записи",
 }
 
-var alarmSeverity = map[string]string{"watch.session_unrecorded": "high", "watch.session_lost": "high", "audit.integrity_failed": "critical"}
+var alarmSeverity = map[string]string{"watch.session_unrecorded": "high", "watch.session_lost": "high", "audit.integrity_failed": "critical",
+	"db.direct_access": "high", "db.audit_disabled": "critical", "auth.break_glass": "critical", "user.emergency_changed": "high", emergencyAlarm: "critical"}
+
+// emergencyAlarm names the alarm about any record written on behalf of an emergency account (PV-06).
+const emergencyAlarm = "emergency.action"
+
+// isAlarm tells whether an audit record goes on the stream "alarms", and under which name.
+func isAlarm(action string, details any) (string, bool) {
+	if marked, ok := details.(map[string]any); ok && marked["emergency_account"] == true {
+		return emergencyAlarm, true
+	}
+	return action, slices.Contains(alarmActions, action)
+}
 
 var severityRank = map[string]int{"low": 0, "medium": 1, "high": 2, "critical": 3}
 
@@ -117,24 +133,23 @@ func collect(t *core.Tx, target *Target, settle time.Duration) (items []Item, ne
 				items = append(items, Item{Stream: "audit", Kind: r.Action, ID: r.ID, At: parse(r.CreatedAt), Severity: "low",
 					Title: r.Action, Fields: fields})
 			}
-			if want("alarms") && slices.Contains(alarmActions, r.Action) && !want("audit") {
-				severity := alarmSeverity[r.Action]
+			if alarm, is := isAlarm(r.Action, details); want("alarms") && is && !want("audit") {
+				severity := alarmSeverity[alarm]
 				if severity == "" {
 					severity = "medium"
 				}
-				items = append(items, Item{Stream: "alarms", Kind: r.Action, ID: r.ID, At: parse(r.CreatedAt), Severity: severity,
-					Title: alarmTitle[r.Action], Fields: fields})
+				items = append(items, Item{Stream: "alarms", Kind: alarm, ID: r.ID, At: parse(r.CreatedAt), Severity: severity,
+					Title: alarmTitle[alarm], Fields: fields})
 			}
 		}
 	}
 	if want("events") {
-		type row struct {
-			core.Event
-			Hostname *string `db:"hostname"`
+		rows, err := core.Events().Find(t, core.EventQuery{After: &core.EventCursor{At: target.CursorEventAt, ID: target.CursorEventID},
+			ReceivedUntil: horizon, Order: core.ReceivedOrder, Limit: batch})
+		if err != nil {
+			return nil, next, err
 		}
-		rows, err := core.Select[row](t, `SELECT d.*, e.hostname AS hostname FROM dlp_events d LEFT JOIN endpoints e ON e.id=d.endpoint_id
-			WHERE (d.received_at>? OR (d.received_at=? AND d.id>?)) AND d.received_at<=? ORDER BY d.received_at, d.id LIMIT `+strconv.Itoa(batch),
-			target.CursorEventAt, target.CursorEventAt, target.CursorEventID, horizon)
+		devices, err := core.EventDevices(t, rows)
 		if err != nil {
 			return nil, next, err
 		}
@@ -148,7 +163,7 @@ func collect(t *core.Tx, target *Target, settle time.Duration) (items []Item, ne
 				severity = "low"
 			}
 			items = append(items, Item{Stream: "events", Kind: r.EventType, ID: r.ID, At: parse(r.OccurredAt), Severity: severity,
-				Title: r.EventType, Fields: core.M{"hostname": deref(r.Hostname), "endpoint_id": r.EndpointID, "username": r.Username,
+				Title: r.EventType, Fields: core.M{"hostname": devices[r.EndpointID].Hostname, "endpoint_id": r.EndpointID, "username": r.Username,
 					"outcome": r.Outcome, "received_at": r.ReceivedAt, "details": details, "matches": matches}})
 		}
 	}
@@ -302,7 +317,7 @@ func itemJSON(item Item) core.M {
 
 // Signature is the value of X-DLP-Signature: HMAC-SHA256 of "timestamp.body" with the signing key.
 func Signature(secret, timestamp string, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
+	mac := cryptomod.NewMAC([]byte(secret))
 	mac.Write([]byte(timestamp + "."))
 	mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))

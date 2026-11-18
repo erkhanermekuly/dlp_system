@@ -3,7 +3,6 @@
 package collector
 
 import (
-	"crypto/sha1"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"universitydlp/internal/cryptomod"
 )
 
 // Formats are the log formats ParseLine understands.
@@ -36,10 +37,7 @@ var namespaceURL = [16]byte{0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80
 // version 5). The same line always gets the same identifier, so a line delivered twice - also by the
 // collector of release 0.5.0 - is recognised by the server as a duplicate.
 func EventID(source string) string {
-	hash := sha1.New()
-	hash.Write(namespaceURL[:])
-	hash.Write([]byte(source))
-	sum := hash.Sum(nil)[:16]
+	sum := cryptomod.NameUUIDDigest(namespaceURL[:], source)
 	sum[6] = sum[6]&0x0f | 0x50
 	sum[8] = sum[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])

@@ -1,13 +1,13 @@
 package live
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // A recorded viewing for the demo fixture ("dlp-server seed-demo"): about a minute of the screen of DEMO-PC-005
@@ -57,7 +57,7 @@ func seedDemo(t *core.Tx, _ *core.App) error {
 				return err
 			}
 		}
-		sum := sha256.Sum256(picture)
+		sum := cryptomod.Sum(picture)
 		if _, err := t.Exec(`INSERT INTO live_recording_frames (recording_id, seq, at_ms, captured_at, state, process, window_title, width, height, monitor, monitors, size, sha256, storage_key)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)`, id, seq, at.Sub(started).Milliseconds(), core.Stamp(at), state, process, title,
 			core.DemoWidth, core.DemoHeight, len(picture), hex.EncodeToString(sum[:]), key); err != nil {

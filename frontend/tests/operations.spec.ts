@@ -66,8 +66,12 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await incident.getByRole('button', { name: 'Добавить доказательство' }).click();
   await expect(incident.getByText(filename, { exact: true })).toBeVisible();
   await incident.getByRole('checkbox', { name: 'Запрет автоудаления' }).last().check();
+  // AC-04: evidence opens with a reason, asked in a dialog
+  await incident.getByRole('button', { name: 'Скачать…' }).last().click();
+  const reason = page.getByRole('dialog', { name: 'Основание просмотра доказательства' });
+  await reason.getByLabel('Основание').fill('Проверка доказательства браузерным сценарием');
   const evidence = page.waitForEvent('download');
-  await incident.getByRole('link', { name: 'Скачать' }).last().click();
+  await reason.getByRole('button', { name: 'Скачать' }).click();
   expect((await evidence).suggestedFilename()).toBe(filename);
   await incident.getByRole('button', { name: 'Закрыть' }).click();
 

@@ -2,13 +2,6 @@ package core
 
 import (
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/binary"
@@ -25,12 +18,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"golang.org/x/crypto/argon2"
+	"universitydlp/internal/cryptomod"
 )
 
 // Formats in this file are the ones release 0.5.0 wrote to disk and to the database, so an existing
 // installation keeps its passwords, MFA secrets, encrypted evidence and audit chain:
 // Argon2id in PHC form, Fernet tokens (AES-128-CBC + HMAC-SHA256), RFC 6238 codes, HMAC-SHA256 audit seals.
+// The algorithms themselves are those of the cryptographic module in force (internal/cryptomod, ТЗ SC-07).
 
 const timeLayout = "2006-01-02T15:04:05.000000+00:00"
 
@@ -52,9 +46,7 @@ func ParseTime(value string) (time.Time, error) {
 // UID is a random UUID (version 4).
 func UID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err)
-	}
+	cryptomod.Read(b[:])
 	b[6] = b[6]&0x0f | 0x40
 	b[8] = b[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -79,28 +71,19 @@ func IsUUID(value string) bool {
 
 // Digest is the SHA-256 of a secret in hex: tokens are stored only in this form.
 func Digest(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
+	return hex.EncodeToString(cryptomod.Sum([]byte(value)))
 }
 
 // Token is a URL-safe random secret of n bytes.
 func Token(n int) string {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
+	return base64.RawURLEncoding.EncodeToString(cryptomod.RandomBytes(n))
 }
 
 // SameText compares two secrets in constant time.
-func SameText(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func SameText(a, b string) bool { return cryptomod.Equal([]byte(a), []byte(b)) }
 
-// HMACHex is HMAC-SHA256 in hex.
-func HMACHex(key, message []byte) string {
-	mac := hmac.New(sha256.New, key)
-	mac.Write(message)
-	return hex.EncodeToString(mac.Sum(nil))
-}
+// HMACHex is the keyed integrity (HMAC-SHA256 with the built-in module) in hex.
+func HMACHex(key, message []byte) string { return hex.EncodeToString(cryptomod.MAC(key, message)) }
 
 // ---- canonical JSON ----
 
@@ -210,10 +193,7 @@ func keyFile(path string, fernet bool) ([]byte, error) {
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
-		fresh := make([]byte, 32)
-		if _, err := rand.Read(fresh); err != nil {
-			return nil, err
-		}
+		fresh := cryptomod.RandomBytes(32)
 		content := hex.EncodeToString(fresh)
 		if fernet {
 			content = base64.URLEncoding.EncodeToString(fresh)
@@ -247,119 +227,24 @@ func MFAKey() ([]byte, error) {
 func EvidenceKey() ([]byte, error) { return SecretKey("DLP_EVIDENCE_KEY", "evidence.key", true) }
 func AuditKey() ([]byte, error)    { return SecretKey("DLP_AUDIT_KEY", "audit.key", false) }
 
-// ---- Fernet ----
-
-var errFernet = errors.New("зашифрованное значение повреждено или ключ не подходит")
-
-func fernetKeys(key []byte) (signing, encryption []byte, err error) {
-	text := strings.TrimSpace(string(key))
-	raw, err := base64.URLEncoding.DecodeString(text)
-	if err != nil {
-		raw, err = base64.RawURLEncoding.DecodeString(strings.TrimRight(text, "="))
-	}
-	if err != nil || len(raw) != 32 {
-		return nil, nil, errors.New("ключ шифрования должен быть 32 байтами в base64url")
-	}
-	return raw[:16], raw[16:], nil
-}
+// ---- encryption of stored values (Fernet tokens, see cryptomod) ----
 
 // Encrypt returns a Fernet token for data.
-func Encrypt(key, data []byte) ([]byte, error) {
-	signing, encryption, err := fernetKeys(key)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(encryption)
-	if err != nil {
-		return nil, err
-	}
-	padding := aes.BlockSize - len(data)%aes.BlockSize
-	padded := append(append([]byte{}, data...), bytes.Repeat([]byte{byte(padding)}, padding)...)
-	token := make([]byte, 25, 25+len(padded)+32)
-	token[0] = 0x80
-	binary.BigEndian.PutUint64(token[1:9], uint64(time.Now().Unix()))
-	if _, err := rand.Read(token[9:25]); err != nil {
-		return nil, err
-	}
-	encrypted := make([]byte, len(padded))
-	cipher.NewCBCEncrypter(block, token[9:25]).CryptBlocks(encrypted, padded)
-	token = append(token, encrypted...)
-	mac := hmac.New(sha256.New, signing)
-	mac.Write(token)
-	token = mac.Sum(token)
-	out := make([]byte, base64.URLEncoding.EncodedLen(len(token)))
-	base64.URLEncoding.Encode(out, token)
-	return out, nil
-}
+func Encrypt(key, data []byte) ([]byte, error) { return cryptomod.FernetEncrypt(key, data) }
 
 // Decrypt opens a Fernet token.
-func Decrypt(key, token []byte) ([]byte, error) {
-	signing, encryption, err := fernetKeys(key)
-	if err != nil {
-		return nil, err
-	}
-	raw := make([]byte, base64.URLEncoding.DecodedLen(len(token)))
-	n, err := base64.URLEncoding.Decode(raw, bytes.TrimSpace(token))
-	if err != nil {
-		return nil, errFernet
-	}
-	raw = raw[:n]
-	if len(raw) < 25+aes.BlockSize+32 || raw[0] != 0x80 || (len(raw)-25-32)%aes.BlockSize != 0 {
-		return nil, errFernet
-	}
-	body, sum := raw[:len(raw)-32], raw[len(raw)-32:]
-	mac := hmac.New(sha256.New, signing)
-	mac.Write(body)
-	if !hmac.Equal(mac.Sum(nil), sum) {
-		return nil, errFernet
-	}
-	block, err := aes.NewCipher(encryption)
-	if err != nil {
-		return nil, err
-	}
-	plain := make([]byte, len(body)-25)
-	cipher.NewCBCDecrypter(block, body[9:25]).CryptBlocks(plain, body[25:])
-	padding := int(plain[len(plain)-1])
-	if padding == 0 || padding > aes.BlockSize || padding > len(plain) {
-		return nil, errFernet
-	}
-	return plain[:len(plain)-padding], nil
-}
+func Decrypt(key, token []byte) ([]byte, error) { return cryptomod.FernetDecrypt(key, token) }
 
 // ---- passwords ----
 
-// HashPassword returns an Argon2id hash in PHC form (64 MiB, 3 passes, 4 lanes).
+// HashPassword returns the stored form of a password (Argon2id in PHC form with the built-in module).
 func HashPassword(password string) string {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		panic(err)
-	}
-	const memory, passes, lanes = 65536, 3, 4
-	sum := argon2.IDKey([]byte(password), salt, passes, memory, lanes, 32)
-	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", memory, passes, lanes, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(sum))
+	return cryptomod.Current().HashPassword(password, cryptomod.RandomBytes(16))
 }
 
-// VerifyPassword checks a password against a stored Argon2id hash.
+// VerifyPassword checks a password against its stored form.
 func VerifyPassword(password, stored string) bool {
-	parts := strings.Split(stored, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
-		return false
-	}
-	var memory, passes uint32
-	var lanes uint8
-	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &passes, &lanes); err != nil || memory > 1<<21 || passes > 16 || lanes == 0 {
-		return false
-	}
-	salt, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(parts[4], "="))
-	if err != nil {
-		return false
-	}
-	want, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(parts[5], "="))
-	if err != nil || len(want) == 0 {
-		return false
-	}
-	got := argon2.IDKey([]byte(password), salt, passes, memory, lanes, uint32(len(want)))
-	return subtle.ConstantTimeCompare(got, want) == 1
+	return cryptomod.Current().VerifyPassword(password, stored)
 }
 
 // ---- one-time codes (RFC 6238: SHA-1, 6 digits, 30 seconds) ----
@@ -368,11 +253,7 @@ var base32Secret = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // NewTOTPSecret returns a fresh shared secret in base32.
 func NewTOTPSecret() string {
-	raw := make([]byte, 20)
-	if _, err := rand.Read(raw); err != nil {
-		panic(err)
-	}
-	return base32Secret.EncodeToString(raw)
+	return base32Secret.EncodeToString(cryptomod.RandomBytes(20))
 }
 
 // TOTP is the code of a secret for a moment.
@@ -383,7 +264,7 @@ func TOTP(secret string, moment time.Time) (string, error) {
 	}
 	var counter [8]byte
 	binary.BigEndian.PutUint64(counter[:], uint64(moment.Unix()/30))
-	mac := hmac.New(sha1.New, key)
+	mac := cryptomod.Current().OneTimeCode(key)
 	mac.Write(counter[:])
 	sum := mac.Sum(nil)
 	offset := sum[len(sum)-1] & 0x0f
@@ -411,4 +292,17 @@ func Truncate(text string, n int) string {
 		return text
 	}
 	return string([]rune(text)[:n])
+}
+
+// SelectCryptoProvider applies DLP_CRYPTO_PROVIDER: the cryptographic module the server works with (ТЗ SC-07).
+func SelectCryptoProvider() error { return cryptomod.Select() }
+
+// CryptoDescription says which module is in force and which algorithm serves each purpose (diagnostics).
+func CryptoDescription() M {
+	provider := cryptomod.Current()
+	algorithms := M{}
+	for purpose, algorithm := range provider.Algorithms() {
+		algorithms[purpose] = algorithm
+	}
+	return M{"provider": provider.Name(), "algorithms": algorithms}
 }

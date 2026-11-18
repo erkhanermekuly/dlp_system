@@ -35,6 +35,8 @@ export function DiagnosticsPage() {
                 [tr("Версия сервера"), data.version],
                 [tr("Целевая версия агента"), data.agent_target_version],
                 [tr("База данных"), data.database],
+                [tr("Хранилище событий"), data.event_store === 'sql' ? tr("База данных сервера (за интерфейсом, AR-04)") : data.event_store],
+                [tr("Криптографический модуль"), data.crypto ? `${data.crypto.provider === 'builtin' ? tr("встроенный") : data.crypto.provider} · ${data.crypto.algorithms?.encryption ?? ''}, ${data.crypto.algorithms?.signatures ?? ''}` : '—'],
                 [tr("Двухфакторная аутентификация"), data.mfa_mode === 'off' ? tr("Выключена на этом сервере") : data.mfa_required ? tr("Обязательна для администраторов") : tr("Не обязательна")],
                 [tr("Защищённые cookie"), data.secure_cookies ? tr("Включены") : tr("Выключены (локальный HTTP)")],
                 [tr("Устройств"), formatNumber(data.counts.endpoints)],
