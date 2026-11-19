@@ -21,7 +21,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app)(\.[a-z_]+)+$`)
+var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device)(\.[a-z_]+)+$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {

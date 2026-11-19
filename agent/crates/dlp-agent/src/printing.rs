@@ -43,7 +43,7 @@ pub struct Printed {
 }
 
 /// The text of an XML element or attribute with its entities replaced.
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
@@ -81,7 +81,7 @@ fn unescape(text: &str) -> String {
 }
 
 /// The content of the first element `name` («<Param2>…</Param2>»; an empty element gives an empty text).
-fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}");
     let mut from = 0;
     while let Some(found) = xml[from..].find(&open) {
@@ -102,7 +102,7 @@ fn element<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The value of an attribute of the first element `name`.
-fn attribute<'a>(xml: &'a str, name: &str, attribute: &str) -> Option<&'a str> {
+pub(crate) fn attribute<'a>(xml: &'a str, name: &str, attribute: &str) -> Option<&'a str> {
     let open = format!("<{name} ");
     let start = xml.find(&open)? + open.len();
     let tag = &xml[start..start + xml[start..].find('>')?];
@@ -257,6 +257,8 @@ pub fn show(journal: &dyn Journal) -> i32 {
 
 #[cfg(windows)]
 pub use windows_journal::WindowsJournal;
+#[cfg(windows)]
+pub(crate) use windows_journal::read_channel;
 
 #[cfg(windows)]
 mod windows_journal {
@@ -327,7 +329,7 @@ mod windows_journal {
     }
 
     /// The events of a journal of this computer as XML.
-    pub(super) fn read_channel(channel: &str, query: &str, newest_first: bool, limit: usize) -> Result<Vec<String>, String> {
+    pub(crate) fn read_channel(channel: &str, query: &str, newest_first: bool, limit: usize) -> Result<Vec<String>, String> {
         let direction = if newest_first { EvtQueryReverseDirection.0 } else { EvtQueryForwardDirection.0 };
         // SAFETY: the result set and every event handle are closed by their guards.
         unsafe {

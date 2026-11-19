@@ -91,6 +91,8 @@ struct Agent {
     watch_sessions: Arc<dlp_watch::SessionState>,
     tamper: Arc<TamperWatch>,
     user: Arc<RwLock<String>>,
+    /// PV-07: the privileged accounts whose commands are registered, as the server names them with the policies.
+    command_accounts: crate::commands::Accounts,
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
@@ -185,6 +187,8 @@ impl Agent {
         if let Err(error) = self.watch_sessions.set_policy(answer.get("sessions").and_then(dlp_watch::SessionPolicy::parse), now) {
             log::warn!("The policy of server sessions was not cached ({})", error.kind());
         }
+        // PV-07: whose commands are registered (an empty list stops the reading of the journals).
+        *self.command_accounts.write().unwrap_or_else(|e| e.into_inner()) = crate::commands::parse_accounts(&answer);
         // Self-protection: the hash of the uninstall password and the permission of the console, kept so that
         // «--stop» and «--unlock» can check them on the computer without the server (SP-01, AG-08).
         dlp_protect::gate::cache(answer.get("protection"), &self.root);
@@ -276,6 +280,10 @@ impl Agent {
             capabilities.push("user.notice".into());
         }
         capabilities.extend(["removable.write.audit".to_string(), "file.quarantine".to_string(), "media.eject".to_string()]);
+        // US-08 and PV-07: phones, Bluetooth and disc drives; commands of privileged accounts.
+        if cfg!(windows) {
+            capabilities.extend(["device.audit".to_string(), "command.audit".to_string()]);
+        }
         if extension {
             capabilities.push("web.upload".into());
         }
@@ -425,6 +433,19 @@ pub fn run(stop: StopToken) {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("volume-scan", Box::new(move || channels.run_volume_scan(&stop)));
     }
+    // US-08: phones, Bluetooth and disc drives that come and go.
+    #[cfg(windows)]
+    {
+        let (emit, stop) = (emit.clone(), stop.clone());
+        start("devices", Box::new(move || dlp_media::devices::run(&dlp_media::devices::WindowsDevices, emit, &stop)));
+    }
+    // PV-07: commands of PowerShell and of the command line of privileged accounts.
+    let command_accounts: crate::commands::Accounts = Arc::new(RwLock::new(Vec::new()));
+    #[cfg(windows)]
+    {
+        let (root, accounts, emit, stop) = (root.clone(), command_accounts.clone(), emit.clone(), stop.clone());
+        start("commands", Box::new(move || crate::commands::run(root, Arc::new(crate::commands::WindowsJournals), accounts, emit, &stop)));
+    }
     // PR-01: printed documents, from the journal of the print service; under special control a print asks for a
     // frame (WT-03).
     #[cfg(windows)]
@@ -511,6 +532,7 @@ pub fn run(stop: StopToken) {
         watch_sessions,
         tamper,
         user,
+        command_accounts,
         can_watch,
         https,
         last_purge: None,

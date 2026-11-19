@@ -484,6 +484,7 @@ impl Channels {
 
     // ---- folders chosen at installation ----
 
+    // FL-03: a watched folder may be a network share («\\server\share» in DLP_WATCH_DIRECTORIES); its events say so.
     fn on_file_event(&self, event: FileEvent) {
         if let FileEvent::Overflow = event {
             (self.emit)("agent.watcher_error", json!({"reason": "filesystem_watcher_overflow"}), None);
@@ -497,7 +498,8 @@ impl Channels {
             FileEvent::Modified(path) => ("file.modified", path),
             FileEvent::Deleted(path) => ("file.deleted", path),
             FileEvent::Renamed { from, to } => {
-                (self.emit)("file.renamed", json!({"path": to.to_string_lossy(), "old_path": from.to_string_lossy(), "enforcement_status": "audit"}), None);
+                let network = network_share(&to.to_string_lossy());
+                (self.emit)("file.renamed", json!({"path": to.to_string_lossy(), "old_path": from.to_string_lossy(), "enforcement_status": "audit", "network_share": network}), None);
                 return;
             }
             FileEvent::Overflow => return,
@@ -509,7 +511,7 @@ impl Channels {
         let name = path.to_string_lossy();
         // A save raises several notifications: the burst is reported once and the file inspected once.
         if self.debouncer.should_report(event_type, &name, clock::ticks()) {
-            (self.emit)(event_type, json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit"}), None);
+            (self.emit)(event_type, json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit", "network_share": network_share(&name)}), None);
         }
         if event_type != "file.deleted" {
             self.queue_inspection(event_type, path);
@@ -849,5 +851,24 @@ mod tests {
         assert_eq!(blocked[0]["enforcement_mechanism"], "agent.removable.eject");
         assert_eq!(stand.of("usb.access_requested").len(), 1);
         assert!(stand.channels.waits_for_access() && stand.channels.has_taken_lab() && !stand.channels.has_volumes());
+    }
+}
+
+/// A path of a network share: «\\server\share\…» or «\\?\UNC\server\share\…» (FL-03).
+pub(crate) fn network_share(path: &str) -> bool {
+    let path = path.replace('/', "\\");
+    (path.starts_with(r"\\") && !path.starts_with(r"\\?\") && !path.starts_with(r"\\.\")) || path.to_ascii_uppercase().starts_with(r"\\?\UNC\")
+}
+
+#[cfg(test)]
+mod network_tests {
+    #[test]
+    fn network_shares_are_told_from_local_folders() {
+        assert!(super::network_share(r"\\nas\data\отчёт.xlsx"));
+        assert!(super::network_share(r"\\?\UNC\nas\data\a.txt"));
+        assert!(super::network_share("//nas/data/a.txt"));
+        assert!(!super::network_share(r"C:\Docs\a.txt"));
+        assert!(!super::network_share(r"\\?\C:\Docs\a.txt"));
+        assert!(!super::network_share(r"\\.\PhysicalDrive0"));
     }
 }

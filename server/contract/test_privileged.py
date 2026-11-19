@@ -88,3 +88,29 @@ def test_retention_periods_of_the_pilot_by_default_and_a_field_left_out_keeps_it
     finally:
         keys = ("events_days", "evidence_days", "notifications_days")
         assert client.put("/api/v1/settings/retention", json={k: before[k] for k in keys}).status_code == 200
+
+
+def test_agents_learn_whose_commands_to_register_and_send_commands_and_devices(client):
+    """PV-07 and US-08: the agent receives the privileged accounts with its policies and sends their commands; phones,
+    Bluetooth devices and disc drives that come and go are events too."""
+    account = "pv.cmd-" + uuid4().hex[:6]
+    added = client.post("/api/v1/privileged-accounts", json={"account": account}).json()
+    identity, headers, _ = make_agent(client)
+    try:
+        answer = client.get("/api/v1/agents/policy", headers=headers).json()
+        assert account in answer["commands"]["accounts"], answer.get("commands")
+        assert client.post("/api/v1/agents/heartbeat", headers=headers, json={"capabilities": ["usb.audit", "device.audit", "command.audit"]}).status_code == 200
+        assert {"device.audit", "command.audit"} <= set(client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()["capabilities"])
+        events = [
+            {"event_id": str(uuid4()), "event_type": "command.executed", "occurred_at": now(), "username": "KAZTBU\\" + account,
+             "details": {"shell": "powershell", "command": "Get-ADUser -Filter *", "account": "KAZTBU\\" + account}},
+            {"event_id": str(uuid4()), "event_type": "device.connected", "occurred_at": now(), "username": "",
+             "details": {"device_kind": "phone", "device_name": "Galaxy S26", "device_id": "SWD\WPDBUSENUM\X"}},
+        ]
+        r = client.post("/api/v1/agents/events:batch", headers=headers, json={"events": events})
+        assert r.status_code == 200 and len(r.json()["accepted"]) == 2, r.text
+        found = client.get("/api/v1/events", params={"endpoint_id": identity["endpoint_id"]}).json()
+        types = {e["event_type"] for e in (found["items"] if isinstance(found, dict) else found)}
+        assert {"command.executed", "device.connected"} <= types, types
+    finally:
+        client.post(f"/api/v1/privileged-accounts/{added['id']}/remove", json={"reason": "Конец проверки"})

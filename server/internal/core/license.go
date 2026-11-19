@@ -40,7 +40,9 @@ const licenseSetting = "license"
 func LicenseKeyConfigured() bool { return strings.TrimSpace(os.Getenv("DLP_LICENSE_PUBLIC_KEY")) != "" }
 
 // LicenseRequired tells whether this build refuses to register agents without a valid licence.
-func LicenseRequired() bool { return strings.EqualFold(strings.TrimSpace(os.Getenv("DLP_LICENSE_REQUIRED")), "true") }
+func LicenseRequired() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("DLP_LICENSE_REQUIRED")), "true")
+}
 
 // VerifyLicense checks the signature of a licence file and reads it.
 func VerifyLicense(text string) (*License, error) {

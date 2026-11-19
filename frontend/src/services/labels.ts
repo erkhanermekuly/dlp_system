@@ -63,6 +63,8 @@ export const channelLabel: Record<string, string> = {
   email: tr("Электронная почта"),
   print: tr("Печать"),
   app: tr("Программы и мессенджеры"),
+  command: tr("Команды администраторов"),
+  device: tr("Телефоны, Bluetooth, диски"),
   agent: tr("Агент"),
 };
 
@@ -257,6 +259,9 @@ export const eventTypeLabel: Record<string, string> = {
   'app.launched': tr("Запуск программы"),
   'app.file_transfer': tr("Передача файла в мессенджере"),
   'print.document': tr("Печать документа"),
+  'command.executed': tr("Команда привилегированной учётной записи"),
+  'device.connected': tr("Подключено устройство: телефон, Bluetooth или привод дисков"),
+  'device.disconnected': tr("Отключено устройство: телефон, Bluetooth или привод дисков"),
   'agent.stop_authorized': tr("Агент остановлен или удалён с разрешения"),
   'agent.tamper.stopped': tr("Служба агента остановлена без разрешения"),
   'agent.tamper.killed': tr("Процесс агента завершён без разрешения"),
@@ -478,6 +483,9 @@ const programName = (details: Record<string, unknown>) => applicationLabel[Strin
  * What an event of the channel «app» or an authorised stop of the agent says, in the words of the console: the
  * program, what the agent did about it, the file a messenger sent.
  */
+const commandShellLabel: Record<string, string> = { powershell: 'PowerShell', cmd: tr("Командная строка"), process: tr("Программа из командной строки") };
+const deviceKindLabel: Record<string, string> = { phone: tr("Телефон или портативное устройство"), bluetooth: 'Bluetooth', optical: tr("Привод дисков") };
+
 export function eventFacts(type: string, details: Record<string, unknown>): [string, string][] {
   const rows: [string, string][] = [];
   const add = (label: string, value: unknown) => {
@@ -498,6 +506,22 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     add(tr("С компьютера"), details?.client);
     add(tr("Порт принтера"), details?.port);
     add(tr("Номер задания"), details?.job_id);
+    return rows;
+  }
+  if (type === 'command.executed') {
+    // PV-07: a command of PowerShell or of the command line of a privileged account; passwords in it are masked.
+    add(tr("Оболочка"), commandShellLabel[String(details?.shell)] ?? details?.shell);
+    add(tr("Команда"), details?.command);
+    add(tr("Программа"), details?.program);
+    add(tr("Запущена из"), details?.parent_program);
+    add(tr("Учётная запись"), details?.account);
+    return rows;
+  }
+  if (type === 'device.connected' || type === 'device.disconnected') {
+    // US-08: a phone, a Bluetooth device (paired or removed) or a disc drive.
+    add(tr("Устройство"), deviceKindLabel[String(details?.device_kind)] ?? details?.device_kind);
+    add(tr("Название"), details?.device_name);
+    add(tr("Идентификатор"), details?.device_id);
     return rows;
   }
   if (!type.startsWith('app.')) return rows;

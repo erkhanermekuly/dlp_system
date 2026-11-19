@@ -286,6 +286,8 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 // Capabilities an agent may report, 40 at most. "file.quarantine": the agent can take a file off a removable medium
 // into its quarantine; what happened to each file is still judged per event (see Ingest).
 var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true,
+	// phones, Bluetooth and disc drives that come and go (US-08); commands of privileged accounts (PV-07)
+	"device.audit": true, "command.audit": true,
 	// search for data at rest (DS-01); the key of the client certificate in the TPM or in software (AG-02, AG-03)
 	"discovery.scan": true, "mtls.tpm": true, "mtls.software": true,
 	// self-protection of the agent, its hardened service descriptor and the service that watches over it (SP-01 … SP-04, AG-08)

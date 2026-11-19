@@ -2,10 +2,10 @@ package inspect
 
 import (
 	"archive/tar"
-	"fmt"
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"

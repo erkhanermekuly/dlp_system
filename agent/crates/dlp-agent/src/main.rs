@@ -13,10 +13,13 @@
 //! * `--idle-probe` — started by the service inside the session of the person: tells, by its exit code, how long
 //!   ago they last touched the keyboard or the mouse (the search for data at rest waits while they work);
 //! * `--print-journal` — the last printed documents as the agent reads them from the journal of the print service;
+//! * `--devices` — the phones, Bluetooth devices and disc drives present now (US-08);
+//! * `--commands-journal` — the last commands the agent finds in the journals of PowerShell and of security (PV-07);
 //! * `--self-test`, `--test-notice`, `--version` — checks an administrator runs on a workstation.
 
 mod channels;
 mod exchange;
+mod commands;
 mod extension_watch;
 mod files;
 mod printing;
@@ -124,6 +127,63 @@ fn print_journal() -> i32 {
     printing::show(&printing::WindowsJournal)
 }
 
+/// `dlp-agent --devices`: the devices of the watched classes present now (a check for the installer).
+#[cfg(windows)]
+fn devices() -> i32 {
+    use dlp_media::devices::DeviceSource;
+    match dlp_media::devices::WindowsDevices.present() {
+        Ok(found) => {
+            for device in found.into_iter().filter(dlp_media::devices::watched) {
+                println!("{}	{}	{}", dlp_media::devices::kind(&device.class).unwrap_or("other"), device.name, device.id);
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("dlp-agent: {error}");
+            1
+        }
+    }
+}
+
+/// `dlp-agent --commands-journal`: the last commands in the journals, as the agent reads them (a check for the installer).
+#[cfg(windows)]
+fn commands_journal() -> i32 {
+    use commands::Journals;
+    let journals = commands::WindowsJournals;
+    let mut code = 0;
+    for (channel, query) in [(commands::POWERSHELL, "*[System[(EventID=4104)]]"), (commands::SECURITY, "*[System[(EventID=4688)]]")] {
+        match journals.read(channel, query, true, 20) {
+            Ok(events) => {
+                let found: Vec<_> = events.iter().filter_map(|xml| commands::parse(xml)).take(5).collect();
+                if found.is_empty() {
+                    println!("{channel}: no commands");
+                }
+                for command in found {
+                    let user = if command.user.starts_with("S-1-") { journals.account(&command.user).unwrap_or_else(|| command.user.clone()) } else { command.user.clone() };
+                    println!("{}", commands::details(&command, &user));
+                }
+            }
+            Err(error) => {
+                eprintln!("{channel}: {error}");
+                code = 1;
+            }
+        }
+    }
+    code
+}
+
+#[cfg(not(windows))]
+fn devices() -> i32 {
+    eprintln!("dlp-agent: devices are listed on Windows only");
+    2
+}
+
+#[cfg(not(windows))]
+fn commands_journal() -> i32 {
+    eprintln!("dlp-agent: the journals of commands are read on Windows only");
+    2
+}
+
 #[cfg(not(windows))]
 fn print_journal() -> i32 {
     eprintln!("dlp-agent: the print journal is read on Windows only");
@@ -151,6 +211,8 @@ fn main() {
         },
         Some("--ocr-image") => dlp_content::ocr::serve_stdin(),
         Some("--print-journal") => print_journal(),
+        Some("--devices") => devices(),
+        Some("--commands-journal") => commands_journal(),
         Some("--self-test") => selftest::run(),
         Some("--test-notice") => test_notice(),
         Some("--version") => {

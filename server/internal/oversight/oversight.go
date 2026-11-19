@@ -9,6 +9,7 @@ package oversight
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"universitydlp/internal/core"
@@ -16,6 +17,23 @@ import (
 
 func init() {
 	core.RegisterModule(core.Module{Name: "oversight", Routes: register, Background: background})
+	core.RegisterAgentPolicyPart(commandAccounts)
+}
+
+// commandAccounts tells agents whose commands of PowerShell and of the command line they register (PV-07): the list of
+// privileged accounts. An empty list sends nothing, and the agents leave the journals alone.
+func commandAccounts(t *core.Tx, endpoint *core.Endpoint, answer core.M) error {
+	accounts, err := core.PrivilegedAccounts(t)
+	if err != nil || len(accounts) == 0 {
+		return err
+	}
+	list := make([]string, 0, len(accounts))
+	for account := range accounts {
+		list = append(list, account)
+	}
+	sort.Strings(list)
+	answer["commands"] = core.M{"accounts": list}
+	return nil
 }
 
 func register(app *core.App) {

@@ -323,4 +323,3 @@ func Describe(result Result, details core.M) {
 		details["ocr"] = true
 	}
 }
-

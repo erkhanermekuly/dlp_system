@@ -86,7 +86,7 @@ func TestStalledRecipients(t *testing.T) {
 		}
 	}
 	grace := 3 * time.Minute
-	add("failing", true, 48*time.Hour, time.Hour, time.Minute)       // fails, last success an hour ago
+	add("failing", true, 48*time.Hour, time.Hour, time.Minute)        // fails, last success an hour ago
 	add("recovered", true, 48*time.Hour, time.Minute, 10*time.Minute) // the latest attempt went through
 	add("new", true, time.Minute, -1, 30*time.Second)                 // fails, but was created a minute ago
 	add("off", false, 48*time.Hour, time.Hour, time.Minute)           // switched off
