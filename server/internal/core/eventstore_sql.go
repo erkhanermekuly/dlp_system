@@ -85,6 +85,23 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		add(`(lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!')`,
 			name, `%\`+escaped, "%/"+escaped, "%"+escaped+"@%")
 	}
+	if len(q.Hidden) > 0 {
+		// The same four forms of an account as the user filter above, for each restricted account.
+		var forms []string
+		var values []any
+		for _, name := range q.Hidden {
+			escaped := likeEscape(name)
+			forms = append(forms, `lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!'`)
+			values = append(values, name, `%\`+escaped, "%/"+escaped, "%"+escaped+"@%")
+		}
+		condition := "NOT (" + strings.Join(forms, " OR ") + ")"
+		if len(q.Shown) > 0 {
+			list, ids := In(q.Shown)
+			condition = "(" + condition + " OR id IN (" + list + "))"
+			values = append(values, ids...)
+		}
+		add(condition, values...)
+	}
 	if q.Severity != "" {
 		add("severity=?", q.Severity)
 	}
@@ -173,7 +190,7 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 		}
 		return out, nil
 	}
-	column := map[EventKey]string{ByDay: "substr(occurred_at, 1, 10)", ByType: "event_type", ByComputer: "endpoint_id", BySeverity: "severity"}[key]
+	column := map[EventKey]string{ByDay: "substr(occurred_at, 1, 10)", ByType: "event_type", ByComputer: "endpoint_id", BySeverity: "severity", ByUser: "username"}[key]
 	where, args := s.where(q)
 	rows, err := t.Query("SELECT "+column+", count(*) FROM "+eventTable+where+" GROUP BY "+column, args...)
 	if err != nil {
@@ -185,6 +202,13 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 		var count int
 		if err := rows.Scan(&name, &count); err != nil {
 			return nil, err
+		}
+		if key == ByUser {
+			if name = AccountName(name); name == "" {
+				continue
+			}
+			out[name] += count
+			continue
 		}
 		out[name] = count
 	}

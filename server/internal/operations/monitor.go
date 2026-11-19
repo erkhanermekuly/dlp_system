@@ -299,6 +299,29 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		found.add(finding{key: key, kind: "agent_error", title: "Ошибка агента: " + e.Hostname, severity: "high", endpointID: &e.ID,
 			details: core.M{"event_type": event.EventType, "event_id": event.ID, "received_at": event.ReceivedAt}})
 	}
+	// IN-09: a person who sent far more files in the last day than usually: removable media, sites, mail, desktop
+	// messengers, print. The usual is the daily average over the 30 days before.
+	if minimum := config["volume_anomaly_min_files"]; minimum > 0 {
+		outgoing := []string{"file.removable_write", "web.upload", "email.delivery_observed", "app.file_transfer", "print.document"}
+		day := clock.Add(-24 * time.Hour)
+		recent, err := core.Events().CountBy(t, core.EventQuery{Types: outgoing, OccurredFrom: format(day)}, core.ByUser)
+		if err != nil {
+			return nil, err
+		}
+		before, err := core.Events().CountBy(t, core.EventQuery{Types: outgoing, OccurredFrom: format(day.Add(-30 * 24 * time.Hour)), OccurredBefore: format(day)}, core.ByUser)
+		if err != nil {
+			return nil, err
+		}
+		for account, count := range recent {
+			usual := float64(before[account]) / 30
+			if count < minimum || float64(count) <= usual*float64(config["volume_anomaly_factor"]) {
+				continue
+			}
+			found.add(finding{key: "volume:" + account, kind: "volume_anomaly", title: fmt.Sprintf("Необычный объём: %s — %d файлов за сутки, обычно около %.0f в день", account, count, usual),
+				severity: "medium", details: core.M{"username": account, "files": count, "usual_per_day": usual, "factor": config["volume_anomaly_factor"],
+					"action": "Проверьте события пользователя за сутки («События», поиск по имени): куда ушли файлы и было ли это нужно по работе"}})
+		}
+	}
 	// A rollout of an agent release the server stopped by itself (AG-07): too many computers reported a failed or
 	// rolled back update. It stays an alert until the officer starts the rollout again or ends it.
 	paused, err := core.Select[core.AgentRelease](t, "SELECT id, version, failure_threshold, paused_at FROM agent_releases WHERE paused_at<>'' ORDER BY paused_at")

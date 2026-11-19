@@ -37,6 +37,8 @@ test('navigation: search, links that carry filters, moving between records, navi
   await expect(incident.getByRole('button', { name: 'Предыдущая запись' })).toBeDisabled();
   await page.keyboard.press('j');
   await expect(incident.getByText(/^2 из \d+$/)).toBeVisible();
+  // The card of the next record has loaded before the step back.
+  await expect(incident.getByRole('heading', { name: 'История расследования' })).toBeVisible();
   await incident.getByRole('button', { name: 'Предыдущая запись' }).click();
   await expect(incident.getByText(/^1 из \d+$/)).toBeVisible();
   await incident.getByRole('button', { name: 'Закрыть' }).click();

@@ -125,8 +125,11 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 		WorkDayEndMinute     int `json:"work_day_end_minute"`
 		WorkDaysMask         int `json:"work_days_mask"`
 		WorkUTCOffsetMinutes int `json:"work_utc_offset_minutes"`
+		VolumeAnomalyFactor  int `json:"volume_anomaly_factor"`
+		VolumeAnomalyMin     int `json:"volume_anomaly_min_files"`
 	}{d["offline_seconds"], d["delivery_grace_seconds"], d["backup_max_hours"], d["restore_max_days"], d["critical_minutes"], d["high_minutes"], d["medium_minutes"], d["low_minutes"],
-		d["incident_group_minutes"], d["disk_free_percent"], d["event_delay_seconds"], d["work_hours_enabled"], d["work_day_start_minute"], d["work_day_end_minute"], d["work_days_mask"], d["work_utc_offset_minutes"]}
+		d["incident_group_minutes"], d["disk_free_percent"], d["event_delay_seconds"], d["work_hours_enabled"], d["work_day_start_minute"], d["work_day_end_minute"], d["work_days_mask"], d["work_utc_offset_minutes"],
+		d["volume_anomaly_factor"], d["volume_anomaly_min_files"]}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
@@ -147,6 +150,8 @@ func setMonitorConfig(c *core.Ctx) (any, error) {
 	v.Range("work_day_end_minute", body.WorkDayEndMinute, 1, 1440)
 	v.Range("work_days_mask", body.WorkDaysMask, 1, 127)
 	v.Range("work_utc_offset_minutes", body.WorkUTCOffsetMinutes, -720, 840)
+	v.Range("volume_anomaly_factor", body.VolumeAnomalyFactor, 2, 50)
+	v.Range("volume_anomaly_min_files", body.VolumeAnomalyMin, 0, 100000)
 	v.That(body.WorkDayStartMinute < body.WorkDayEndMinute, "work_day_end_minute", "Рабочий день должен заканчиваться позже, чем начинается")
 	v.That(body.CriticalMinutes <= body.HighMinutes && body.HighMinutes <= body.MediumMinutes && body.MediumMinutes <= body.LowMinutes,
 		"", "Сроки расследования должны возрастать от critical к low")

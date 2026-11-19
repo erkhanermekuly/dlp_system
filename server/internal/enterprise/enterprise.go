@@ -53,6 +53,9 @@ func register(app *core.App) {
 	app.Route("GET /api/v1/settings/retention", core.Permission("settings"), retention)
 	app.Route("PUT /api/v1/settings/retention", core.Permission("settings"), setRetention)
 	app.Route("POST /api/v1/settings/retention/purge", core.Permission("settings"), purgeRetention)
+	app.Route("GET /api/v1/processing-restrictions", core.Permission("settings"), listRestrictions)
+	app.Route("POST /api/v1/processing-restrictions", core.Permission("settings"), addRestriction)
+	app.Route("POST /api/v1/processing-restrictions/{restriction_id}/lift", core.Permission("settings"), liftRestriction)
 
 	app.Route("GET /api/v1/audit-integrity", core.Permission("audit"), auditIntegrity)
 	app.Route("POST /api/v1/audit-integrity/verify-checkpoint", core.Permission("audit"), verifyCheckpoint)

@@ -70,6 +70,15 @@ func PolicyTemplates() []PolicyTemplate {
 			p.Channel, p.Condition, p.Value, p.Location, p.InspectContent = "app", "application", "telegram,whatsapp,viber,signal", "any", false
 		})
 	ban.Optional = true
+	// Browsers the DLP extension does not manage (WB-06): files and text reach sites only through Chrome and Edge,
+	// where the extension checks them. Tor Browser runs as firefox.exe, Yandex Browser as browser.exe.
+	browsers := template("app_unmanaged_browsers_block", "Запрет браузеров без расширения DLP",
+		"Firefox, Opera, Яндекс Браузер, Brave, Vivaldi, Tor Browser и другие браузеры, которыми расширение DLP не управляет, закрываются при запуске: на сайты файлы и текст уходят только через Chrome и Edge, где их проверяет расширение. Политика добавляется черновиком: укажите подразделения, где это нужно, и опубликуйте.",
+		func(p *PolicyConfig) {
+			p.Channel, p.Condition, p.Location, p.InspectContent = "app", "application", "any", false
+			p.Value = "firefox.exe,opera.exe,browser.exe,brave.exe,vivaldi.exe,waterfox.exe,librewolf.exe,palemoon.exe,seamonkey.exe,chromium.exe,iexplore.exe,maxthon.exe"
+		})
+	browsers.Optional = true
 	return []PolicyTemplate{
 		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
 			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
@@ -90,7 +99,9 @@ func PolicyTemplates() []PolicyTemplate {
 			func(p *PolicyConfig) { p.Condition, p.Value = "uninspected", "encrypted" }),
 		template("removable_student_records_alert", "Учебные ведомости на съёмном носителе: предупреждение",
 			"Ведомости и списки студентов на съёмном носителе: инцидент для проверки, без блокировки.",
-			func(p *PolicyConfig) { p.Value, p.Mode, p.Severity, p.NotifyUser = "student_records", "alert", "medium", false }),
+			func(p *PolicyConfig) {
+				p.Value, p.Mode, p.Severity, p.NotifyUser = "student_records", "alert", "medium", false
+			}),
 		template("removable_write_audit", "Запись на съёмный носитель: учёт",
 			"Каждый файл, записанный на съёмный носитель, попадает в журнал событий: кто, что, на какой носитель.",
 			func(p *PolicyConfig) {
@@ -113,7 +124,9 @@ func PolicyTemplates() []PolicyTemplate {
 			"Файл с грифом конфиденциальности не уходит на сайт."),
 		template("web_encrypted_block", "Зашифрованные архивы и документы при отправке через браузер: блокировка",
 			"Архив или документ с паролем нельзя проверить, поэтому он не уходит на сайт: веб-мессенджер, почту, облачный диск. Агент 0.8.0 и новее.",
-			func(p *PolicyConfig) { p.Channel, p.Location, p.Condition, p.Value = "web", "any", "uninspected", "encrypted" }),
+			func(p *PolicyConfig) {
+				p.Channel, p.Location, p.Condition, p.Value = "web", "any", "uninspected", "encrypted"
+			}),
 		template("web_upload_audit", "Отправка файлов через браузер: учёт",
 			"Каждый файл, отправленный на сайт через браузер, попадает в журнал событий: кто, какой файл, на какой сайт.",
 			func(p *PolicyConfig) {
@@ -122,6 +135,7 @@ func PolicyTemplates() []PolicyTemplate {
 			}),
 		closed,
 		ban,
+		browsers,
 	}
 }
 

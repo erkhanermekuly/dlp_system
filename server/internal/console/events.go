@@ -3,6 +3,7 @@ package console
 import (
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ func eventFilter(c *core.Ctx) (core.EventQuery, error) {
 		}
 		q.ByEndpoint, q.Endpoints = true, ids
 	}
-	return q, nil
+	return q, core.HideRestricted(c.Tx, &q)
 }
 
 func intersect(a, b []string) []string {
@@ -125,6 +126,11 @@ func listIncidents(c *core.Ctx) (any, error) {
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("i.title", q, &args) + " OR " + core.Like("i.number", q, &args) + ")"
 	}
+	restricted, restrictedArgs, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return nil, err
+	}
+	where, args = where+restricted, append(args, restrictedArgs...)
 	rows, err := core.Select[incidentRow](c.Tx, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id "+where+" ORDER BY i.created_at DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
@@ -162,6 +168,72 @@ func incidentDetail(c *core.Ctx) (any, error) {
 	out := core.IncidentJSON(&row.Incident, row.Hostname, row.Department)
 	out["events"] = items
 	return out, nil
+}
+
+// incidentException answers a false positive (ТЗ 2.1, IN-06): the exception the officer names is added to the rule
+// that opened the incident as a new draft version, which is reviewed and published as usual; the incident keeps a
+// record of it.
+func incidentException(c *core.Ctx) (any, error) {
+	var body struct {
+		Exception string `json:"exception"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	body.Exception = strings.TrimSpace(body.Exception)
+	var v core.Check
+	v.Len("exception", body.Exception, 2, 300)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	incident, err := core.Get[core.Incident](c.Tx, "SELECT * FROM incidents WHERE id=?"+c.Tx.ForUpdate(), c.Param("incident_id"))
+	if err != nil {
+		return nil, err
+	}
+	if incident == nil {
+		return nil, core.NotFound()
+	}
+	if incident.Status != "false_positive" {
+		return nil, core.Fail(http.StatusConflict, "Исключение предлагается для инцидента, отмеченного как ложное срабатывание")
+	}
+	policy, err := core.Get[core.Policy](c.Tx, "SELECT * FROM policies WHERE id=?"+c.Tx.ForUpdate(), incident.PolicyID)
+	if err != nil {
+		return nil, err
+	}
+	if policy == nil {
+		return nil, core.Fail(http.StatusConflict, "Правило, открывшее инцидент, удалено")
+	}
+	config := core.ParsePolicy(policy.Config)
+	for _, known := range config.Exceptions {
+		if strings.EqualFold(strings.TrimSpace(known), body.Exception) {
+			return nil, core.Fail(http.StatusConflict, "Такое исключение в правиле уже есть")
+		}
+	}
+	config.Exceptions = append(config.Exceptions, body.Exception)
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
+	policy.Name, policy.Config = config.Name, core.ToJSON(config)
+	if err := saveVersion(c, policy); err != nil {
+		return nil, err
+	}
+	stamp := core.Now()
+	comment := "Предложено исключение «" + body.Exception + "» в правило «" + policy.Name + "»: черновик v" + strconv.Itoa(policy.Version) + ", до публикации не действует"
+	incident.UpdatedAt = stamp
+	incident.History = core.ToJSON(append(incident.History.List(), core.M{"at": stamp, "actor": c.User.Name, "status": incident.Status, "comment": comment,
+		"resolution": incident.Resolution, "assignee": incident.Assignee}))
+	if err := core.Update(c.Tx, "incidents", incident); err != nil {
+		return nil, err
+	}
+	if err := core.Insert(c.Tx, "incident_actions", &core.IncidentAction{ID: core.UID(), IncidentID: incident.ID, At: stamp, Actor: c.User.Name, Status: incident.Status,
+		Comment: comment, Resolution: incident.Resolution, Assignee: incident.Assignee}); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(c.User.Username, "policy.exception_proposed", policy.ID, core.M{"incident": incident.ID, "number": incident.Number, "exception": body.Exception,
+		"version": policy.Version}); err != nil {
+		return nil, err
+	}
+	return core.M{"policy_id": policy.ID, "name": policy.Name, "version": policy.Version}, nil
 }
 
 func incidentAction(c *core.Ctx) (any, error) {

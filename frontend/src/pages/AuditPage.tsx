@@ -4,7 +4,7 @@ import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
 import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, type Column, RefreshButton } from '../components/ui';
 import { tr } from '../services/i18n';
-import { AuditIntegrity, PrivilegedRolesReport } from '../modules/audit-tools';
+import { AuditIntegrity, DatabaseAccess, EmergencyRecipients, PrivilegedRolesReport } from '../modules/audit-tools';
 
 const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (a) => formatDateTime(a.created_at), sort: (a) => a.created_at, width: '170px' },
@@ -17,7 +17,7 @@ export function AuditPage() {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<Row | null>(null);
   const [params] = useState(routeParams);
-  const [tab, setTab] = useState(['integrity', 'privileged'].includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'records');
+  const [tab, setTab] = useState(['integrity', 'privileged', 'database', 'emergency'].includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'records');
   const q = useDebounced(search);
   const list = useLoader<Row[]>(() => api('/audit-log' + query({ q })), [q], 60);
   return (
@@ -32,9 +32,13 @@ export function AuditPage() {
         <Tab value="records">{tr("Записи")}</Tab>
         <Tab value="integrity">{tr("Целостность")}</Tab>
         <Tab value="privileged">{tr("Отчёт о привилегированных ролях")}</Tab>
+        <Tab value="database">{tr("Обращения к базе")}</Tab>
+        <Tab value="emergency">{tr("Аварийная учётная запись")}</Tab>
       </TabList>
       {tab === 'integrity' && <AuditIntegrity />}
       {tab === 'privileged' && <PrivilegedRolesReport />}
+      {tab === 'database' && <DatabaseAccess />}
+      {tab === 'emergency' && <EmergencyRecipients />}
       {tab === 'records' && <ErrorBar message={list.error} onRetry={list.reload} />}
       {tab === 'records' && (
       <Panel

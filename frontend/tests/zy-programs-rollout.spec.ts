@@ -128,16 +128,31 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(policyName);
   await page.locator('tbody tr').first().click();
   await expect(page.getByRole('dialog').getByText(/Что сделал агент: Программа закрыта/)).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
+  // IN-06: marked as a false positive, the incident offers an exception in its rule, made a draft of the rule
+  const card = page.getByRole('dialog');
+  await choose(card.getByLabel('Статус'), 'Ложное срабатывание');
+  await card.getByLabel('Комментарий').fill('Служебная переписка, утечки нет');
+  await card.getByRole('button', { name: 'Сохранить запись' }).click();
+  const exception = page.getByRole('dialog', { name: 'Исключение в правило «' + policyName + '»' });
+  await expect(exception.getByLabel('Исключение')).toBeVisible();
+  await exception.getByLabel('Исключение').fill('Telegram.exe');
+  await exception.getByRole('button', { name: 'Создать черновик правила' }).click();
+  await expect(notice('Создан черновик v2 правила с исключением')).toBeVisible();
+  await expect(card.getByText(/Предложено исключение «Telegram.exe»/)).toBeVisible();
+  await capture(page, 'false-positive-exception');
+  await card.getByRole('button', { name: 'Закрыть' }).click();
 
   // The ready-made ban on desktop messengers is not part of the set: it is added on request, as a draft
   await open(page, 'Политики');
   await page.getByRole('button', { name: 'Готовые политики' }).click();
   const ready = page.getByRole('dialog', { name: 'Готовые политики' });
-  await expect(ready.getByText('Дополнительная', { exact: true })).toBeVisible();
-  await ready.getByRole('button', { name: 'Добавить черновиком' }).click();
+  const messengers = ready.getByRole('group', { name: 'Запрет настольных мессенджеров' });
+  await expect(messengers.getByText('Дополнительная', { exact: true })).toBeVisible();
+  // The ban on browsers the extension does not manage (WB-06) is offered the same way.
+  await expect(ready.getByRole('group', { name: 'Запрет браузеров без расширения DLP' }).getByText('Дополнительная', { exact: true })).toBeVisible();
+  await messengers.getByRole('button', { name: 'Добавить черновиком' }).click();
   await expect(notice('Добавлена черновиком')).toBeVisible();
-  await expect(ready.getByRole('button', { name: 'Добавить черновиком' })).toHaveCount(0);
+  await expect(messengers.getByRole('button', { name: 'Добавить черновиком' })).toHaveCount(0);
   await ready.getByRole('button', { name: 'Закрыть' }).first().click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill('Запрет настольных мессенджеров');
   await expect(page.locator('tbody tr').first()).toContainText('черновик v1');

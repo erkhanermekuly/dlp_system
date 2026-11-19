@@ -758,7 +758,7 @@ function TemplatesDialog({ onClose, onChanged }: { onClose: () => void; onChange
         </Muted>
         <ErrorBar message={templates.error} onRetry={templates.reload} />
         {(templates.data ?? []).map((item) => (
-          <div key={item.key}>
+          <div key={item.key} role="group" aria-label={tr(item.policy.name)}>
             <Actions>
               <Text weight="semibold">{tr(item.policy.name)}</Text>
               {item.optional && item.state === 'absent' ? (

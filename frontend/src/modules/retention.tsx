@@ -5,6 +5,7 @@ import { formatNumber } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Busy, ErrorBar, FormGrid, KeyValues, Modal, Note, Page, Panel, Stack, useFormStyles, Button, Field, Input } from '../components/ui';
 import { tr } from '../services/i18n';
+import { ProcessingRestrictions } from './restrictions';
 
 const fields: Array<[string, string]> = [
   ['events_days', tr("События, дней")],
@@ -57,6 +58,7 @@ export function RetentionPage() {
               </div>
             </form>
           </Panel>
+          <ProcessingRestrictions />
           <Panel title={tr("Кандидаты на удаление")} description={tr("Что будет удалено при очистке прямо сейчас")}>
             <Stack>
               <KeyValues

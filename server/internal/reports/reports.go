@@ -422,6 +422,11 @@ func incidentTable(c *core.Ctx) (*table, error) {
 	if status := c.Query("status"); status != "" {
 		add("i.status=?", status)
 	}
+	restricted, restrictedArgs, err := core.RestrictedIncidents(t, "i")
+	if err != nil {
+		return nil, err
+	}
+	where, args = where+restricted, append(args, restrictedArgs...)
 	rows, err := core.Select[incidentRow](t, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id "+where+" ORDER BY i.created_at DESC LIMIT 10000", args...)
 	if err != nil {
 		return nil, err

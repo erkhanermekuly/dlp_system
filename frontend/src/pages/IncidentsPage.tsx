@@ -192,13 +192,24 @@ function Evidence({ incidentId }: { incidentId: string }) {
   );
 }
 
+/** What a false positive is usually spared by: the file, the site, the printer or the medium of its first event. */
+function suggestedException(events: Row[] | undefined): string {
+  for (const event of events ?? []) {
+    const details = (event.details ?? {}) as Row;
+    for (const key of ['filename', 'domain', 'printer', 'serial']) if (details[key]) return String(details[key]);
+  }
+  return '';
+}
+
 /** Incident card: what happened on the left, the next action and the evidence on the right. */
 export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incidentId: string; onClose: () => void; onChanged?: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
-  const { can, me, notify, refreshCounters } = useApp();
+  const { can, me, navigate, notify, refreshCounters } = useApp();
   const incident = useLoader<Row>(() => api('/incidents/' + incidentId), [incidentId]);
   const [busy, setBusy] = useState(false);
   const [breach, setBreach] = useState(false);
+  // IN-06: a false positive offers an exception in the rule that opened the incident.
+  const [exception, setException] = useState(false);
   // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
   const data = incident.data?.id === incidentId ? incident.data : undefined;
 
@@ -210,6 +221,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
       onChanged?.();
       refreshCounters();
       notify(done, 'success');
+      if (payload.status === 'false_positive' && can('policies')) setException(true);
     } catch (problem) {
       notify((problem as Error).message, 'error');
     } finally {
@@ -296,6 +308,19 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               />
             </Stack>
             <div className="dlp-stack">
+              {data.status === 'false_positive' && can('policies') && data.policy_id && (
+                <Note
+                  title={tr("Ложное срабатывание")}
+                  actions={
+                    <Actions>
+                      <Button onClick={() => setException(true)}>{tr("Добавить исключение…")}</Button>
+                      <Button onClick={() => navigate('policies?open=' + data.policy_id)}>{tr("Изменить правило")}</Button>
+                    </Actions>
+                  }
+                >
+                  {tr("Чтобы правило «{0}» не срабатывало так снова, добавьте в него исключение или измените условие.", data.title)}
+                </Note>
+              )}
               {can('investigate') && (
                 <>
                   <SectionTitle>{tr("Ход расследования: новая запись")}</SectionTitle>
@@ -348,6 +373,37 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
         </Stack>
       )}
       {data && breach && <BreachNotice incidentId={data.id} onClose={() => setBreach(false)} />}
+      {data && exception && (
+        <Modal
+          title={tr("Исключение в правило «{0}»", data.title)}
+          onClose={() => setException(false)}
+          onSubmit={async (target) => {
+            setBusy(true);
+            try {
+              const made = await api<Row>('/incidents/' + data.id + '/exception', 'POST', { exception: formValues(target).exception });
+              setException(false);
+              await incident.reload();
+              notify(tr("Создан черновик v{0} правила с исключением: проверьте и опубликуйте его в «Политиках»", made.version), 'success');
+            } catch (problem) {
+              notify((problem as Error).message, 'error');
+            } finally {
+              setBusy(false);
+            }
+          }}
+          actions={
+            <Button appearance="primary" type="submit" disabled={busy}>
+              {tr("Создать черновик правила")}
+            </Button>
+          }
+        >
+          <Stack>
+            <Muted>{tr("Исключение — часть пути, имени файла, сайта, принтера или серийного номера носителя: событие, где она встречается, правило пропускает. Изменение становится черновиком новой версии и действует только после публикации.")}</Muted>
+            <Field label={tr("Исключение")} required>
+              <Input name="exception" required minLength={2} maxLength={300} defaultValue={suggestedException(data.events as Row[])} />
+            </Field>
+          </Stack>
+        </Modal>
+      )}
     </SideSheet>
   );
 }

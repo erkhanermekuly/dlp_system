@@ -60,6 +60,9 @@ type EventQuery struct {
 	Policy        string   // events that matched this policy
 	Hash          string   // events about a file with this SHA-256 (hex, or its first 8+ characters)
 	Matched       bool     // only events that matched at least one rule
+	// Hidden accounts (restriction of processing, DT-05) leave the result, except the events listed in Shown.
+	Hidden []string
+	Shown  []string
 	// Moments are stored times in the form of Now(); From is inclusive, Until inclusive, Before exclusive.
 	OccurredFrom, OccurredUntil, OccurredBefore string
 	ReceivedFrom, ReceivedUntil                 string
@@ -99,6 +102,7 @@ const (
 	ByComputer                 // the computer (endpoint identifier)
 	ByPolicy                   // every matched policy
 	BySeverity                 // the severity
+	ByUser                     // the account (AccountName: DOMAIN\user, user@domain and user are one); events without a user are left out
 )
 
 var eventStore EventStore = SQLEvents{}

@@ -375,6 +375,9 @@ export const auditActionLabel: Record<string, string> = {
   'watch.session_unrecorded': tr("Вход на сервер мимо записи"),
   'rbac.single_role': tr("Роли сведены к одной: Администратор"),
   'privileged.account_added': tr("Учётная запись внесена в перечень привилегированных"),
+  'privacy.restricted': tr("Ограничена обработка данных человека"),
+  'privacy.lifted': tr("Снято ограничение обработки данных"),
+  'policy.exception_proposed': tr("По ложному срабатыванию предложено исключение в правило"),
   'privileged.account_removed': tr("Учётная запись исключена из перечня привилегированных"),
   'outbound.created': tr("Добавлен получатель (SIEM, веб-хук, Telegram)"),
   'outbound.changed': tr("Изменён получатель"),
@@ -420,6 +423,7 @@ export const alertKindLabel: Record<string, string> = {
   event_delay: tr("Задержка событий"),
   recipient_failing: tr("Получатель не принимает данные"),
   parsers_unavailable: tr("Разбор документов недоступен"),
+  volume_anomaly: tr("Необычный объём у пользователя"),
 };
 
 export const alertStatusLabel: Record<string, string> = { open: tr("Новая"), acknowledged: tr("Принята в работу"), resolved: tr("Условие исчезло") };

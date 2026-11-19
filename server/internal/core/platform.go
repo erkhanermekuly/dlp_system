@@ -218,6 +218,11 @@ var MonitorDefaults = map[string]int{
 	"work_day_end_minute":     1140,
 	"work_days_mask":          31,
 	"work_utc_offset_minutes": 300,
+	// IN-09: an alert opens when a person sent more files in the last 24 hours (removable media, sites, mail, desktop
+	// messengers, print) than volume_anomaly_factor times their daily average over the 30 days before, and at least
+	// volume_anomaly_min_files of them; 0 switches the rule off.
+	"volume_anomaly_factor":    3,
+	"volume_anomaly_min_files": 50,
 }
 
 // WorkingElapsed is how much of [from, to) falls in the working hours of the configuration; the whole span when

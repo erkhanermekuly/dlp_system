@@ -152,6 +152,10 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByRole('button', { name: 'Скачать контрольную точку' })).toBeVisible();
   await page.getByRole('tab', { name: 'Отчёт о привилегированных ролях' }).click();
   await expect(page.getByRole('heading', { name: 'Отчёт о привилегированных ролях' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Обращения к базе' }).click();
+  await expect(page.getByRole('heading', { name: 'Прямые обращения к базе в обход системы' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Аварийная учётная запись' }).click();
+  await expect(page.getByRole('heading', { name: 'Кому сообщать' })).toBeVisible();
   await capture(page, 'audit-integrity');
 
   // Retention: the periods of the pilot by ТЗ 8.2, nothing about screen recordings
@@ -159,6 +163,18 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByRole('heading', { name: 'Кандидаты на удаление' })).toBeVisible();
   await expect(page.getByLabel('События, дней')).toHaveValue('365');
   await expect(page.getByLabel('Доказательства закрытых инцидентов, дней')).toHaveValue('90');
+  // DT-05: the processing of a person's data is restricted at their request, then the restriction is lifted
+  await page.getByRole('button', { name: 'Ограничить обработку…' }).click();
+  const restrict = page.getByRole('dialog');
+  await restrict.getByLabel('Учётная запись человека').fill('dt.' + suffix);
+  await restrict.getByLabel('Основание').fill('Заявление браузерного сценария');
+  await restrict.getByRole('button', { name: 'Ограничить' }).click();
+  const restricted = page.locator('tbody tr').filter({ hasText: 'dt.' + suffix });
+  await expect(restricted).toContainText('действует');
+  await restricted.getByRole('button', { name: 'Снять' }).click();
+  await page.getByRole('dialog').getByLabel('Основание').fill('Заявление отозвано');
+  await page.getByRole('dialog').getByRole('button', { name: 'Снять' }).click();
+  await expect(restricted).toContainText('снято');
   await expect(page.getByRole('main')).not.toContainText(/экран|видео|трансляц/i);
   await page.getByRole('button', { name: 'Удалить просроченные записи…' }).click();
   await expect(page.getByRole('dialog').getByLabel('Подтверждение')).toBeVisible();

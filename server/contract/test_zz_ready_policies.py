@@ -26,7 +26,7 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
         "web_confidential_block", "web_encrypted_block", "web_upload_audit",
         "usb_untrusted_alert"]
 # Offered, but not part of the set an installation starts with: made only on request, and as a draft.
-OPTIONAL = ["app_messengers_block"]
+OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block"]
 
 
 def test_the_set_is_applied_once_and_stays_the_administrators(client):
