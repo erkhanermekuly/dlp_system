@@ -20,7 +20,7 @@ from app.database import OperationalAlert, Session
 from app.platform import canonical
 from test_operations import run_monitor
 from test_system import client  # noqa: F401
-from test_watch import audited
+from test_system import audited
 
 
 def signer(monkeypatch):

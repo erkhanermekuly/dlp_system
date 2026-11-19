@@ -205,9 +205,6 @@ func login(c *core.Ctx) (any, error) {
 func me(c *core.Ctx) (any, error) { return core.UserJSON(c, c.User) }
 
 func logout(c *core.Ctx) (any, error) {
-	if err := core.RunSignOut(c); err != nil {
-		return nil, err
-	}
 	idToken := ""
 	if cookie, err := c.R.Cookie(core.SessionCookie); err == nil {
 		if session, err := core.Get[core.LoginSession](c.Tx, "SELECT * FROM sessions WHERE token_hash=?", core.Digest(cookie.Value)); err != nil {

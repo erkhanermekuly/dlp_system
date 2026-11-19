@@ -60,9 +60,6 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   incidents: section(async () => ({ IncidentsPage: (await import('./pages/IncidentsPage')).IncidentsPage }), 'IncidentsPage'),
   events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
   notifications: section(async () => ({ NotificationsPage: (await import('./modules/notifications')).NotificationsPage }), 'NotificationsPage'),
-  watch: section(async () => ({ WatchPage: (await import('./modules/watch')).WatchPage }), 'WatchPage'),
-  control: section(async () => ({ ControlPage: (await import('./modules/control')).ControlPage }), 'ControlPage'),
-  servers: section(async () => ({ SessionsPage: (await import('./modules/sessions')).SessionsPage }), 'SessionsPage'),
   policies: section(async () => ({ PoliciesPage: (await import('./pages/PoliciesPage')).PoliciesPage }), 'PoliciesPage'),
   content: section(async () => ({ ContentSetsPage: (await import('./modules/content')).ContentSetsPage }), 'ContentSetsPage'),
   discovery: section(async () => ({ DiscoveryPage: (await import('./modules/discovery')).DiscoveryPage }), 'DiscoveryPage'),
@@ -72,15 +69,8 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   coverage: section(async () => ({ CoveragePage: (await import('./modules/coverage')).CoveragePage }), 'CoveragePage'),
   reports: section(async () => ({ ReportsPage: (await import('./pages/ReportsPage')).ReportsPage }), 'ReportsPage'),
   users: section(async () => ({ UsersPage: (await import('./modules/users')).UsersPage }), 'UsersPage'),
-  directories: section(async () => ({ DirectoriesPage: (await import('./modules/directories')).DirectoriesPage }), 'DirectoriesPage'),
-  agent: section(async () => ({ AgentPage: (await import('./modules/agent')).AgentPage }), 'AgentPage'),
-  integrations: section(async () => ({ IntegrationsPage: (await import('./modules/integrations')).IntegrationsPage }), 'IntegrationsPage'),
-  sso: section(async () => ({ SSOPage: (await import('./modules/sso')).SSOPage }), 'SSOPage'),
-  directory: section(async () => ({ DirectoryPage: (await import('./modules/directory')).DirectoryPage }), 'DirectoryPage'),
   retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
-  diagnostics: section(async () => ({ DiagnosticsPage: (await import('./modules/diagnostics')).DiagnosticsPage }), 'DiagnosticsPage'),
   audit: section(async () => ({ AuditPage: (await import('./pages/AuditPage')).AuditPage }), 'AuditPage'),
-  oversight: section(async () => ({ OversightPage: (await import('./modules/oversight')).OversightPage }), 'OversightPage'),
   account: section(async () => ({ AccountPage: (await import('./pages/AccountPage')).AccountPage }), 'AccountPage'),
 };
 
@@ -99,7 +89,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0 });
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, media: 0 });
   // The server serves a newer build of the console than the one this page runs (restarted after an update).
   const [newerConsole, setNewerConsole] = useState(false);
   // Requests for access to a medium this console has already told the officer about.
@@ -169,16 +159,6 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
             media: requests.length,
           }));
         })
-        .catch(() => undefined);
-    // Special control: orders of a colleague that wait for this officer's decision, and own orders about to end.
-    if (holds('watch') || holds('watch_approve'))
-      api<Row>('/watch/attention')
-        .then((attention) => setCounters((now) => ({ ...now, watch: Number(attention.pending_approval ?? 0) + Number(attention.expiring ?? 0) })))
-        .catch(() => undefined);
-    // Sessions on protected servers: how many administrators are logged on right now.
-    if (['watch', 'watch_approve', 'recordings', 'watch_audit'].some(holds))
-      api<Row>('/server-sessions/attention')
-        .then((attention) => setCounters((now) => ({ ...now, sessions: Number(attention.open ?? 0) })))
         .catch(() => undefined);
   }, [me, locked, notification]);
 

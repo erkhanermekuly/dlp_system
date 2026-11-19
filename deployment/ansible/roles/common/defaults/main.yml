@@ -7,7 +7,7 @@
 # the operating system packages come from the bundle and the network is not used at all; when it is empty,
 # packages come from the configured repositories of the distribution (internet or a local mirror).
 dlp_offline_bundle: ""
-# Linux builds of dlp-server, dlp-backup-report, dlp-collector, dlp-session-recorder (folder on the controller).
+# Linux builds of dlp-server, dlp-backup-report, dlp-collector (folder on the controller).
 dlp_binaries_dir: "{{ (dlp_offline_bundle ~ '/bin') if dlp_offline_bundle else '' }}"
 # The built console (frontend/dist).
 dlp_console_dir: "{{ (dlp_offline_bundle ~ '/console') if dlp_offline_bundle else (playbook_dir ~ '/../../frontend/dist') }}"
@@ -120,7 +120,6 @@ dlp_keys_dir: /etc/university-dlp/keys
 dlp_secrets_dir: /etc/university-dlp/secrets
 dlp_tls_dir: /etc/university-dlp/tls
 dlp_state_dir: /var/lib/university-dlp
-dlp_recordings_dir: /var/lib/university-dlp/recordings
 dlp_console_dest: /usr/local/share/university-dlp/console
 dlp_ocr_dir: /opt/university-dlp/ocr
 dlp_libexec_dir: /usr/local/libexec/university-dlp

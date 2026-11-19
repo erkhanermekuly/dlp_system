@@ -9,6 +9,7 @@ import json
 import socket
 import socketserver
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from sqlalchemy import text
 import harness
 from test_system import client  # noqa: F401
 from test_enterprise import incident
-from test_watch import audited
+from test_system import audited
 from app.database import Session
 
 TOKEN = "123456789:AAH" + "x" * 33
@@ -143,7 +144,12 @@ def test_incident_reaches_every_recipient_once_and_survives_an_outage(client, ou
         assert hmac.compare_digest(c["headers"]["x-dlp-signature"], expected)
     telegram = [json.loads(c["body"]) for c in http.calls if c["path"] == f"/telegram/bot{TOKEN}/sendMessage"]
     assert any(m["chat_id"] == "-1001234567890" and "Инцидент " + found["number"] in m["text"] for m in telegram), telegram
-    assert any("incident.opened" in line and line.startswith("<") and "CEF:0|KazUTB|University DLP|" in line for line in outside["udp"].lines)
+    # A datagram is read by the listener's own thread: give it a moment after the round of delivery.
+    cef = lambda: any("incident.opened" in line and line.startswith("<") and "CEF:0|KazUTB|University DLP|" in line for line in outside["udp"].lines)
+    deadline = time.monotonic() + 5
+    while not cef() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert cef(), outside["udp"].lines
     tcp_items = [json.loads(line[line.index("﻿") + 1 :]) for line in outside["tcp"].lines]
     assert any(x["type"] == "incident.opened" and x["number"] == found["number"] for x in tcp_items)
 

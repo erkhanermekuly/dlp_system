@@ -299,23 +299,6 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		found.add(finding{key: key, kind: "agent_error", title: "Ошибка агента: " + e.Hostname, severity: "high", endpointID: &e.ID,
 			details: core.M{"event_type": event.EventType, "event_id": event.ID, "received_at": event.ReceivedAt}})
 	}
-	// Special control: the agent reports when screen recording is ordered but does not run (the capture helper
-	// could not start or ended) or when unsent pictures were dropped. Other capability reports are not alerts.
-	capability, err := core.Events().Find(t, core.EventQuery{Types: []string{"agent.capability_error"}, ReceivedFrom: format(clock.Add(-time.Hour)),
-		Order: core.LatestReceived, Limit: 2000})
-	if err != nil {
-		return nil, err
-	}
-	for i := range capability {
-		event := &capability[i]
-		e, report := known[event.EndpointID], event.Details.Map()
-		key := "telemetry:" + event.EndpointID + ":watch"
-		if _, reported := found.index[key]; e == nil || reported || report["channel"] != "watch" {
-			continue
-		}
-		found.add(finding{key: key, kind: "agent_error", title: "Запись экрана не ведётся: " + e.Hostname, severity: "high", endpointID: &e.ID,
-			details: core.M{"event_type": event.EventType, "reason": report["reason"], "event_id": event.ID, "received_at": event.ReceivedAt}})
-	}
 	// A rollout of an agent release the server stopped by itself (AG-07): too many computers reported a failed or
 	// rolled back update. It stays an alert until the officer starts the rollout again or ends it.
 	paused, err := core.Select[core.AgentRelease](t, "SELECT id, version, failure_threshold, paused_at FROM agent_releases WHERE paused_at<>'' ORDER BY paused_at")
@@ -326,7 +309,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		release := &paused[i]
 		found.add(finding{key: "release:" + release.ID, kind: "release_paused", title: "Раскатка обновления агента остановлена: версия " + release.Version, severity: "high",
 			details: core.M{"release_id": release.ID, "version": release.Version, "paused_at": release.PausedAt, "threshold": release.FailureThreshold,
-				"action": "Проверьте отчёты компьютеров в разделе «Агент → Релизы», затем возобновите выдачу или оставьте её остановленной"}})
+				"action": "Проверьте отчёты компьютеров об обновлении, затем возобновите выдачу или оставьте её остановленной"}})
 	}
 	// Backups are an assertion of the backup service or the operator. No report means "unknown", never a successful backup.
 	if len(endpoints) > 0 {
@@ -384,7 +367,7 @@ func serviceConditions(t *core.Tx, clock time.Time, config map[string]int, found
 		found.add(finding{key: "disk:" + space.Paths[0], kind: "disk_low", title: "Мало места на диске: " + strings.Join(space.Paths, ", "), severity: "high",
 			details: core.M{"paths": space.Paths, "free_bytes": space.Free, "total_bytes": space.Total, "free_percent": float64(int(space.FreePercent()*10)) / 10,
 				"threshold_percent": config["disk_free_percent"],
-				"action":            "Освободите место или расширьте диск: когда он заполнится, перестанут сохраняться события, записи экрана и резервные копии"}})
+				"action":            "Освободите место или расширьте диск: когда он заполнится, перестанут сохраняться события, доказательства и резервные копии"}})
 	}
 	limit := time.Duration(config["event_delay_seconds"]) * time.Second
 	delay, err := core.MeasureEventDelay(t, clock, limit)
@@ -404,7 +387,7 @@ func serviceConditions(t *core.Tx, clock time.Time, config map[string]int, found
 	for _, target := range stalled {
 		found.add(finding{key: "recipient:" + target.ID, kind: "recipient_failing", title: "Получатель не принимает данные: " + target.Name, severity: "high",
 			details: core.M{"recipient_id": target.ID, "kind": target.Kind, "last_ok_at": target.LastOKAt, "last_error": target.LastError, "last_error_at": target.LastErrorAt,
-				"action": "Данные копятся и будут отправлены, когда получатель снова их примет: проверьте его адрес и доступность («Интеграции → Получатели»)"}})
+				"action": "Данные копятся и будут отправлены, когда получатель снова их примет: проверьте его адрес и доступность"}})
 	}
 	if failure := inspect.ParsersFailure(); failure != "" {
 		found.add(finding{key: "parsers", kind: "parsers_unavailable", title: "Разбор документов на сервере недоступен", severity: "high",

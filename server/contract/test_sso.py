@@ -17,7 +17,7 @@ import pytest
 
 from harness import TestClient, rate_windows
 from test_system import client  # noqa: F401
-from test_watch import audited
+from test_system import audited
 from app.main import app
 
 ISSUER = os.getenv("DLP_TEST_OIDC_ISSUER", "")
@@ -122,7 +122,7 @@ def test_sign_in_through_keycloak(sso):
     me = c.get("/api/v1/auth/me").json()
     assert me["username"] == "kc.aliya" and me["name"] == "Алия Сейткали" and me["source"] == "sso" and me["roles"] == ["admin"]
     assert me["mfa_required"] is False  # the provider asks for the second factor
-    assert c.get("/api/v1/watch/orders").status_code == 200
+    assert c.get("/api/v1/audit-log").status_code == 200
     assert c.post("/api/v1/auth/password", json={"current_password": PASSWORD, "new_password": "Something-New-12345"}).status_code == 409
     assert audited("auth.sso_user_created", me["id"]) == 1
     # The password of the provider is not a password of the console.

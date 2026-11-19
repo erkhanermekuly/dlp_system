@@ -31,7 +31,6 @@
     mode: "{{ item.mode }}"
   loop:
     - {path: "{{ dlp_state_dir }}", mode: "0750"}
-    - {path: "{{ dlp_recordings_dir }}", mode: "0700"}
 
 - name: Program folders
   ansible.builtin.file:

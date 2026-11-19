@@ -1,25 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { createHash, sign } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
 
 /** Administrator of the throwaway fixture server (tests/fixture-server.mjs); synthetic, not a real credential. */
 export const adminPassword = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
 
 const screens = 'test-results/screens';
-
-/**
- * A synthetic agent release signed with the key of the fixture server (tests/fixture-server.mjs writes its private
- * half to this file): the package, its manifest and the signature, as the form «Агент → Релизы» takes them.
- */
-export function signedRelease(version: string): { name: string; package: Buffer; manifest: string; signature: string } {
-  const key = readFileSync(join(tmpdir(), `dlp-fixture-release-key-${process.env.DLP_FIXTURE_PORT ?? '8001'}.pem`), 'utf8');
-  const content = Buffer.from('Synthetic agent package ' + version);
-  // The signature covers the canonical form of the manifest: keys in order, no spaces.
-  const manifest = JSON.stringify({ platform: 'win-x64', sha256: createHash('sha256').update(content).digest('hex'), size: content.length, version });
-  return { name: 'agent.exe', package: content, manifest, signature: sign('sha256', Buffer.from(manifest), key).toString('base64') };
-}
 
 /**
  * Screenshot of the window under test-results/screens (ignored by Git).

@@ -17,7 +17,7 @@ import httpx
 import harness
 from test_removable_block import inspected, stored
 from test_system import client, make_agent  # noqa: F401
-from test_watch import audited
+from test_system import audited
 
 KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "removable_credentials_block", "removable_eds_key_block",
         "removable_id_document_block", "removable_confidential_block", "removable_encrypted_block", "removable_student_records_alert",

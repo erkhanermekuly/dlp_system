@@ -11,10 +11,8 @@ import {
   outcomeLabel,
   outcomeTone,
   relativeTime,
-  watchPermissions,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { PlaceWatchDialog } from '../modules/watch-place';
 import {
   Actions,
   Busy,
@@ -77,9 +75,6 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   );
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   const [confirm, setConfirm] = useState<'' | 'access' | 'unregister'>('');
-  const [watch, setWatch] = useState(false);
-  // Orders of special control placed on this computer, for those who may know about them.
-  const orders = useLoader<Row[]>(() => (can(watchPermissions) ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId]);
   const [busy, setBusy] = useState(false);
   // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
   const data = detail.data?.id === endpointId ? detail.data : undefined;
@@ -108,14 +103,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           <div className="dlp-sheet-head">
             <Actions>
               <StatusBadge value={data.status} labels={endpointStatusLabel} tones={endpointStatusTone} />
-              {(orders.data ?? []).map((order) => (
-                <Link key={order.id} href={'#/watch?open=' + order.id}>
-                  
-                  {tr("Особый контроль до")} {formatDateTime(order.expires_at, true)}
-                </Link>
-              ))}
             </Actions>
-            {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
           </div>
           <KeyValues
             items={[
@@ -293,13 +281,6 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             </Field>
           </Stack>
         </Modal>
-      )}
-      {data && watch && (
-        <PlaceWatchDialog
-          preset={{ endpointId: data.id, username: String(data.username ?? '').replace(/^.*\\/, '') }}
-          onClose={() => setWatch(false)}
-          onSaved={() => void orders.reload()}
-        />
       )}
     </SideSheet>
   );

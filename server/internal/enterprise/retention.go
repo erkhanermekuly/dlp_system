@@ -16,14 +16,16 @@ type expired struct {
 
 // retentionRules returns the periods in force (setting "retention" over the defaults) and the conditions built from them.
 func retentionRules(t *core.Tx) (core.M, []expired, error) {
-	config := core.M{"events_days": 90, "evidence_days": 30, "notifications_days": 90,
-		core.LiveRecordingsDays: core.RetentionDefault(core.LiveRecordingsDays), core.WatchRecordingsDays: core.RetentionDefault(core.WatchRecordingsDays)}
+	config := core.M{"events_days": 90, "evidence_days": 30, "notifications_days": 90}
 	stored, _, err := core.GetSetting(t, "retention")
 	if err != nil {
 		return nil, nil, err
 	}
+	// Only the known periods: a setting saved by an earlier version may hold others (of the screen recordings).
 	for key, value := range stored.Map() {
-		config[key] = value
+		if _, known := config[key]; known {
+			config[key] = value
+		}
 	}
 	now := time.Now()
 	cutoff := func(key string) string {
@@ -114,37 +116,15 @@ func retention(c *core.Ctx) (any, error) {
 	}
 	config["eligible"] = plan
 	config["protected"] = "Связанные с инцидентами события и доказательства на legal hold не удаляются. Аудит не удаляется."
-	// Screen recordings are kept and deleted by their modules; here they are shown with their periods.
-	recordings, err := core.RecordingSummaries(c.Tx, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	config["recordings"] = recordings
 	return config, nil
 }
 
 func setRetention(c *core.Ctx) (any, error) {
-	current, _, err := retentionRules(c.Tx)
-	if err != nil {
-		return nil, err
-	}
-	days := func(key string) int {
-		switch value := current[key].(type) {
-		case float64:
-			return int(value)
-		case int:
-			return value
-		}
-		return 0
-	}
-	// A field left out keeps its period: a client that knows only some of them changes only those.
 	body := struct {
-		EventsDays          int `json:"events_days"`
-		EvidenceDays        int `json:"evidence_days"`
-		NotificationsDays   int `json:"notifications_days"`
-		LiveRecordingsDays  int `json:"live_recordings_days"`
-		WatchRecordingsDays int `json:"watch_recordings_days"`
-	}{days("events_days"), days("evidence_days"), days("notifications_days"), days(core.LiveRecordingsDays), days(core.WatchRecordingsDays)}
+		EventsDays        int `json:"events_days"`
+		EvidenceDays      int `json:"evidence_days"`
+		NotificationsDays int `json:"notifications_days"`
+	}{90, 30, 90}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
@@ -152,18 +132,11 @@ func setRetention(c *core.Ctx) (any, error) {
 	v.Range("events_days", body.EventsDays, 1, 3650)
 	v.Range("evidence_days", body.EvidenceDays, 1, 3650)
 	v.Range("notifications_days", body.NotificationsDays, 1, 3650)
-	v.Range(core.LiveRecordingsDays, body.LiveRecordingsDays, 1, 3650)
-	v.Range(core.WatchRecordingsDays, body.WatchRecordingsDays, 1, 3650)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	value := core.M{"events_days": body.EventsDays, "evidence_days": body.EvidenceDays, "notifications_days": body.NotificationsDays,
-		core.LiveRecordingsDays: body.LiveRecordingsDays, core.WatchRecordingsDays: body.WatchRecordingsDays}
+	value := core.M{"events_days": body.EventsDays, "evidence_days": body.EvidenceDays, "notifications_days": body.NotificationsDays}
 	if err := core.PutSetting(c.Tx, "retention", value); err != nil {
-		return nil, err
-	}
-	// The new periods apply to the recordings already kept too.
-	if err := core.RetentionChanged(c.Tx); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "retention.updated", "", value); err != nil {

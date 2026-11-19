@@ -281,8 +281,7 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 
 // Capabilities an agent may report, 40 at most. "file.quarantine": the agent can take a file off a removable medium
 // into its quarantine; what happened to each file is still judged per event (see Ingest).
-var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true, "watch.screen": true,
-	"session.screen": true, "session.terminal": true, "live.screen": true,
+var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true,
 	// search for data at rest (DS-01); the key of the client certificate in the TPM or in software (AG-02, AG-03)
 	"discovery.scan": true, "mtls.tpm": true, "mtls.software": true,
 	// self-protection of the agent, its hardened service descriptor and the service that watches over it (SP-01 … SP-04, AG-08)
@@ -370,16 +369,6 @@ func agentPolicy(c *core.Ctx) (any, error) {
 		}
 		policies = append(policies, policy)
 	}
-	// Orders of special control travel with the policies: the agent records the screen only while one is in force.
-	watch, err := core.WatchForAgent(c.Tx, c.Endpoint)
-	if err != nil {
-		return nil, err
-	}
-	// A protected server also learns whose logon sessions it records (specification 7.17).
-	sessions, err := core.SessionsForAgent(c.Tx, c.Endpoint)
-	if err != nil {
-		return nil, err
-	}
 	// Reference documents and exports of exact data the policies name: the agent fetches them when this version changes.
 	configs := make([]core.PolicyConfig, len(assigned))
 	for i := range assigned {
@@ -394,7 +383,7 @@ func agentPolicy(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	answer := core.M{"policies": policies, "watch": watch, "sessions": sessions, "content_sets": sets, "protection": protection, "server_time": core.Now()}
+	answer := core.M{"policies": policies, "content_sets": sets, "protection": protection, "server_time": core.Now()}
 	if err := core.AddAgentPolicyParts(c.Tx, c.Endpoint, answer); err != nil {
 		return nil, err
 	}

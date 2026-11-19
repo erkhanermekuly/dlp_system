@@ -1,32 +1,21 @@
 import { tr } from '../services/i18n';
 import type { ComponentType } from 'react';
-import { watchPermissions } from '../services/labels';
 import {
   AlertOutlined,
-  ApartmentOutlined,
-  ApiOutlined,
-  AuditOutlined,
-  CloudServerOutlined,
-  ContactsOutlined,
-  KeyOutlined,
   BellOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   DesktopOutlined,
-  EyeOutlined,
   FileProtectOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
   LineChartOutlined,
-  MedicineBoxOutlined,
   RadarChartOutlined,
-  RobotOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
   ThunderboltOutlined,
   UsbOutlined,
   UserOutlined,
-  VideoCameraOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 
@@ -56,27 +45,6 @@ export const navigation: NavGroup[] = [
       { id: 'incidents', label: tr("Инциденты"), icon: AlertOutlined, permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: ThunderboltOutlined, permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
       { id: 'notifications', label: tr("Уведомления"), icon: BellOutlined, permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
-      {
-        id: 'watch',
-        label: tr("Особый контроль"),
-        icon: EyeOutlined,
-        permission: watchPermissions,
-        description: tr("Запись экрана пользователя или компьютера на срок до 30 дней: постановки, записи, настройки."),
-      },
-      {
-        id: 'control',
-        label: tr("Контроль"),
-        icon: VideoCameraOutlined,
-        permission: 'watch',
-        description: tr("Экран компьютера сотрудника в реальном времени: включите контроль — откроется трансляция."),
-      },
-      {
-        id: 'servers',
-        label: tr("Сеансы на серверах"),
-        icon: CloudServerOutlined,
-        permission: watchPermissions,
-        description: tr("Входы администраторов на защищаемые серверы по RDP и SSH, их записи и настройки записи."),
-      },
     ],
   },
   {
@@ -113,21 +81,8 @@ export const navigation: NavGroup[] = [
     title: tr("Администрирование"),
     items: [
       { id: 'users', label: tr("Пользователи и роли"), icon: TeamOutlined, permission: 'users', description: tr("Учётные записи, роли и область доступа.") },
-      { id: 'directories', label: tr("Подразделения и группы"), icon: ApartmentOutlined, permission: 'read', description: tr("Справочники для области политик, отчётов и доступа.") },
-      { id: 'agent', label: tr("Агент"), icon: RobotOutlined, permission: 'read', description: tr("Версии, подписанные релизы и протоколы испытаний запрета.") },
-      { id: 'directory', label: tr("Каталог (AD/LDAP)"), icon: ContactsOutlined, permission: 'settings', description: tr("Вход доменной учётной записью, сверка компьютеров, привилегированные группы.") },
-      { id: 'sso', label: tr("Единый вход (Keycloak)"), icon: KeyOutlined, permission: 'settings', description: tr("Вход администраторов через Keycloak по OpenID Connect.") },
-      { id: 'integrations', label: tr("Интеграции"), icon: ApiOutlined, permission: 'integrations', description: tr("Источники событий и получатели: SIEM, веб-хуки, Telegram.") },
       { id: 'retention', label: tr("Хранение данных"), icon: DatabaseOutlined, permission: 'settings', description: tr("Сроки хранения и контролируемая очистка.") },
-      { id: 'diagnostics', label: tr("Диагностика"), icon: MedicineBoxOutlined, permission: 'settings', description: tr("Состояние платформы и целостность журнала аудита.") },
       { id: 'audit', label: tr("Журнал аудита"), icon: HistoryOutlined, permission: 'audit', description: tr("Действия администраторов и пользователей системы.") },
-      {
-        id: 'oversight',
-        label: tr("Надзор за администраторами"),
-        icon: AuditOutlined,
-        permission: 'audit',
-        description: tr("Прямые обращения к базе данных, аварийная учётная запись, квартальный отчёт о привилегированных ролях."),
-      },
     ],
   },
 ];

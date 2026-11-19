@@ -48,7 +48,7 @@ $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABL
 try {
     $env:GOOS = 'linux'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     Push-Location (Join-Path $root 'server')
-    foreach ($tool in 'dlp-server', 'dlp-backup-report', 'dlp-collector', 'dlp-session-recorder') {
+    foreach ($tool in 'dlp-server', 'dlp-backup-report', 'dlp-collector') {
         & .\go.ps1 build -trimpath '-ldflags=-s -w' -o (Join-Path $bin $tool) "./cmd/$tool"
         if ($LASTEXITCODE -ne 0) { throw "go build $tool failed" }
     }

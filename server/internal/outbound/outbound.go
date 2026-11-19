@@ -1,8 +1,8 @@
 // Package outbound sends what the platform records to systems outside it (ТЗ 2.1): web hooks (IG-04), Telegram
 // (IN-07) and a SIEM over syslog in CEF or JSON (IG-02).
 //
-// A recipient chooses streams: incidents (newly opened, from a severity up), alarms (logons to protected servers
-// past the recorder, interrupted recordings, logons), audit (every audit record) and events (every accepted event,
+// A recipient chooses streams: incidents (newly opened, from a severity up), alarms (the integrity of the audit
+// log, direct access to the database, emergency accounts), audit (every audit record) and events (every accepted event,
 // metadata only — events never carry document content). Every recipient reads the stored records after cursors
 // of its own, so delivery is at least once and resumes where it stopped; a new recipient starts from the moment it
 // is created, without the history.

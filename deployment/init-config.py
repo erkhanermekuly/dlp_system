@@ -20,7 +20,6 @@ values = {
 }
 values["MFA_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 values["DLP_EVIDENCE_KEY"] = Fernet.generate_key().decode()
-values["DLP_RECORDING_KEY"] = secrets.token_hex(32)
 values["DLP_RELEASE_PUBLIC_KEY"] = ""
 with path.open("x", encoding="utf-8") as f:
     f.write("\n".join(k + "=" + v for k, v in values.items()) + "\n")

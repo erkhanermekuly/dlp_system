@@ -1,8 +1,0 @@
-# University DLP: tell the session recorder about every SSH connection (deployment/linux/README.md).
-# Append to /etc/pam.d/sshd: cat university-dlp.pam >> /etc/pam.d/sshd
-#
-# sshd runs the session stack as root when it opens and closes the session of a connection, before the user's
-# shell exists, so a user cannot skip this line. The recorder then knows of every login, and a login that its
-# ForceCommand wrapper never joined is reported to the DLP server as a login without recording.
-# "optional" and "quiet": the hook never refuses or delays a login by more than about three seconds.
-session optional pam_exec.so quiet /usr/local/bin/dlp-session-recorder pam

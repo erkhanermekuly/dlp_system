@@ -1,12 +1,11 @@
 #!/bin/bash
 # Builds the offline installation bundle of University DLP (TZ 2.1, DP-02 and LC-04): one .tar.gz with
 #
-#   bin/        Linux (x86_64) builds of dlp-server, dlp-backup-report, dlp-collector, dlp-session-recorder
+#   bin/        Linux (x86_64) builds of dlp-server, dlp-backup-report, dlp-collector
 #   console/    the built console (frontend/dist)
 #   ocr/        Tesseract with kaz/rus/eng built from source with permissive licences only (TZ LC-01)
 #   ansible/    the playbook (deployment/ansible) and nginx.conf it derives the gateway from
 #   packages/   PostgreSQL, nginx, firewall, Ansible and their dependencies: ubuntu-24.04/ and/or el9/
-#   extras/     the SSH session recorder kit for protected Linux servers (deployment/linux)
 #   install.sh  the installer; SHA256SUMS; README.txt
 #
 #   bash build-bundle.sh --packages <folder from fetch-packages.sh> [--binaries <folder>] [--console <folder>]
@@ -45,9 +44,9 @@ name="university-dlp-$version-offline"
 work=$(mktemp -d /var/tmp/dlp-bundle.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 stage="$work/$name"
-mkdir -p "$stage/bin" "$stage/extras"
+mkdir -p "$stage/bin"
 
-tools=(dlp-server dlp-backup-report dlp-collector dlp-session-recorder)
+tools=(dlp-server dlp-backup-report dlp-collector)
 if [ -z "$binaries" ]; then
     command -v go >/dev/null || { echo "No Go here: pass --binaries with Linux builds of ${tools[*]}" >&2; exit 1; }
     for tool in "${tools[@]}"; do
@@ -65,8 +64,6 @@ cp -r "$ocr/tesseract" "$ocr/tessdata" "$ocr/LICENSES" "$ocr/MANIFEST.txt" "$sta
 mkdir -p "$stage/ansible"
 (cd "$root/deployment/ansible" && tar -cf - --exclude='inventory/hosts.ini' --exclude='*.retry' .) | tar -xf - -C "$stage/ansible"
 cp "$root/deployment/nginx.conf" "$stage/nginx.conf"
-cp -r "$root/deployment/linux" "$stage/extras/session-recorder"
-cp "$stage/bin/dlp-session-recorder" "$stage/extras/session-recorder/"
 mkdir -p "$stage/packages"
 for os in ubuntu-24.04 el9; do
     [ -d "$packages/$os" ] && cp -r "$packages/$os" "$stage/packages/$os"
@@ -94,7 +91,7 @@ EOF
 # Plain modes whatever the source file system said (a Windows checkout shows everything as 0777).
 find "$stage" -type d -exec chmod 0755 {} +
 find "$stage" -type f -exec chmod 0644 {} +
-chmod 0755 "$stage"/bin/* "$stage/install.sh" "$stage/extras/session-recorder/dlp-session-recorder" "$stage/ocr/tesseract"
+chmod 0755 "$stage"/bin/* "$stage/install.sh" "$stage/ocr/tesseract"
 
 # Checksums of every file, so that install.sh notices a damaged or altered bundle.
 (cd "$stage" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)

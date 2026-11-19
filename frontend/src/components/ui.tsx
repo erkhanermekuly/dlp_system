@@ -1122,11 +1122,6 @@ export function QuickFilters({ label, options, value, onChange }: { label: strin
   );
 }
 
-/** Position inside a sequence, moved by the pointer or the arrow keys (the pictures of a recording). */
-export function Scrubber({ label, value, max, text, onChange }: { label: string; value: number; max: number; text?: string; onChange: (value: number) => void }) {
-  return <input className="dlp-scrubber" type="range" min={0} max={Math.max(max, 0)} step={1} value={value} aria-label={label} aria-valuetext={text} onChange={(event) => onChange(Number(event.target.value))} />;
-}
-
 /** Reloads the page data. The icon turns for as long as the request runs. */
 export function RefreshButton({ onClick }: { onClick: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false);

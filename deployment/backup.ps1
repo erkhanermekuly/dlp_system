@@ -38,4 +38,3 @@ try {
 Send-BackupReport succeeded
 if($sealing){ Write-Host "Encrypted backup created: $archive" } else { Write-Host "UNENCRYPTED backup created (DLP_BACKUP_ALLOW_PLAIN=1): $archive" }
 Write-Host 'Keep the encryption keys and the backup key separately. Verify restoration before relying on this backup.'
-Write-Host 'Screen recordings of special control (volume "recordings") are not in this archive: they are kept 30 days by design.'

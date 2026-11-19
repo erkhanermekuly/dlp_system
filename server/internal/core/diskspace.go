@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// DiskSpace is the room left on a file system the installation writes to (ТЗ 2.1, DP-06): the database, screen
-// recordings, backups. Folders on one file system are reported once, together.
+// DiskSpace is the room left on a file system the installation writes to (ТЗ 2.1, DP-06): the database, evidence,
+// backups. Folders on one file system are reported once, together.
 type DiskSpace struct {
 	Paths []string `json:"paths"`
 	Free  uint64   `json:"free_bytes"` // what the server may still write
@@ -23,8 +23,8 @@ func (d DiskSpace) FreePercent() float64 {
 }
 
 // DiskPaths are the folders whose file systems are watched: DLP_DISK_PATHS (separated like PATH; the installation
-// names the data, database and backup folders there), by default the folder of an SQLite database, the screen
-// recordings and the working folder.
+// names the data, database and backup folders there), by default the folder of an SQLite database and the
+// working folder.
 func DiskPaths() []string {
 	var paths []string
 	if listed := os.Getenv("DLP_DISK_PATHS"); listed != "" {
@@ -33,7 +33,7 @@ func DiskPaths() []string {
 		if address := os.Getenv("DATABASE_URL"); strings.HasPrefix(address, "sqlite:///") {
 			paths = append(paths, filepath.Dir(strings.TrimPrefix(address, "sqlite:///")))
 		}
-		paths = append(paths, RecordingsRoot(), ".")
+		paths = append(paths, ".")
 	}
 	out, seen := []string{}, map[string]bool{}
 	for _, path := range paths {

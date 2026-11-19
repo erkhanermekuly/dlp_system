@@ -15,7 +15,7 @@ import (
 // are not separated. The tables of roles stay, so a finer model can come back without a change of schema.
 var Roles = map[string][]string{
 	AdminRole: {"read", "devices", "users", "audit", "export", "reports", "policies", "publish", "investigate", "evidence", "settings",
-		"integrations", "updates", "watch", "watch_approve", "recordings", "watch_audit"},
+		"integrations", "updates"},
 }
 
 // AdminRole is the one role.
@@ -42,11 +42,6 @@ var PermissionNames = map[string]string{
 	"settings":     "Параметры платформы",
 	"integrations": "Управление интеграциями",
 	"updates":      "Управление версиями агента",
-	// Special control (specification 7.18) and the recording of sessions on servers (7.17).
-	"watch":         "Особый контроль: постановка и снятие",
-	"watch_approve": "Особый контроль: утверждение постановок и правила",
-	"recordings":    "Особый контроль: просмотр записей экрана",
-	"watch_audit":   "Особый контроль: чтение реестра и журнала просмотров",
 }
 
 // Privileged roles must protect the account with MFA when the installation requires it.

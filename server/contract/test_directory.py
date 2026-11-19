@@ -1,6 +1,6 @@
 """The university directory (ТЗ 2.1: AC-01, IG-01, DR-04, PV-01), against a real Active Directory.
 
-Runs when DLP_TEST_LDAP_URL names a test domain controller (a Samba AD DC, see deployment/linux/README.md of the
+Runs when DLP_TEST_LDAP_URL names a test domain controller (a Samba AD DC of the
 stand), with DLP_TEST_LDAP_CA (PEM file) and DLP_TEST_LDAP_ADMIN (a command prefix that runs samba-tool on the
 controller, to change group membership). The domain TEST.KAZTBU.LOCAL holds:
   DLP-Admins:    ib.aliya, and the nested group IB-Staff with ib.marat
@@ -18,7 +18,7 @@ import pytest
 
 from harness import TestClient
 from test_system import client, make_agent  # noqa: F401
-from test_watch import audited
+from test_system import audited
 from app.main import app
 
 URL = os.getenv("DLP_TEST_LDAP_URL", "")
@@ -82,7 +82,7 @@ def test_sign_in_with_the_domain_password(directory):
     assert r.status_code == 200, r.text
     me = r.json()
     assert me["username"] == "ib.aliya" and me["source"] == "directory" and me["roles"] == ["admin"] and "Users" in me["external_dn"]
-    assert c.get("/api/v1/watch/orders").status_code == 200  # a full administrator
+    assert c.get("/api/v1/audit-log").status_code == 200  # a full administrator
     assert c.post("/api/v1/auth/password", json={"current_password": PASSWORD, "new_password": "Something-New-12345"}).status_code == 409
     # Through the nested group, and in the forms people type.
     _, r = sign_in("TEST\\ib.marat")
@@ -118,9 +118,6 @@ def test_reconciliation_and_privileged_groups(directory):
     with Session() as db:
         db.get(Endpoint, identity["endpoint_id"]).hostname = with_agent + ".test.kaztbu.local"
         db.commit()
-    manual = client.post("/api/v1/server-sessions/accounts", json={"account": "hand.made-" + uuid4().hex[:4], "name": "Вручную"})
-    assert manual.status_code == 201, manual.text
-
     r = client.post("/api/v1/directory/sync")
     assert r.status_code == 200, r.text
     result = r.json()
@@ -128,9 +125,10 @@ def test_reconciliation_and_privileged_groups(directory):
     assert with_agent not in result["no_agent"] and "PC-ACC-02" in result["no_agent"] and "SRV-DB01" in result["no_agent"]
     assert "PC-OLD-99" not in result["no_agent"]  # disabled in the directory: nobody expects an agent there
     assert with_agent + ".test.kaztbu.local" not in result["not_in_directory"]
-    assert "srv.admin" in result["privileged_added"] or "srv.admin" in [a["account"] for a in client.get("/api/v1/server-sessions/accounts").json()]
-    accounts = {a["account"]: a for a in client.get("/api/v1/server-sessions/accounts").json()}
-    assert "srv.admin" in accounts and manual.json()["account"] in accounts
+    from sqlalchemy import text
+    with Session() as db:
+        accounts = set(db.execute(text("SELECT account FROM privileged_accounts")).scalars())
+    assert "srv.admin" in result["privileged_added"] or "srv.admin" in accounts
     assert client.get("/api/v1/directory/sync").json()["at"] == result["at"]
     assert audited("directory.synced", "") >= 1
 

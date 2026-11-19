@@ -50,7 +50,7 @@
       set -eu
       set -a; . {{ dlp_etc_dir }}/server.env; set +a
       export DLP_KEY_FILE={{ dlp_keys_dir }}/mfa.key DLP_EVIDENCE_KEY_FILE={{ dlp_keys_dir }}/evidence.key
-      export DLP_AUDIT_KEY_FILE={{ dlp_keys_dir }}/audit.key DLP_RECORDING_KEY_FILE={{ dlp_keys_dir }}/recordings.key
+      export DLP_AUDIT_KEY_FILE={{ dlp_keys_dir }}/audit.key
       export DLP_METRICS_TOKEN_FILE={{ dlp_secrets_dir }}/metrics.token
       export DLP_BACKUP_REPORT_TOKEN_FILE={{ dlp_secrets_dir }}/backup-report.token
       cd {{ dlp_state_dir }}

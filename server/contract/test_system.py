@@ -28,6 +28,15 @@ def make_agent(c, department="Бухгалтерия"):
     return identity, {"Authorization": "Bearer " + identity["agent_token"]}, t
 
 
+def audited(action, target):
+    """How many audit records of this action about this target there are."""
+    from sqlalchemy import text
+    from app.database import Session
+
+    with Session() as db:
+        return db.execute(text("SELECT count(*) FROM audit_log WHERE action=:a AND target=:t"), {"a": action, "t": target}).scalar()
+
+
 def make_policy(c, **kwargs):
     p = {
         "name": "Test policy " + str(uuid4())[:6],
@@ -39,6 +48,33 @@ def make_policy(c, **kwargs):
     r = c.post("/api/v1/policies", json=p)
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def test_screen_recording_is_not_part_of_the_system(client):
+    """By decision of the project owner (19 Nov 2026) nothing records screens: no live view, no special control, no
+    recording of sessions on servers. Their addresses do not exist, agents receive no orders to record, the retention
+    settings know no recordings."""
+    for path in ("/api/v1/watch/orders", "/api/v1/watch/attention", "/api/v1/control", "/api/v1/control/recordings",
+                 "/api/v1/server-sessions", "/api/v1/server-sessions/attention", "/api/v1/server-sessions/accounts"):
+        assert client.get(path).status_code == 404, path
+    identity, headers, _ = make_agent(client)
+    beat = client.post("/api/v1/agents/heartbeat", headers=headers,
+                       json={"username": "LAB\\user", "capabilities": ["usb.audit", "watch.screen", "session.screen", "session.terminal", "live.screen"]})
+    assert beat.status_code == 200, beat.text
+    assert client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()["capabilities"] == ["usb.audit"]
+    answer = client.get("/api/v1/agents/policy", headers=headers).json()
+    assert "watch" not in answer and "sessions" not in answer, answer
+    assert client.get("/api/v1/agents/live", headers=headers).status_code == 404
+    for path in ("/api/v1/agents/live-frame", "/api/v1/agents/recordings", "/api/v1/agents/sessions", "/api/v1/agents/session-frames"):
+        assert client.post(path, headers=headers, json={}).status_code == 404, path
+    retention = client.get("/api/v1/settings/retention").json()
+    assert "recordings" not in retention and "live_recordings_days" not in retention and "watch_recordings_days" not in retention, retention
+    roles = client.get("/api/v1/roles").json()
+    assert not {"watch", "watch_approve", "recordings", "watch_audit"} & {p["id"] for p in roles[0]["permissions"]}
+    paths = client.get("/api/v1/openapi.json").json()["paths"]
+    gone = ("/api/v1/watch", "/api/v1/control", "/api/v1/server-session", "/api/v1/agents/live", "/api/v1/agents/recordings", "/api/v1/agents/session",
+            "/api/v1/agents/shadow-copies", "/api/v1/agents/watch-activity")
+    assert not [path for path in paths if path.startswith(gone)], [path for path in paths if path.startswith(gone)]
 
 
 def test_auth_required():
@@ -126,8 +162,6 @@ def test_every_user_is_a_full_administrator(client):
     assert client.post("/api/v1/auth/login", json={"username": username, "password": "Officer-Password-123!"}).status_code == 200
     assert client.get("/api/v1/audit-log").status_code == 200
     assert client.get("/api/v1/reports/events.csv").status_code == 200
-    assert client.get("/api/v1/watch/orders").status_code == 200
-    assert client.get("/api/v1/server-sessions").status_code == 200
     assert client.post("/api/v1/enrollment-tokens", json={"department": "X"}).status_code == 200
 
 

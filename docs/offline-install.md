@@ -89,13 +89,12 @@ bash deployment/offline/build-bundle.sh --packages /var/tmp/dlp-packages
 | Папка или файл | Что это |
 |---|---|
 | `install.sh` | установщик |
-| `bin/` | `dlp-server`, `dlp-backup-report`, `dlp-collector`, `dlp-session-recorder` для Linux |
+| `bin/` | `dlp-server`, `dlp-backup-report`, `dlp-collector` для Linux |
 | `console/` | собранная консоль |
 | `ocr/` | Tesseract, языки `kaz`, `rus`, `eng`, тексты лицензий и `MANIFEST.txt` (версии и SHA-256 всех частей) |
 | `ansible/` | плейбук (`site.yml`, роли, `inventory/group_vars/all.yml` — настройки) |
 | `nginx.conf` | шлюз установки на Docker; из него делается настройка nginx |
 | `packages/ubuntu-24.04/`, `packages/el9/` | пакеты PostgreSQL, nginx, ufw/firewalld, Ansible и всех их зависимостей |
-| `extras/session-recorder/` | регистратор SSH-сеансов для защищаемых серверов Linux ([deployment/linux](../deployment/linux/README.md)) |
 | `SHA256SUMS`, `VERSION`, `README.txt` | контрольные суммы всех файлов, версия, краткая памятка |
 
 ## 2. Перенос
@@ -251,7 +250,6 @@ nano inventory/group_vars/all.yml                         # обязательн
 | `keys/mfa.key` | шифрует секреты MFA | все пользователи заново настраивают MFA (`dlp-server break-glass … --reset-mfa`) |
 | `keys/evidence.key` | шифрует доказательства инцидентов | доказательства не прочитать |
 | `keys/audit.key` | подписывает журнал аудита | подписи прежних записей не проверить |
-| `keys/recordings.key` | шифрует записи экрана | записи не прочитать |
 | `keys/backup.key` | шифрует резервные копии | копии не прочитать |
 | `/etc/university-dlp/wal/wal.key` | шифрует архив журнала PostgreSQL | восстановление только на ночь последней копии |
 | `secrets/admin.password` | первый пароль `admin` | не нужен после смены пароля |

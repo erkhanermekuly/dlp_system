@@ -152,14 +152,14 @@ func (a *App) OpenAPI() M {
 	return M{
 		"openapi": "3.1.0",
 		"info": M{"title": "University DLP", "version": Version,
-			"description": "API сервера University DLP. Версия API — в пути (/api/v1). Консоль работает по сессии; внешние системы — по токену API (заголовок Authorization: Bearer dlpapi_…), выдаваемому в «Интеграциях» с выбранными правами; агенты — по своему токену. Документ строится по таблице маршрутов работающего сервера."},
+			"description": "API сервера University DLP. Версия API — в пути (/api/v1). Консоль работает по сессии; внешние системы — по токену API (заголовок Authorization: Bearer dlpapi_…), выдаваемому администратором с выбранными правами; агенты — по своему токену. Документ строится по таблице маршрутов работающего сервера."},
 		"servers": []M{{"url": "/"}},
 		"paths":   paths,
 		"components": M{
 			"schemas": schemas,
 			"securitySchemes": M{
 				"session":    M{"type": "apiKey", "in": "cookie", "name": SessionCookie, "description": "Сессия консоли после входа"},
-				"apiToken":   M{"type": "http", "scheme": "bearer", "description": "Токен внешней системы (dlpapi_…), выданный в «Интеграциях»; права — те, что ему даны"},
+				"apiToken":   M{"type": "http", "scheme": "bearer", "description": "Токен внешней системы (dlpapi_…), выданный администратором; права — те, что ему даны"},
 				"agentToken": M{"type": "http", "scheme": "bearer", "description": "Токен агента, полученный при регистрации компьютера"},
 			},
 		},

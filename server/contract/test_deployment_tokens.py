@@ -19,7 +19,7 @@ import harness
 from app.database import Audit, Endpoint, Enrollment, Session
 from app.main import rate_windows
 from test_system import client  # noqa: F401
-from test_watch import audited
+from test_system import audited
 
 REFUSED = "Регистрационный токен недействителен"
 

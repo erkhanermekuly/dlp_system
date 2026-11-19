@@ -11,7 +11,7 @@ from uuid import uuid4
 from test_enterprise import future
 from test_removable_block import published, stored
 from test_system import client, make_agent, make_policy  # noqa: F401
-from test_watch import audited
+from test_system import audited
 from app.database import now
 
 
