@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
 
-test('administration: users with the one role, privileged accounts, external systems, media, agent tabs, audit integrity, retention', async ({ page, request }) => {
+test('administration: users with the one role, privileged accounts, external systems, media, agent tabs, the domain, audit integrity, retention', async ({ page, request }) => {
   const errors = watchErrors(page);
   await signIn(page);
   const suffix = Date.now().toString();
@@ -129,6 +129,21 @@ test('administration: users with the one role, privileged accounts, external sys
   await page.getByRole('tab', { name: 'Настройки агента' }).click();
   await expect(page.getByRole('heading', { name: 'Самозащита агента' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Взаимная проверка сертификатов (mTLS)' })).toBeVisible();
+
+  // The domain (DR-04, PV-01): saved, the password never comes back, an unreachable controller is reported; no domain login
+  await page.getByRole('tab', { name: 'Каталог AD' }).click();
+  await expect(page.getByLabel('Группа администраторов DLP')).toHaveCount(0);
+  await page.getByLabel('Адрес контроллера').fill('ldaps://127.0.0.1:1');
+  await page.getByLabel('Служебная учётная запись').fill('svc.dlp@kaztbu.local');
+  await page.getByLabel('Пароль служебной учётной записи').fill('Browser-Bind-Password-1!');
+  await page.getByLabel('База поиска').fill('DC=kaztbu,DC=local');
+  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Настройки каталога сохранены' })).toBeVisible();
+  await expect(page.getByText('Сохранён; оставьте пустым, чтобы не менять')).toBeVisible();
+  await expect(page.getByLabel('Пароль служебной учётной записи')).toHaveValue('');
+  await page.getByRole('button', { name: 'Проверить подключение' }).click();
+  await expect(page.locator('.ant-notification-notice-error')).toBeVisible({ timeout: 30_000 });
+  await capture(page, 'directory');
 
   // The audit log: the chain is checked, a checkpoint is kept, the quarterly report on privileged roles (PV-05)
   await open(page, 'Журнал аудита');
