@@ -14,7 +14,7 @@ import {
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
-import { onSignOut, useDebounced, useLoader } from '../services/hooks';
+import { useDebounced, useLoader } from '../services/hooks';
 import { endpointStatusLabel, endpointStatusTone, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
@@ -117,6 +117,8 @@ const recordedStateLabel: Record<string, string> = {
 const recordingEndLabel: Record<string, string> = {
   stopped: tr("запись остановлена"),
   abandoned: tr("страница просмотра закрылась"),
+  unattended: tr("запись шла 8 часов без открытой страницы «Контроль»"),
+  signed_out: tr("записавший вышел из системы"),
   control_off: tr("компьютер сняли с контроля"),
   disabled: tr("компьютер отключили в «Устройствах»"),
   unregistered: tr("регистрацию компьютера отозвали"),
@@ -164,6 +166,8 @@ interface Watching {
   endpoint_id: string;
   hostname: string;
   username: string;
+  /** The recording of a viewing picked up again on return to the page (GET /control, «recording_views»). */
+  recording?: Row | null;
 }
 
 /** Ends a viewing on the server; also when the tab is being closed. */
@@ -177,27 +181,36 @@ interface Recording {
   since: number;
 }
 
+/** The recording of a viewing as the server describes it. */
+function recordingFrom(kept: Row | null | undefined): Recording | null {
+  return kept ? { id: String(kept.id), since: Date.parse(String(kept.started_at)) || Date.now() } : null;
+}
+
 /**
  * The live picture of one computer. Pictures are asked for one after another: the server answers as soon as the
  * next one arrives, so the picture follows the screen with a delay of about a second. «Записать видео» keeps what
  * is shown on the server while the viewing goes on; the end of the viewing, whatever ends it, ends the recording.
+ * A viewing being recorded is not ended by leaving the page: the recording goes on and the page shows it again on
+ * return, with «Остановить запись».
  */
 function LiveScreen({
   watching,
   onStop,
   onEnded,
   onRecorded,
+  onRecording,
 }: {
   watching: Watching;
   onStop: (recorded: boolean) => void;
   onEnded: (recorded: boolean) => void;
   onRecorded: () => void;
+  onRecording: (on: boolean) => void;
 }) {
   const { notify } = useApp();
   const [image, setImage] = useState('');
   const [frame, setFrame] = useState<Row | null>(null);
   const [problem, setProblem] = useState('');
-  const [recording, setRecording] = useState<Recording | null>(null);
+  const [recording, setRecording] = useState<Recording | null>(() => recordingFrom(watching.recording));
   const [switching, setSwitching] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const stage = useRef<HTMLDivElement>(null);
@@ -207,6 +220,9 @@ function LiveScreen({
   recorded.current = recording;
   // When the recording was last started or stopped here: the answer to a question asked before tells the old state.
   const changed = useRef(0);
+  const told = useRef(onRecording);
+  told.current = onRecording;
+  useEffect(() => told.current(recording !== null), [recording]);
 
   useEffect(() => {
     let stopped = false;
@@ -221,7 +237,7 @@ function LiveScreen({
           setFrame(next);
           if (asked > changed.current) {
             const kept = next.recording as Row | null | undefined;
-            setRecording((known) => (!kept ? null : known?.id === kept.id ? known : { id: String(kept.id), since: Date.parse(String(kept.started_at)) || Date.now() }));
+            setRecording((known) => (!kept ? null : known?.id === kept.id ? known : recordingFrom(kept)));
           }
           if (next.image) setImage('data:image/jpeg;base64,' + next.image);
           // A pause in the stream keeps the last picture; a locked screen or an excluded window hides it.
@@ -238,7 +254,10 @@ function LiveScreen({
         }
       }
     })();
-    const onHide = () => endViewing(watching.view_id);
+    // A closed tab ends the viewing, unless it is being recorded: the recording goes on until it is stopped.
+    const onHide = () => {
+      if (!recorded.current) endViewing(watching.view_id);
+    };
     window.addEventListener('pagehide', onHide);
     return () => {
       stopped = true;
@@ -286,7 +305,9 @@ function LiveScreen({
       title={`${watching.hostname}${watching.username ? ' · ' + watching.username : ''}`}
       description={
         recording
-          ? tr("Трансляция в реальном времени идёт с записью: показанное сохраняется на сервере и хранится {0} дней.", keepDays)
+          ? tr("Трансляция в реальном времени идёт с записью: показанное сохраняется на сервере и хранится {0} дней.", keepDays) +
+            ' ' +
+            tr("Запись продолжится, если перейти на другую страницу: вернитесь в «Контроль», чтобы её остановить.")
           : tr("Трансляция в реальном времени. Пока запись не включена, кадры не сохраняются ни на сервере, ни в браузере.")
       }
       actions={
@@ -744,23 +765,54 @@ export function ControlPage() {
   const [version, setVersion] = useState(0);
   // The server closes the recording with the viewing, a moment after the page has ended it.
   const recordingsChanged = (later = 0) => window.setTimeout(() => setVersion((now) => now + 1), later);
+  // Whether the viewing on screen is being recorded: such a viewing is not ended by leaving the page.
+  const recordingNow = useRef(false);
 
-  // Leaving the page ends the viewing (a page closed without it is ended by the server half a minute later), and so
-  // does signing out: there the viewing is ended before the session is.
+  // Leaving the page ends the viewing (a page closed without it is ended by the server half a minute later), unless
+  // it is being recorded: the recording goes on, and the page shows it again on return. Signing out ends every
+  // viewing of the officer on the server.
+  useEffect(
+    () => () => {
+      if (current.current && !recordingNow.current) endViewing(current.current.view_id);
+    },
+    [],
+  );
+
+  // The officer's viewings being recorded, which go on behind other pages: by computer.
+  const recordedViews = useMemo(() => {
+    const found = new Map<string, Watching>();
+    for (const item of (data.data?.recording_views ?? []) as Row[]) {
+      found.set(String(item.endpoint_id), {
+        view_id: String(item.view_id),
+        endpoint_id: String(item.endpoint_id),
+        hostname: String(item.hostname ?? ''),
+        username: String(item.username ?? ''),
+        recording: item.recording as Row,
+      });
+    }
+    return found;
+  }, [data.data]);
+
+  // Back on the page while a recording goes on: it is shown again at once, with «Остановить запись».
+  const resumed = useRef(false);
   useEffect(() => {
-    const cancel = onSignOut(async () => {
-      const open = current.current;
-      if (open) await api(`/control/views/${open.view_id}/end`, 'POST').catch(() => undefined);
-      current.current = null;
-    });
-    return () => {
-      cancel();
-      if (current.current) endViewing(current.current.view_id);
-    };
-  }, []);
+    if (resumed.current || !data.data) return;
+    resumed.current = true;
+    const going = [...recordedViews.values()];
+    if (going.length && !current.current) {
+      setWatching(going[0]);
+      notify(
+        going.length > 1
+          ? tr("Идут записи экранов: {0}. Показана запись {1}, остальные — кнопка «Идёт запись» в списке", going.map((item) => item.hostname).join(', '), going[0].hostname)
+          : tr("Запись экрана {0} продолжается", going[0].hostname),
+        'info',
+      );
+    }
+  }, [data.data, recordedViews, notify]);
 
   const stop = (recorded: boolean) => {
     if (watching) endViewing(watching.view_id);
+    recordingNow.current = false;
     setWatching(null);
     if (recorded) {
       notify(tr("Просмотр остановлен, запись сохранена: она во вкладке «Записи» и хранится {0} дней", keepDays), 'success');
@@ -770,7 +822,12 @@ export function ControlPage() {
   };
 
   const start = (next: Watching) => {
-    if (watching && watching.view_id !== next.view_id) endViewing(watching.view_id);
+    // Another computer is shown: a viewing being recorded goes on behind (its button in the list brings it back).
+    if (watching && watching.view_id !== next.view_id) {
+      if (recordingNow.current) notify(tr("Запись экрана {0} продолжается: вернуться к ней — кнопка «Идёт запись» в списке", watching.hostname), 'info');
+      else endViewing(watching.view_id);
+    }
+    recordingNow.current = Boolean(next.recording);
     setWatching(next);
     void data.reload();
   };
@@ -778,7 +835,10 @@ export function ControlPage() {
   const takeOff = async (endpoint: Row) => {
     try {
       await api(`/control/endpoints/${endpoint.id}`, 'DELETE');
-      if (watching?.endpoint_id === endpoint.id) setWatching(null);
+      if (watching?.endpoint_id === endpoint.id) {
+        recordingNow.current = false;
+        setWatching(null);
+      }
       notify(tr("{0} снят с контроля", endpoint.hostname), 'success');
       recordingsChanged();
       void data.reload();
@@ -838,8 +898,18 @@ export function ControlPage() {
       key: 'watch',
       title: '',
       width: '150px',
-      render: (row) =>
-        row.controlled ? (
+      render: (row) => {
+        if (!row.controlled) return null;
+        const going = recordedViews.get(String(row.id));
+        // A recording of this computer goes on behind: the button brings it back, no new viewing is started.
+        if (going && watching?.view_id !== going.view_id) {
+          return (
+            <Button size="small" appearance="danger" icon={<VideoCameraOutlined />} onClick={() => start(going)}>
+              {tr("Идёт запись")}
+            </Button>
+          );
+        }
+        return (
           <Button
             size="small"
             appearance={watching?.endpoint_id === row.id ? 'primary' : 'secondary'}
@@ -849,7 +919,8 @@ export function ControlPage() {
           >
             {watching?.endpoint_id === row.id ? tr("Смотрите") : tr("Смотреть")}
           </Button>
-        ) : null,
+        );
+      },
     },
   ];
 
@@ -872,8 +943,15 @@ export function ControlPage() {
             key={watching.view_id}
             watching={watching}
             onStop={stop}
-            onRecorded={() => recordingsChanged()}
+            onRecorded={() => {
+              recordingsChanged();
+              void data.reload();
+            }}
+            onRecording={(on) => {
+              recordingNow.current = on;
+            }}
             onEnded={(recorded) => {
+              recordingNow.current = false;
               setWatching(null);
               notify(
                 tr("Просмотр завершён на сервере: компьютер сняли с контроля, сервер перезапустили или страница долго не отвечала") +

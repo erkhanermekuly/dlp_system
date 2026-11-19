@@ -14,7 +14,10 @@ import (
 // Recording a live viewing (the button «Записать видео»). The officer who watches a computer may record what is
 // shown: the viewing goes on, and every picture that comes for it is also kept — sealed in the recordings folder
 // like the recordings of special control — until the officer stops the recording or the viewing ends, whatever
-// ends it. A picture equal to the one kept just before is not stored again (a still screen costs nothing); a
+// ends it. A viewing being recorded does not end when its page is left: the officer may work on other pages, and
+// the page of live control picks the viewing up again on return (GET /api/v1/control lists it under
+// «recording_views»); a recording left without its page for recordingUnattended ends («unattended»). A picture
+// equal to the one kept just before is not stored again (a still screen costs nothing); a
 // state without a picture (locked, excluded window, nobody signed in) is kept as a row without a file. A
 // recording is kept RecordingDays from its start, then deleted with its files by the background work.
 //
@@ -106,7 +109,7 @@ func (h *hub) toKeep(endpointID string, shown *picture, sum string, now time.Tim
 	recorded := false
 	mark := sum + "|" + shown.state + "|" + shown.title
 	for _, v := range h.views {
-		if v.endpointID != endpointID || v.ending || v.recording == nil || now.Sub(v.polled) >= viewerGone {
+		if v.endpointID != endpointID || v.ending || v.recording == nil || !v.followed(now) {
 			continue
 		}
 		recorded = true

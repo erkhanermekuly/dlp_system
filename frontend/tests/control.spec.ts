@@ -156,6 +156,46 @@ test('live control: «Записать видео» records the viewing while it
   expect(errors).toEqual([]);
 });
 
+test('live control: a recording goes on while the officer is on other pages and is stopped on return', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+  await open(page, 'Контроль');
+  const row = page.locator('tbody tr').filter({ hasText: 'DEMO-PC-003' });
+  await row.getByRole('switch', { name: 'Контроль DEMO-PC-003' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Контроль компьютера DEMO-PC-003' });
+  await dialog.getByLabel('Основание').fill('Проверка записи при переходе на другие страницы');
+  await dialog.getByRole('button', { name: 'Включить и смотреть' }).click();
+  await expect(dialog).toBeHidden();
+  const screen = page.locator('.dlp-panel').filter({ hasText: 'Трансляция в реальном времени' });
+  await screen.getByRole('button', { name: 'Записать видео' }).click();
+  await expect(screen.getByText(/Запись продолжится, если перейти на другую страницу/)).toBeVisible();
+
+  // Another page: the recording goes on behind it.
+  await open(page, 'Инциденты');
+  await expect(screen).toBeHidden();
+  await open(page, 'Контроль');
+  // Back on the page the recording is shown again at once, with the button to stop it.
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Запись экрана DEMO-PC-003 продолжается' })).toBeVisible();
+  await expect(screen.getByRole('heading', { name: /DEMO-PC-003/ })).toBeVisible();
+  await expect(screen.locator('.dlp-recording')).toContainText(/Запись \d+:\d\d/);
+  await capture(page, 'control-recording-resumed');
+  await screen.getByRole('button', { name: 'Остановить запись' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Запись сохранена' })).toBeVisible();
+  await expect(screen.locator('.dlp-recording')).toBeHidden();
+  await screen.getByRole('button', { name: 'Остановить', exact: true }).click();
+  await expect(screen).toBeHidden();
+
+  // The recording was stopped by the officer, not ended by the page that was left.
+  await page.getByRole('tab', { name: 'Записи' }).click();
+  const recorded = page.locator('tbody tr').filter({ hasText: 'Проверка записи при переходе на другие страницы' });
+  await expect(recorded).toHaveCount(1);
+  await expect(recorded).toContainText('запись остановлена');
+  await page.getByRole('tab', { name: 'Компьютеры' }).click();
+  await row.getByRole('switch', { name: 'Контроль DEMO-PC-003' }).click();
+  await expect(row.getByRole('switch', { name: 'Контроль DEMO-PC-003' })).not.toBeChecked();
+  expect(errors).toEqual([]);
+});
+
 test('live control: a recording plays on the clock it was recorded on, a locked screen is a moment of its own', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);

@@ -15,6 +15,7 @@ from sqlalchemy import text
 import harness
 from harness import TestClient, hook
 from test_system import app, client, make_agent  # noqa: F401
+from test_enterprise import login, user
 from test_watch import jpeg, moment, staff  # noqa: F401
 from app.database import Session
 
@@ -379,9 +380,10 @@ def test_recording_a_viewing(client, ready):
     assert officer.get(f"/api/v1/control/recordings/{uuid4()}").status_code == 404
 
 
-@pytest.mark.parametrize("how", ["stopped", "control_off", "abandoned"])
+@pytest.mark.parametrize("how", ["stopped", "control_off", "unattended"])
 def test_a_recording_ends_with_its_viewing(client, ready, how):
-    """However a viewing ends, its recording ends with it; a picture sent afterwards is not kept."""
+    """However a viewing ends, its recording ends with it; a picture sent afterwards is not kept. A recording left
+    without its page goes on for 8 hours, then ends («unattended»)."""
     officer = ready["first"]
     endpoint_id, headers, view = watching(officer, client)
     recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
@@ -391,12 +393,76 @@ def test_a_recording_ends_with_its_viewing(client, ready, how):
     elif how == "control_off":
         assert officer.delete(f"/api/v1/control/endpoints/{endpoint_id}").status_code == 200
     else:
-        assert hook("live-sweep", {"after_seconds": 31})["ended"] >= 1
+        hook("live-sweep", {"after_seconds": 8 * 3600 - 60})
+        assert recording_of(officer, endpoint_id, recording)["recording"] is True
+        assert hook("live-sweep", {"after_seconds": 8 * 3600 + 1})["ended"] >= 1
     item = recording_of(officer, endpoint_id, recording)
     assert item["recording"] is False and item["ended_how"] == how and item["frames"] == 1, item
     send(client, headers, image=jpeg())
     assert recording_of(officer, endpoint_id, recording)["frames"] == 1
     assert len(recorded_files(recording)) == 1
+
+
+def test_a_recording_goes_on_while_the_officer_is_on_other_pages(client, ready):
+    """The officer starts a recording and opens another page: the viewing and its recording go on, the agent keeps
+    sending, and the page of live control picks the viewing up on return, where the recording is stopped."""
+    officer, other = ready["first"], ready["second"]
+    endpoint_id, headers, view = watching(officer, client)
+    _, plain_headers, plain = watching(officer, client)  # a viewing without a recording, for comparison
+    recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
+    first, second = jpeg(5000), jpeg(6000)
+    send(client, headers, image=first)
+
+    # Nobody asks for pictures for a minute: the page was left.
+    hook("live-age", {"seconds": 60})
+    hook("live-sweep", {"after_seconds": 0})
+    assert officer.get(f"/api/v1/control/views/{plain}/frame?after=0").status_code == 404
+    assert send(client, plain_headers, image=jpeg()).json()["watching"] is False
+    answer = send(client, headers, image=second).json()
+    assert answer["watching"] is True and answer["recording"] is True
+    assert recording_of(officer, endpoint_id, recording)["recording"] is True
+
+    # The page of live control lists the officer's recorded viewing (and only to that officer).
+    listed = officer.get("/api/v1/control").json()
+    assert listed["unattended_hours"] == 8
+    mine = [item for item in listed["recording_views"] if item["view_id"] == view]
+    assert mine and mine[0]["endpoint_id"] == endpoint_id and mine[0]["hostname"] and mine[0]["username"] == "KAZTBU\\a.ivanov", listed["recording_views"]
+    assert mine[0]["recording"]["id"] == recording and mine[0]["recording"]["started_at"]
+    assert all(item["view_id"] != view for item in other.get("/api/v1/control").json()["recording_views"])
+
+    # Back on the page: the newest picture, the recording going on, and it is stopped there.
+    shown = officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()
+    assert base64.b64decode(shown["image"]) == second and shown["recording"]["id"] == recording
+    assert officer.delete(f"/api/v1/control/views/{view}/recording").status_code == 200
+    item = recording_of(officer, endpoint_id, recording)
+    assert item["recording"] is False and item["ended_how"] == "stopped" and item["frames"] == 2, item
+    assert all(item["view_id"] != view for item in officer.get("/api/v1/control").json()["recording_views"])
+
+    # Without its recording the viewing is an ordinary one again: a page gone for half a minute ends it.
+    hook("live-age", {"seconds": 60})
+    assert officer.get(f"/api/v1/control/views/{view}/frame?after=0").status_code == 404
+    hook("live-sweep", {"after_seconds": 0})
+
+
+def test_signing_out_ends_every_viewing_of_the_officer(client, ready):
+    """Signing out ends all the officer's viewings, also a recording going on behind other pages (whatever page the
+    console shows then); another officer's viewing goes on."""
+    other = ready["second"]
+    name, password, _ = user(ready["first"], "admin")
+    with TestClient(app) as officer:
+        login(officer, name, password)
+        endpoint_id, headers, view = watching(officer, client)
+        recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
+        send(client, headers, image=jpeg())
+        _, their_headers, theirs = watching(other, client)
+        assert officer.post("/api/v1/auth/logout").status_code == 200
+    item = recording_of(other, endpoint_id, recording)
+    assert item["recording"] is False and item["ended_how"] == "signed_out" and item["frames"] == 1, item
+    assert audited("live.view_ended", endpoint_id) == 1
+    assert send(client, headers, image=jpeg()).json()["watching"] is False
+    send(client, their_headers, image=jpeg())
+    assert other.get(f"/api/v1/control/views/{theirs}/frame?after=0").status_code == 200
+    assert other.post(f"/api/v1/control/views/{theirs}/end").status_code == 200
 
 
 def test_recordings_are_kept_180_days(client, ready):

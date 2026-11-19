@@ -37,6 +37,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,7 @@ import (
 func init() {
 	core.RegisterModule(core.Module{Name: "live", Routes: register, Background: background})
 	core.RegisterDemo(seedDemo)
+	core.RegisterSignOut(endMine)
 }
 
 const (
@@ -58,6 +60,9 @@ const (
 	viewerWait = 8 * time.Second
 	// A viewer that has not asked for a picture this long has closed the page: the viewing ends.
 	viewerGone = 30 * time.Second
+	// A viewing being recorded goes on while the officer works on other pages, and the page picks it up again on
+	// return; the recording nobody comes back to ends after this long without a page.
+	recordingUnattended = 8 * time.Hour
 	// An agent that has not asked for work this long is not connected to live control.
 	agentGone = agentWait + 20*time.Second
 	// Pause between two pictures the agent aims at.
@@ -83,8 +88,10 @@ type picture struct {
 
 type view struct {
 	id, endpointID, hostname, viewer, reason string
-	started, polled                          time.Time
-	frames                                   int
+	// person: who was signed in on the computer when the viewing started.
+	person          string
+	started, polled time.Time
+	frames          int
 	// ending: somebody is ending this viewing (its audit record is being stored). It shows nothing more and nobody
 	// else ends it; it leaves the hub once the record is durable.
 	ending bool
@@ -109,6 +116,21 @@ type hub struct {
 
 var state = &hub{channels: map[string]*channel{}, views: map[string]*view{}}
 
+// followed says whether a viewing still goes on: its page asks for pictures, or it is being recorded and its page
+// has not been gone for recordingUnattended. The caller holds the lock.
+func (v *view) followed(now time.Time) bool {
+	idle := now.Sub(v.polled)
+	return idle < viewerGone || (v.recording != nil && idle < recordingUnattended)
+}
+
+// lapsed is how a viewing nobody follows any more ended: its page closed, or its recording was left too long.
+func (v view) lapsed() string {
+	if v.recording != nil {
+		return "unattended"
+	}
+	return "abandoned"
+}
+
 // channelOf returns the channel of a computer; the caller holds the lock.
 func (h *hub) channelOf(endpointID string) *channel {
 	ch := h.channels[endpointID]
@@ -123,7 +145,7 @@ func (h *hub) channelOf(endpointID string) *channel {
 func (h *hub) watchers(endpointID string, now time.Time) int {
 	count := 0
 	for _, v := range h.views {
-		if v.endpointID == endpointID && !v.ending && now.Sub(v.polled) < viewerGone {
+		if v.endpointID == endpointID && !v.ending && v.followed(now) {
 			count++
 		}
 	}
@@ -233,6 +255,19 @@ func register(app *core.App) {
 			}
 			return core.M{"deleted": deleted}, nil
 		})
+		// Makes every viewing look as if its page last asked that many seconds ago: the officer left the page.
+		app.Route("POST /api/v1/_test/live-age", core.Public, func(c *core.Ctx) (any, error) {
+			var body struct {
+				Seconds int `json:"seconds"`
+			}
+			_ = c.Bind(&body)
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			for _, v := range state.views {
+				v.polled = v.polled.Add(-time.Duration(body.Seconds) * time.Second)
+			}
+			return core.M{"aged": len(state.views)}, nil
+		})
 		// Ends the viewings whose page stopped asking, as the background work does every ten seconds.
 		app.Route("POST /api/v1/_test/live-sweep", core.Public, func(c *core.Ctx) (any, error) {
 			var body struct {
@@ -245,7 +280,7 @@ func register(app *core.App) {
 				ids[i] = v.id
 			}
 			for _, v := range ended {
-				if err := auditEnd(c.Tx, v, "abandoned"); err != nil {
+				if err := auditEnd(c.Tx, v, v.lapsed()); err != nil {
 					unclaim(ids...)
 					return nil, err
 				}
@@ -305,7 +340,7 @@ func background(ctx context.Context, app *core.App) {
 				}
 				if err := app.DB.InTx(func(t *core.Tx) error {
 					for _, v := range ended {
-						if err := auditEnd(t, v, "abandoned"); err != nil {
+						if err := auditEnd(t, v, v.lapsed()); err != nil {
 							return err
 						}
 					}
@@ -329,7 +364,7 @@ func abandoned(now time.Time) []view {
 	defer state.mu.Unlock()
 	var ended []view
 	for _, v := range state.views {
-		if !v.ending && now.Sub(v.polled) >= viewerGone {
+		if !v.ending && !v.followed(now) {
 			v.ending = true
 			ended = append(ended, *v)
 		}
@@ -421,7 +456,20 @@ func overview(c *core.Ctx) (any, error) {
 			"watchers": state.watchers(endpoint.ID, now),
 		})
 	}
-	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit}, nil
+	// The officer's own viewings being recorded: they go on while the officer is on other pages, and the page picks
+	// them up again on return (with the button to stop the recording).
+	recorded := []core.M{}
+	for _, v := range state.views {
+		if v.viewer == c.User.Username && v.recording != nil && !v.ending && v.followed(now) {
+			recorded = append(recorded, core.M{
+				"view_id": v.id, "endpoint_id": v.endpointID, "hostname": v.hostname, "username": v.person,
+				"recording": core.M{"id": v.recording.id, "started_at": core.Stamp(v.recording.started), "frames": v.recording.next},
+			})
+		}
+	}
+	sort.Slice(recorded, func(i, j int) bool { return recorded[i]["hostname"].(string) < recorded[j]["hostname"].(string) })
+	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit,
+		"recording_views": recorded, "unattended_hours": int(recordingUnattended.Hours())}, nil
 }
 
 func endpointOf(c *core.Ctx) (*core.Endpoint, error) {
@@ -551,7 +599,7 @@ func startView(c *core.Ctx) (any, error) {
 	// An agent that cannot show its screen yet does not stop the viewing: the viewer says what to do, and the
 	// picture comes by itself once a new agent of this computer connects.
 	now := time.Now()
-	watching := &view{id: core.UID(), endpointID: endpoint.ID, hostname: endpoint.Hostname, viewer: c.User.Username, reason: body.Reason, started: now, polled: now}
+	watching := &view{id: core.UID(), endpointID: endpoint.ID, hostname: endpoint.Hostname, person: endpoint.Username, viewer: c.User.Username, reason: body.Reason, started: now, polled: now}
 	if err := c.Audit(c.User.Username, "live.view_started", endpoint.ID, core.M{
 		"hostname": endpoint.Hostname, "username": endpoint.Username, "reason": body.Reason, "view_id": watching.id,
 	}); err != nil {
@@ -576,7 +624,7 @@ func viewOf(c *core.Ctx) (*view, error) {
 	defer state.mu.Unlock()
 	v := state.views[c.Param("view_id")]
 	now := time.Now()
-	if v == nil || v.viewer != c.User.Username || v.ending || now.Sub(v.polled) >= viewerGone {
+	if v == nil || v.viewer != c.User.Username || v.ending || !v.followed(now) {
 		return nil, viewingOver
 	}
 	v.polled = now
@@ -723,6 +771,32 @@ func endView(c *core.Ctx) (any, error) {
 	}
 	c.AfterCommit(func() { drop(snapshot.id) })
 	return core.M{"ended": true, "frames": snapshot.frames}, nil
+}
+
+// endMine ends every viewing of the signed-in officer, with its recording, when the officer signs out: no recording
+// of a computer goes on after the officer has left (also one going on behind other pages).
+func endMine(c *core.Ctx) error {
+	state.mu.Lock()
+	var ended []view
+	for _, v := range state.views {
+		if v.viewer == c.User.Username && !v.ending {
+			v.ending = true
+			ended = append(ended, *v)
+		}
+	}
+	state.mu.Unlock()
+	ids := make([]string, len(ended))
+	for i, v := range ended {
+		ids[i] = v.id
+	}
+	for _, v := range ended {
+		if err := auditEnd(c.Tx, v, "signed_out"); err != nil {
+			unclaim(ids...)
+			return err
+		}
+	}
+	c.AfterCommit(func() { drop(ids...) })
+	return nil
 }
 
 // ---- the agent ----

@@ -32,6 +32,23 @@ func RegisterDemo(seeder func(t *Tx, app *App) error) { demoSeeders = append(dem
 // DemoSeeders returns the registered seeders.
 func DemoSeeders() []func(t *Tx, app *App) error { return demoSeeders }
 
+var signOutHooks []func(c *Ctx) error
+
+// RegisterSignOut lets a module end what the user left going (a recorded viewing of live control, for one) when the
+// user signs out. The hook runs in the transaction of POST /api/v1/auth/logout, before the session is deleted; an
+// error keeps the user signed in, so nothing is left going unnoticed.
+func RegisterSignOut(hook func(c *Ctx) error) { signOutHooks = append(signOutHooks, hook) }
+
+// RunSignOut runs the hooks of the modules for the signed-in user of the request.
+func RunSignOut(c *Ctx) error {
+	for _, hook := range signOutHooks {
+		if err := hook(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // AgentPolicyPart adds what a module tells an agent to the answer of GET /api/v1/agents/policy (tasks of the search
 // for data at rest, for example). It must not fail on a computer the module has nothing for.
 type AgentPolicyPart func(t *Tx, endpoint *Endpoint, answer M) error
