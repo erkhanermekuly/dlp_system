@@ -35,7 +35,7 @@ func seedDemo(t *core.Tx, _ *core.App) error {
 	day := time.Now().AddDate(0, 0, -3)
 	started := time.Date(day.Year(), day.Month(), day.Day(), 10, 15, 0, 0, time.Local)
 	if _, err := t.Exec(`INSERT INTO live_recordings (`+recordingColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 0, 0, ?)`,
-		id, endpoint.ID, endpoint.Hostname, endpoint.Username, viewID, reason, officer, core.Stamp(started), core.Stamp(started.AddDate(0, 0, RecordingDays))); err != nil {
+		id, endpoint.ID, endpoint.Hostname, endpoint.Username, viewID, reason, officer, core.Stamp(started), core.Stamp(started.AddDate(0, 0, core.RetentionDefault(core.LiveRecordingsDays)))); err != nil {
 		return err
 	}
 	// A picture every second and a half; the screen is locked for six seconds in the middle.

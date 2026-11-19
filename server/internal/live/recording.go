@@ -19,7 +19,7 @@ import (
 // «recording_views»); a recording left without its page for recordingUnattended ends («unattended»). A picture
 // equal to the one kept just before is not stored again (a still screen costs nothing); a
 // state without a picture (locked, excluded window, nobody signed in) is kept as a row without a file. A
-// recording is kept RecordingDays from its start, then deleted with its files by the background work.
+// recording is kept for its period from its start (keepDays), then deleted with its files by the background work.
 //
 //	POST   /api/v1/control/views/{id}/recording           start recording a viewing of the signed-in officer
 //	DELETE /api/v1/control/views/{id}/recording           stop recording (the viewing goes on)
@@ -27,8 +27,69 @@ import (
 //	GET    /api/v1/control/recordings/{id}                one recording and the list of its pictures (audited)
 //	GET    /api/v1/control/recordings/{id}/frames/{seq}   one picture (JPEG), with ?access= of an opening
 
-// RecordingDays is how long a recorded viewing is kept.
-const RecordingDays = 180
+// keepDays is how long a recorded viewing is kept from its start: the period «Записи трансляций» of the page
+// «Хранение данных» (180 days unless changed). A changed period applies to the recordings already kept (retained).
+func keepDays(t *core.Tx) (int, error) { return core.RetentionDays(t, core.LiveRecordingsDays) }
+
+func init() {
+	core.RegisterRecordingKind(core.RecordingKind{Kind: "live", Order: 1, Summary: summary, Retained: retained})
+}
+
+// retained moves the end of every recording kept to its start plus the period in force.
+func retained(t *core.Tx) error {
+	days, err := keepDays(t)
+	if err != nil {
+		return err
+	}
+	type kept struct {
+		ID        string `db:"id"`
+		StartedAt string `db:"started_at"`
+	}
+	rows, err := core.Select[kept](t, "SELECT id, started_at FROM live_recordings")
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		started, err := core.ParseTime(row.StartedAt)
+		if err != nil {
+			continue
+		}
+		if _, err := t.Exec("UPDATE live_recordings SET expires_at=? WHERE id=?", core.Stamp(started.AddDate(0, 0, days)), row.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// summary is what the page «Хранение данных» shows of the recordings of live control.
+func summary(t *core.Tx, now time.Time) (core.M, error) {
+	days, err := keepDays(t)
+	if err != nil {
+		return nil, err
+	}
+	type totals struct {
+		Count int64 `db:"count"`
+		Bytes int64 `db:"bytes"`
+	}
+	all, err := core.Get[totals](t, "SELECT count(*) AS count, coalesce(sum(bytes), 0) AS bytes FROM live_recordings")
+	if err != nil {
+		return nil, err
+	}
+	going, err := core.Scalar[int64](t, "SELECT count(*) FROM live_recordings WHERE ended_at=''")
+	if err != nil {
+		return nil, err
+	}
+	due, err := core.Scalar[int64](t, "SELECT count(*) FROM live_recordings WHERE expires_at<=? AND ended_at<>''", core.Stamp(now))
+	if err != nil {
+		return nil, err
+	}
+	next, err := core.Scalar[string](t, "SELECT coalesce(min(expires_at), '') FROM live_recordings")
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"count": all.Count, "bytes": all.Bytes, "going": going, "due": due, "next_due": next, "days": days,
+		"counted_from": "start", "setting": core.LiveRecordingsDays}, nil
+}
 
 // accessTime is how long an opening of a recording gives its pictures; then the player opens it again.
 const accessTime = 2 * time.Hour
@@ -208,9 +269,13 @@ func startRecording(c *core.Ctx) (any, error) {
 	if endpoint == nil {
 		return nil, viewingOver
 	}
+	days, err := keepDays(c.Tx)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	started := &recording{id: core.UID(), started: now}
-	expires := core.Stamp(now.AddDate(0, 0, RecordingDays))
+	expires := core.Stamp(now.AddDate(0, 0, days))
 	if _, err := c.Tx.Exec(`INSERT INTO live_recordings (`+recordingColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', '', 0, 0, ?)`,
 		started.id, endpoint.ID, endpoint.Hostname, endpoint.Username, viewID, reason, c.User.Username, core.Stamp(now), expires); err != nil {
 		return nil, err
@@ -236,7 +301,7 @@ func startRecording(c *core.Ctx) (any, error) {
 			}
 		}
 	})
-	return core.Created(core.M{"recording_id": started.id, "started_at": core.Stamp(now), "expires_at": expires, "keep_days": RecordingDays}), nil
+	return core.Created(core.M{"recording_id": started.id, "started_at": core.Stamp(now), "expires_at": expires, "keep_days": days}), nil
 }
 
 func stopRecording(c *core.Ctx) (any, error) {
@@ -309,7 +374,11 @@ func listRecordings(c *core.Ctx) (any, error) {
 	for _, row := range rows {
 		items = append(items, describe(row, now))
 	}
-	return core.M{"items": items, "limited": limited, "keep_days": RecordingDays}, nil
+	days, err := keepDays(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"items": items, "limited": limited, "keep_days": days}, nil
 }
 
 func recordingDetail(c *core.Ctx) (any, error) {
@@ -397,15 +466,16 @@ func closeOrphaned(app *core.App) error {
 	})
 }
 
-// purgeRecordings deletes the recordings kept for RecordingDays, files first: a row deleted before its files would
-// leave files nobody ever deletes. It returns how many went.
+// purgeRecordings deletes the recordings kept for their period, files first: a row deleted before its files would
+// leave files nobody ever deletes. A recording still going is never deleted, even when a shortened period has run
+// out: it goes once it ends. It returns how many went.
 func purgeRecordings(app *core.App, now time.Time) (int, error) {
 	deleted := 0
 	for {
 		var expired []recordingRow
 		if err := app.DB.InTx(func(t *core.Tx) error {
 			var err error
-			expired, err = core.Select[recordingRow](t, "SELECT "+recordingColumns+" FROM live_recordings WHERE expires_at<=? ORDER BY expires_at LIMIT 100", core.Stamp(now))
+			expired, err = core.Select[recordingRow](t, "SELECT "+recordingColumns+" FROM live_recordings WHERE expires_at<=? AND ended_at<>'' ORDER BY expires_at LIMIT 100", core.Stamp(now))
 			return err
 		}); err != nil {
 			return deleted, err
@@ -427,9 +497,13 @@ func purgeRecordings(app *core.App, now time.Time) (int, error) {
 				if _, err := t.Exec("DELETE FROM live_recordings WHERE id=?", row.ID); err != nil {
 					return err
 				}
+				days, err := keepDays(t)
+				if err != nil {
+					return err
+				}
 				return core.SignedAudit(t, "system", "live.recording_deleted", row.EndpointID, core.M{
 					"hostname": row.Hostname, "recording_id": row.ID, "started_at": row.StartedAt, "started_by": row.StartedBy,
-					"frames": row.Frames, "bytes": row.Bytes, "why": "retention", "keep_days": RecordingDays,
+					"frames": row.Frames, "bytes": row.Bytes, "why": "retention", "keep_days": days,
 				})
 			}); err != nil {
 				return deleted, err

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, expectNoHorizontalScroll, open, signIn, watchErrors } from './helpers';
 
 test('administration: users with the one role, directories, media, integrations, agent, retention, diagnostics', async ({ page, request }) => {
   const errors = watchErrors(page);
@@ -151,5 +151,40 @@ test('administration: users with the one role, directories, media, integrations,
   await expect(page.getByRole('heading', { level: 1, name: 'Профиль и безопасность' })).toBeVisible();
   await expect(page.getByText('Текущая сессия', { exact: true })).toBeVisible();
 
+  expect(errors).toEqual([]);
+});
+
+test('retention: the screen recordings of all three kinds are shown with their periods, the period of live recordings is changed there', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+  await open(page, 'Хранение данных');
+  const recordings = page.locator('.dlp-panel').filter({ has: page.getByRole('heading', { name: 'Записи экрана' }) });
+  const kind = (title: string) => recordings.locator('tbody tr').filter({ hasText: title });
+  await expect(kind('Записи трансляций')).toContainText('180 дн. от начала записи');
+  await expect(kind('Особый контроль')).toContainText('30 дн. после снятия контроля');
+  await expect(kind('Сеансы на серверах')).toContainText('после окончания сеанса');
+  await expect(kind('Сеансы на серверах')).toContainText('«Сеансы на серверах» → «Настройки записи»');
+  // The demo has a recorded viewing of DEMO-PC-005 and recordings of special control.
+  await expect(kind('Записи трансляций').locator('td').nth(1)).not.toHaveText('0');
+  await expect(kind('Особый контроль').locator('td').nth(1)).not.toHaveText('0');
+  await capture(page, 'retention-recordings');
+  await expectNoHorizontalScroll(page);
+
+  // The period of live recordings is set here; the page of live control says the new one.
+  const period = page.getByLabel('Записи трансляций («Контроль»), дней');
+  await period.fill('200');
+  await page.getByRole('button', { name: 'Сохранить сроки' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Сроки хранения сохранены' })).toBeVisible();
+  await expect(kind('Записи трансляций')).toContainText('200 дн. от начала записи');
+  await kind('Записи трансляций').getByRole('button', { name: 'Открыть' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Контроль', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: 'Записи' }).click();
+  await expect(page.getByText(/дней от начала записи, затем удаляются автоматически/)).toContainText('200');
+
+  // Back to the period of the demo.
+  await open(page, 'Хранение данных');
+  await page.getByLabel('Записи трансляций («Контроль»), дней').fill('180');
+  await page.getByRole('button', { name: 'Сохранить сроки' }).click();
+  await expect(kind('Записи трансляций')).toContainText('180 дн. от начала записи');
   expect(errors).toEqual([]);
 });

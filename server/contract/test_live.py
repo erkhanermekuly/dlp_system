@@ -5,6 +5,7 @@ one request open and is woken the moment somebody starts watching; it sends pict
 watches, and the server keeps only the newest one in memory. Every step leaves a signed audit record."""
 
 import base64
+from datetime import datetime, timedelta
 import threading
 import time
 from uuid import uuid4
@@ -484,3 +485,47 @@ def test_recordings_are_kept_180_days(client, ready):
     assert audited("live.recording_deleted", endpoint_id) == 1
     with Session() as db:
         assert db.execute(text("SELECT count(*) FROM live_recording_access WHERE recording_id=:r"), {"r": recording}).scalar() == 0
+
+
+def test_the_period_of_recordings_is_set_on_the_page_of_retention(client, ready):
+    """«Хранение данных» shows the screen recordings of all three kinds with their periods. The period of the
+    recordings of live control is changed there and applies to the recordings already kept; a recording still
+    going is not deleted, it goes once it ends."""
+    officer = ready["first"]
+    endpoint_id, headers, view = watching(officer, client)
+    recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
+    picture = jpeg(7000)
+    send(client, headers, image=picture)
+
+    page = client.get("/api/v1/settings/retention").json()
+    assert page["live_recordings_days"] == 180 and page["watch_recordings_days"] == 30
+    kinds = {item["kind"]: item for item in page["recordings"]}
+    assert list(kinds) == ["live", "watch", "sessions"], page["recordings"]
+    live = kinds["live"]
+    assert live["days"] == 180 and live["counted_from"] == "start" and live["setting"] == "live_recordings_days", live
+    assert live["count"] >= 1 and live["going"] >= 1 and live["bytes"] >= len(picture) and live["next_due"], live
+    assert kinds["watch"]["days"] == 30 and kinds["watch"]["counted_from"] == "end" and kinds["watch"]["setting"] == "watch_recordings_days"
+    assert kinds["sessions"]["setting"] == "" and kinds["sessions"]["days"] >= 7
+
+    # A client that sends only the old fields keeps the periods of recordings; a period is at least a day.
+    old = {"events_days": 90, "evidence_days": 30, "notifications_days": 90}
+    assert client.put("/api/v1/settings/retention", json=old).status_code == 200
+    assert client.get("/api/v1/settings/retention").json()["live_recordings_days"] == 180
+    assert client.put("/api/v1/settings/retention", json={"live_recordings_days": 0}).status_code == 422
+    try:
+        # One day: the recordings already kept follow at once.
+        assert client.put("/api/v1/settings/retention", json={"live_recordings_days": 1}).status_code == 200
+        item = recording_of(officer, endpoint_id, recording)
+        shift = datetime.fromisoformat(item["expires_at"]) - datetime.fromisoformat(item["started_at"])
+        assert abs(shift - timedelta(days=1)) < timedelta(seconds=1), item
+        assert officer.get("/api/v1/control/recordings").json()["keep_days"] == 1
+        assert audited("retention.updated", "") >= 1
+        # The recording still goes: it is not deleted, though its day is over.
+        hook("live-recordings-purge", {"days_ahead": 2})
+        assert recording_of(officer, endpoint_id, recording) is not None
+        assert officer.delete(f"/api/v1/control/views/{view}/recording").status_code == 200
+        assert hook("live-recordings-purge", {"days_ahead": 2})["deleted"] >= 1
+        assert recording_of(officer, endpoint_id, recording) is None and recorded_files(recording) == []
+    finally:
+        assert client.put("/api/v1/settings/retention", json={"live_recordings_days": 180}).status_code == 200
+        officer.post(f"/api/v1/control/views/{view}/end")

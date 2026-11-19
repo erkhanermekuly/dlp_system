@@ -102,7 +102,7 @@ function span(ms: number): string {
   return (hours ? `${hours}:${String(minutes).padStart(2, '0')}` : String(minutes)) + ':' + String(seconds).padStart(2, '0');
 }
 
-/** How long a recorded viewing is kept, if the server does not say it. */
+/** How long a recorded viewing is kept, if the server does not say it (the period is set on «Хранение данных»). */
 const keepDays = 180;
 
 /** What a recorded moment without a picture was. */
@@ -195,12 +195,15 @@ function recordingFrom(kept: Row | null | undefined): Recording | null {
  */
 function LiveScreen({
   watching,
+  keep,
   onStop,
   onEnded,
   onRecorded,
   onRecording,
 }: {
   watching: Watching;
+  /** How many days a recording is kept (the period on the page «Хранение данных»). */
+  keep: number;
   onStop: (recorded: boolean) => void;
   onEnded: (recorded: boolean) => void;
   onRecorded: () => void;
@@ -284,7 +287,7 @@ function LiveScreen({
         await api(`/control/views/${watching.view_id}/recording`, 'DELETE');
         changed.current = performance.now();
         setRecording(null);
-        notify(tr("Запись сохранена: она во вкладке «Записи» и хранится {0} дней", keepDays), 'success');
+        notify(tr("Запись сохранена: она во вкладке «Записи» и хранится {0} дней", keep), 'success');
       }
       onRecorded();
     } catch (error) {
@@ -305,7 +308,7 @@ function LiveScreen({
       title={`${watching.hostname}${watching.username ? ' · ' + watching.username : ''}`}
       description={
         recording
-          ? tr("Трансляция в реальном времени идёт с записью: показанное сохраняется на сервере и хранится {0} дней.", keepDays) +
+          ? tr("Трансляция в реальном времени идёт с записью: показанное сохраняется на сервере и хранится {0} дней.", keep) +
             ' ' +
             tr("Запись продолжится, если перейти на другую страницу: вернитесь в «Контроль», чтобы её остановить.")
           : tr("Трансляция в реальном времени. Пока запись не включена, кадры не сохраняются ни на сервере, ни в браузере.")
@@ -767,6 +770,8 @@ export function ControlPage() {
   const recordingsChanged = (later = 0) => window.setTimeout(() => setVersion((now) => now + 1), later);
   // Whether the viewing on screen is being recorded: such a viewing is not ended by leaving the page.
   const recordingNow = useRef(false);
+  // How long recordings are kept: set on the page «Хранение данных».
+  const keep = Number(data.data?.keep_days ?? keepDays);
 
   // Leaving the page ends the viewing (a page closed without it is ended by the server half a minute later), unless
   // it is being recorded: the recording goes on, and the page shows it again on return. Signing out ends every
@@ -815,7 +820,7 @@ export function ControlPage() {
     recordingNow.current = false;
     setWatching(null);
     if (recorded) {
-      notify(tr("Просмотр остановлен, запись сохранена: она во вкладке «Записи» и хранится {0} дней", keepDays), 'success');
+      notify(tr("Просмотр остановлен, запись сохранена: она во вкладке «Записи» и хранится {0} дней", keep), 'success');
       recordingsChanged(600);
     }
     window.setTimeout(() => void data.reload(), 300);
@@ -942,6 +947,7 @@ export function ControlPage() {
           <LiveScreen
             key={watching.view_id}
             watching={watching}
+            keep={keep}
             onStop={stop}
             onRecorded={() => {
               recordingsChanged();

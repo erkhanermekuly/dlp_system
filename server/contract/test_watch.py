@@ -439,6 +439,14 @@ def test_order_ends_at_its_term_and_recordings_are_deleted(client, ready):
     r = first.post("/api/v1/watch/orders/" + kept["id"] + "/incident", json={"incident_id": incident["id"]})
     assert r.status_code == 200 and r.json()["incident_number"] == incident["number"], r.text
 
+    # The period is set on the page «Хранение данных»: with 40 days the recordings are still there 31 days after the end.
+    assert client.put("/api/v1/settings/retention", json={"watch_recordings_days": 40}).status_code == 200
+    try:
+        harness.hook("watch-run", {"clock": moment(days=33)})
+        assert path.exists() and audited("watch.recordings_purged", order["id"]) == 0
+    finally:
+        assert client.put("/api/v1/settings/retention", json={"watch_recordings_days": 30}).status_code == 200
+
     # 29 days after the end nothing is deleted yet; after 30 days the recordings go, the register entry stays.
     harness.hook("watch-run", {"clock": moment(days=31)})
     assert path.exists() and audited("watch.recordings_purged", order["id"]) == 0

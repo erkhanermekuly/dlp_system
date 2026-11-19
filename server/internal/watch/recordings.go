@@ -473,8 +473,13 @@ func run(t *core.Tx, clock time.Time) (core.M, []core.M, error) {
 }
 
 // runOrders ends orders whose term is over, marks those about to end for the reminder, and deletes recordings
-// 30 days after the end of an order unless its incident is confirmed.
+// the period «Записи особого контроля» (30 days unless changed on the page «Хранение данных») after the end of an
+// order unless its incident is confirmed.
 func runOrders(t *core.Tx, clock time.Time) (core.M, error) {
+	keep, err := core.RetentionDays(t, core.WatchRecordingsDays)
+	if err != nil {
+		return nil, err
+	}
 	now := core.Stamp(clock)
 	expired, reminded, purged := 0, 0, 0
 	orders, err := core.Select[core.WatchOrder](t, "SELECT * FROM watch_orders WHERE status='active' AND expires_at<=?"+t.ForUpdate(), now)
@@ -506,7 +511,7 @@ func runOrders(t *core.Tx, clock time.Time) (core.M, error) {
 		}
 		reminded++
 	}
-	limit := core.Stamp(clock.Add(-30 * 24 * time.Hour))
+	limit := core.Stamp(clock.Add(-time.Duration(keep) * 24 * time.Hour))
 	if orders, err = core.Select[core.WatchOrder](t, "SELECT * FROM watch_orders WHERE status IN ('ended','expired') AND purged_at='' AND ended_at<=?"+t.ForUpdate(), limit); err != nil {
 		return nil, err
 	}

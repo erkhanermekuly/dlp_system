@@ -6,7 +6,7 @@
 // forgets it when the viewing ends. What lasts is the list of computers under control (table
 // controlled_endpoints) and the signed audit records: who put a computer under control and why, who watched it,
 // when and with what reason. A viewing the officer records (recording.go) also keeps its pictures, sealed, for
-// RecordingDays.
+// the period set on the page «Хранение данных» (180 days unless changed).
 //
 // The user sees the indicator on the screen while it is watched, when the settings of special control ask for
 // it. No document has to be entered first (decision of the project owner, 16 Nov 2026).
@@ -291,8 +291,8 @@ func register(app *core.App) {
 	}
 }
 
-// background ends the viewings of pages that were closed without saying so, and deletes the recordings kept for
-// RecordingDays.
+// background ends the viewings of pages that were closed without saying so, and deletes the recordings whose
+// period is over.
 func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return
@@ -409,6 +409,10 @@ func overview(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	days, err := keepDays(c.Tx)
+	if err != nil {
+		return nil, err
+	}
 	// Computers whose registration was revoked are kept for history but have no agent any more: they are counted,
 	// not listed. The filters are in the query, so they never take places under the limit; a search looks through
 	// every registered computer, not only the ones on the first page.
@@ -469,7 +473,7 @@ func overview(c *core.Ctx) (any, error) {
 	}
 	sort.Slice(recorded, func(i, j int) bool { return recorded[i]["hostname"].(string) < recorded[j]["hostname"].(string) })
 	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit,
-		"recording_views": recorded, "unattended_hours": int(recordingUnattended.Hours())}, nil
+		"recording_views": recorded, "unattended_hours": int(recordingUnattended.Hours()), "keep_days": days}, nil
 }
 
 func endpointOf(c *core.Ctx) (*core.Endpoint, error) {
