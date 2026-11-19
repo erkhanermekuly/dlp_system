@@ -8,7 +8,7 @@ import (
 	"universitydlp/internal/core"
 )
 
-// IG-03: the tokens of external systems, made and revoked through this API by an administrator.
+// IG-03: the tokens of external systems, made and revoked in «Пользователи и роли → Внешние системы».
 
 func apiTokenJSON(token *core.APIToken) core.M {
 	return core.M{"id": token.ID, "name": token.Name, "permissions": token.Permissions.Strings(), "created_by": token.CreatedBy,

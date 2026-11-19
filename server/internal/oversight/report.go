@@ -56,7 +56,7 @@ func (q quarter) title() string {
 var accountActions = []string{"user.created", "user.enabled", "user.disabled", "user.access_changed", "user.password_reset", "user.emergency_changed",
 	"user.emergency_assigned", "rbac.single_role", "auth.break_glass", "auth.mfa_enabled", "auth.password_changed", "auth.recovery_codes_regenerated",
 	"auth.directory_user_created", "auth.sso_user_created", "auth.session_revoked", "oversight.security_head_changed",
-	"directory.settings_updated", "sso.settings_updated"}
+	"privileged.account_added", "privileged.account_removed", "directory.settings_updated", "sso.settings_updated"}
 
 var actionTitle = map[string]string{
 	"user.created": "Создана учётная запись", "user.enabled": "Учётная запись включена", "user.disabled": "Учётная запись отключена",
@@ -65,6 +65,7 @@ var actionTitle = map[string]string{
 	"auth.mfa_enabled": "Включена MFA", "auth.password_changed": "Сменён пароль", "auth.recovery_codes_regenerated": "Новые резервные коды",
 	"auth.directory_user_created": "Создана из каталога AD", "auth.sso_user_created": "Создана при входе через Keycloak",
 	"auth.session_revoked": "Отозван сеанс", "oversight.security_head_changed": "Изменены получатели оповещений ИБ",
+	"privileged.account_added": "Добавлена в перечень привилегированных", "privileged.account_removed": "Исключена из перечня привилегированных",
 	"directory.settings_updated": "Изменены настройки каталога AD", "sso.settings_updated": "Изменены настройки Keycloak",
 }
 
@@ -285,7 +286,7 @@ func privilegedReport(c *core.Ctx) (any, error) {
 			rows = append(rows, append([]string{"Изменение"}, r...))
 		}
 		for _, r := range serverRows {
-			rows = append(rows, append([]string{"Привилегированная на серверах"}, r...))
+			rows = append(rows, append([]string{"В перечне привилегированных"}, r...))
 		}
 		return core.CSV(name+".csv", []string{"Раздел", "Поле 1", "Поле 2", "Поле 3", "Поле 4", "Поле 5", "Поле 6", "Поле 7", "Поле 8"}, rows), nil
 	}
@@ -301,7 +302,7 @@ func privilegedReport(c *core.Ctx) (any, error) {
 	doc.Table([]string{"Логин", "Имя", "Роли", "Вход", "Включена", "MFA", "Аварийная", "Последний вход (UTC)"}, []float64{1.2, 1.6, 1.3, 1, 0.7, 0.6, 0.8, 1.5}, accountRows)
 	doc.Heading("Изменения учётных записей и прав за квартал")
 	doc.Table([]string{"Время (UTC)", "Кто", "Изменение", "Учётная запись / объект"}, []float64{1.4, 1.2, 2.6, 1.8}, changeRows)
-	doc.Heading("Перечень привилегированных учётных записей защищаемых серверов (PV-01)")
+	doc.Heading("Перечень привилегированных учётных записей (PV-01)")
 	doc.Table([]string{"Учётная запись", "Владелец", "Внёс", "Когда (UTC)"}, []float64{1.5, 2, 1.2, 1.5}, serverRows)
 	doc.Heading("Использование за квартал")
 	doc.Fields([][2]string{{"Действия аварийной учётной записи", text(usage["emergency_actions"])}, {"Аварийные восстановления с сервера", text(usage["break_glass"])},

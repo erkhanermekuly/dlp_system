@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api, query, type Row } from '../services/api';
-import { useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, type Column, RefreshButton, Button } from '../components/ui';
+import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, type Column, RefreshButton } from '../components/ui';
 import { tr } from '../services/i18n';
+import { AuditIntegrity, PrivilegedRolesReport } from '../modules/audit-tools';
 
 const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (a) => formatDateTime(a.created_at), sort: (a) => a.created_at, width: '170px' },
@@ -15,6 +16,8 @@ const columns: Column<Row>[] = [
 export function AuditPage() {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<Row | null>(null);
+  const [params] = useState(routeParams);
+  const [tab, setTab] = useState(['integrity', 'privileged'].includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'records');
   const q = useDebounced(search);
   const list = useLoader<Row[]>(() => api('/audit-log' + query({ q })), [q], 60);
   return (
@@ -25,7 +28,15 @@ export function AuditPage() {
         <RefreshButton onClick={list.reload} />
       }
     >
-      <ErrorBar message={list.error} onRetry={list.reload} />
+      <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
+        <Tab value="records">{tr("Записи")}</Tab>
+        <Tab value="integrity">{tr("Целостность")}</Tab>
+        <Tab value="privileged">{tr("Отчёт о привилегированных ролях")}</Tab>
+      </TabList>
+      {tab === 'integrity' && <AuditIntegrity />}
+      {tab === 'privileged' && <PrivilegedRolesReport />}
+      {tab === 'records' && <ErrorBar message={list.error} onRetry={list.reload} />}
+      {tab === 'records' && (
       <Panel
         flush
         title={tr("Последние записи")}
@@ -38,6 +49,7 @@ export function AuditPage() {
       >
         <DataTable label={tr("Журнал аудита")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} onOpen={setOpen} loading={list.loading} empty={<EmptyState title={tr("Записей нет")} />} />
       </Panel>
+      )}
       {open && (
         <SideSheet title={auditActionLabel[open.action] ?? open.action} onClose={() => setOpen(null)}>
           <Stack>

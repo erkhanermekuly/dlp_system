@@ -42,4 +42,4 @@
 - Инциденты: `GET /api/v1/incidents`, `GET /api/v1/incidents/{incident_id}`, действие —
   `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`).
 - Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`).
-- Поток в SIEM без опроса — получатели «Интеграции → Получатели» (syslog CEF/JSON, веб-хук, Telegram).
+- Поток в SIEM без опроса — получатели «Пользователи и роли → Внешние системы» (syslog CEF/JSON, веб-хук, Telegram).

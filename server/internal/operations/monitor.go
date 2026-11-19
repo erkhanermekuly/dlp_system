@@ -309,7 +309,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		release := &paused[i]
 		found.add(finding{key: "release:" + release.ID, kind: "release_paused", title: "Раскатка обновления агента остановлена: версия " + release.Version, severity: "high",
 			details: core.M{"release_id": release.ID, "version": release.Version, "paused_at": release.PausedAt, "threshold": release.FailureThreshold,
-				"action": "Проверьте отчёты компьютеров об обновлении, затем возобновите выдачу или оставьте её остановленной"}})
+				"action": "Проверьте отчёты компьютеров в разделе «Устройства → Обновления агента», затем возобновите выдачу или оставьте её остановленной"}})
 	}
 	// Backups are an assertion of the backup service or the operator. No report means "unknown", never a successful backup.
 	if len(endpoints) > 0 {
@@ -387,7 +387,7 @@ func serviceConditions(t *core.Tx, clock time.Time, config map[string]int, found
 	for _, target := range stalled {
 		found.add(finding{key: "recipient:" + target.ID, kind: "recipient_failing", title: "Получатель не принимает данные: " + target.Name, severity: "high",
 			details: core.M{"recipient_id": target.ID, "kind": target.Kind, "last_ok_at": target.LastOKAt, "last_error": target.LastError, "last_error_at": target.LastErrorAt,
-				"action": "Данные копятся и будут отправлены, когда получатель снова их примет: проверьте его адрес и доступность"}})
+				"action": "Данные копятся и будут отправлены, когда получатель снова их примет: проверьте его адрес и доступность («Пользователи и роли → Внешние системы»)"}})
 	}
 	if failure := inspect.ParsersFailure(); failure != "" {
 		found.add(finding{key: "parsers", kind: "parsers_unavailable", title: "Разбор документов на сервере недоступен", severity: "high",

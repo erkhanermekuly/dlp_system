@@ -1,5 +1,6 @@
 // Package oversight watches over those who administer the system itself (ТЗ, раздел 7.17):
 //
+//   - PV-01: the list of privileged accounts, entered by hand or from the groups of the directory (privileged.go);
 //   - PV-03: direct access to the database past the server is recorded (dbaccess.go);
 //   - PV-05: the quarterly report on privileged roles for the auditor (report.go);
 //   - PV-06: the emergency account, whose every action is told to the head of information security (emergency.go,
@@ -23,6 +24,9 @@ func register(app *core.App) {
 	app.Route("PUT /api/v1/oversight/security-head", core.Permission("settings"), saveSecurityHead)
 	app.Route("PUT /api/v1/users/{user_id}/emergency", core.Permission("users"), setEmergency)
 	app.Route("GET /api/v1/reports/privileged-roles", core.Permission("audit"), privilegedReport)
+	app.Route("GET /api/v1/privileged-accounts", core.Permission("users"), listPrivileged)
+	app.Route("POST /api/v1/privileged-accounts", core.Permission("users"), addPrivileged)
+	app.Route("POST /api/v1/privileged-accounts/{account_id}/remove", core.Permission("users"), removePrivileged)
 	if app.Cfg.TestHooks {
 		app.Route("POST /api/v1/_test/oversight-pass", core.Public, func(c *core.Ctx) (any, error) {
 			if err := c.Commit(); err != nil {

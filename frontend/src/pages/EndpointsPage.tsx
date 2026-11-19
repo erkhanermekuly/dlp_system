@@ -13,6 +13,7 @@ import {
   relativeTime,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
+import { AgentSettings, AgentUpdates, EnforcementTests } from '../modules/agent';
 import {
   Actions,
   Busy,
@@ -38,6 +39,8 @@ import {
   SideSheet,
   Stack,
   StatusBadge,
+  Tab,
+  TabList,
   Timeline,
   rowStep,
   useFormStyles,
@@ -414,6 +417,10 @@ export function EndpointsPage() {
   const [group, setGroup] = useState('');
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [enroll, setEnroll] = useState(params.has('enroll'));
+  // Tabs of the agent: its versions and updates (AG-07), the protocols of USB enforcement tests (PL-03, US-04), the
+  // uninstall password and client certificates (AG-08, AG-03).
+  const tabs = ['devices', 'updates', 'tests', ...(can('settings') ? ['agent'] : [])];
+  const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
   // The status is applied here rather than on the server, so that every quick filter can show its count.
@@ -430,6 +437,7 @@ export function EndpointsPage() {
       title={tr("Устройства")}
       description={tr("Защищаемые компьютеры и состояние агентов.")}
       actions={
+        tab === 'devices' && (
         <>
           {can('export') && (
             <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<DownloadOutlined />}>
@@ -445,9 +453,20 @@ export function EndpointsPage() {
             </Button>
           )}
         </>
+        )
       }
     >
-      <ErrorBar message={list.error} onRetry={list.reload} />
+      <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
+        <Tab value="devices">{tr("Компьютеры")}</Tab>
+        <Tab value="updates">{tr("Обновления агента")}</Tab>
+        <Tab value="tests">{tr("Испытания запрета USB")}</Tab>
+        {can('settings') && <Tab value="agent">{tr("Настройки агента")}</Tab>}
+      </TabList>
+      {tab === 'updates' && <AgentUpdates />}
+      {tab === 'tests' && <EnforcementTests />}
+      {tab === 'agent' && <AgentSettings />}
+      {tab === 'devices' && <ErrorBar message={list.error} onRetry={list.reload} />}
+      {tab === 'devices' && (
       <Panel
         flush
         lead={<QuickFilters label={tr("Статус устройства")} value={status} onChange={setStatus} options={[{ value: '', label: tr("Все"), count: all.length }, ...statusFilters]} />}
@@ -485,6 +504,7 @@ export function EndpointsPage() {
           empty={<EmptyState title={tr("Устройств не найдено")} hint={tr("Подключите компьютер или измените фильтры.")} />}
         />
       </Panel>
+      )}
       {open && (
         <EndpointSheet
           endpointId={open}

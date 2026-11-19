@@ -232,7 +232,7 @@
         "type": "http"
       },
       "apiToken": {
-        "description": "Токен внешней системы (dlpapi_…), выданный администратором; права — те, что ему даны",
+        "description": "Токен внешней системы (dlpapi_…), выданный в «Пользователи и роли → Внешние системы»; права — те, что ему даны",
         "scheme": "bearer",
         "type": "http"
       },
@@ -245,7 +245,7 @@
     }
   },
   "info": {
-    "description": "API сервера University DLP. Версия API — в пути (/api/v1). Консоль работает по сессии; внешние системы — по токену API (заголовок Authorization: Bearer dlpapi_…), выдаваемому администратором с выбранными правами; агенты — по своему токену. Документ строится по таблице маршрутов работающего сервера.",
+    "description": "API сервера University DLP. Версия API — в пути (/api/v1). Консоль работает по сессии; внешние системы — по токену API (заголовок Authorization: Bearer dlpapi_…), выдаваемому в «Пользователи и роли → Внешние системы» с выбранными правами; агенты — по своему токену. Документ строится по таблице маршрутов работающего сервера.",
     "title": "University DLP",
     "version": "0.9.0"
   },
@@ -8916,6 +8916,209 @@
         ],
         "x-handler": "console.applyPolicyTemplates",
         "x-permission": "publish"
+      }
+    },
+    "/api/v1/privileged-accounts": {
+      "get": {
+        "operationId": "get_api_v1_privileged_accounts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/privileged-accounts",
+        "tags": [
+          "oversight"
+        ],
+        "x-handler": "oversight.listPrivileged",
+        "x-permission": "users"
+      },
+      "post": {
+        "operationId": "post_api_v1_privileged_accounts",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/privileged-accounts",
+        "tags": [
+          "oversight"
+        ],
+        "x-handler": "oversight.addPrivileged",
+        "x-permission": "users"
+      }
+    },
+    "/api/v1/privileged-accounts/{account_id}/remove": {
+      "post": {
+        "operationId": "post_api_v1_privileged_accounts_by_account_id_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/privileged-accounts/{account_id}/remove",
+        "tags": [
+          "oversight"
+        ],
+        "x-handler": "oversight.removePrivileged",
+        "x-permission": "users"
       }
     },
     "/api/v1/reports/endpoints.csv": {

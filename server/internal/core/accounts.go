@@ -16,3 +16,19 @@ func AccountName(value string) string {
 	}
 	return strings.ToLower(value)
 }
+
+// PrivilegedAccounts is the set of privileged account names (PV-01) in the form events are matched in: entered by
+// hand or taken from the privileged groups of the directory.
+func PrivilegedAccounts(t *Tx) (map[string]bool, error) {
+	names, err := Column[string](t, "SELECT account FROM privileged_accounts")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name = AccountName(name); name != "" {
+			out[name] = true
+		}
+	}
+	return out, nil
+}

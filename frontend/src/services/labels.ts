@@ -374,6 +374,8 @@ export const auditActionLabel: Record<string, string> = {
   'watch.session_lost': tr("Запись сеанса прервана"),
   'watch.session_unrecorded': tr("Вход на сервер мимо записи"),
   'rbac.single_role': tr("Роли сведены к одной: Администратор"),
+  'privileged.account_added': tr("Учётная запись внесена в перечень привилегированных"),
+  'privileged.account_removed': tr("Учётная запись исключена из перечня привилегированных"),
   'outbound.created': tr("Добавлен получатель (SIEM, веб-хук, Telegram)"),
   'outbound.changed': tr("Изменён получатель"),
   'outbound.deleted': tr("Удалён получатель"),

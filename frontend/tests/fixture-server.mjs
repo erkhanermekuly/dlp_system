@@ -9,7 +9,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,8 +19,13 @@ const work = mkdtempSync(join(tmpdir(), 'dlp-browser-fixture-'));
 const windows = process.platform === 'win32';
 const binary = process.env.DLP_SERVER_BINARY ?? join(work, windows ? 'dlp-server.exe' : 'dlp-server');
 const port = process.env.DLP_FIXTURE_PORT ?? '8001';
+// The key that signs agent releases for this fixture: the server trusts its public half, and the scenario of the
+// rollout signs its synthetic release with the private half it reads from this file (tests/helpers.ts).
+const releaseKeyFile = join(tmpdir(), `dlp-fixture-release-key-${port}.pem`);
+
 const cleanUp = () => {
   rmSync(work, { recursive: true, force: true });
+  rmSync(releaseKeyFile, { force: true });
 };
 const fail = (message) => {
   console.error(message);
@@ -39,8 +44,8 @@ if (!process.env.DLP_SERVER_BINARY) {
   if (built.status !== 0) fail('The server could not be built (go build).');
 }
 
-// The key that signs agent releases for this fixture: the server trusts its public half; nothing signs with the other.
 const releaseKey = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+writeFileSync(releaseKeyFile, releaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
 
 const env = {
   ...process.env,

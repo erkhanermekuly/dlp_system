@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { capture, choose, expectChosen, open, signIn, watchErrors } from './helpers';
+import { capture, choose, expectChosen, open, signIn, signedRelease, watchErrors } from './helpers';
 
 /**
- * Programs and desktop messengers, tokens for mass installation and the registry status «Агент удалён или
- * остановлен». The file runs late (zy): it registers a computer and publishes a policy, and the other scenarios
- * assert exact lists of devices, policies and alerts.
+ * Programs and desktop messengers, tokens for mass installation, the rollout of agent updates by stages and the
+ * registry status «Агент удалён или остановлен». The file runs late (zy): it registers a computer, publishes a
+ * policy and uploads a release, and the other scenarios assert exact lists of devices, policies and alerts.
  */
-test('programs and messengers, a deployment token and a stopped agent', async ({ page }) => {
+test('programs and messengers, a deployment token, a staged rollout that stops itself, and a stopped agent', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
   const suffix = Date.now().toString().slice(-6);
@@ -142,10 +142,65 @@ test('programs and messengers, a deployment token and a stopped agent', async ({
   await page.getByRole('searchbox', { name: 'Поиск' }).fill('Запрет настольных мессенджеров');
   await expect(page.locator('tbody tr').first()).toContainText('черновик v1');
 
-  // The station is in the registry; the token is revoked when the rollout is over
+  // A signed release goes to the pilot group first, and the rollout stops when the update fails there
   await open(page, 'Устройства');
+  await page.getByRole('tab', { name: 'Обновления агента' }).click();
+  const version = `9.${Number(suffix.slice(0, 3))}.${Number(suffix.slice(3))}`;
+  const release = signedRelease(version);
+  await page.getByLabel('Подписанный пакет: EXE или CAB').setInputFiles({ name: release.name, mimeType: 'application/octet-stream', buffer: release.package });
+  await page.getByLabel('Манифест JSON').fill(release.manifest);
+  await page.getByLabel('Подпись ECDSA, Base64').fill(release.signature);
+  await page.getByRole('button', { name: 'Проверить и сохранить' }).click();
+  await expect(notice('Релиз проверен и сохранён')).toBeVisible();
+  // Versions and releases share the tab: the row is the one of the table of releases.
+  const releases = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Подписанные релизы агента' }) });
+  const row = releases.locator('tbody tr').filter({ hasText: 'v' + version });
+  await expect(row).toContainText('Все компьютеры');
+  await row.getByRole('button', { name: 'Область и порог…' }).click();
+  const rollout = page.getByRole('dialog', { name: 'Раскатка релиза v' + version });
+  await choose(rollout.getByLabel('Группы устройств этапа'), group);
+  // A list of several choices stays open after a choice; a click on the title of the dialog closes it.
+  await rollout.getByText('Раскатка релиза v' + version, { exact: true }).click();
+  await expect(page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')).toHaveCount(0);
+  await rollout.getByLabel('Порог остановки, компьютеров').fill('1');
+  await rollout.getByRole('button', { name: 'Сохранить' }).click();
+  await expect(row).toContainText(group);
+  await expect(row).toContainText('в области 1 · установлено 0 · сбой 0 · откат 0');
+  await row.getByRole('button', { name: 'Начать выдачу' }).click();
+  await expect(row).toContainText('Выдаётся');
+  const offer = await (await page.request.get('/api/v1/agents/update', { headers: agent })).json();
+  expect(offer.update.manifest_json).toContain(version);
+  // The new version does not start on the station: its agent restores the previous one and reports it
+  const said = 'Служба не запустилась, возвращена версия 0.9.0';
+  expect((await page.request.post('/api/v1/agents/update-status', { headers: agent, data: { version, status: 'rolled_back', message: said } })).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Обновить' }).click();
+  await expect(row).toContainText('Остановлена сервером');
+  await expect(row).toContainText('в области 1 · установлено 0 · сбой 0 · откат 1');
+  await capture(page, 'release-paused');
+  await row.getByRole('button', { name: 'Область и порог…' }).click();
+  await expect(rollout.getByText(hostname, { exact: true })).toBeVisible();
+  await expect(rollout.getByText(new RegExp('новая версия не запустилась, возвращена прежняя.*' + said))).toBeVisible();
+  await rollout.getByRole('button', { name: 'Отмена' }).click();
+  // The officer is alarmed the way the other operational conditions alarm, and resumes the rollout
+  expect((await page.request.post('/api/v1/operations/check')).ok()).toBe(true);
+  await open(page, 'Оперативные тревоги');
+  await choose(page.getByLabel('Тип тревоги'), 'Раскатка обновления остановлена');
+  await expect(page.getByText('Раскатка обновления агента остановлена: версия ' + version, { exact: true })).toBeVisible();
+  await open(page, 'Устройства');
+  await page.getByRole('tab', { name: 'Обновления агента' }).click();
+  await row.getByRole('button', { name: 'Возобновить выдачу' }).click();
+  await expect(row).toContainText('Выдаётся');
+  await expect(row).toContainText('откат 0');
+  await row.getByRole('button', { name: 'Остановить выдачу' }).click();
+  await expect(row).toContainText('Остановлена');
+
+  // The card of the station says what became of the update; the token is revoked when the rollout is over
+  await open(page, 'Устройства');
+  await page.getByRole('tab', { name: 'Компьютеры' }).click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
-  await expect(page.locator('tbody tr').first()).toContainText(hostname);
+  await page.locator('tbody tr').first().click();
+  await expect(page.getByRole('dialog').getByText(new RegExp(version.replaceAll('.', '\\.') + ': новая версия не запустилась, возвращена прежняя'))).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
   await page.getByRole('button', { name: 'Подключить устройство' }).click();
   await tokenRow.getByRole('button', { name: 'Отозвать' }).click();
   await expect(notice('Токен отозван')).toBeVisible();

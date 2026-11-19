@@ -14,9 +14,16 @@ type expired struct {
 	args               []any
 }
 
+// retentionDefaults are the periods of the pilot by ТЗ 2.1, section 8.2: events 12 months in the working database,
+// shadow copies and evidence 90 days (evidence of confirmed incidents stays with the incident). The university
+// approves its own periods and sets them on «Хранение данных».
+func retentionDefaults() core.M {
+	return core.M{"events_days": 365, "evidence_days": 90, "notifications_days": 90}
+}
+
 // retentionRules returns the periods in force (setting "retention" over the defaults) and the conditions built from them.
 func retentionRules(t *core.Tx) (core.M, []expired, error) {
-	config := core.M{"events_days": 90, "evidence_days": 30, "notifications_days": 90}
+	config := retentionDefaults()
 	stored, _, err := core.GetSetting(t, "retention")
 	if err != nil {
 		return nil, nil, err
@@ -120,11 +127,25 @@ func retention(c *core.Ctx) (any, error) {
 }
 
 func setRetention(c *core.Ctx) (any, error) {
+	current, _, err := retentionRules(c.Tx)
+	if err != nil {
+		return nil, err
+	}
+	days := func(key string) int {
+		switch value := current[key].(type) {
+		case float64:
+			return int(value)
+		case int:
+			return value
+		}
+		return 0
+	}
+	// A field left out keeps its period.
 	body := struct {
 		EventsDays        int `json:"events_days"`
 		EvidenceDays      int `json:"evidence_days"`
 		NotificationsDays int `json:"notifications_days"`
-	}{90, 30, 90}
+	}{days("events_days"), days("evidence_days"), days("notifications_days")}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}

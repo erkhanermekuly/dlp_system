@@ -1,11 +1,13 @@
 import { useId, useState } from 'react';
 import { UserAddOutlined } from '@ant-design/icons';
 import { api, formValues, type Row } from '../services/api';
-import { useLoader } from '../services/hooks';
+import { routeParams, useLoader } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column, Button, Caption1, Checkbox, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 import { tr } from '../services/i18n';
+import { PrivilegedAccounts } from './privileged';
+import { ExternalSystems } from './integrations';
 
 /** Extra roles as checkboxes; the primary role is excluded when the form is read. */
 // One role (decision of the project owner): every user is an administrator, the information security officer.
@@ -261,14 +263,22 @@ function Roles() {
 }
 
 export function UsersPage() {
-  const [tab, setTab] = useState('users');
+  const { can } = useApp();
+  const [params] = useState(routeParams);
+  const tabs = ['users', 'roles', 'privileged', ...(can('integrations') ? ['external'] : [])];
+  const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'users');
   return (
     <Page title={tr("Пользователи и роли")} description={tr("Учётные записи, роли и область доступа по принципу минимально необходимых полномочий.")}>
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
         <Tab value="users">{tr("Пользователи")}</Tab>
         <Tab value="roles">{tr("Роли и права")}</Tab>
+        <Tab value="privileged">{tr("Привилегированные")}</Tab>
+        {can('integrations') && <Tab value="external">{tr("Внешние системы")}</Tab>}
       </TabList>
-      {tab === 'users' ? <Users /> : <Roles />}
+      {tab === 'users' && <Users />}
+      {tab === 'roles' && <Roles />}
+      {tab === 'privileged' && <PrivilegedAccounts />}
+      {tab === 'external' && <ExternalSystems />}
     </Page>
   );
 }

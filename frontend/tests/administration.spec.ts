@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { capture, chooseNth, open, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
 
-test('administration: users with the one role, media, retention, the administration menu has only its own sections', async ({ page, request }) => {
+test('administration: users with the one role, privileged accounts, external systems, media, agent tabs, audit integrity, retention', async ({ page, request }) => {
   const errors = watchErrors(page);
   await signIn(page);
   const suffix = Date.now().toString();
@@ -74,10 +74,76 @@ test('administration: users with the one role, media, retention, the administrat
   await page.getByRole('tab', { name: 'Согласования' }).click();
   await expect(page.getByRole('heading', { name: 'Запросы временного разрешения' })).toBeVisible();
 
-  // Retention: events, evidence and notifications only, nothing about screen recordings
+  // Privileged accounts (PV-01): entered by hand, removed with a reason
+  await open(page, 'Пользователи и роли');
+  await page.getByRole('tab', { name: 'Привилегированные' }).click();
+  await page.getByRole('button', { name: 'Добавить учётную запись' }).click();
+  const privileged = page.getByRole('dialog');
+  await privileged.getByLabel('Учётная запись').fill(String.raw`KAZTBU\pv.` + suffix);
+  await privileged.getByLabel('Кто это').fill('Администратор БД');
+  await privileged.getByRole('button', { name: 'Добавить' }).click();
+  const pvRow = page.locator('tbody tr').filter({ hasText: 'pv.' + suffix });
+  await expect(pvRow).toContainText('внесена вручную');
+  await capture(page, 'privileged');
+  await pvRow.getByRole('button', { name: 'Исключить' }).click();
+  await page.getByRole('dialog').getByLabel('Основание').fill('Проверка браузерного сценария');
+  await page.getByRole('dialog').getByRole('button', { name: 'Исключить' }).click();
+  await expect(pvRow).toHaveCount(0);
+
+  // External systems: a log source whose token is shown once, a SIEM recipient checked and removed, API tokens
+  await page.getByRole('tab', { name: 'Внешние системы' }).click();
+  await page.getByRole('button', { name: 'Подключить источник' }).click();
+  const source = page.getByRole('dialog');
+  await source.getByLabel('Название').fill('UI proxy ' + suffix);
+  await choose(source.getByLabel('Канал'), 'Веб / прокси');
+  await chooseNth(source.getByLabel('Устройство, от имени которого принимаются события'), 1);
+  await source.getByRole('button', { name: 'Выдать токен' }).click();
+  await expect(page.getByRole('dialog').locator('code')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
+  await expect(page.locator('tbody tr').filter({ hasText: 'UI proxy ' + suffix })).toContainText('Включён');
+  await page.getByRole('button', { name: 'Добавить получателя' }).click();
+  const recipient = page.getByRole('dialog', { name: 'Новый получатель' });
+  await recipient.getByLabel('Название').fill('SIEM ' + suffix);
+  await recipient.getByLabel('Адрес').fill('127.0.0.1:9');
+  await choose(recipient.getByLabel('Протокол'), 'UDP');
+  await recipient.getByRole('checkbox', { name: 'Журнал аудита' }).check();
+  await recipient.getByRole('button', { name: 'Добавить' }).click();
+  const siem = page.locator('tbody tr').filter({ hasText: 'SIEM ' + suffix });
+  await expect(siem).toContainText('127.0.0.1:9 · UDP · CEF');
+  await siem.getByRole('button', { name: 'Проверить связь' }).click();
+  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Проверочное сообщение доставлено' })).toBeVisible();
+  await siem.getByRole('button', { name: 'Удалить' }).click();
+  await expect(siem).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Токены API внешних систем' })).toBeVisible();
+  await capture(page, 'external-systems');
+
+  // The agent on «Устройства»: versions and releases, USB enforcement tests, the uninstall password and mTLS
+  await open(page, 'Устройства');
+  await page.getByRole('tab', { name: 'Обновления агента' }).click();
+  await expect(page.locator('tbody tr').filter({ hasText: 'Целевая' })).toHaveCount(1);
+  await expect(page.locator('tbody tr').filter({ hasText: 'v0.0.9' })).toContainText('Устарела');
+  await expect(page.getByRole('heading', { name: 'Подписанные релизы агента' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Испытания запрета USB' }).click();
+  await expect(page.getByLabel('Механизм')).toBeVisible();
+  await capture(page, 'agent-tests');
+  await page.getByRole('tab', { name: 'Настройки агента' }).click();
+  await expect(page.getByRole('heading', { name: 'Самозащита агента' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Взаимная проверка сертификатов (mTLS)' })).toBeVisible();
+
+  // The audit log: the chain is checked, a checkpoint is kept, the quarterly report on privileged roles (PV-05)
+  await open(page, 'Журнал аудита');
+  await page.getByRole('tab', { name: 'Целостность' }).click();
+  await expect(page.getByText('Подписи проверены', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Скачать контрольную точку' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Отчёт о привилегированных ролях' }).click();
+  await expect(page.getByRole('heading', { name: 'Отчёт о привилегированных ролях' })).toBeVisible();
+  await capture(page, 'audit-integrity');
+
+  // Retention: the periods of the pilot by ТЗ 8.2, nothing about screen recordings
   await open(page, 'Хранение данных');
   await expect(page.getByRole('heading', { name: 'Кандидаты на удаление' })).toBeVisible();
-  await expect(page.getByLabel('События, дней')).toBeVisible();
+  await expect(page.getByLabel('События, дней')).toHaveValue('365');
+  await expect(page.getByLabel('Доказательства закрытых инцидентов, дней')).toHaveValue('90');
   await expect(page.getByRole('main')).not.toContainText(/экран|видео|трансляц/i);
   await page.getByRole('button', { name: 'Удалить просроченные записи…' }).click();
   await expect(page.getByRole('dialog').getByLabel('Подтверждение')).toBeVisible();

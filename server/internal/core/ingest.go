@@ -93,6 +93,12 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	grouping := monitor["incident_group_minutes"]
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
+	// PV-01: an incident of a privileged account (the list of «Пользователи и роли → Привилегированные», filled by hand
+	// and from the groups of the directory) is of high severity at least.
+	privileged, err := PrivilegedAccounts(t)
+	if err != nil {
+		return nil, err
+	}
 	open := map[string]*Incident{} // policy -> incident opened or found for this batch
 	var latest *EventInput         // the accepted event of this batch that happened last
 	for n := range batch.Events {
@@ -195,6 +201,13 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 			matched = append(matched, M{"id": policy.ID, "name": policy.Name, "version": policy.Version, "mode": policy.Config.Mode})
 		}
+		privilegedUser := privileged[AccountName(item.Username)]
+		if privilegedUser {
+			details["privileged_account"] = true
+			if len(matching) > 0 && severityRank[severity] < severityRank["high"] {
+				severity = "high"
+			}
+		}
 		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it. A file moved
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
@@ -270,6 +283,12 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				continue
 			}
 			incidentSeverity, comment := policy.Config.Severity, "Совпадение с правилом; требует проверки"
+			if privilegedUser {
+				comment = "Совпадение с правилом у привилегированной учётной записи; требует проверки"
+				if severityRank[incidentSeverity] < severityRank["high"] {
+					incidentSeverity = "high"
+				}
+			}
 			// IN-02: the events of one user under one policy within the grouping period make one incident, from any
 			// computer; events that name no user are gathered per computer.
 			account := AccountName(item.Username)
