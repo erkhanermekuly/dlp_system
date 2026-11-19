@@ -1922,6 +1922,123 @@
         "x-permission": "audit"
       }
     },
+    "/api/v1/auth/confirm": {
+      "get": {
+        "operationId": "get_api_v1_auth_confirm",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "GET /api/v1/auth/confirm",
+        "tags": [
+          "console"
+        ],
+        "x-handler": "console.confirmation"
+      },
+      "post": {
+        "operationId": "post_api_v1_auth_confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "POST /api/v1/auth/confirm",
+        "tags": [
+          "console"
+        ],
+        "x-handler": "console.confirm"
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "post_api_v1_auth_login",

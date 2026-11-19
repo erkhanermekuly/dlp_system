@@ -14,6 +14,8 @@ import (
 // Register adds the routes of this module.
 func Register(app *core.App) {
 	app.Route("POST /api/v1/auth/login", core.Public, login)
+	app.Route("GET /api/v1/auth/confirm", core.Session, confirmation)
+	app.Route("POST /api/v1/auth/confirm", core.Session, confirm)
 	app.Route("GET /api/v1/auth/me", core.Session, me)
 	app.Route("POST /api/v1/auth/logout", core.Session, logout)
 	app.Route("POST /api/v1/auth/mfa/setup", core.Session, mfaSetup)
@@ -84,6 +86,75 @@ func mfaSecret(user *core.User) (string, error) {
 	}
 	secret, err := core.Decrypt(key, []byte(user.MFASecret))
 	return string(secret), err
+}
+
+// confirmation tells the console whether a sensitive action needs the password first (OWASP ASVS 3.7.1).
+func confirmation(c *core.Ctx) (any, error) {
+	ok, until, err := core.Confirmed(c)
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"confirmed": ok, "until": until, "window_seconds": core.ConfirmWindow}, nil
+}
+
+// confirm takes the password again in a running session. Wrong passwords count with those of sign-ins: the fifth in a
+// row locks the account for 15 minutes and ends this session.
+func confirm(c *core.Ctx) (any, error) {
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	var v core.Check
+	v.Len("password", body.Password, 1, 200)
+	if err := v.Err(); err != nil {
+		return nil, err
+	}
+	user := c.User
+	if user.FromDirectory() || user.FromSSO() {
+		return core.M{"confirmed": true}, nil
+	}
+	cookie, err := c.R.Cookie(core.SessionCookie)
+	if err != nil {
+		return nil, core.Fail(http.StatusUnauthorized, "Сессия завершена. Войдите снова.")
+	}
+	epoch := time.Now().Unix()
+	if !core.VerifyPassword(body.Password, user.Password) {
+		user.Failures++
+		locked := user.Failures >= 5
+		if locked {
+			user.LockedUntil, user.Failures = epoch+900, 0
+		}
+		if _, err := c.Tx.Exec("UPDATE users SET failures=?, locked_until=? WHERE id=?", user.Failures, user.LockedUntil, user.ID); err != nil {
+			return nil, err
+		}
+		if locked {
+			if _, err := c.Tx.Exec("DELETE FROM sessions WHERE user_id=?", user.ID); err != nil {
+				return nil, err
+			}
+		}
+		if err := c.Audit(user.Username, "auth.confirm_failed", "", core.M{"locked": locked}); err != nil {
+			return nil, err
+		}
+		if err := c.Commit(); err != nil {
+			return nil, err
+		}
+		if locked {
+			return nil, core.Fail(http.StatusUnauthorized, "Слишком много неверных паролей: вход заблокирован на 15 минут")
+		}
+		return nil, core.Fail(http.StatusBadRequest, "Неверный пароль")
+	}
+	if _, err := c.Tx.Exec("UPDATE users SET failures=0 WHERE id=?", user.ID); err != nil {
+		return nil, err
+	}
+	if _, err := c.Tx.Exec("UPDATE sessions SET confirmed=? WHERE token_hash=?", epoch, core.Digest(cookie.Value)); err != nil {
+		return nil, err
+	}
+	if err := c.Audit(user.Username, "auth.confirmed", "", nil); err != nil {
+		return nil, err
+	}
+	return core.M{"confirmed": true, "until": epoch + core.ConfirmWindow}, nil
 }
 
 func login(c *core.Ctx) (any, error) {
@@ -310,6 +381,9 @@ func listUsers(c *core.Ctx) (any, error) {
 var loginShape = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 func addUser(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Username   string   `json:"username"`
 		Name       string   `json:"name"`
@@ -326,6 +400,7 @@ func addUser(c *core.Ctx) (any, error) {
 	v.Pattern("username", body.Username, loginShape)
 	v.Len("name", body.Name, 2, 200)
 	v.Len("password", body.Password, 12, 200)
+	v.Password("password", body.Password, body.Username)
 	v.That(core.IsRole(body.Role), "role", "Неизвестная роль")
 	v.Len("department", body.Department, 0, 200)
 	v.Max("extra_roles", len(body.ExtraRoles), 5)

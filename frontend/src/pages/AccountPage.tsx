@@ -3,7 +3,7 @@ import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, CopyButton, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, QrCode, Secret, Stack, ToneBadge, useFormStyles, Button, Field, Input } from '../components/ui';
+import { Actions, CopyButton, ErrorBar, FormGrid, KeyValues, Modal, Muted, Note, Page, Panel, QrCode, Secret, Stack, ToneBadge, useFormStyles, Button, Field, Input, NewPassword } from '../components/ui';
 import { tr } from '../services/i18n';
 
 /** Own account: password, two-factor authentication, recovery codes and sessions. */
@@ -106,7 +106,7 @@ export function AccountPage() {
               <Input name="current_password" type="password" autoComplete="current-password" required />
             </Field>
             <Field label={tr("Новый пароль")} required hint={tr("Не короче 14 символов.")}>
-              <Input name="new_password" type="password" autoComplete="new-password" minLength={14} required />
+              <NewPassword name="new_password" minLength={14} />
             </Field>
           </FormGrid>
           <div>

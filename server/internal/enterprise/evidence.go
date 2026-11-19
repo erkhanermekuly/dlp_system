@@ -103,6 +103,9 @@ func quote(text string) string {
 // evidenceDownload opens a piece of evidence. AC-04: the officer states why (?reason=), and the reason is written
 // to the audit log with the download.
 func evidenceDownload(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	reason := strings.TrimSpace(c.Query("reason"))
 	if n := utf8.RuneCountInString(reason); n < 3 || n > 500 {
 		return nil, core.Invalid("reason", "Укажите основание просмотра доказательства (от 3 до 500 символов)")

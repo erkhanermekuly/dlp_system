@@ -33,7 +33,24 @@ function describe(detail: unknown, status: number): string {
   return tr("Не удалось выполнить запрос");
 }
 
-export async function api<T = Row>(path: string, method = 'GET', body?: unknown): Promise<T> {
+/** Asks the person for the password again; set by the console (components/ConfirmPassword). */
+type Confirmer = () => Promise<boolean>;
+let confirmer: Confirmer | null = null;
+export function setConfirmer(ask: Confirmer | null) {
+  confirmer = ask;
+}
+
+/**
+ * Before a download the browser makes by itself (evidence): when the password must be entered again, ask for it first.
+ * False when the person declined.
+ */
+export async function ensureConfirmed(): Promise<boolean> {
+  const state = await api<Row>('/auth/confirm');
+  if (state.confirmed) return true;
+  return confirmer ? confirmer() : false;
+}
+
+export async function api<T = Row>(path: string, method = 'GET', body?: unknown, retried = false): Promise<T> {
   const form = body instanceof FormData;
   const response = await fetch('/api/v1' + path, {
     method,
@@ -44,6 +61,8 @@ export async function api<T = Row>(path: string, method = 'GET', body?: unknown)
   if (response.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('dlp-session-expired'));
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Row;
+    // A sensitive action needs the password again (OWASP ASVS 3.7.1): ask once, then repeat the request.
+    if (response.status === 403 && payload.reauth_required && confirmer && !retried && (await confirmer())) return api<T>(path, method, body, true);
     throw new ApiError(describe(payload.detail, response.status), response.status, payload);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);

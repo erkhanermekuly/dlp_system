@@ -4,7 +4,7 @@ import { api, formValues, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column, Button, Caption1, Checkbox, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
+import { Actions, Cell, DataTable, EmptyState, ErrorBar, FormGrid, Modal, Mono, Muted, Note, Page, Panel, Stack, ToneBadge, type Column, Button, Caption1, Checkbox, Field, Input, NewPassword, Select, Tab, TabList, Textarea } from '../components/ui';
 import { tr } from '../services/i18n';
 import { PrivilegedAccounts } from './privileged';
 import { ExternalSystems } from './integrations';
@@ -146,7 +146,7 @@ function Users() {
                 <Input name="username" pattern="[a-zA-Z0-9._\-]+" minLength={3} required />
               </Field>
               <Field label={tr("Пароль")} required hint={tr("Не короче 12 символов.")}>
-                <Input name="password" type="password" minLength={12} autoComplete="new-password" required />
+                <NewPassword name="password" minLength={12} />
               </Field>
               <Field label={tr("Подразделение")}>
                 <Input name="department" />
@@ -235,7 +235,7 @@ function Users() {
         >
           <Stack>
             <Field label={tr("Новый временный пароль")} required hint={tr("Не короче 14 символов. При следующем входе пользователь обязан его сменить.")}>
-              <Input name="new_password" type="password" autoComplete="new-password" minLength={14} required />
+              <NewPassword name="new_password" minLength={14} />
             </Field>
           </Stack>
         </Modal>

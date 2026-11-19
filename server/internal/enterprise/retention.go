@@ -167,6 +167,9 @@ func setRetention(c *core.Ctx) (any, error) {
 }
 
 func purgeRetention(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Confirmation string `json:"confirmation"`
 	}

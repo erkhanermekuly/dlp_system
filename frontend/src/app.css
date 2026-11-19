@@ -1682,3 +1682,18 @@ body {
     box-shadow: none;
   }
 }
+
+/* ---------- a password being set: how strong it looks ---------- */
+.dlp-new-password {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dlp-password-strength {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dlp-text-2);
+}

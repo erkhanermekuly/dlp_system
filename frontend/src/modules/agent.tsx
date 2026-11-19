@@ -27,6 +27,7 @@ import {
   Button,
   Field,
   Input,
+  NewPassword,
   Select,
   Textarea,
 } from '../components/ui';
@@ -457,7 +458,7 @@ function AgentProtection() {
         >
           <FormGrid>
             <Field label={tr("Новый пароль удаления агента")} required hint={tr("Не короче 12 символов. Агент хранит только хеш и проверяет пароль без сервера.")}>
-              <Input name="password" type="password" autoComplete="new-password" minLength={12} required />
+              <NewPassword name="password" minLength={12} />
             </Field>
             <Field label={tr("Повторите пароль")} required>
               <Input name="repeat" type="password" autoComplete="new-password" minLength={12} required />

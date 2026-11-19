@@ -75,6 +75,9 @@ func saveSecurityHead(c *core.Ctx) (any, error) {
 }
 
 func setEmergency(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Emergency *bool  `json:"emergency"`
 		Reason    string `json:"reason"`

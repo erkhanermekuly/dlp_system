@@ -10,6 +10,7 @@ import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
 import { Shell } from './components/Shell';
+import { ConfirmPassword } from './components/ConfirmPassword';
 import { LoginPage } from './pages/LoginPage';
 
 /**
@@ -239,6 +240,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
 
   return (
     <AppContext.Provider value={state}>
+      <ConfirmPassword />
       <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''}>
         {staleServer &&
           notice(

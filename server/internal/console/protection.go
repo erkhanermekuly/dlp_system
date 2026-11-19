@@ -30,6 +30,9 @@ func protectionState(c *core.Ctx) (core.M, error) {
 func getProtection(c *core.Ctx) (any, error) { return protectionState(c) }
 
 func putProtection(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -39,6 +42,7 @@ func putProtection(c *core.Ctx) (any, error) {
 	var v core.Check
 	v.Len("password", body.Password, 12, 200)
 	v.That(strings.TrimSpace(body.Password) == body.Password, "password", "Без пробелов в начале и в конце")
+	v.Password("password", body.Password, "")
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -54,6 +58,9 @@ func putProtection(c *core.Ctx) (any, error) {
 // allowUninstall lets one agent be stopped and removed without the password for some minutes (AG-08: «или командой
 // с сервера»). The agent learns it with its policies.
 func allowUninstall(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Minutes int `json:"minutes"`
 	}

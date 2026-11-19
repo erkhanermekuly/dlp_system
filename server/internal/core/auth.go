@@ -374,7 +374,7 @@ func UserJSON(c *Ctx, user *User) (M, error) {
 func StartSession(c *Ctx, user *User, how, idToken string) error {
 	epoch := time.Now().Unix()
 	token := Token(48)
-	if err := Insert(c.Tx, "sessions", &LoginSession{TokenHash: Digest(token), UserID: user.ID, Created: epoch, LastSeen: epoch, IDToken: idToken}); err != nil {
+	if err := Insert(c.Tx, "sessions", &LoginSession{TokenHash: Digest(token), UserID: user.ID, Created: epoch, LastSeen: epoch, IDToken: idToken, Confirmed: epoch}); err != nil {
 		return err
 	}
 	var details M

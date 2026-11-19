@@ -43,7 +43,8 @@ type LoginSession struct {
 	UserID    string `db:"user_id"`
 	Created   int64  `db:"created"`
 	LastSeen  int64  `db:"last_seen"`
-	IDToken   string `db:"id_token"` // of an SSO session: the hint that ends the provider's session at logout
+	IDToken   string `db:"id_token"`  // of an SSO session: the hint that ends the provider's session at logout
+	Confirmed int64  `db:"confirmed"` // when the password was last entered in this session (sign-in or confirmation)
 }
 
 // Enrollment is a token that registers computers: one by default (AG-02), up to MaxUses for a package rolled out

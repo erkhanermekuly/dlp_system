@@ -42,6 +42,7 @@ func changePassword(c *core.Ctx) (any, error) {
 	var v core.Check
 	current := required(&v, "current_password", body.CurrentPassword, 200)
 	v.Len("new_password", body.NewPassword, 14, 200)
+	v.Password("new_password", body.NewPassword, c.User.Username)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
@@ -74,6 +75,9 @@ func changePassword(c *core.Ctx) (any, error) {
 
 // resetPassword gives another account a temporary password that must be changed at the next sign-in.
 func resetPassword(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		NewPassword string `json:"new_password"`
 	}
@@ -94,6 +98,9 @@ func resetPassword(c *core.Ctx) (any, error) {
 	}
 	if user.ID == c.User.ID {
 		return nil, core.Fail(http.StatusConflict, "Используйте смену собственного пароля")
+	}
+	if reason := core.WeakPassword(body.NewPassword, user.Username); reason != "" {
+		return nil, core.Invalid("new_password", reason)
 	}
 	if user.FromDirectory() {
 		return nil, core.Fail(http.StatusConflict, "Пароль этой учётной записи хранит каталог университета: сбросьте его средствами домена")

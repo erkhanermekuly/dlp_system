@@ -15,6 +15,8 @@ test('administration: users with the one role, privileged accounts, external sys
   await create.getByLabel('Имя').fill('Сотрудник ' + suffix);
   await create.getByLabel('Логин').fill(username);
   await create.getByLabel('Пароль').fill(staffPassword);
+  // How strong the password looks is shown under the field (ASVS 2.1.8)
+  await expect(create.getByText('Надёжный', { exact: true })).toBeVisible();
   await expect(create.getByText('Других ролей в системе нет')).toBeVisible();
   await expect(create.getByLabel('Основная роль')).toHaveCount(0);
   await create.getByRole('button', { name: 'Создать пользователя' }).click();

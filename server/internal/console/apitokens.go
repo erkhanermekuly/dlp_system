@@ -28,6 +28,9 @@ func listAPITokens(c *core.Ctx) (any, error) {
 }
 
 func createAPIToken(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Name        string   `json:"name"`
 		Permissions []string `json:"permissions"`

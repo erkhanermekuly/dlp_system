@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { DownloadOutlined, UploadOutlined, UserSwitchOutlined } from '@ant-design/icons';
-import { api, fileUrl, formValues, query, type Row } from '../services/api';
+import { api, ensureConfirmed, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
   eventFacts,
@@ -86,8 +86,10 @@ function EvidenceReason({ item, onClose }: { item: Row; onClose: () => void }) {
     <Modal
       title={tr("Основание просмотра доказательства")}
       onClose={onClose}
-      onSubmit={() => {
+      onSubmit={async () => {
         if (!ready) return;
+        // Evidence is among the most sensitive: the password entered within the last minutes (ASVS 3.7.1).
+        if (!(await ensureConfirmed())) return;
         // The file comes as an attachment: the console stays where it is.
         const link = document.createElement('a');
         link.href = fileUrl('/evidence/' + item.id + '/download' + query({ reason: reason.trim() }));

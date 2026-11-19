@@ -37,6 +37,9 @@ var versionShape = regexp.MustCompile(`^[a-f0-9]{64}$`)
 // editAccess changes the name, the department and the roles of another user. The console sends the
 // access version it showed; a change made meanwhile is refused instead of being overwritten.
 func editAccess(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Role            string   `json:"role"`
 		Department      string   `json:"department"`

@@ -154,6 +154,39 @@ export function Input({ onChange, ...rest }: InputProps) {
   return <AntInput {...rest} onChange={onChange && ((event) => onChange(event, { value: event.target.value }))} />;
 }
 
+/** How strong a new password looks (OWASP ASVS 2.1.8): length counts most, then the kinds of characters. */
+export function passwordStrength(value: string, minimum = 12): { score: 0 | 1 | 2 | 3; label: string } {
+  const letters = [...value];
+  if (!letters.length) return { score: 0, label: '' };
+  if (letters.length < minimum) return { score: 0, label: tr("Слишком короткий: нужно не меньше {0} символов", minimum) };
+  if (new Set(value.toLowerCase()).size <= 4) return { score: 1, label: tr("Слабый: мало разных знаков") };
+  const kinds = [/\p{Ll}/u, /\p{Lu}/u, /\p{N}/u, /[^\p{L}\p{N}]/u].filter((kind) => kind.test(value)).length;
+  let score = letters.length >= 20 ? 3 : letters.length >= 16 ? 2 : 1;
+  if (kinds >= 3 && score < 3) score += 1;
+  if (kinds <= 1 && score > 1) score -= 1;
+  return { score: score as 1 | 2 | 3, label: [tr("Слабый"), tr("Средний"), tr("Надёжный")][score - 1] };
+}
+
+/**
+ * A password being set, with how strong it looks under the field. The server also refuses the most common passwords,
+ * the login inside the password and runs of keys.
+ */
+export function NewPassword({ id, name, minLength = 12 }: { id?: string; name: string; minLength?: number }) {
+  const [value, setValue] = useState('');
+  const strength = passwordStrength(value, minLength);
+  return (
+    <div className="dlp-new-password">
+      <Input id={id} name={name} type="password" autoComplete="new-password" minLength={minLength} required onChange={(_, data) => setValue(data.value)} />
+      {value && (
+        <div className="dlp-password-strength" aria-live="polite">
+          <Progress percent={(strength.score / 3) * 100} steps={3} size="small" showInfo={false} status={strength.score <= 1 ? 'exception' : strength.score === 3 ? 'success' : 'normal'} />
+          <span>{strength.label}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface TextareaProps {
   id?: string;
   name?: string;
