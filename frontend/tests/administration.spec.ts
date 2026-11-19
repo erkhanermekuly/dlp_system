@@ -131,6 +131,10 @@ test('administration: users with the one role, privileged accounts, external sys
   await page.getByRole('tab', { name: 'Настройки агента' }).click();
   await expect(page.getByRole('heading', { name: 'Самозащита агента' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Взаимная проверка сертификатов (mTLS)' })).toBeVisible();
+  // LC-05: without a licence the university's installation is not limited
+  await page.getByRole('tab', { name: 'Лицензия' }).click();
+  await expect(page.getByText(/Лицензия не установлена: число агентов и срок не ограничены/)).toBeVisible();
+  await expect(page.getByText(/Ключ проверки лицензий не задан/)).toBeVisible();
 
   // The domain (DR-04, PV-01): saved, the password never comes back, an unreachable controller is reported; no domain login
   await page.getByRole('tab', { name: 'Каталог AD' }).click();

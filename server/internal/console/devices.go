@@ -147,6 +147,10 @@ func enroll(c *core.Ctx) (any, error) {
 	if token == nil || token.Used || token.Expires < now || token.RevokedAt != "" {
 		return nil, core.Fail(http.StatusUnauthorized, "Регистрационный токен недействителен")
 	}
+	// LC-05: past the number or the term of the licence a new computer is not registered (the token stays unused).
+	if err := core.LicenseAllowsEnrollment(t); err != nil {
+		return nil, err
+	}
 	// One use is taken in one statement: of two computers that come for the last use at once, one is refused.
 	consumed, err := t.Exec("UPDATE enrollment_tokens SET uses=uses+1 WHERE token_hash=? AND used=? AND uses<max_uses AND revoked_at='' AND expires>=?", tokenHash, false, now)
 	if err != nil {

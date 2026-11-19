@@ -15,6 +15,7 @@ import {
 import { useApp } from '../components/app-context';
 import { AgentSettings, AgentUpdates, EnforcementTests } from '../modules/agent';
 import { DirectoryTab } from '../modules/directory';
+import { LicenseTab } from '../modules/license';
 import {
   Actions,
   Busy,
@@ -421,7 +422,7 @@ export function EndpointsPage() {
   // Tabs of the agent: its versions and updates (AG-07), the protocols of USB enforcement tests (PL-03, US-04), the
   // domain of the university the computers are reconciled with (DR-04), the uninstall password and client certificates
   // (AG-08, AG-03).
-  const tabs = ['devices', 'updates', 'tests', 'directory', ...(can('settings') ? ['agent'] : [])];
+  const tabs = ['devices', 'updates', 'tests', 'directory', ...(can('settings') ? ['agent'] : []), 'license'];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
@@ -464,11 +465,13 @@ export function EndpointsPage() {
         <Tab value="tests">{tr("Испытания запрета USB")}</Tab>
         <Tab value="directory">{tr("Каталог AD")}</Tab>
         {can('settings') && <Tab value="agent">{tr("Настройки агента")}</Tab>}
+        <Tab value="license">{tr("Лицензия")}</Tab>
       </TabList>
       {tab === 'updates' && <AgentUpdates />}
       {tab === 'tests' && <EnforcementTests />}
       {tab === 'directory' && <DirectoryTab />}
       {tab === 'agent' && <AgentSettings />}
+      {tab === 'license' && <LicenseTab />}
       {tab === 'devices' && <ErrorBar message={list.error} onRetry={list.reload} />}
       {tab === 'devices' && (
       <Panel

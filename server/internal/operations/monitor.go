@@ -322,6 +322,28 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 					"action": "Проверьте события пользователя за сутки («События», поиск по имени): куда ушли файлы и было ли это нужно по работе"}})
 		}
 	}
+	// LC-05: the licence is about to end, has ended, or covers no more computers.
+	if license, err := core.InstalledLicense(t); err != nil {
+		return nil, err
+	} else if license != nil {
+		agents, err := core.RegisteredAgents(t)
+		if err != nil {
+			return nil, err
+		}
+		last, _ := time.Parse("2006-01-02", license.ExpiresAt)
+		switch {
+		case license.Expired(clock):
+			found.add(finding{key: "license:expired", kind: "license", title: "Срок лицензии истёк " + license.ExpiresAt + ": новые компьютеры не регистрируются", severity: "high",
+				details: core.M{"license": license.ID, "expires_at": license.ExpiresAt, "action": "Получите новую лицензию у поставщика и установите её: «Устройства → Лицензия»"}})
+		case last.Sub(clock) <= 30*24*time.Hour:
+			found.add(finding{key: "license:expiring", kind: "license", title: "Лицензия заканчивается " + license.ExpiresAt, severity: "medium",
+				details: core.M{"license": license.ID, "expires_at": license.ExpiresAt, "action": "Продлите лицензию до окончания срока: «Устройства → Лицензия»"}})
+		}
+		if agents >= license.MaxAgents {
+			found.add(finding{key: "license:full", kind: "license", title: fmt.Sprintf("Лицензия рассчитана на %d агентов, зарегистрировано %d: новые компьютеры не регистрируются", license.MaxAgents, agents),
+				severity: "high", details: core.M{"license": license.ID, "max_agents": license.MaxAgents, "agents": agents, "action": "Расширьте лицензию или отключите неиспользуемые компьютеры"}})
+		}
+	}
 	// A rollout of an agent release the server stopped by itself (AG-07): too many computers reported a failed or
 	// rolled back update. It stays an alert until the officer starts the rollout again or ends it.
 	paused, err := core.Select[core.AgentRelease](t, "SELECT id, version, failure_threshold, paused_at FROM agent_releases WHERE paused_at<>'' ORDER BY paused_at")
