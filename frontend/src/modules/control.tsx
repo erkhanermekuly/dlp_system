@@ -14,7 +14,7 @@ import {
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
-import { useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { endpointStatusLabel, endpointStatusTone, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
@@ -762,7 +762,9 @@ export function ControlPage() {
   const [watching, setWatching] = useState<Watching | null>(null);
   const current = useRef<Watching | null>(null);
   current.current = watching;
-  const [tab, setTab] = useState('computers');
+  // «Хранение данных» opens the recordings directly (control?tab=recordings).
+  const [params] = useState(routeParams);
+  const [tab, setTab] = useState(params.get('tab') === 'recordings' ? 'recordings' : 'computers');
   const [opened, setOpened] = useState<Row | null>(null);
   // Grows when a recording starts or ends: the list of recordings is asked for again.
   const [version, setVersion] = useState(0);

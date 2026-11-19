@@ -772,7 +772,7 @@ function Orders() {
   const { can, refreshCounters } = useApp();
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
-  const [view, setView] = useState(params.get('open') ? 'all' : 'current');
+  const [view, setView] = useState(params.get('open') || params.get('view') === 'all' ? 'all' : 'current');
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [place, setPlace] = useState(false);
   const order = useRef<Row[]>([]);

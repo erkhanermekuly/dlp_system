@@ -163,7 +163,7 @@ test('retention: the screen recordings of all three kinds are shown with their p
   await expect(kind('Записи трансляций')).toContainText('180 дн. от начала записи');
   await expect(kind('Особый контроль')).toContainText('30 дн. после снятия контроля');
   await expect(kind('Сеансы на серверах')).toContainText('после окончания сеанса');
-  await expect(kind('Сеансы на серверах')).toContainText('«Сеансы на серверах» → «Настройки записи»');
+  await expect(kind('Сеансы на серверах')).toContainText('«Сеансы на серверах» → «Настройки»');
   // The demo has a recorded viewing of DEMO-PC-005 and recordings of special control.
   await expect(kind('Записи трансляций').locator('td').nth(1)).not.toHaveText('0');
   await expect(kind('Особый контроль').locator('td').nth(1)).not.toHaveText('0');
@@ -176,10 +176,24 @@ test('retention: the screen recordings of all three kinds are shown with their p
   await page.getByRole('button', { name: 'Сохранить сроки' }).click();
   await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Сроки хранения сохранены' })).toBeVisible();
   await expect(kind('Записи трансляций')).toContainText('200 дн. от начала записи');
-  await kind('Записи трансляций').getByRole('button', { name: 'Открыть' }).click();
+  // «Смотреть» opens the recordings themselves: the tab «Записи» of «Контроль», where each one is played.
+  await kind('Записи трансляций').getByRole('button', { name: 'Смотреть' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Контроль', exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: 'Записи' }).click();
+  await expect(page.getByRole('tab', { name: 'Записи' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText(/дней от начала записи, затем удаляются автоматически/)).toContainText('200');
+  const demo = page.locator('tbody tr').filter({ hasText: 'DEMO-PC-005' });
+  await demo.first().getByRole('button', { name: 'Смотреть' }).click();
+  await expect(page.getByRole('dialog').filter({ hasText: 'Запись экрана DEMO-PC-005' })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
+
+  // The recordings of special control are under each order (all orders, also the ended ones, are listed).
+  await open(page, 'Хранение данных');
+  await kind('Особый контроль').getByRole('button', { name: 'Смотреть' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Особый контроль', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Вид реестра' }).getByRole('button', { name: /^Все/ })).toHaveAttribute('aria-pressed', 'true');
+  await open(page, 'Хранение данных');
+  await kind('Сеансы на серверах').getByRole('button', { name: 'Смотреть' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Сеансы на серверах', exact: true })).toBeVisible();
 
   // Back to the period of the demo.
   await open(page, 'Хранение данных');

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PlayCircleOutlined } from '@ant-design/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatBytes, formatDateTime, formatNumber } from '../services/labels';
@@ -34,11 +35,14 @@ const fields: Array<[string, string, string?]> = [
   ['watch_recordings_days', tr("Записи особого контроля, дней"), tr("После снятия контроля.")],
 ];
 
-/** The kinds of screen recordings: what they are called and where they are watched. */
-const recordingKinds: Record<string, { title: string; section: string; from: string }> = {
-  live: { title: tr("Записи трансляций"), section: 'control', from: tr("от начала записи") },
-  watch: { title: tr("Особый контроль"), section: 'watch', from: tr("после снятия контроля") },
-  sessions: { title: tr("Сеансы на серверах"), section: 'servers', from: tr("после окончания сеанса") },
+/**
+ * The kinds of screen recordings: what they are called and where they are watched — the list of recordings of
+ * live control, all orders of special control (each order has its tab «Записи экрана»), the sessions on servers.
+ */
+const recordingKinds: Record<string, { title: string; section: string; route: string; from: string }> = {
+  live: { title: tr("Записи трансляций"), section: 'control', route: 'control?tab=recordings', from: tr("от начала записи") },
+  watch: { title: tr("Особый контроль"), section: 'watch', route: 'watch?view=all', from: tr("после снятия контроля") },
+  sessions: { title: tr("Сеансы на серверах"), section: 'servers', route: 'servers', from: tr("после окончания сеанса") },
 };
 
 /** Screen recordings of all three kinds: how many, how much space, how long they are kept, what goes next. */
@@ -66,7 +70,7 @@ function Recordings({ items }: { items: Row[] }) {
       render: (row) => (
         <Cell
           primary={tr("{0} дн. {1}", row.days, recordingKinds[row.kind]?.from ?? '')}
-          secondary={row.setting ? tr("срок меняется выше, в «Сроках хранения»") : tr("срок меняется в «Сеансы на серверах» → «Настройки записи»")}
+          secondary={row.setting ? tr("срок меняется выше, в «Сроках хранения»") : tr("срок меняется в «Сеансы на серверах» → «Настройки»")}
         />
       ),
     },
@@ -94,8 +98,8 @@ function Recordings({ items }: { items: Row[] }) {
         const kind = recordingKinds[row.kind];
         const section = kind && allSections.find((item) => item.id === kind.section);
         return section && can(section.permission) ? (
-          <Button size="small" onClick={() => navigate(kind.section)}>
-            {tr("Открыть")}
+          <Button size="small" icon={<PlayCircleOutlined />} onClick={() => navigate(kind.route)}>
+            {tr("Смотреть")}
           </Button>
         ) : null;
       },
