@@ -195,7 +195,8 @@ fn tls_config(identity: Arc<dyn ClientIdentity>) -> Result<rustls::ClientConfig,
 pub struct Client {
     agent: ureq::Agent,
     address: ServerAddress,
-    token: RwLock<Option<String>>,
+    /// Shared by the pools made with [`Client::sharing_token`]: the token set after enrolment reaches them all.
+    token: Arc<RwLock<Option<String>>>,
 }
 
 /// Replies are JSON or small files; packages of updates are streamed to disk by [`Client::download`].
@@ -212,7 +213,14 @@ impl Client {
         if address.https {
             builder = builder.tls_config(Arc::new(tls_config(identity)?));
         }
-        Ok(Client { agent: builder.build(), address, token: RwLock::new(None) })
+        Ok(Client { agent: builder.build(), address, token: Arc::new(RwLock::new(None)) })
+    }
+
+    /// This pool carries the token of `other` from now on, also one set or changed later. The agent keeps several
+    /// pools (events, uploads of recordings, the long poll of live control) and registers once.
+    pub fn sharing_token(mut self, other: &Client) -> Client {
+        self.token = other.token.clone();
+        self
     }
 
     pub fn address(&self) -> &ServerAddress {
@@ -386,6 +394,19 @@ mod tests {
         assert!(request.starts_with("POST /api/v1/agents/heartbeat HTTP/1.1"));
         assert!(request.contains("Authorization: Bearer agent-token"));
         assert!(request.ends_with("{\"username\":\"u\"}"));
+    }
+
+    #[test]
+    fn a_pool_sharing_the_token_carries_the_one_set_later() {
+        let (address, served) = stub("200 OK", "{\"watching\":false}");
+        let main = Client::new(&address, Duration::from_secs(10), Arc::new(NoIdentity)).unwrap();
+        let live = Client::new(&address, Duration::from_secs(80), Arc::new(NoIdentity)).unwrap().sharing_token(&main);
+        assert!(!live.has_token());
+        // Set on the main pool after enrolment, as the agent does: the live channel must see it too.
+        main.set_token(Some("agent-token".into()));
+        assert!(live.has_token());
+        live.get("api/v1/agents/live").unwrap();
+        assert!(served.join().unwrap().contains("Authorization: Bearer agent-token"));
     }
 
     #[test]

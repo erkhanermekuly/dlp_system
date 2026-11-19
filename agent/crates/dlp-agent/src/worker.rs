@@ -298,9 +298,15 @@ pub fn run(stop: StopToken) {
     let service = session::is_system();
 
     let certificate = AgentCertificate::load(&root);
-    let connect = |timeout: u64| Client::new(&server, Duration::from_secs(timeout), certificate.identity()).map(Arc::new);
+    let connect = |timeout: u64| Client::new(&server, Duration::from_secs(timeout), certificate.identity());
     let (client, watch_client, session_client, live_client) = match (connect(30), connect(30), connect(30), connect(80)) {
-        (Ok(a), Ok(b), Ok(c), Ok(d)) => (a, b, c, d),
+        // The token is set on the first pool (at start or after enrolment); the others share it: without it the
+        // uploads of special control, the server sessions and live control would wait for ever.
+        (Ok(a), Ok(b), Ok(c), Ok(d)) => {
+            let a = Arc::new(a);
+            let (b, c, d) = (Arc::new(b.sharing_token(&a)), Arc::new(c.sharing_token(&a)), Arc::new(d.sharing_token(&a)));
+            (a, b, c, d)
+        }
         (Err(error), ..) | (_, Err(error), ..) | (_, _, Err(error), _) | (_, _, _, Err(error)) => {
             log::error!("The connection to the server cannot be set up: {error}");
             return;

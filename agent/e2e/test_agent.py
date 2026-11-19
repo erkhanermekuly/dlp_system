@@ -304,6 +304,61 @@ def test_protected_data_at_rest_are_found_with_their_owner(agent_factory, consol
     assert {c["id"] for c in finding["classifications"]} == {"kz_iin"}, finding
 
 
+def test_the_officer_watches_the_screen_live_and_records_it(agent, console):
+    """«Контроль»: the officer puts the computer under control, watches its screen and records it. The live
+    channel of the agent is a connection of its own: it must carry the token of the registration too."""
+    reason = "Сквозная проверка трансляции и записи экрана"
+    wait_for(lambda: "live.screen" in ((console.endpoint(agent.endpoint_id) or {}).get("capabilities") or []), what="the capability live.screen")
+    assert console.http.put(f"/api/v1/control/endpoints/{agent.endpoint_id}", json={"reason": reason}).status_code == 200
+
+    def row():
+        listed = console.http.get("/api/v1/control").json()
+        return next((item for item in listed["endpoints"] if item["id"] == agent.endpoint_id), None)
+    try:
+        wait_for(lambda: (row() or {}).get("agent_ready"), 30, what="the live channel of the agent")
+    except AssertionError as problem:
+        raise AssertionError(f"{problem}\n{agent.output()}") from None
+    started = console.http.post(f"/api/v1/control/endpoints/{agent.endpoint_id}/view", json={"reason": reason})
+    assert started.status_code == 201, started.text
+    view = started.json()["view_id"]
+    try:
+        seen = {"seq": 0, "states": []}
+
+        def picture():
+            frame = console.http.get(f"/api/v1/control/views/{view}/frame?after={seen['seq']}", timeout=30).json()
+            seen["seq"] = frame.get("seq", seen["seq"])
+            seen["states"].append(frame.get("state"))
+            return frame if frame.get("state") == "streaming" and frame.get("image") else None
+        try:
+            frame = wait_for(picture, 40, pause=0, what="a live picture of the screen")
+        except AssertionError as problem:
+            raise AssertionError(f"{problem}\nstates shown: {seen['states'][-10:]}\n{agent.output()}") from None
+        assert base64.b64decode(frame["image"])[:3] == b"\xff\xd8\xff" and frame["width"] > 0 and frame["height"] > 0, {k: v for k, v in frame.items() if k != "image"}
+
+        recording = console.http.post(f"/api/v1/control/views/{view}/recording")
+        assert recording.status_code == 201, recording.text
+        recording = recording.json()["recording_id"]
+
+        def kept():
+            listed = console.http.get("/api/v1/control/recordings", params={"endpoint_id": agent.endpoint_id}).json()["items"]
+            item = next((item for item in listed if item["id"] == recording), None)
+            return item if item and item["frames"] >= 2 else None
+        # The viewer keeps asking for pictures meanwhile, as the console does: a viewing nobody polls ends.
+        deadline = time.monotonic() + 40
+        item = None
+        while time.monotonic() < deadline and not item:
+            picture()
+            item = kept()
+        assert item, f"the recording kept no pictures\n{agent.output()}"
+        stopped = console.http.delete(f"/api/v1/control/views/{view}/recording")
+        assert stopped.status_code == 200, stopped.text
+        detail = console.http.get(f"/api/v1/control/recordings/{recording}").json()
+        assert any(f["state"] == "streaming" and f["image"] for f in detail["frames"]), detail["frames"][:5]
+    finally:
+        console.http.post(f"/api/v1/control/views/{view}/end")
+        console.http.delete(f"/api/v1/control/endpoints/{agent.endpoint_id}")
+
+
 def test_over_https_the_agent_trusts_only_its_server_and_proves_itself_with_a_certificate(agent_factory, console):
     if not TLS:
         import pytest
