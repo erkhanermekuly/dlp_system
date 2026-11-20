@@ -211,6 +211,51 @@ def test_a_file_refused_in_the_browser(client):
         assert endpoint["status"] == expected and ("web.upload" in endpoint["capabilities"]) == (status == "browser"), endpoint
 
 
+def test_content_taken_off_the_clipboard_for_the_application_of_an_ai_service(client):
+    """WB-05: the desktop applications of AI services are no pages of a browser. The agent takes what is about to be
+    pasted into them off the clipboard; the rule is the one for the sites of the AI services, and the event names the
+    application and the clipboard as what stopped the content."""
+    department = "ИИ " + uuid4().hex[:6]
+    identity, headers, _ = make_agent(client, department=department)
+    rule = make_policy(client, name="ИИН в ИИ-сервисах " + uuid4().hex[:6], channel="web", condition="classifier", value="kz_iin", mode="block",
+                       inspect_content=True, severity="high", department=department, sites=["category:ai"])
+    assert client.post("/api/v1/policies/" + rule["id"] + "/review", json={"version": 1, "comment": "Условие и область действия проверены"}).status_code in (200, 201)
+    assert publish(client, rule).status_code == 200
+    mine = {p["id"]: p for p in client.get("/api/v1/agents/policy", headers=headers).json()["policies"]}
+    assert "chatgpt.com" in mine[rule["id"]]["site_domains"] and "claude.ai" in mine[rule["id"]]["site_domains"], mine[rule["id"]]
+
+    def pasted(event_type, domain, status, mechanism="agent.clipboard", **more):
+        details = {"domain": domain, "how": "clipboard", "application": "chatgpt", "application_name": "ChatGPT", "size": 64, "inspection_status": "inspected",
+                   "classifications": [{"id": "kz_iin", "count": 1}], "key_containers": [], "local_rule_matches": [], "enforcement_status": status,
+                   "enforcement_mechanism": mechanism, "blocked_by": [{"policy_id": rule["id"], "version": 1}]} | more
+        return {"event_id": str(uuid4()), "event_type": event_type, "occurred_at": now(), "details": details}
+
+    text = pasted("web.message", "chatgpt.com", "blocked", subject="", recipients=[], recipients_count=0)
+    file = pasted("web.upload", "chatgpt.com", "blocked", filename="список.xlsx")
+    picture = pasted("web.upload", "claude.ai", "blocked", filename="clipboard.bmp", how="clipboard_image", application="claude", application_name="Claude")
+    elsewhere = pasted("web.message", "cursor.example", "blocked", subject="", recipients=[])  # a program whose site is no AI service
+    invented = pasted("web.message", "chatgpt.com", "blocked", mechanism="agent.something", subject="", recipients=[])
+    r = client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [text, file, picture, elsewhere, invented]})
+    assert r.status_code == 200, r.text
+    for event in (text, file, picture):
+        row = stored(client, identity, event["event_id"])
+        assert row["outcome"] == "blocked" and row["severity"] == "high" and rule["id"] in [m["id"] for m in row["matches"]], row
+        assert row["details"]["enforcement_mechanism"] == "agent.clipboard" and row["details"]["application"] in ("chatgpt", "claude"), row
+    # "blocked" where no rule of this device matches, or by a mechanism the server does not know, is not taken on trust.
+    assert stored(client, identity, elsewhere["event_id"])["outcome"] == "unverified"
+    assert stored(client, identity, invented["event_id"])["outcome"] == "unverified"
+    assert [i for i in client.get("/api/v1/incidents").json() if i["policy_id"] == rule["id"] and i["endpoint_id"] == identity["endpoint_id"]]
+
+    # The agent says it watches the clipboard for the AI applications; the applications are named in rules for programs.
+    r = client.post("/api/v1/agents/heartbeat", headers=headers, json={
+        "username": "LAB\\user", "agent_version": "0.9.3", "capabilities": ["file.audit", "clipboard.ai"], "policy_state": {rule["id"]: {"version": 1, "status": "no_browser_extension"}}})
+    assert r.status_code == 200, r.text
+    assert "clipboard.ai" in client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()["capabilities"]
+    programs = make_policy(client, name="ИИ-приложения " + uuid4().hex[:6], channel="app", condition="application", value="ChatGPT, claude,copilot", mode="audit",
+                           severity="low", department=department)
+    assert programs["value"] == "chatgpt,claude,copilot", programs
+
+
 def test_a_letter_refused_in_web_mail(client):
     """A letter sent from web mail: the agent reads its subject and text before it leaves the browser. The rules of the
     channel «web» decide it by content only (a rule on «any file» is about files), and an exception spares a letter

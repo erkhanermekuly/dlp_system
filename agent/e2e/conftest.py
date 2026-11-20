@@ -154,6 +154,8 @@ class Agent:
             "DLP_AGENT_KEY_STORAGE": "software",
             "DLP_NOTICE_LANGUAGE": "ru",
             "DLP_REMOVABLE_SCAN_SECONDS": "2",
+            # The clipboard of the person who runs the checks is theirs: the watch over it stays off here.
+            "DLP_CLIPBOARD_GUARD": "off",
             "COMPUTERNAME": self.hostname,
         } | environment
         self.process = None

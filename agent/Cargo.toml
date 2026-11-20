@@ -5,7 +5,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 publish = false
 
@@ -16,6 +16,7 @@ dlp-content = { path = "crates/dlp-content" }
 dlp-identity = { path = "crates/dlp-identity" }
 dlp-media = { path = "crates/dlp-media" }
 dlp-gate = { path = "crates/dlp-gate" }
+dlp-clip = { path = "crates/dlp-clip" }
 dlp-watch = { path = "crates/dlp-watch" }
 dlp-discovery = { path = "crates/dlp-discovery" }
 dlp-protect = { path = "crates/dlp-protect" }

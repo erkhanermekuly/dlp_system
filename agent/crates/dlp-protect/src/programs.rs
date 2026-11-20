@@ -1,5 +1,6 @@
-//! Control of programs (ТЗ 2.1, MS-03): a policy of the channel «app» forbids running desktop messengers, or
-//! any program named by its executable, on the computers it is given to; in audit mode the launch is registered.
+//! Control of programs (ТЗ 2.1, MS-03): a policy of the channel «app» forbids running desktop messengers, desktop
+//! applications of AI services, or any program named by its executable, on the computers it is given to; in audit
+//! mode the launch is registered.
 //!
 //! Stage 1 acts after the fact ([`Timing::AfterOperation`]): the running programs of the people at the computer
 //! are looked over every second or two, and a forbidden one is closed. A kernel driver (stage 2) may refuse the
@@ -25,7 +26,7 @@ use serde_json::{json, Value};
 use dlp_core::intercept::{ProgramControl, ProgramFinding, Timing};
 use dlp_core::{json as fields, policy, texts};
 
-/// A messenger the console offers by name.
+/// A messenger or an application of an AI service the console offers by name.
 pub struct Application {
     /// The identifier a policy carries in `value`.
     pub id: &'static str,
@@ -40,9 +41,13 @@ pub struct Application {
     companies: &'static [&'static str],
     /// The package names of its Store editions (the folder under `WindowsApps` up to the first «_»), in lower case.
     packages: &'static [&'static str],
+    /// For the application of an AI service: the site of that service («chatgpt.com»). What is pasted into the
+    /// application is decided by the rules of the channel «web» for that site (`dlp-clip`). Empty for a messenger.
+    pub site: &'static str,
 }
 
-/// The messengers known by name. One table: a new messenger is one more row.
+/// The messengers and the applications of AI services known by name. One table: a new one is one more row. An
+/// application that carries the package of another (the Codex application runs as `ChatGPT.exe`) stands before it.
 pub const CATALOGUE: &[Application] = &[
     Application {
         id: "telegram",
@@ -51,6 +56,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["telegram desktop", "telegram"],
         companies: &["telegram"],
         packages: &["telegrammessengerllp.telegramdesktop", "38833ff26ba1d.unigrampreview"],
+        site: "",
     },
     Application {
         id: "whatsapp",
@@ -59,6 +65,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["whatsapp"],
         companies: &["whatsapp", "meta platforms", "facebook"],
         packages: &["5319275a.whatsappdesktop", "5319275a.whatsappbeta"],
+        site: "",
     },
     Application {
         id: "viber",
@@ -67,6 +74,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["viber"],
         companies: &["viber", "rakuten"],
         packages: &["2414fc7a.viber"],
+        site: "",
     },
     Application {
         id: "signal",
@@ -75,6 +83,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["signal"],
         companies: &["signal messenger", "signal technology", "open whisper"],
         packages: &[],
+        site: "",
     },
     Application {
         id: "discord",
@@ -83,6 +92,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["discord", "discord ptb", "discord canary"],
         companies: &["discord"],
         packages: &[],
+        site: "",
     },
     Application {
         id: "skype",
@@ -91,6 +101,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["skype"],
         companies: &["skype", "microsoft"],
         packages: &["microsoft.skypeapp"],
+        site: "",
     },
     Application {
         id: "wechat",
@@ -99,6 +110,63 @@ pub const CATALOGUE: &[Application] = &[
         products: &["wechat", "weixin", "微信"],
         companies: &["tencent"],
         packages: &["tencentwechatlimited.forwindows10", "tencentwechatlimited.wechatuwp"],
+        site: "",
+    },
+    // Applications of AI services. What their executables say about themselves was read from the applications
+    // installed on a computer of the university (Codex 26.1111, Copilot) or is what their publishers name them.
+    Application {
+        id: "codex",
+        name: "Codex (OpenAI)",
+        executables: &["codex.exe"],
+        products: &["codex"],
+        companies: &["openai"],
+        packages: &["openai.codex"],
+        site: "chatgpt.com",
+    },
+    Application {
+        id: "chatgpt",
+        name: "ChatGPT",
+        executables: &["chatgpt.exe"],
+        products: &["chatgpt"],
+        companies: &["openai"],
+        packages: &["openai.chatgpt-desktop"],
+        site: "chatgpt.com",
+    },
+    Application {
+        id: "claude",
+        name: "Claude",
+        executables: &["claude.exe"],
+        products: &["claude"],
+        companies: &["anthropic"],
+        packages: &["claude", "anthropic.claude"],
+        site: "claude.ai",
+    },
+    Application {
+        id: "copilot",
+        name: "Microsoft Copilot",
+        executables: &["copilotapp.exe", "copilotapphost.exe"],
+        products: &["copilot", "microsoft copilot"],
+        companies: &["microsoft"],
+        packages: &["microsoft.copilot"],
+        site: "copilot.microsoft.com",
+    },
+    Application {
+        id: "perplexity",
+        name: "Perplexity",
+        executables: &["perplexity.exe"],
+        products: &["perplexity"],
+        companies: &["perplexity"],
+        packages: &["perplexityai.perplexity"],
+        site: "perplexity.ai",
+    },
+    Application {
+        id: "deepseek",
+        name: "DeepSeek",
+        executables: &["deepseek.exe"],
+        products: &["deepseek"],
+        companies: &["deepseek"],
+        packages: &["deepseek.deepseek"],
+        site: "chat.deepseek.com",
     },
 ];
 
@@ -300,6 +368,12 @@ pub fn decide<'a>(processes: &'a [Process], policies: &'a [Value], exempt: &Exem
 /// The programs running in the sessions of people on this computer (not session 0).
 pub fn running() -> Vec<Process> {
     imp::Windows::default().list()
+}
+
+/// One running program by its number: where its executable lies and what it says about itself. `None` when the
+/// process has ended or may not be opened. Asked by the watch over the clipboard for the program in front.
+pub fn describe(pid: u32) -> Option<Process> {
+    imp::describe(pid)
 }
 
 pub trait ProcessTable: Send + Sync {
@@ -588,6 +662,24 @@ mod imp {
         }
     }
 
+    pub fn describe(pid: u32) -> Option<Process> {
+        let mut session = 0u32;
+        // SAFETY: a valid place for the answer; the handle is closed when `opened` goes out of scope.
+        let opened = unsafe {
+            if pid == 0 || ProcessIdToSessionId(pid, &mut session).is_err() {
+                return None;
+            }
+            Owned(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?)
+        };
+        let path = image_path(&opened);
+        let program = path.rsplit(['\\', '/']).next().unwrap_or_default().to_string();
+        if program.is_empty() {
+            return None;
+        }
+        let version = version(&path);
+        Some(Process { pid, session, started: started(&opened), program, path, product: version.product, company: version.company, original: version.original })
+    }
+
     /// The version information of a file, for the checks.
     #[cfg(test)]
     pub fn company_of(path: &str) -> String {
@@ -602,6 +694,10 @@ mod imp {
     /// Stage 2 (Linux, macOS) lists and ends processes with the means of those systems.
     #[derive(Default)]
     pub struct Windows;
+
+    pub fn describe(_pid: u32) -> Option<Process> {
+        None
+    }
 
     impl ProcessTable for Windows {
         fn list(&self) -> Vec<Process> {
@@ -665,11 +761,53 @@ mod tests {
         assert_eq!(id(&process(1, "winword.exe")), None);
 
         // The catalogue is one table with the identifiers the console sends.
-        assert_eq!(CATALOGUE.iter().map(|application| application.id).collect::<Vec<_>>(), ["telegram", "whatsapp", "viber", "signal", "discord", "skype", "wechat"]);
+        assert_eq!(
+            CATALOGUE.iter().map(|application| application.id).collect::<Vec<_>>(),
+            ["telegram", "whatsapp", "viber", "signal", "discord", "skype", "wechat", "codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"]
+        );
         for application in CATALOGUE {
             let lists = [application.executables, application.products, application.companies, application.packages];
             assert!(lists.iter().all(|list| list.iter().all(|entry| *entry == entry.to_lowercase())), "{} is compared in lower case", application.id);
         }
+    }
+
+    #[test]
+    fn an_application_of_an_ai_service_is_recognised_and_names_the_site_of_its_service() {
+        let found = |process: &Process| recognise(process).map(|application| (application.id, application.site));
+        assert_eq!(found(&process(1, "ChatGPT.exe")), Some(("chatgpt", "chatgpt.com")));
+        assert_eq!(found(&process(1, "claude.exe")), Some(("claude", "claude.ai")));
+        assert_eq!(found(&process(1, "Perplexity.exe")), Some(("perplexity", "perplexity.ai")));
+        // As they are installed on a computer of the university: Copilot by what its executable says, the Codex
+        // application — which runs as «ChatGPT.exe» — by its package.
+        let copilot = Process { product: "Copilot".into(), company: "Microsoft Corporation".into(), original: "copilotapp.exe".into(), ..process(1, "copilotapp.exe") };
+        assert_eq!(found(&copilot), Some(("copilot", "copilot.microsoft.com")));
+        let renamed = Process { program: "notes.exe".into(), ..copilot.clone() };
+        assert_eq!(found(&renamed), Some(("copilot", "copilot.microsoft.com")));
+        let codex = Process {
+            path: r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1111.9664.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe".into(),
+            product: "Codex".into(),
+            company: "OpenAI OpCo, LLC".into(),
+            original: "chrome.exe".into(),
+            ..process(1, "ChatGPT.exe")
+        };
+        assert_eq!(found(&codex), Some(("codex", "chatgpt.com")));
+        // Another product of the same company is not the assistant.
+        let office = Process { product: "Microsoft Office".into(), company: "Microsoft Corporation".into(), original: "winword.exe".into(), ..process(1, "winword.exe") };
+        assert_eq!(found(&office), None);
+        // A messenger has no site; every AI application has one.
+        assert_eq!(found(&process(1, "Telegram.exe")), Some(("telegram", "")));
+        let with_site: Vec<&str> = CATALOGUE.iter().filter(|application| !application.site.is_empty()).map(|application| application.id).collect();
+        assert_eq!(with_site, ["codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_program_is_described_by_its_number() {
+        let own = describe(std::process::id()).unwrap();
+        assert_eq!(own.pid, std::process::id());
+        assert!(own.path.to_lowercase().ends_with(&own.program.to_lowercase()) && own.program.to_lowercase().ends_with(".exe"), "{own:?}");
+        assert!(own.started != 0);
+        assert_eq!(describe(0), None);
     }
 
     #[test]

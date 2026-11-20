@@ -294,7 +294,8 @@ func TestCompareVersions(t *testing.T) {
 
 func TestReadyMadePolicies(t *testing.T) {
 	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
-	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true, "kz_id_document": true}
+	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true, "kz_id_document": true,
+		"personal_data_marker": true, "kz_phone": true}
 	templates := PolicyTemplates()
 	seen := map[string]bool{}
 	for i := range templates {
@@ -333,6 +334,63 @@ func TestReadyMadePolicies(t *testing.T) {
 	}
 	if !seen["web_iin_block"] || !seen["web_eds_key_block"] || !seen["web_card_block"] || inBrowser < 6 {
 		t.Error("the set must block files with personal data, cards and keys sent through a browser")
+	}
+	// AI services: the launches of their desktop applications are registered from the first day; the stricter rules
+	// and the ban on the applications are offered as drafts, each limited to the sites of the AI services.
+	for i := range templates {
+		item := templates[i]
+		switch {
+		case item.Key == "app_ai_audit":
+			if item.Optional || item.Config.Mode != "audit" || item.Config.CreateIncident || item.Config.Value != strings.Join(AIApplications, ",") {
+				t.Errorf("app_ai_audit must register every AI application without an incident: %+v", item.Config)
+			}
+		case item.Key == "app_ai_block":
+			if !item.Optional || !item.Config.BlocksPrograms() || len(strings.Split(item.Config.Value, ",")) != len(AIApplications) {
+				t.Errorf("app_ai_block must be an optional ban on every AI application: %+v", item.Config)
+			}
+		case strings.HasPrefix(item.Key, "ai_"):
+			if !item.Optional || !item.Config.BlocksInBrowser() || len(item.Config.Sites) != 1 || item.Config.Sites[0] != "category:ai" || !item.Config.InspectContent {
+				t.Errorf("%s must be an optional block for the AI services only: %+v", item.Key, item.Config)
+			}
+		}
+	}
+	if !seen["app_ai_audit"] || !seen["app_ai_block"] || !seen["ai_personal_data_block"] || !seen["ai_invoices_block"] || !seen["ai_university_block"] {
+		t.Error("the set must cover the AI services")
+	}
+}
+
+// What the agent took off the clipboard before the desktop application of an AI service could receive it is decided
+// by the rules of the channel «web» for the site of the service, like text pasted on that site.
+func TestClipboardOfAIApplications(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.Name, policy.Channel, policy.Condition, policy.Value, policy.Mode, policy.InspectContent = "ИИН в ИИ-сервисах", "web", "classifier", "kz_iin", "block", true
+	policy.Sites = []string{"category:ai"}
+	if err := policy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	found := []any{M{"id": "kz_iin", "count": float64(1)}}
+	pasted := func(domain string) M {
+		return M{"subject": "", "domain": domain, "how": "clipboard", "application": "chatgpt", "recipients": []any{}, "classifications": found,
+			"inspection_status": "inspected", "enforcement_status": "blocked", "enforcement_mechanism": ClipboardMechanism}
+	}
+	for name, ok := range map[string]bool{
+		"text for the application of an AI service":    Evaluate(&policy, LetterEvent, pasted("chatgpt.com"), false)["matched"] == true,
+		"a file copied for it":                         Evaluate(&policy, "web.upload", pasted("claude.ai"), false)["matched"] == true,
+		"a program whose site is no AI service":        Evaluate(&policy, LetterEvent, pasted("cursor.example"), false)["matched"] != true,
+		"the agent confirms the rule as for a browser": AgentReceipt(&policy) == "browser" && EnforcementMechanism(&policy) == BrowserMechanism,
+	} {
+		if !ok {
+			t.Errorf("wrong: %s", name)
+		}
+	}
+	// An AI application is named in a rule for programs like a messenger.
+	programs := DefaultPolicy()
+	programs.Name, programs.Channel, programs.Condition, programs.Value, programs.Mode = "ИИ-приложения", "app", "application", "ChatGPT, claude,copilot.exe", "audit"
+	if err := programs.Validate(); err != nil || programs.Value != "chatgpt,claude,copilot.exe" {
+		t.Fatalf("%v, normalised to %q", err, programs.Value)
+	}
+	if Evaluate(&programs, "app.launched", M{"application": "claude", "program": "claude.exe"}, false)["matched"] != true {
+		t.Error("the launch of an AI application must match the rule that names it")
 	}
 }
 

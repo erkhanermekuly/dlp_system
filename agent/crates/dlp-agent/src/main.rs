@@ -9,6 +9,9 @@
 //!   `--stop` before it removes the agent;
 //! * `--capture-session <pid>` — the helper the agent starts of itself inside a user session to record the
 //!   screen under an order of special control (7.18);
+//! * `--clipboard-guard <pid>` — the helper the service keeps inside the session of the person: it watches the
+//!   clipboard while the desktop application of an AI service is in front (see `dlp-clip`);
+//! * `--ai-applications` — the applications of AI services the agent knows, those running now, what is in front;
 //! * `--ocr-image` — reads the text of a picture given on the input with the OCR of Windows, for the content module;
 //! * `--idle-probe` — started by the service inside the session of the person: tells, by its exit code, how long
 //!   ago they last touched the keyboard or the mouse (the search for data at rest waits while they work);
@@ -18,6 +21,7 @@
 //! * `--self-test`, `--test-notice`, `--version` — checks an administrator runs on a workstation.
 
 mod channels;
+mod clipboard;
 mod exchange;
 mod commands;
 mod extension_watch;
@@ -209,6 +213,11 @@ fn main() {
             Some(process) => dlp_watch::capture_session::run(process),
             None => 2,
         },
+        Some(dlp_clip::HELPER_ARGUMENT) => match second.and_then(|process| process.parse::<u32>().ok()) {
+            Some(agent) => clipboard::helper(agent),
+            None => 2,
+        },
+        Some("--ai-applications") => clipboard::show(),
         Some("--ocr-image") => dlp_content::ocr::serve_stdin(),
         Some("--print-journal") => print_journal(),
         Some("--devices") => devices(),

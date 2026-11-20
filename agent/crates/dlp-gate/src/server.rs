@@ -312,7 +312,7 @@ impl BrowserGate {
         match (head.method.as_str(), head.path.as_str()) {
             ("POST", "/v1/hello") => connection.reply(
                 200,
-                &json!({"agent": AGENT_VERSION, "inspect": self.policies.observes("web"), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true}),
+                &json!({"agent": AGENT_VERSION, "inspect": self.decider.watching(), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true}),
             ),
             ("POST", "/v1/message") => self.serve_letter(connection, &head),
             ("POST", "/v1/visit") => self.serve_visit(connection, &head),
@@ -363,7 +363,7 @@ impl BrowserGate {
 
         let answer = {
             let Some(_slot) = self.slots.take(connection.deadline, connection.stop) else { return Ok(()) };
-            self.decide_file(&Upload { file: &temporary, filename: &filename, site: &site, how, size, truncated }, connection.stop)
+            self.decide_file(&Upload { file: &temporary, filename: &filename, site: &site, how, size, truncated, application: None }, connection.stop)
         };
         // Special control: a copy of the file for an order in force, taken while the file is still kept.
         if let Some(shadow) = &self.shadow {
@@ -412,6 +412,7 @@ impl BrowserGate {
                     "message" => "message",
                     _ => "send",
                 },
+                application: None,
             })
         };
         connection.reply(200, &answer.to_json())

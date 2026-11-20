@@ -45,6 +45,12 @@
   PowerShell и командной строки учётных записей из перечня привилегированных (PV-07; запуск процессов с командной
   строкой включается групповой политикой домена); отмечает изменения в сетевых папках (FL-03). Подробно — раздел 8
   [docs/agent-deployment.md](docs/agent-deployment.md). Зависимости проверены по базе RustSec, `rusqlite` обновлён.
+- **Агент 0.9.3: настольные ИИ-приложения.** Персональные данные, счета и конфиденциальные документы не попадают в
+  ChatGPT, Codex, Claude, Microsoft Copilot, Perplexity и DeepSeek не только на сайтах, но и в настольных приложениях:
+  пока такое приложение перед человеком, агент проверяет буфер обмена — текст, скопированные файлы, снимки экрана —
+  теми же политиками, что действуют для сайта сервиса, и убирает запрещённое до вставки. Запуски ИИ-приложений
+  регистрируются; готовые политики для ИИ-сервисов и запрет самих приложений добавляются черновиками. Подробно и
+  с ограничениями — [docs/ai-applications.md](docs/ai-applications.md).
 
 ## Добавлено в 0.9.0
 
@@ -163,7 +169,7 @@ cd agent\e2e; ..\..\.venv\Scripts\python -m pytest -q
 - [Матрица приёмки](docs/acceptance.md), [протокол проверок](docs/test-report.md), [реестр дефектов и ограничений](docs/known-issues.md).
 - [Установка](docs/installation.md), [агент: установка, раскатка, обновление, удаление](docs/agent-deployment.md), [размещение на Proxmox](deployment/proxmox/README.md), [эксплуатация](docs/operations.md), [руководство аналитика](docs/analyst-guide.md), [политики и правила](docs/policies.md).
 - [Архитектура/API](docs/architecture.md), [структура базы данных](docs/data-model.md), [безопасность](docs/security.md), [оформление консоли](docs/branding.md).
-- [Интеграции](docs/integrations.md), [USB и испытания](docs/usb-enforcement.md), [подписанные обновления](docs/updates.md), [буфер обмена и снимки экрана: оценка](docs/feasibility-clipboard-screenshots.md).
+- [Интеграции](docs/integrations.md), [USB и испытания](docs/usb-enforcement.md), [подписанные обновления](docs/updates.md), [ИИ-сервисы: сайты и настольные приложения](docs/ai-applications.md), [буфер обмена и снимки экрана: оценка](docs/feasibility-clipboard-screenshots.md).
 - API: `/api/v1/openapi.json` (описание строит сам сервер), снимок — `docs/openapi.json`, для внешних систем — `docs/api.md`.
 - Архив исходников — `output/university-dlp-0.5.0-source.zip`; Windows-поставка — `agent-windows/publish/` и `output/university-dlp-agent-0.3.0-win-x64.zip`.
 - Git: ветка `main` — версия 0.4.0, ветка `release-0.5.0` — эта версия.

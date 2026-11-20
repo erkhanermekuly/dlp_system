@@ -25,7 +25,7 @@ const MAXIMUM_ALLOWED: TOKEN_ACCESS_MASK = TOKEN_ACCESS_MASK(0x0200_0000);
 const INHERITED: [&str; 9] = ["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATH", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMDATA", "DLP_WATCH_CPU_PERCENT"];
 
 /// Another process, held by a handle: the handle keeps naming that process even after its number is used again.
-pub(crate) struct Process {
+pub struct Process {
     handle: Handle,
 }
 
@@ -111,7 +111,7 @@ pub(crate) fn start_helper(session: u32, data_root: &Path) -> io::Result<Process
 /// person cannot end it without the rights of an administrator. Moving a token to a session needs a privilege
 /// (SeTcbPrivilege) that a service running as the system holds; an agent started by a person starts the helper
 /// in its own session with its own rights.
-pub(crate) fn start_in_session(session: u32, arguments: &str, data_root: Option<&Path>) -> io::Result<Process> {
+pub fn start_in_session(session: u32, arguments: &str, data_root: Option<&Path>) -> io::Result<Process> {
     let program = std::env::current_exe()?;
     let directory = program.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut command_line = OsString::from("\"");

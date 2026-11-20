@@ -15,7 +15,9 @@
 //! only in memory.
 //!
 //! * [`rules`] — whether a file or a letter matches a policy of the channel «web», decided as the server decides;
-//! * [`BrowserGate::decide_file`], [`BrowserGate::decide_letter`] — the inspection, the event, the answer;
+//! * [`Decider::decide_file`], [`Decider::decide_letter`] — the inspection, the event, the answer; the watch over
+//!   the clipboard (`dlp-clip`) asks the same decider about what is about to be pasted into the desktop
+//!   application of an AI service, so one rule for «chatgpt.com» covers the site and the application;
 //! * [`BrowserGate::run`] — the exchange with the extension;
 //! * [`text`] — bounding and cleaning what a browser sends.
 //!
@@ -38,7 +40,7 @@ use dlp_core::content::ContentAnalysis;
 use dlp_core::policy::Policies;
 use dlp_core::Emit;
 
-pub use decide::{Answer, Letter, Upload};
+pub use decide::{Answer, Desktop, Letter, Upload, CLIPBOARD_MECHANISM};
 
 /// The port the extension asks on the loopback address.
 pub const DEFAULT_PORT: u16 = 47600;
@@ -66,13 +68,38 @@ pub fn configured_port() -> u16 {
     std::env::var(PORT_SWITCH).ok().and_then(|port| port.trim().parse().ok()).unwrap_or(DEFAULT_PORT)
 }
 
+/// What decides a file or a text by the policies of the channel «web»: the policies, the analysis of content and
+/// the way an event is reported. The gate asks it for the browser extension, the watch over the clipboard for the
+/// desktop applications of AI services.
+#[derive(Clone)]
+pub struct Decider {
+    pub(crate) policies: Policies,
+    pub(crate) emit: Emit,
+    pub(crate) content: Arc<dyn ContentAnalysis>,
+}
+
+impl Decider {
+    pub fn new(policies: Policies, emit: Emit, content: Arc<dyn ContentAnalysis>) -> Decider {
+        Decider { policies, emit, content }
+    }
+
+    /// Whether any policy of the channel «web» is in force: without one nothing is read and nothing is decided.
+    pub fn watching(&self) -> bool {
+        self.policies.observes("web")
+    }
+
+    /// The policies as of now: the same set while nothing changed, so a caller can tell whether an answer it
+    /// keeps was given under the rules in force.
+    pub fn rules(&self) -> Arc<Vec<serde_json::Value>> {
+        self.policies.get()
+    }
+}
+
 pub struct BrowserGate {
     listener: TcpListener,
     port: u16,
     root: PathBuf,
-    policies: Policies,
-    emit: Emit,
-    content: Arc<dyn ContentAnalysis>,
+    decider: Decider,
     slots: server::Slots,
     last_seen: Mutex<Option<Instant>>,
     shadow: Option<Shadow>,
@@ -92,9 +119,7 @@ impl BrowserGate {
             listener,
             port,
             root: data_root.to_path_buf(),
-            policies,
-            emit,
-            content,
+            decider: Decider::new(policies, emit, content),
             slots: server::Slots::new(INSPECTIONS),
             last_seen: Mutex::new(None),
             shadow: None,

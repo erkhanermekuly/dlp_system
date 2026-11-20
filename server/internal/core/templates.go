@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 )
 
 // Ready-made policies. A new installation protects from the first minute: the server brings a small set of policies
@@ -53,6 +54,18 @@ func browser(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
 }
 
+// aiServices makes an optional ready-made policy for the AI services only — their sites in a browser and their
+// desktop applications: stricter than the rules for every site, so it is offered as a draft the administrator
+// reads, adjusts and publishes.
+func aiServices(key, name, why string, change func(*PolicyConfig)) PolicyTemplate {
+	item := template(key, name, why, func(p *PolicyConfig) {
+		p.Channel, p.Location, p.Sites = "web", "any", []string{CategoryPrefix + "ai"}
+		change(p)
+	})
+	item.Optional = true
+	return item
+}
+
 // PolicyTemplates lists the ready-made policies. The classifiers are the ones the Windows agent recognises itself.
 func PolicyTemplates() []PolicyTemplate {
 	closed := template("usb_untrusted_alert", "Съёмные носители без разрешения: блокировка",
@@ -79,6 +92,24 @@ func PolicyTemplates() []PolicyTemplate {
 			p.Value = "firefox.exe,opera.exe,browser.exe,brave.exe,vivaldi.exe,waterfox.exe,librewolf.exe,palemoon.exe,seamonkey.exe,chromium.exe,iexplore.exe,maxthon.exe"
 		})
 	browsers.Optional = true
+	// Desktop applications of AI services. Their launches are registered from the first day: who uses which
+	// assistant on which computer. What is pasted into them is judged by the rules for the sites of the services.
+	aiLaunches := template("app_ai_audit", "ИИ-приложения на компьютере: учёт запусков",
+		"Каждый запуск настольного ИИ-приложения — ChatGPT, Codex, Claude, Microsoft Copilot, Perplexity, DeepSeek — попадает в журнал событий: кто, на каком компьютере, какое приложение. Сами приложения продолжают работать; текст, файлы и снимки экрана, которые в них вставляют, проверяются политиками канала «Веб и облака». Агент 0.9.3 и новее.",
+		func(p *PolicyConfig) {
+			p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "app", "application", strings.Join(AIApplications, ","), "audit", "any", "low"
+			p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
+		})
+	aiBan := template("app_ai_block", "Запрет настольных ИИ-приложений",
+		"Настольные ChatGPT, Codex, Claude, Microsoft Copilot, Perplexity и DeepSeek закрываются при запуске: с ИИ-сервисами работают в браузере, где расширение DLP проверяет и набранный текст, и вставку, и файлы. Вместе с приложениями закрываются одноимённые программы командной строки (claude.exe, codex.exe). Политика добавляется черновиком: укажите подразделения или группы и опубликуйте.",
+		func(p *PolicyConfig) {
+			// The same programs as the rule that registers them, named in another order: a rule that closes is not
+			// the rule that watches, and must not be taken for one the installation already has.
+			banned := slices.Clone(AIApplications)
+			slices.Reverse(banned)
+			p.Channel, p.Condition, p.Value, p.Location, p.InspectContent = "app", "application", strings.Join(banned, ","), "any", false
+		})
+	aiBan.Optional = true
 	return []PolicyTemplate{
 		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
 			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
@@ -134,8 +165,31 @@ func PolicyTemplates() []PolicyTemplate {
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
 		closed,
+		aiLaunches,
 		ban,
 		browsers,
+		aiBan,
+		aiServices("ai_personal_data_block", "Персональные данные в ИИ-сервисах: блокировка",
+			"Текст, файл или снимок экрана, где упомянуты персональные данные («персональные данные», «дербес деректер», personal data), не уходит в ИИ-сервис — ни на сайт, ни в настольное приложение. ИИН, удостоверения, счета и карты останавливают политики для всех сайтов.",
+			func(p *PolicyConfig) { p.Value = "personal_data_marker" }),
+		aiServices("ai_student_records_block", "Учебные ведомости в ИИ-сервисах: блокировка",
+			"Ведомости, списки студентов, зачётные книжки и транскрипты не уходят в ИИ-сервис — ни на сайт, ни в настольное приложение.",
+			func(p *PolicyConfig) { p.Value = "student_records" }),
+		aiServices("ai_phones_block", "Номера телефонов в ИИ-сервисах: блокировка",
+			"Текст или файл с тремя и более номерами телефонов Казахстана (список людей, а не один контакт) не уходит в ИИ-сервис.",
+			func(p *PolicyConfig) { p.Value, p.MinimumMatches, p.Severity = "kz_phone", 3, "medium" }),
+		aiServices("ai_invoices_block", "Счета и платёжные документы в ИИ-сервисах: блокировка",
+			"Счета на оплату, счета-фактуры, накладные, акты и платёжные поручения не уходят в ИИ-сервис. Слова можно изменить под документы университета.",
+			func(p *PolicyConfig) {
+				p.Condition = "keyword"
+				p.Value = "счёт на оплату,счет на оплату,счёт-фактура,счет-фактура,эсф,платёжное поручение,платежное поручение,акт выполненных работ,накладная на отпуск,акт сверки,төлем шоты,шот-фактура,invoice"
+			}),
+		aiServices("ai_university_block", "Сведения об университете в ИИ-сервисах: блокировка",
+			"Внутренние документы и сведения университета не уходят в ИИ-сервис: текст, файл или снимок экрана, где названы университет или его внутренние документы. Перед публикацией замените слова на свои: название университета, домен, виды внутренних документов.",
+			func(p *PolicyConfig) {
+				p.Condition = "keyword"
+				p.Value = "казутб,kazutb,kaztbu,университет технологии и бизнеса,приказ ректора,служебная записка,учёный совет,ученый совет,штатное расписание,для служебного пользования"
+			}),
 	}
 }
 

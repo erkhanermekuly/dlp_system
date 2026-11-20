@@ -146,7 +146,7 @@ try {
   const { token } = await api('POST', '/enrollment-tokens', { department: 'Браузер', group: 'Стенд' });
 
   // The agent, with its browser gate on the port the extension knows.
-  const agentEnv = { ...process.env, DLP_SERVER_URL: base, DLP_AGENT_DATA: join(work, 'agent'), DLP_WATCH_DIRECTORIES: '', DLP_POLL_SECONDS: '5', DLP_ENROLLMENT_TOKEN: token };
+  const agentEnv = { ...process.env, DLP_SERVER_URL: base, DLP_AGENT_DATA: join(work, 'agent'), DLP_WATCH_DIRECTORIES: '', DLP_POLL_SECONDS: '5', DLP_ENROLLMENT_TOKEN: token, DLP_CLIPBOARD_GUARD: 'off' };
   delete agentEnv.DLP_USER_NOTICES_ENABLED;
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;

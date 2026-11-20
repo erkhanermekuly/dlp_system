@@ -1,6 +1,10 @@
 //! The decision about a file on its way to a site and about a letter sent from web mail: the content is
 //! inspected like a file written to a removable medium, the policies of the channel «web» decide, and the event
 //! tells the server what was sent, where and what was found — never the text.
+//!
+//! The same decision is taken for what lies on the clipboard when the desktop application of an AI service comes
+//! to the front ([`Desktop`]): the site is the one of that service, the event names the application and the
+//! mechanism that carried the refusal out is the clipboard, not the browser.
 
 use std::path::Path;
 
@@ -11,11 +15,39 @@ use serde_json::{json, Map, Value};
 
 use crate::rules::{self, Sending};
 use crate::text::{clean, clip};
-use crate::{BrowserGate, MAX_LETTER_TEXT};
+use crate::{BrowserGate, Decider, MAX_LETTER_TEXT};
 
 /// How the mechanism that carries out a refusal in the browser is named in events; the server counts a refusal
 /// as a block only with this name (`BrowserMechanism` there).
 const MECHANISM: &str = "browser.extension";
+/// The mechanism of a refusal for a desktop application: the agent takes the content off the clipboard before it
+/// can be pasted (`ClipboardMechanism` on the server).
+pub const CLIPBOARD_MECHANISM: &str = "agent.clipboard";
+
+/// The desktop application of an AI service the content of the clipboard was about to be pasted into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Desktop<'a> {
+    /// The identifier of the catalogue of programs («chatgpt»), or the executable an installation named.
+    pub id: &'a str,
+    /// The name the person is told («ChatGPT»).
+    pub name: &'a str,
+}
+
+fn mechanism(application: Option<Desktop>) -> &'static str {
+    if application.is_some() {
+        CLIPBOARD_MECHANISM
+    } else {
+        MECHANISM
+    }
+}
+
+/// Adds the application to the details of an event about the clipboard.
+fn name_application(details: &mut Map<String, Value>, application: Option<Desktop>) {
+    if let Some(application) = application {
+        details.insert("application".into(), application.id.into());
+        details.insert("application_name".into(), application.name.into());
+    }
+}
 
 /// What was found, in words for the person who sends it (Russian; said in the language of the person).
 const CLASSIFIER_NAMES: [(&str, &str); 12] = [
@@ -82,12 +114,15 @@ pub struct Upload<'a> {
     pub filename: &'a str,
     /// The site it goes to.
     pub site: &'a str,
-    /// How the page received it: «picker», «drop», «paste», «upload», «inline», «forward», «attachment».
+    /// How the page received it: «picker», «drop», «paste», «upload», «inline», «forward», «attachment»; for a
+    /// desktop application «clipboard» (a file copied in Explorer) or «clipboard_image» (a picture, a screenshot).
     pub how: &'a str,
     /// The size of the whole file, which may be more than came.
     pub size: u64,
     /// Only the beginning of a large file came.
     pub truncated: bool,
+    /// The desktop application the file was about to be pasted into; `None` for a browser.
+    pub application: Option<Desktop<'a>>,
 }
 
 /// A letter about to be sent from web mail.
@@ -105,8 +140,11 @@ pub struct Letter<'a> {
     /// The list of recipients was cut: there were more than are named.
     pub recipients_truncated: bool,
     /// How the text leaves: "send" (a letter of web mail), "paste" (text pasted into a messenger or an AI service),
-    /// "message" (a message sent there with Enter or its send button) — MS-01, WB-05.
+    /// "message" (a message sent there with Enter or its send button) — MS-01, WB-05; "clipboard": text on the
+    /// clipboard when the desktop application of an AI service is in front.
     pub how: &'a str,
+    /// The desktop application the text was about to be pasted into; `None` for a browser.
+    pub application: Option<Desktop<'a>>,
 }
 
 /// What the event tells of the rules: which matched by words or expressions in the content — the server cannot
@@ -124,6 +162,18 @@ fn decided_by_content(policy: &Value) -> bool {
 }
 
 impl BrowserGate {
+    /// See [`Decider::decide_file`].
+    pub fn decide_file(&self, upload: &Upload, stop: &StopToken) -> Answer {
+        self.decider.decide_file(upload, stop)
+    }
+
+    /// See [`Decider::decide_letter`].
+    pub fn decide_letter(&self, letter: &Letter) -> Answer {
+        self.decider.decide_letter(letter)
+    }
+}
+
+impl Decider {
     /// What was found, in words for the person who sends it.
     fn finding(&self, classification: &str) -> String {
         match CLASSIFIER_NAMES.iter().find(|(id, _)| *id == classification) {
@@ -197,8 +247,9 @@ impl BrowserGate {
             details.insert("key_containers".into(), key_containers.into());
             details.insert("local_rule_matches".into(), references(&local).into());
             details.insert("enforcement_status".into(), if blocking.is_empty() { "audit" } else { "blocked" }.into());
-            details.insert("enforcement_mechanism".into(), MECHANISM.into());
+            details.insert("enforcement_mechanism".into(), mechanism(upload.application).into());
             details.insert("blocked_by".into(), references(&blocking).into());
+            name_application(&mut details, upload.application);
             // The type told by the bytes and, for an archive, how many of its documents were read.
             inspection.describe(&mut details);
             (self.emit)("web.upload", Value::Object(details), Some(if matched.is_empty() { 1 } else { 2 }));
@@ -215,16 +266,22 @@ impl BrowserGate {
         } else {
             String::new()
         };
-        Answer {
-            allowed: false,
-            status: "blocked".to_string(),
-            findings,
-            policies: names(&blocking),
-            message: texts::say(
-                "Файл «{0}» не отправлен: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
-                &[upload.filename, json::text(first, "name"), &what],
+        let policy = json::text(first, "name");
+        let message = match upload.application {
+            Some(application) if upload.how == "clipboard_image" => texts::say(
+                "Изображение убрано из буфера обмена: передавать его в «{0}» запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                &[application.name, policy, &what],
             ),
-        }
+            Some(application) => texts::say(
+                "Файл «{0}» убран из буфера обмена: передавать его в «{1}» запрещено политикой «{2}».{3} Обратитесь в службу информационной безопасности.",
+                &[upload.filename, application.name, policy, &what],
+            ),
+            None => texts::say(
+                "Файл «{0}» не отправлен: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                &[upload.filename, policy, &what],
+            ),
+        };
+        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message }
     }
 
     /// Decides a letter: its subject and text — as the person wrote it and as the HTML of the letter shows it —
@@ -267,7 +324,7 @@ impl BrowserGate {
         let title = clean(letter.subject, 150);
         if !matched.is_empty() {
             let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
-            let details = json!({
+            let mut details = json!({
                 "subject": title,
                 "domain": letter.site,
                 "how": letter.how,
@@ -283,9 +340,12 @@ impl BrowserGate {
                 "key_containers": [],
                 "local_rule_matches": references(&local),
                 "enforcement_status": if blocking.is_empty() { "audit" } else { "blocked" },
-                "enforcement_mechanism": MECHANISM,
+                "enforcement_mechanism": mechanism(letter.application),
                 "blocked_by": references(&blocking),
             });
+            if let Value::Object(fields) = &mut details {
+                name_application(fields, letter.application);
+            }
             (self.emit)("web.message", details, Some(2));
         }
         let findings = self.findings(&counts);
@@ -293,6 +353,13 @@ impl BrowserGate {
             return Answer::passed("clean", findings);
         };
         let what = if findings.is_empty() { String::new() } else { texts::say(" Найдено: {0}.", &[&findings.join(", ")]) };
+        if let Some(application) = letter.application {
+            let message = texts::say(
+                "Содержимое буфера обмена убрано: передавать его в «{0}» запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                &[application.name, json::text(first, "name"), &what],
+            );
+            return Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message };
+        }
         let named = match letter.how {
             "paste" => texts::say("Вставленное содержимое", &[]),
             "message" => texts::say("Сообщение", &[]),

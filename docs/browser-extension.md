@@ -56,6 +56,9 @@ Telegram Web), в почте, на облачный диск, в чат с ИИ 
 
 ## Текст в веб-мессенджерах и ИИ-сервисах
 
+Расширение видит сайты. Настольные приложения тех же ИИ-сервисов (ChatGPT, Claude, Copilot…) проверяет сам агент —
+по буферу обмена и теми же политиками: [ai-applications.md](ai-applications.md).
+
 Расширение 0.5.0 и агент с этой версией проверяют и текст — не только файлы — на сайтах, где через текст уходят данные:
 веб-мессенджеры (WhatsApp Web, Telegram Web, Teams, Slack, Discord, ВКонтакте, MAX) и ИИ-сервисы (ChatGPT, Gemini,
 Claude, Copilot, Perplexity, DeepSeek, Mistral, Poe, GigaChat, Алиса, Qwen, Grok):

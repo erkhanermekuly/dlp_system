@@ -15,6 +15,7 @@ dlp-content.workspace = true
 dlp-identity.workspace = true
 dlp-media.workspace = true
 dlp-gate.workspace = true
+dlp-clip.workspace = true
 dlp-watch.workspace = true
 dlp-discovery.workspace = true
 dlp-protect.workspace = true

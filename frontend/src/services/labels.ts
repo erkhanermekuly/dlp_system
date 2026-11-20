@@ -71,7 +71,10 @@ export const channelLabel: Record<string, string> = {
 /** The channels a policy may be written for, in the order the forms and filters offer them. */
 export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app'];
 
-/** Desktop messengers a policy of the channel «app» names by identifier; any other program is named by its file. */
+/**
+ * Desktop messengers and desktop applications of AI services a policy of the channel «app» names by identifier; any
+ * other program is named by its file.
+ */
 export const applicationLabel: Record<string, string> = {
   telegram: 'Telegram',
   whatsapp: 'WhatsApp',
@@ -80,7 +83,20 @@ export const applicationLabel: Record<string, string> = {
   discord: 'Discord',
   skype: 'Skype',
   wechat: 'WeChat',
+  chatgpt: 'ChatGPT',
+  codex: 'Codex (OpenAI)',
+  claude: 'Claude',
+  copilot: 'Microsoft Copilot',
+  perplexity: 'Perplexity',
+  deepseek: 'DeepSeek',
 };
+
+/** The mechanism of an event the agent raised over the clipboard, for the desktop application of an AI service. */
+const clipboardMechanism = 'agent.clipboard';
+
+/** The AI application an event about the clipboard names. */
+const aiApplicationName = (details: Record<string, unknown>) =>
+  String(details?.application_name || applicationLabel[String(details?.application ?? '')] || details?.application || details?.domain || '');
 
 export const outcomeLabel: Record<string, string> = {
   audit: tr("Зарегистрировано"),
@@ -524,6 +540,18 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     add(tr("Идентификатор"), details?.device_id);
     return rows;
   }
+  if (details?.enforcement_mechanism === clipboardMechanism) {
+    // WB-05: what was about to be pasted into the desktop application of an AI service, judged on the clipboard.
+    add(tr("ИИ-приложение"), aiApplicationName(details));
+    add(tr("Сервис"), details?.domain);
+    add(
+      tr("Что проверено"),
+      details?.how === 'clipboard_image' ? tr("Изображение из буфера обмена") : type === 'web.upload' ? tr("Файл, скопированный в буфер обмена") : tr("Текст из буфера обмена"),
+    );
+    if (type === 'web.upload' && details?.how !== 'clipboard_image') add(tr("Файл"), details?.filename);
+    if (details?.enforcement_status === 'blocked') add(tr("Что сделал агент"), tr("Убрал содержимое из буфера обмена до вставки в приложение"));
+    return rows;
+  }
   if (!type.startsWith('app.')) return rows;
   add(tr("Программа"), programName(details));
   add(tr("Файл программы"), details?.program);
@@ -554,6 +582,13 @@ export function eventSubject(details: Record<string, unknown>): string {
   if (typeof details?.purpose === 'string' && stopPurposeLabel[details.purpose]) return stopPurposeLabel[details.purpose];
   if (typeof details?.printer === 'string' && typeof details?.document === 'string') {
     return tr("{0} → {1}, страниц: {2}", details.document || tr("Документ без названия"), details.printer, details.pages ?? '?');
+  }
+  // The clipboard, judged for the desktop application of an AI service (WB-05): what it was and for which application.
+  if (details?.enforcement_mechanism === clipboardMechanism) {
+    const application = aiApplicationName(details);
+    if (details?.how === 'clipboard_image') return tr("Изображение из буфера обмена → {0}", application);
+    if (typeof details?.filename === 'string' && details.filename) return tr("Файл {0} из буфера обмена → {1}", details.filename, application);
+    return tr("Текст из буфера обмена → {0}", application);
   }
   // Text pasted into a messenger or an AI service, or a message sent there (MS-01, WB-05): the site only.
   if (details?.how === 'paste' && typeof details?.domain === 'string') return tr("Вставка текста → {0}", details.domain);

@@ -3,8 +3,9 @@
 //! One loop talks to the server — enrolment, the certificate, updates, the policies, the heartbeat, the queued
 //! events — and repeats a failed exchange with growing pauses; the last policies it received stay in force
 //! without the server. Beside it run the channels, each on its own thread: folders and removable media, the
-//! gate of the browser extension, the search for data at rest, the recording of special control, the control of
-//! programs, the watch over the agent itself.
+//! gate of the browser extension, the watch over the clipboard for the desktop applications of AI services, the
+//! search for data at rest, the recording of special control, the control of programs, the watch over the agent
+//! itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -287,6 +288,10 @@ impl Agent {
         if extension {
             capabilities.push("web.upload".into());
         }
+        // What is pasted into the desktop applications of AI services is judged by the rules for their sites.
+        if crate::clipboard::enabled() {
+            capabilities.push(dlp_clip::CAPABILITY.into());
+        }
         if self.can_watch {
             capabilities.extend(["watch.screen".to_string(), "session.screen".to_string(), "live.screen".to_string()]);
         }
@@ -411,6 +416,22 @@ pub fn run(stop: StopToken) {
     if let Some(gate) = gate.clone() {
         let stop = stop.clone();
         start("gate", Box::new(move || gate.run(&stop)));
+    }
+    // The desktop applications of AI services are no pages of a browser: what is about to be pasted into them is
+    // taken from the clipboard and judged by the same rules. The clipboard belongs to the session of the person:
+    // the service keeps a helper there, an agent started by a person watches its own session.
+    if crate::clipboard::enabled() {
+        if service {
+            #[cfg(windows)]
+            {
+                let (root, policies, stop) = (root.clone(), policies.clone(), stop.clone());
+                start("clipboard", Box::new(move || crate::clipboard::supervise(root, policies, &stop)));
+            }
+        } else {
+            let decider = dlp_gate::Decider::new(policies.clone(), emit.clone(), analysis.clone());
+            let (root, stop) = (root.clone(), stop.clone());
+            start("clipboard", Box::new(move || crate::clipboard::run_here(decider, &root, &stop)));
+        }
     }
 
     {

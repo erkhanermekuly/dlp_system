@@ -144,6 +144,8 @@ try {
     Set-ItemProperty $policyKey -Name 'DLP_AGENT_DATA' -Value $agentData
     Set-ItemProperty $policyKey -Name 'DLP_POLL_SECONDS' -Value '5'
     Set-ItemProperty $policyKey -Name 'DLP_BROWSER_PORT' -Value ([string](Free-Port))
+    # Проверочная программа, которую агент считает настольным приложением ИИ-сервиса (см. проверку буфера обмена).
+    Set-ItemProperty $policyKey -Name 'DLP_AI_PROGRAMS' -Value 'dlp-acceptance-ai.exe=chatgpt.com'
 
     # Папку данных заранее «готовит» обычный пользователь (в ProgramData папку может создать любой): владелец — он,
     # доступ открыт всем, внутри ссылка, уводящая карантин наружу. Служба при первом запуске должна забрать папку
@@ -312,6 +314,57 @@ try {
             Remove-Printer -Name $printer -ErrorAction SilentlyContinue
             Remove-PrinterPort -Name $printFile -ErrorAction SilentlyContinue
             Remove-Item $printFile -ErrorAction SilentlyContinue
+        }
+    }
+
+    # --- WB-05: настольные приложения ИИ-сервисов — буфер обмена проверяет помощник службы в сеансе человека ---
+    # Проверка на время меняет буфер обмена этого компьютера: текст, который в нём был, в конце возвращается.
+    Check 'Запрещённый текст убирается из буфера обмена, пока перед человеком ИИ-приложение, и возвращается в другой программе (WB-05)' {
+        $secret = 'Приёмка: студент Иванов, ИИН 900515300018'
+        $kept = $null
+        try { $kept = Get-Clipboard -Raw } catch { }
+        $policy = Api POST '/api/v1/policies' @{ name = 'Приёмка: ИИН в ИИ-сервисах'; channel = 'web'; condition = 'classifier'; value = 'kz_iin'; mode = 'block'; severity = 'high'
+            inspect_content = $true; department = 'Приёмка'; sites = @('chatgpt.com') }
+        Api POST "/api/v1/policies/$($policy.id)/review" @{ version = $policy.version; comment = 'Приёмочная проверка' } | Out-Null
+        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
+        $probe = Join-Path $work 'dlp-acceptance-ai.exe'
+        $window = $null
+        try {
+            Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").policy_state.($policy.id) } 60 'доставка политики' | Out-Null
+            if ((Api GET "/api/v1/endpoints/$script:endpointId").capabilities -notcontains 'clipboard.ai') { throw 'агент не сообщил возможность clipboard.ai' }
+            # Помощник: та же программа агента в сеансе человека, от имени системы.
+            $helper = Wait-Until { Get-CimInstance Win32_Process -Filter "Name='dlp-agent.exe'" | Where-Object { $_.CommandLine -like '*--clipboard-guard*' } | Select-Object -First 1 } 60 'помощник буфера обмена в сеансе человека'
+            $mine = (Get-Process -Id $PID).SessionId
+            if ($helper.SessionId -ne $mine) { throw "помощник запущен в сеансе $($helper.SessionId), человек работает в сеансе $mine" }
+            $owner = Invoke-CimMethod -InputObject $helper -MethodName GetOwnerSid
+            if ($owner.Sid -ne 'S-1-5-18') { throw "помощник работает от имени $($owner.Sid), а не системы" }
+
+            Set-Clipboard -Value $secret
+            # «ИИ-приложение»: окно программы, названной агенту настройкой DLP_AI_PROGRAMS.
+            Copy-Item (Join-Path $PSHOME 'powershell.exe') $probe -Force
+            $form = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = ''University DLP: проверочное ИИ-приложение''; $f.TopMost = $true; $f.Add_Shown({ $f.Activate() }); [Windows.Forms.Application]::Run($f)'
+            $window = Start-Process $probe -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form))) -PassThru
+            $since = Get-Date
+            Wait-Until { $now = $null; try { $now = Get-Clipboard -Raw } catch { }; -not $now } 30 'запрещённый текст убран из буфера обмена (окно проверочного приложения должно быть впереди)' | Out-Null
+            $taken = ((Get-Date) - $since).TotalSeconds
+            $blocked = Wait-Until {
+                $found = Api GET "/api/v1/events?channel=web&endpoint_id=$script:endpointId"
+                @($(if ($found.items) { $found.items } else { $found })) | Where-Object { $_.details.enforcement_mechanism -eq 'agent.clipboard' } | Select-Object -First 1
+            } 120 'событие о буфере обмена на сервере'
+            if ($blocked.outcome -ne 'blocked') { throw "результат события: $($blocked.outcome)" }
+            if ($blocked.details.domain -ne 'chatgpt.com' -or $blocked.details.how -ne 'clipboard') { throw "событие: сайт $($blocked.details.domain), вид $($blocked.details.how)" }
+            if (($blocked | ConvertTo-Json -Depth 8) -match '900515300018') { throw 'в событии оказался сам текст' }
+
+            # Человек уходит из «приложения»: в другой программе текст снова в буфере обмена.
+            $window.Kill(); $window = $null
+            [void](New-Object -ComObject WScript.Shell).AppActivate($PID)
+            Wait-Until { $now = $null; try { $now = Get-Clipboard -Raw } catch { }; $now -and $now.Trim() -eq $secret } 90 'текст снова в буфере обмена после ухода из приложения (сделайте активным окно этой проверки)' | Out-Null
+            'помощник в сеансе {0} от имени системы; текст убран через {1:N1} с, событие «{2}» с результатом «Заблокировано», текст возвращён' -f $mine, $taken, $blocked.event_type
+        } finally {
+            if ($window -and -not $window.HasExited) { $window.Kill() }
+            Remove-Item $probe -Force -ErrorAction SilentlyContinue
+            Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
+            if ($kept) { Set-Clipboard -Value $kept } else { try { Set-Clipboard -Value $null } catch { } }
         }
     }
 

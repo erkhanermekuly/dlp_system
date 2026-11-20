@@ -329,18 +329,23 @@ func KnownUnreadReason(reason string) bool {
 // the agent knows the programs of each. Any other program is named by its executable file («anydesk.exe»).
 var messengers = []string{"telegram", "whatsapp", "viber", "signal", "discord", "skype", "wechat"}
 
+// AIApplications is the catalogue of the desktop applications of AI services, named in a rule of the channel «app»
+// like the messengers. The agent also knows the site of the service of each: what is about to be pasted into the
+// application is judged by the rules of the channel «web» for that site (WB-05).
+var AIApplications = []string{"codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"}
+
 var programFile = regexp.MustCompile(`^[a-z0-9._-]+\.exe$`)
 
-// programList reads the value of a rule of the channel «app»: 1 to 20 messengers of the catalogue or names of
-// executable files, lower-cased, each once. problem says what is wrong with the value, or is empty.
+// programList reads the value of a rule of the channel «app»: 1 to 20 messengers or AI applications of the catalogue
+// or names of executable files, lower-cased, each once. problem says what is wrong with the value, or is empty.
 func programList(value string) (programs []string, problem string) {
 	for _, item := range strings.Split(value, ",") {
 		item = strings.ToLower(strings.TrimSpace(item))
 		switch {
 		case item == "" || slices.Contains(programs, item):
 			continue
-		case !slices.Contains(messengers, item) && !programFile.MatchString(item):
-			return nil, "В списке есть неизвестная программа. Выберите мессенджер из списка или укажите имя файла программы, например anydesk.exe"
+		case !slices.Contains(messengers, item) && !slices.Contains(AIApplications, item) && !programFile.MatchString(item):
+			return nil, "В списке есть неизвестная программа. Выберите программу из списка или укажите имя файла программы, например anydesk.exe"
 		}
 		programs = append(programs, item)
 	}

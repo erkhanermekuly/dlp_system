@@ -49,6 +49,10 @@ mod win;
 mod testing;
 
 pub use idle::{idle_probe, user_idle};
+/// This program started in another of its modes inside a logon session, and a process watched for its end: the
+/// watch over the clipboard (`dlp-clip`) is kept in the session of the person the same way the capture helper was.
+#[cfg(windows)]
+pub use process::{start_in_session, Process};
 pub use live::LiveChannel;
 pub use orders::{excluded, matching, next_interval, parse_orders, window_frame_gap, WatchExclusions, WatchOrder, WatchState};
 pub use sessions::{LogonSession, SessionPolicy, SessionReporter, SessionState};

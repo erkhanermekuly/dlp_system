@@ -423,7 +423,13 @@ func (p *PolicyConfig) BlocksOnRemovable() bool {
 // inspects it and refuses it before the page ever receives it.
 const BrowserMechanism = "browser.extension"
 
-// BlocksInBrowser tells whether the rule asks to refuse matching files sent through a browser.
+// ClipboardMechanism is the block of what is about to be pasted into the desktop application of an AI service: the
+// agent takes the text, the file or the picture off the clipboard while that application is in front. The rule is
+// one of the channel «web»: the event carries the site of the service.
+const ClipboardMechanism = "agent.clipboard"
+
+// BlocksInBrowser tells whether the rule asks to refuse matching files and text sent through a browser — and, by the
+// same rule, pasted into the desktop application of the service.
 func (p *PolicyConfig) BlocksInBrowser() bool { return p.Channel == "web" && p.Mode == "block" }
 
 // ProgramMechanism is the block of a program a policy forbids to run (MS-03): the agent closes it as soon as it
