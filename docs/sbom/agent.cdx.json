@@ -1,10 +1,10 @@
 {
     "bomFormat":  "CycloneDX",
     "specVersion":  "1.6",
-    "serialNumber":  "urn:uuid:e12cc302-3838-46b6-9254-2f649b6c7b91",
+    "serialNumber":  "urn:uuid:1e278751-3683-42c8-891f-8d5c66a91e94",
     "version":  1,
     "metadata":  {
-                     "timestamp":  "2026-11-20T12:17:22Z",
+                     "timestamp":  "2026-11-23T04:19:21Z",
                      "component":  {
                                        "type":  "application",
                                        "name":  "dlp-agent",
@@ -322,8 +322,8 @@
                        {
                            "type":  "library",
                            "name":  "form_urlencoded",
-                           "version":  "1.2.2",
-                           "purl":  "pkg:cargo/form_urlencoded@1.2.2",
+                           "version":  "1.2.3",
+                           "purl":  "pkg:cargo/form_urlencoded@1.2.3",
                            "licenses":  [
                                             {
                                                 "expression":  "MIT OR Apache-2.0"
@@ -1699,8 +1699,8 @@
                        {
                            "type":  "library",
                            "name":  "url",
-                           "version":  "2.5.8",
-                           "purl":  "pkg:cargo/url@2.5.8",
+                           "version":  "2.5.9",
+                           "purl":  "pkg:cargo/url@2.5.9",
                            "licenses":  [
                                             {
                                                 "expression":  "MIT OR Apache-2.0"
