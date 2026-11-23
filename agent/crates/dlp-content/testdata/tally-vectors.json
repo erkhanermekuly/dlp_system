@@ -189,7 +189,7 @@
    "text": "900515300018 4111111111111111\n900515300018, 5555555555554444",
    "counts": {
     "kz_iin": 1,
-    "payment_card": 1
+    "payment_card": 2
    }
   },
   {
@@ -198,6 +198,31 @@
    "counts": {
     "payment_card": 2
    }
+  },
+  {
+   "name": "a card after an IIN in a row of a table",
+   "text": "1 Айгерим 900515300018 4111111111111111\n2 Данияр 950201300006 5555 5555 5555 4444\n3 Ержан 7 2200 0000 0000 0004",
+   "counts": {
+    "kz_iin": 2,
+    "payment_card": 3
+   }
+  },
+  {
+   "name": "a card before its expiry date and its code",
+   "text": "Карта 4111 1111 1111 1111 12/27, 5555 5555 5555 4444 123, 3782 822463 10005 09-28",
+   "counts": {
+    "payment_card": 3
+   }
+  },
+  {
+   "name": "a table of four-digit numbers is no card",
+   "text": "Коды: 4111 4111 4111 4111 2222 3333 4444; суммы 4111 4111 4111 4111 4111 4111 4111 4111 ; годы 2024 2025 2026 2027",
+   "counts": {}
+  },
+  {
+   "name": "a list of thirteen-digit barcodes is no card",
+   "text": "Штрихкоды: 4006381333932 4222222222222 4012345678909 4000000000006",
+   "counts": {}
   },
   {
    "name": "phones in their usual forms",

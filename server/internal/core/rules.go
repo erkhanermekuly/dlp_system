@@ -729,6 +729,74 @@ var (
 	kzDocument = regexp.MustCompile(unicodeSpace(`(?i)(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9]{0,40}?(?:№\s*)?(N?[0-9]{8,9})`))
 )
 
+// digitRun is a stretch of ASCII digits joined by single spaces or dashes, «4111 1111-1111 1111», split into its
+// groups of digits; start and end are byte offsets in the text.
+type digitRun struct {
+	start, end int
+	groups     []string
+}
+
+// digitGroupRuns finds the stretches of groups of digits joined by single spaces or dashes in a text.
+func digitGroupRuns(content string) []digitRun {
+	var runs []digitRun
+	digit := func(at int) bool { return at < len(content) && content[at] >= '0' && content[at] <= '9' }
+	for at := 0; at < len(content); {
+		if !digit(at) {
+			at++
+			continue
+		}
+		run := digitRun{start: at}
+		for {
+			begin := at
+			for digit(at) {
+				at++
+			}
+			run.groups = append(run.groups, content[begin:at])
+			if at < len(content) && (content[at] == ' ' || content[at] == '-') && digit(at+1) {
+				at++
+				continue
+			}
+			break
+		}
+		run.end = at
+		runs = append(runs, run)
+	}
+	return runs
+}
+
+// CardsInGroups finds the card numbers made of whole consecutive groups of one run of digits, the longest from each
+// group on. A card is 13 to 19 digits whose groups but the last have at least four digits — amounts printed with the
+// thousands apart («1 234 567 890») are no card — and whose neighbouring groups differ in length from its own first
+// and last group: a table of four-digit numbers or a list of thirteen-digit barcodes is no card either. The agent
+// finds cards the same way (agent/crates/dlp-content/src/tally.rs).
+func CardsInGroups(groups []string) []string {
+	var out []string
+	for first := 0; first < len(groups); {
+		found, number, digits := -1, "", 0
+		for last := first; last < len(groups); last++ {
+			if last > first && len(groups[last-1]) < 4 {
+				break
+			}
+			if digits += len(groups[last]); digits > 19 {
+				break
+			}
+			bounded := (first == 0 || len(groups[first-1]) != len(groups[first])) && (last == len(groups)-1 || len(groups[last+1]) != len(groups[last]))
+			if digits >= 13 && bounded {
+				if candidate := strings.Join(groups[first:last+1], ""); ValidCard(candidate) {
+					found, number = last, candidate
+				}
+			}
+		}
+		if found >= 0 {
+			out = append(out, number)
+			first = found + 1
+		} else {
+			first++
+		}
+	}
+	return out
+}
+
 // unicodeSpace gives \s and \S of an expression the meaning they had in the detectors of the Windows agent: every
 // space of Unicode — a no-break space among them, which a typesetter puts between the words of «удостоверение
 // личности» and before the colon of «пароль :» — where \s of this engine is five characters.
@@ -832,6 +900,17 @@ func (t *Tally) add(content string) {
 			continue
 		}
 		if number := strings.NewReplacer(" ", "", "-", "").Replace(content[span[0]:span[1]]); ValidCard(number) {
+			t.value("payment_card", number)
+		}
+	}
+	// A card printed next to another number: after an IIN in a row of a table («900515300018 4400 4301 2345 6789») or
+	// before its expiry date («4111 1111 1111 1111 12/27»). The leftmost run above takes digits of the neighbour there
+	// and finds nothing, so the whole groups of each run are tried as well (CardsInGroups).
+	for _, run := range digitGroupRuns(content) {
+		if !apart(run.start, run.end) {
+			continue
+		}
+		for _, number := range CardsInGroups(run.groups) {
 			t.value("payment_card", number)
 		}
 	}

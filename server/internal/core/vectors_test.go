@@ -197,6 +197,11 @@ func buildTallyVectors(t *testing.T, withLongTexts bool) tallyVectors {
 	add("a card after digits of other scripts and a superscript", "\u0663"+visa16+"; \u00b2"+master+"; "+mir+"\u0e53")
 	add("a card after an IIN on the same line", iin+" "+visa16+"\n"+iin+", "+master)
 	add("the cards of the self-test of the agent", "Карта 4111 1111 1111 1111 и 5555-5555-5555-4444; не карта: 1234 5678 9012 3456, 41111111111111112")
+	grouped := func(card string) string { return card[:4] + " " + card[4:8] + " " + card[8:12] + " " + card[12:] }
+	add("a card after an IIN in a row of a table", "1 Айгерим "+iin+" "+visa16+"\n2 Данияр "+second+" "+grouped(master)+"\n3 Ержан 7 "+grouped(mir))
+	add("a card before its expiry date and its code", "Карта "+grouped(visa16)+" 12/27, "+grouped(master)+" 123, "+amex[:4]+" "+amex[4:10]+" "+amex[10:]+" 09-28")
+	add("a table of four-digit numbers is no card", "Коды: "+strings.Repeat("4111 ", 4)+"2222 3333 4444; суммы "+strings.Repeat("4111 ", 8)+"; годы 2024 2025 2026 2027")
+	add("a list of thirteen-digit barcodes is no card", "Штрихкоды: "+luhn("400638133393")+" "+visa13+" "+luhn("401234567890")+" "+luhn("400000000000"))
 
 	// Phone numbers of Kazakhstan.
 	add("phones in their usual forms", "+7 (701) 234-56-78, 8 727 250 10 20, 87051112233, +77471234567, 8-701-123-45-67, +7(778)1234567")
@@ -401,6 +406,20 @@ func TestTallyVectors(t *testing.T) {
 			}
 		case "the cards of the self-test of the agent":
 			if vector.Counts["payment_card"] != 2 {
+				t.Errorf("%s: %v", vector.Name, vector.Counts)
+			}
+		// A card next to another number is found; groups that only look like cards are not.
+		case "a card after an IIN on the same line", "a card before its expiry date and its code":
+			want := map[string]int{"a card after an IIN on the same line": 2, "a card before its expiry date and its code": 3}[vector.Name]
+			if vector.Counts["payment_card"] != want {
+				t.Errorf("%s: %v, want %d cards", vector.Name, vector.Counts, want)
+			}
+		case "a card after an IIN in a row of a table":
+			if vector.Counts["payment_card"] != 3 || vector.Counts["kz_iin"] != 2 {
+				t.Errorf("%s: %v", vector.Name, vector.Counts)
+			}
+		case "a table of four-digit numbers is no card", "a list of thirteen-digit barcodes is no card":
+			if vector.Counts["payment_card"] != 0 {
 				t.Errorf("%s: %v", vector.Name, vector.Counts)
 			}
 		}

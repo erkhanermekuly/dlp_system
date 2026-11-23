@@ -157,6 +157,17 @@ impl Tally {
                 self.value("payment_card", number);
             }
         }
+        // A card printed next to another number: after an IIN in a row of a table («900515300018 4400 4301 2345 6789»)
+        // or before its expiry date («4111 1111 1111 1111 12/27»). The leftmost run above takes digits of the neighbour
+        // there and finds nothing, so the whole groups of each run are tried as well (cards_in_groups).
+        for (start, end, groups) in digit_group_runs(text) {
+            if !apart(start, end) {
+                continue;
+            }
+            for number in cards_in_groups(&groups) {
+                self.value("payment_card", number);
+            }
+        }
         for found in detectors.phone.find_iter(text) {
             if !apart(found.start(), found.end()) {
                 continue;
@@ -278,6 +289,75 @@ pub fn valid_iban(value: &str) -> bool {
         };
     }
     remainder == 1
+}
+
+/// The stretches of ASCII digits joined by single spaces or dashes («4111 1111-1111 1111»): their byte offsets in the
+/// text and their groups of digits.
+fn digit_group_runs(text: &str) -> Vec<(usize, usize, Vec<&str>)> {
+    let bytes = text.as_bytes();
+    let digit = |at: usize| at < bytes.len() && bytes[at].is_ascii_digit();
+    let mut runs = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !digit(at) {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        let mut groups = Vec::new();
+        loop {
+            let begin = at;
+            while digit(at) {
+                at += 1;
+            }
+            groups.push(&text[begin..at]);
+            if at < bytes.len() && (bytes[at] == b' ' || bytes[at] == b'-') && digit(at + 1) {
+                at += 1;
+                continue;
+            }
+            break;
+        }
+        runs.push((start, at, groups));
+    }
+    runs
+}
+
+/// The card numbers made of whole consecutive groups of one run of digits, the longest from each group on. A card is
+/// 13 to 19 digits whose groups but the last have at least four digits — amounts printed with the thousands apart
+/// («1 234 567 890») are no card — and whose neighbouring groups differ in length from its own first and last group:
+/// a table of four-digit numbers or a list of thirteen-digit barcodes is no card either. The server finds cards the
+/// same way (CardsInGroups in server/internal/core/rules.go).
+pub fn cards_in_groups(groups: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut first = 0;
+    while first < groups.len() {
+        let mut found: Option<(usize, String)> = None;
+        let mut digits = 0;
+        for last in first..groups.len() {
+            if last > first && groups[last - 1].len() < 4 {
+                break;
+            }
+            digits += groups[last].len();
+            if digits > 19 {
+                break;
+            }
+            let bounded = (first == 0 || groups[first - 1].len() != groups[first].len()) && (last + 1 == groups.len() || groups[last + 1].len() != groups[last].len());
+            if digits >= 13 && bounded {
+                let candidate = groups[first..=last].concat();
+                if valid_card(&candidate) {
+                    found = Some((last, candidate));
+                }
+            }
+        }
+        match found {
+            Some((last, number)) => {
+                out.push(number);
+                first = last + 1;
+            }
+            None => first += 1,
+        }
+    }
+    out
 }
 
 /// A payment card number: its length, a prefix of a known payment system and the Luhn sum.
