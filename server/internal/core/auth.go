@@ -52,8 +52,12 @@ var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "ma
 
 const (
 	SessionCookie   = "dlp_session"
-	sessionIdle     = 1800  // seconds without a request
+	sessionIdle     = 1800  // seconds without a request of the person
 	sessionLifetime = 28800 // seconds since sign-in
+	// BackgroundHeader marks a request the console makes by itself, not the person: a list refreshed on a timer,
+	// the counters of the top bar. The session limits apply to it as to any request, but it is not activity, or a
+	// console left open on an unattended computer would never reach the idle limit.
+	BackgroundHeader = "X-DLP-Background"
 )
 
 // IsRole reports whether name is a built-in role.
@@ -220,7 +224,8 @@ func SetRoles(t *Tx, user *User, extra []string) ([]string, error) {
 	return Keys(wanted), nil
 }
 
-// CurrentUser resolves the session cookie. The session ends after 30 idle minutes or 8 hours.
+// CurrentUser resolves the session cookie. The session ends after 30 minutes without a request of the person or
+// 8 hours after sign-in; a request marked with BackgroundHeader is checked but does not count as activity.
 func CurrentUser(c *Ctx) (*User, error) {
 	token := ""
 	if cookie, err := c.R.Cookie(SessionCookie); err == nil {
@@ -241,8 +246,10 @@ func CurrentUser(c *Ctx) (*User, error) {
 	if user == nil || !user.Enabled {
 		return nil, Fail(http.StatusUnauthorized, "Учётная запись отключена")
 	}
-	if _, err := c.Tx.Exec("UPDATE sessions SET last_seen=? WHERE token_hash=?", now, session.TokenHash); err != nil {
-		return nil, err
+	if c.R.Header.Get(BackgroundHeader) != "1" {
+		if _, err := c.Tx.Exec("UPDATE sessions SET last_seen=? WHERE token_hash=?", now, session.TokenHash); err != nil {
+			return nil, err
+		}
 	}
 	return user, nil
 }
@@ -308,7 +315,12 @@ func CurrentAgent(c *Ctx) (*Endpoint, error) {
 
 // DepartmentScope is the department a user is limited to: roles without the general "read" permission
 // (a department head) see only their own. Empty when there is no limit; limited tells the two apart.
+// The token of an external system belongs to no department: the rights it was given are its whole limit (IG-03),
+// so a reporting system with «reports» or «export» but without «read» gets the data of every department.
 func DepartmentScope(t *Tx, user *User) (department string, limited bool, err error) {
+	if user.Source == "api" {
+		return "", false, nil
+	}
 	can, err := Can(t, user, "read")
 	if err != nil || can {
 		return "", false, err

@@ -206,6 +206,8 @@ func grants(app *core.App) error {
 				privileges = "SELECT, INSERT, UPDATE" // the record of direct access is never deleted by the server (PV-03)
 			case "schema_version":
 				privileges = "SELECT" // the server only reads which migrations were applied
+			case "audit_legacy":
+				privileges = "SELECT" // the unsealed records of the first releases, fixed by its migration
 			case "alembic_version":
 				continue // bookkeeping of release 0.5.0, not read by the server
 			}

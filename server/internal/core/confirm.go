@@ -6,8 +6,9 @@ import (
 )
 
 // ConfirmWindow is how long an entered password covers the most sensitive actions (OWASP ASVS 3.7.1): downloading
-// evidence, purging data, accounts and their passwords and rights, tokens of external systems, the uninstall password
-// of the agent and a permission to remove it. A sign-in counts as an entered password.
+// evidence, purging data, accounts (made, switched on or off) and their passwords and rights, the authenticator of
+// the own account, tokens of external systems, the recipients outside the platform, the uninstall password of the
+// agent and a permission to remove it. A sign-in counts as an entered password.
 const ConfirmWindow = 5 * 60
 
 // ConfirmationNeeded is the answer to a sensitive action without a recent password: the console asks for it and repeats.
@@ -43,4 +44,47 @@ func RequireConfirmation(c *Ctx) error {
 		return ConfirmationNeeded()
 	}
 	return nil
+}
+
+// WrongPassword answers a wrong password entered in a running session: to confirm an action, to change the password,
+// to issue recovery codes. Such a password counts with the failed sign-ins, or a stolen session could guess it
+// through these requests: the fifth wrong one in a row locks the account for 15 minutes and ends its sessions. The
+// count and the audit record are kept although the request is refused. action names what the password was for ("" for
+// the confirmation itself); wrong is the answer while the account is not locked yet.
+func WrongPassword(c *Ctx, action string, wrong error) error {
+	// The row is read again under its lock: two wrong passwords at once must both count.
+	user, err := Get[User](c.Tx, "SELECT * FROM users WHERE id=?"+c.Tx.ForUpdate(), c.User.ID)
+	if err != nil {
+		return err
+	}
+	if user == nil {
+		return wrong
+	}
+	user.Failures++
+	locked := user.Failures >= 5
+	if locked {
+		user.LockedUntil, user.Failures = time.Now().Unix()+900, 0
+	}
+	if _, err := c.Tx.Exec("UPDATE users SET failures=?, locked_until=? WHERE id=?", user.Failures, user.LockedUntil, user.ID); err != nil {
+		return err
+	}
+	if locked {
+		if _, err := c.Tx.Exec("DELETE FROM sessions WHERE user_id=?", user.ID); err != nil {
+			return err
+		}
+	}
+	details := M{"locked": locked}
+	if action != "" {
+		details["action"] = action
+	}
+	if err := c.Audit(user.Username, "auth.confirm_failed", "", details); err != nil {
+		return err
+	}
+	if err := c.Commit(); err != nil {
+		return err
+	}
+	if locked {
+		return Fail(http.StatusUnauthorized, "Слишком много неверных паролей: вход заблокирован на 15 минут")
+	}
+	return wrong
 }

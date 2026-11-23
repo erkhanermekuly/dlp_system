@@ -38,6 +38,32 @@ func TestTOTPRFC6238Vector(t *testing.T) {
 	}
 }
 
+// TestTOTPAcceptsTheStepJustEnded: the code of the current step and of the one before it are taken (RFC 6238, 5.2),
+// each reported with its own step so that the caller can refuse it the second time; older and later codes are not.
+func TestTOTPAcceptsTheStepJustEnded(t *testing.T) {
+	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	moment := time.Unix(1_800_000_003, 0) // three seconds into a step
+	step := TOTPStep(moment)
+	code := func(offset time.Duration) string {
+		value, err := TOTP(secret, moment.Add(offset))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	for _, check := range []struct {
+		offset time.Duration
+		want   int64
+	}{{0, step}, {-30 * time.Second, step - 1}, {-60 * time.Second, 0}, {30 * time.Second, 0}} {
+		if got := verifyTOTPAt(secret, " "+code(check.offset)+" ", moment); got != check.want {
+			t.Errorf("the code of %v matched step %d, want %d", check.offset, got, check.want)
+		}
+	}
+	if verifyTOTPAt(secret, "", moment) != 0 || verifyTOTPAt(secret, "abcdef", moment) != 0 || verifyTOTPAt("not base32!", code(0), moment) != 0 {
+		t.Fatal("an empty code, a word or a broken secret was accepted")
+	}
+}
+
 func TestPasswordHash(t *testing.T) {
 	hash := HashPassword("Correct-Horse-Battery-1")
 	if !VerifyPassword("Correct-Horse-Battery-1", hash) || VerifyPassword("correct-horse-battery-1", hash) {

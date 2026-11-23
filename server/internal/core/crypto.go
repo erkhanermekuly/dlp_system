@@ -258,12 +258,19 @@ func NewTOTPSecret() string {
 
 // TOTP is the code of a secret for a moment.
 func TOTP(secret string, moment time.Time) (string, error) {
+	return totpOfStep(secret, TOTPStep(moment))
+}
+
+// TOTPStep is the number of the 30-second step a moment falls in.
+func TOTPStep(moment time.Time) int64 { return moment.Unix() / 30 }
+
+func totpOfStep(secret string, step int64) (string, error) {
 	key, err := base32Secret.DecodeString(strings.ToUpper(strings.TrimRight(strings.ReplaceAll(secret, " ", ""), "=")))
 	if err != nil {
 		return "", err
 	}
 	var counter [8]byte
-	binary.BigEndian.PutUint64(counter[:], uint64(moment.Unix()/30))
+	binary.BigEndian.PutUint64(counter[:], uint64(step))
 	mac := cryptomod.Current().OneTimeCode(key)
 	mac.Write(counter[:])
 	sum := mac.Sum(nil)
@@ -272,10 +279,21 @@ func TOTP(secret string, moment time.Time) (string, error) {
 	return fmt.Sprintf("%06d", code), nil
 }
 
-// VerifyTOTP accepts only the code of the current 30-second step.
-func VerifyTOTP(secret, code string) bool {
-	want, err := TOTP(secret, time.Now())
-	return err == nil && SameText(want, strings.TrimSpace(code))
+// VerifyTOTP checks a code against the current 30-second step and the one before it (RFC 6238, 5.2): a code typed in
+// the last seconds of its step, or read off a phone whose clock is a little behind, is still accepted. It returns the
+// step that matched, 0 when none did. The caller accepts it only when it is later than the last step used (users.
+// last_totp) and stores it, so that a code works once.
+func VerifyTOTP(secret, code string) int64 { return verifyTOTPAt(secret, code, time.Now()) }
+
+func verifyTOTPAt(secret, code string, moment time.Time) int64 {
+	code = strings.TrimSpace(code)
+	current := TOTPStep(moment)
+	for _, step := range []int64{current, current - 1} {
+		if want, err := totpOfStep(secret, step); err == nil && SameText(want, code) {
+			return step
+		}
+	}
+	return 0
 }
 
 // TOTPURI is the otpauth:// address an authenticator app reads from a QR code.

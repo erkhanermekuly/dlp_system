@@ -395,6 +395,10 @@ func text(value any) string {
 }
 
 func markRead(c *core.Ctx) (any, error) {
+	if c.User.Source == "api" {
+		// What was read is kept for each person (notification_reads refers to the account); a token is not one.
+		return nil, core.Fail(http.StatusForbidden, "Токен API не отмечает уведомления прочитанными: отметка ведётся для каждого человека")
+	}
 	id := c.Param("notification_id")
 	known, err := core.Scalar[string](c.Tx, "SELECT id FROM notifications WHERE id=?", id)
 	if err != nil {

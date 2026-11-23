@@ -1,10 +1,13 @@
 """Two-step sign-in and the installation-wide MFA mode (required / optional / off)."""
 
 import os
+import time
 
 import pyotp
+from sqlalchemy import text
 
 import app.main as main
+from app.database import Session
 from test_enterprise import user
 from test_system import client  # noqa: F401  (fixture)
 
@@ -74,3 +77,35 @@ def test_default_mode_follows_require_mfa(client):
     assert main.MFA_MODE in ("required", "optional")
     assert main.MFA_REQUIRED == (main.MFA_MODE == "required")
     assert client.get("/api/v1/auth/me").json()["mfa_available"] is True
+
+
+def test_a_code_whose_step_has_just_ended_is_taken_once(client):
+    """RFC 6238, 5.2: a code read in the last seconds of its 30-second step arrives in the next one and is still taken,
+    once: the step it belongs to becomes the last one used, so the same code is refused and the next one works."""
+    name, password, user_id = user(client)
+    client.post("/api/v1/auth/logout")
+    assert client.post("/api/v1/auth/login", json={"username": name, "password": password}).status_code == 200
+    secret = client.post("/api/v1/auth/mfa/setup").json()["secret"]
+    totp = pyotp.TOTP(secret)
+    # The checks below take a few seconds: they must all fall in one step, or "the previous one" moves.
+    if time.time() % 30 > 22:
+        time.sleep(30 - time.time() % 30 + 0.5)
+    step = int(time.time() // 30)
+    late = totp.at((step - 1) * 30)
+    assert client.post("/api/v1/auth/mfa/confirm", json={"otp": late}).status_code == 200
+    client.post("/api/v1/auth/logout")
+    credentials = {"username": name, "password": password}
+    assert client.post("/api/v1/auth/login", json=credentials | {"otp": late}).status_code == 401  # already used
+    assert client.post("/api/v1/auth/login", json=credentials | {"otp": totp.at(step * 30)}).status_code == 200
+    client.post("/api/v1/auth/logout")
+
+    # At sign-in as well: the last code used was a minute ago, the one of the step just ended works, once.
+    with Session() as db:
+        db.execute(text("UPDATE users SET last_totp=:s WHERE id=:id"), {"s": step - 2, "id": user_id})
+        db.commit()
+    assert client.post("/api/v1/auth/login", json=credentials | {"otp": late}).status_code == 200
+    with Session() as db:
+        assert db.execute(text("SELECT last_totp FROM users WHERE id=:id"), {"id": user_id}).scalar() == step - 1
+    client.post("/api/v1/auth/logout")
+    assert client.post("/api/v1/auth/login", json=credentials | {"otp": late}).status_code == 401
+    assert client.post("/api/v1/auth/login", json=credentials | {"otp": totp.at((step - 2) * 30)}).status_code == 401  # two steps old

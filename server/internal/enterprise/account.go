@@ -53,12 +53,13 @@ func changePassword(c *core.Ctx) (any, error) {
 		return nil, core.Fail(http.StatusConflict, "Эта учётная запись входит через единый вход: пароль меняется в системе единого входа университета")
 	}
 	if !core.VerifyPassword(current, c.User.Password) {
-		return nil, core.Fail(http.StatusBadRequest, "Текущий пароль неверен")
+		return nil, core.WrongPassword(c, "auth.password_changed", core.Fail(http.StatusBadRequest, "Текущий пароль неверен"))
 	}
 	if current == body.NewPassword {
 		return nil, core.Fail(http.StatusUnprocessableEntity, "Новый пароль должен отличаться")
 	}
-	if _, err := c.Tx.Exec("UPDATE users SET password=? WHERE id=?", core.HashPassword(body.NewPassword), c.User.ID); err != nil {
+	// The right password ends a run of wrong ones (core.WrongPassword), as a sign-in does.
+	if _, err := c.Tx.Exec("UPDATE users SET password=?, failures=0 WHERE id=?", core.HashPassword(body.NewPassword), c.User.ID); err != nil {
 		return nil, err
 	}
 	if _, err := c.Tx.Exec("UPDATE user_security SET must_change_password=? WHERE user_id=?", false, c.User.ID); err != nil {
@@ -144,8 +145,15 @@ func recoveryCodes(c *core.Ctx) (any, error) {
 	if !c.App.MFAAvailable() && !c.User.MFAEnabled {
 		return nil, core.Fail(http.StatusConflict, "Двухфакторная аутентификация выключена на этом сервере")
 	}
-	if !c.User.MFAEnabled || !core.VerifyPassword(current, c.User.Password) {
-		return nil, core.Fail(http.StatusForbidden, "Требуется действующий пароль и настроенная MFA")
+	refused := core.Fail(http.StatusForbidden, "Требуется действующий пароль и настроенная MFA")
+	if !c.User.MFAEnabled {
+		return nil, refused
+	}
+	if !core.VerifyPassword(current, c.User.Password) {
+		return nil, core.WrongPassword(c, "auth.recovery_codes_regenerated", refused)
+	}
+	if _, err := c.Tx.Exec("UPDATE users SET failures=0 WHERE id=?", c.User.ID); err != nil {
+		return nil, err
 	}
 	codes, hashes := make([]string, 8), make([]string, 8)
 	for i := range codes {

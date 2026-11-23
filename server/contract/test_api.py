@@ -1,11 +1,23 @@
 """The API for external systems (ТЗ 2.1): AP-01 the description in OpenAPI made from the routes of the server, its schemas
 checked against live answers; IG-03 tokens of external systems with their own rights, in the audit log, revocable."""
 
+from uuid import uuid4
+
 import httpx
 
 import harness
-from test_system import client, make_agent  # noqa: F401
-from test_enterprise import incident
+from test_system import client, make_agent, make_policy  # noqa: F401
+from test_enterprise import event, future, incident
+
+
+def incident_in(c, department):
+    """An open incident on a computer of a department of its own: the default one is crowded by other scenarios, and
+    every computer there multiplies the unconfirmed policies the operational report lists."""
+    _, headers, _ = make_agent(c, department)
+    p = make_policy(c, condition="any", value=str(uuid4()), department=department)
+    assert c.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 200
+    assert c.post("/api/v1/agents/events:batch", headers=headers, json={"events": [event({"serial": "TOKEN-" + str(uuid4())})]}).status_code == 200
+    return next(x for x in c.get("/api/v1/incidents").json() if x["policy_id"] == p["id"])
 
 
 def valid(value, schema, components, where="$"):
@@ -105,3 +117,49 @@ def test_a_route_that_needs_two_rights_names_the_missing_one_to_a_token(client):
     both = httpx.get(base + "/api/v1/operations/readiness/download", headers=bearer("audit", "export"))
     assert both.status_code == 200, both.text
     assert both.json()["report"]["schema"] == "university-dlp.readiness.v1"
+
+
+def test_a_token_belongs_to_no_department(client):
+    """A reporting system with «reports» or «export» but without «read» gets the data of every department: the rights
+    of its token are its whole limit; it is not the head of a department without a name, who would see nothing."""
+    base = harness.start()
+    department = "Reports " + uuid4().hex[:6]
+    found = incident_in(client, department)
+
+    def bearer(*permissions):
+        made = client.post("/api/v1/api-tokens", json={"name": "Reports " + "+".join(permissions), "permissions": list(permissions)})
+        assert made.status_code == 201, made.text
+        return {"Authorization": "Bearer " + made.json()["token"]}
+
+    summary = httpx.get(base + "/api/v1/reports/summary", headers=bearer("reports"))
+    assert summary.status_code == 200, summary.text
+    assert department in [row["name"] for row in summary.json()["departments"]], summary.json()["departments"]
+    assert summary.json()["endpoints"] == client.get("/api/v1/reports/summary").json()["endpoints"]
+    exported = httpx.get(base + "/api/v1/reports/incidents.csv", headers=bearer("export"))
+    assert exported.status_code == 200 and found["number"] in exported.text, exported.text[:500]
+    assert len(exported.text.splitlines()) == len(client.get("/api/v1/reports/incidents.csv").text.splitlines())
+
+
+def test_a_token_is_no_person(client):
+    """A token reaches the writes its rights allow, but it is no account: what is kept for each person (a notification
+    read) is refused plainly, and where its name is kept as a login it fits the width of a login."""
+    base = harness.start()
+    found = incident_in(client, "Desk " + uuid4().hex[:6])
+    notice = next(n for n in client.get("/api/v1/notifications").json() if n["incident_id"] == found["id"])
+    name = "Service Desk " + "я" * 187  # the longest name a token may have: 200 characters
+    made = client.post("/api/v1/api-tokens", json={"name": name, "permissions": ["read", "devices"]})
+    assert made.status_code == 201, made.text
+    bearer = {"Authorization": "Bearer " + made.json()["token"]}
+
+    r = httpx.post(base + "/api/v1/notifications/" + notice["id"] + "/read", headers=bearer)
+    assert r.status_code == 403 and "Токен API" in r.json()["detail"], r.text
+    assert next(n for n in client.get("/api/v1/notifications").json() if n["id"] == notice["id"])["read"] is False
+
+    login = "api:" + name[:96]
+    asked = httpx.post(base + "/api/v1/approvals", headers=bearer,
+                       json={"serial": "API-" + uuid4().hex[:8].upper(), "reason": "Заявка внешней системы", "expires_at": future()})
+    assert asked.status_code == 201, asked.text
+    assert next(a for a in client.get("/api/v1/approvals").json() if a["id"] == asked.json()["id"])["requester"] == login
+    issued = httpx.post(base + "/api/v1/enrollment-tokens", headers=bearer, json={"department": "API " + uuid4().hex[:6]})
+    assert issued.status_code == 200, issued.text
+    assert any(row["actor"] == login for row in client.get("/api/v1/audit-log", params={"q": "approval.requested"}).json())

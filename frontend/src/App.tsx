@@ -109,7 +109,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     // until the page is reloaded.
     const loadedScript = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? '';
     const checkVersion = () => {
-      api<Row>('/health')
+      api<Row>('/health', 'GET', undefined, { background: true })
         .then((health) => setVersion(String(health.version ?? '')))
         .catch(() => undefined);
       if (loadedScript)
@@ -142,11 +142,13 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   // Until the account is safe to use, only the profile page works on the server side as well.
   const locked: Lock = !me ? '' : me.must_change_password ? 'password' : me.mfa_required && !me.mfa_enabled ? 'mfa' : '';
 
+  // The counters of the top bar are refreshed by the console itself: these requests do not keep the session alive.
   const refreshCounters = useCallback(() => {
     if (!me || locked) return;
     const holds = (permission: string) => Boolean(me.permissions?.includes(permission));
+    const background = { background: true };
     if (holds('read'))
-      Promise.all([api<Row[]>('/incidents'), api<Row[]>('/notifications')])
+      Promise.all([api<Row[]>('/incidents', 'GET', undefined, background), api<Row[]>('/notifications', 'GET', undefined, background)])
         .then(([incidents, notifications]) => {
           const requests = notifications.filter((notification) => notification.kind === 'media_request');
           // Somebody is waiting at a computer: say so at once, wherever in the console the officer is.

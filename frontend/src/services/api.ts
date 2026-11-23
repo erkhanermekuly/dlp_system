@@ -50,19 +50,48 @@ export async function ensureConfirmed(): Promise<boolean> {
   return confirmer ? confirmer() : false;
 }
 
-export async function api<T = Row>(path: string, method = 'GET', body?: unknown, retried = false): Promise<T> {
+export interface RequestOptions {
+  /**
+   * The console makes the request by itself, not the person: a list refreshed on a timer, the counters of the top bar.
+   * The server checks the session for it as for any other request but does not count it as activity, so a console left
+   * open on an unattended computer still signs out after 30 minutes.
+   */
+  background?: boolean;
+}
+
+// Above zero while work started by the console itself runs (inBackground).
+let backgroundWork = 0;
+
+/**
+ * Runs work the console starts by itself, such as a reload on a timer: the requests it sends at once are background
+ * requests (RequestOptions.background) without each of them saying so.
+ */
+export function inBackground<T>(work: () => Promise<T>): Promise<T> {
+  backgroundWork++;
+  try {
+    return work();
+  } finally {
+    backgroundWork--;
+  }
+}
+
+export async function api<T = Row>(path: string, method = 'GET', body?: unknown, options: RequestOptions = {}, retried = false): Promise<T> {
   const form = body instanceof FormData;
+  const background = options.background ?? backgroundWork > 0;
+  const headers: Record<string, string> = {};
+  if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
+  if (background) headers['X-DLP-Background'] = '1';
   const response = await fetch('/api/v1' + path, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: form ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
   });
   if (response.status === 401 && path !== '/auth/login') window.dispatchEvent(new Event('dlp-session-expired'));
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Row;
     // A sensitive action needs the password again (OWASP ASVS 3.7.1): ask once, then repeat the request.
-    if (response.status === 403 && payload.reauth_required && confirmer && !retried && (await confirmer())) return api<T>(path, method, body, true);
+    if (response.status === 403 && payload.reauth_required && confirmer && !retried && (await confirmer())) return api<T>(path, method, body, { background }, true);
     throw new ApiError(describe(payload.detail, response.status), response.status, payload);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);

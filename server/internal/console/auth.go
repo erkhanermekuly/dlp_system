@@ -121,29 +121,7 @@ func confirm(c *core.Ctx) (any, error) {
 	}
 	epoch := time.Now().Unix()
 	if !core.VerifyPassword(body.Password, user.Password) {
-		user.Failures++
-		locked := user.Failures >= 5
-		if locked {
-			user.LockedUntil, user.Failures = epoch+900, 0
-		}
-		if _, err := c.Tx.Exec("UPDATE users SET failures=?, locked_until=? WHERE id=?", user.Failures, user.LockedUntil, user.ID); err != nil {
-			return nil, err
-		}
-		if locked {
-			if _, err := c.Tx.Exec("DELETE FROM sessions WHERE user_id=?", user.ID); err != nil {
-				return nil, err
-			}
-		}
-		if err := c.Audit(user.Username, "auth.confirm_failed", "", core.M{"locked": locked}); err != nil {
-			return nil, err
-		}
-		if err := c.Commit(); err != nil {
-			return nil, err
-		}
-		if locked {
-			return nil, core.Fail(http.StatusUnauthorized, "Слишком много неверных паролей: вход заблокирован на 15 минут")
-		}
-		return nil, core.Fail(http.StatusBadRequest, "Неверный пароль")
+		return nil, core.WrongPassword(c, "", core.Fail(http.StatusBadRequest, "Неверный пароль"))
 	}
 	if _, err := c.Tx.Exec("UPDATE users SET failures=0 WHERE id=?", user.ID); err != nil {
 		return nil, err
@@ -199,19 +177,22 @@ func login(c *core.Ctx) (any, error) {
 		}
 		passwordOK = core.VerifyPassword(body.Password, stored)
 	}
-	step := epoch / 30
 	if user != nil && user.Enabled && passwordOK && user.MFAEnabled && strings.TrimSpace(body.OTP) == "" {
 		// First step of a two-step sign-in: the password is right, now the console asks for the code.
 		// Not a failed attempt; the form shows the code field only for accounts that need it.
 		return nil, &core.Error{Status: http.StatusUnauthorized, Detail: "Введите код двухфакторной аутентификации", Extra: core.M{"mfa_required": true}}
 	}
-	codeOK := true
+	codeOK, step := true, int64(0) // step: the 30-second step of the one-time code accepted
 	if user != nil && user.MFAEnabled {
 		secret, err := mfaSecret(user)
 		if err != nil {
 			return nil, err
 		}
-		codeOK = core.VerifyTOTP(secret, body.OTP) && step > user.LastTOTP
+		// A code works once: its step must come after that of the last code accepted.
+		if matched := core.VerifyTOTP(secret, body.OTP); matched > user.LastTOTP {
+			step = matched
+		}
+		codeOK = step > 0
 		if !codeOK {
 			security, err := core.Get[core.UserSecurity](c.Tx, "SELECT * FROM user_security WHERE user_id=?", user.ID)
 			if err != nil {
@@ -258,7 +239,7 @@ func login(c *core.Ctx) (any, error) {
 		return nil, core.Fail(http.StatusUnauthorized, "Неверные данные входа или код MFA")
 	}
 	user.Failures = 0
-	if user.MFAEnabled {
+	if step > 0 {
 		user.LastTOTP = step
 	}
 	if _, err := c.Tx.Exec("UPDATE users SET failures=0, last_totp=? WHERE id=?", user.LastTOTP, user.ID); err != nil {
@@ -302,7 +283,12 @@ func logout(c *core.Ctx) (any, error) {
 	return out, nil
 }
 
+// mfaSetup starts binding an authenticator to the account. It needs the password entered within the last minutes:
+// a sign-in counts, so the setup an account must do right after its first sign-in is not asked again.
 func mfaSetup(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	if !c.App.MFAAvailable() {
 		return nil, core.Fail(http.StatusConflict, "Двухфакторная аутентификация выключена на этом сервере")
 	}
@@ -342,18 +328,21 @@ func mfaConfirm(c *core.Ctx) (any, error) {
 	if !c.App.MFAAvailable() {
 		return nil, core.Fail(http.StatusConflict, "Двухфакторная аутентификация выключена на этом сервере")
 	}
-	accepted := false
+	// The step of the code is kept as the last one used: the same code does not open the next sign-in.
+	step := int64(0)
 	if !c.User.MFAEnabled && c.User.MFASecret != "" {
 		secret, err := mfaSecret(c.User)
 		if err != nil {
 			return nil, err
 		}
-		accepted = core.VerifyTOTP(secret, body.OTP)
+		if matched := core.VerifyTOTP(secret, body.OTP); matched > c.User.LastTOTP {
+			step = matched
+		}
 	}
-	if !accepted {
+	if step == 0 {
 		return nil, core.Fail(http.StatusBadRequest, "Код не принят")
 	}
-	if _, err := c.Tx.Exec("UPDATE users SET mfa_enabled=?, last_totp=? WHERE id=?", true, time.Now().Unix()/30, c.User.ID); err != nil {
+	if _, err := c.Tx.Exec("UPDATE users SET mfa_enabled=?, last_totp=? WHERE id=?", true, step, c.User.ID); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "auth.mfa_enabled", "", nil); err != nil {
@@ -441,6 +430,9 @@ func addUser(c *core.Ctx) (any, error) {
 }
 
 func enableUser(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Enabled *bool `json:"enabled"`
 	}

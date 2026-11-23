@@ -298,18 +298,27 @@ func incidentAction(c *core.Ctx) (any, error) {
 	return core.IncidentJSON(&row.Incident, row.Hostname, row.Department), nil
 }
 
+// auditLog lists the latest records. Each says whether it is sealed; a record without a seal is either one of the
+// first releases (legacy) or one that breaks the integrity of the log (see core.AuditIntegrity).
 func auditLog(c *core.Ctx) (any, error) {
 	where, args := "WHERE 1=1", []any{}
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
-		where += " AND (" + core.Like("actor", q, &args) + " OR " + core.Like("action", q, &args) + ")"
+		where += " AND (" + core.Like("a.actor", q, &args) + " OR " + core.Like("a.action", q, &args) + ")"
 	}
-	rows, err := core.Select[core.Audit](c.Tx, "SELECT * FROM audit_log "+where+" ORDER BY created_at DESC LIMIT 500", args...)
+	type record struct {
+		core.Audit
+		Sealed bool `db:"sealed"`
+		Legacy bool `db:"legacy"`
+	}
+	rows, err := core.Select[record](c.Tx, `SELECT a.*, s.audit_id IS NOT NULL AS sealed, l.audit_id IS NOT NULL AS legacy FROM audit_log a
+		LEFT JOIN audit_seals s ON s.audit_id = a.id LEFT JOIN audit_legacy l ON l.audit_id = a.id `+where+" ORDER BY a.created_at DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
 	}
 	out := []core.M{}
 	for _, row := range rows {
-		out = append(out, core.M{"id": row.ID, "created_at": row.CreatedAt, "actor": row.Actor, "action": row.Action, "target": row.Target, "details": row.Details.Map()})
+		out = append(out, core.M{"id": row.ID, "created_at": row.CreatedAt, "actor": row.Actor, "action": row.Action, "target": row.Target, "details": row.Details.Map(),
+			"sealed": row.Sealed, "legacy": !row.Sealed && row.Legacy})
 	}
 	return out, nil
 }

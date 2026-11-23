@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { inBackground } from './api';
 
 export interface Loader<T> {
   data: T | undefined;
@@ -11,7 +12,8 @@ export interface Loader<T> {
 
 /**
  * Loads data for a page and keeps it fresh.
- * A slower earlier answer never overwrites a later one; `interval` (seconds) re-fetches in the background.
+ * A slower earlier answer never overwrites a later one; `interval` (seconds) re-fetches in the background, and those
+ * requests are not activity of the person (see inBackground): opening the page and `reload` are.
  */
 export function useLoader<T>(fetcher: () => Promise<T>, deps: unknown[], interval = 0): Loader<T> {
   const [data, setData] = useState<T>();
@@ -41,7 +43,7 @@ export function useLoader<T>(fetcher: () => Promise<T>, deps: unknown[], interva
   useEffect(() => {
     void reload();
     if (!interval) return;
-    const timer = window.setInterval(() => void reload(), interval * 1000);
+    const timer = window.setInterval(() => void inBackground(reload), interval * 1000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

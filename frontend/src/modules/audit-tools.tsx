@@ -82,7 +82,7 @@ export function AuditIntegrity() {
               items={[
                 [tr("Подписано записей"), formatNumber(Number(data.sealed ?? 0))],
                 [tr("Исторических неподписанных"), formatNumber(Number(data.legacy_unsigned ?? 0))],
-                [tr("Причина сбоя"), data.reason ?? ''],
+                [tr("Причина сбоя"), data.reason ? tr(String(data.reason)) : ''],
               ]}
             />
             <Muted>{tr("Храните контрольную точку вне сервера: по ней обнаруживается откат журнала к более раннему состоянию.")}</Muted>

@@ -2,14 +2,25 @@ import { useState } from 'react';
 import { api, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, type Column, RefreshButton } from '../components/ui';
+import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, ToneBadge, type Column, RefreshButton } from '../components/ui';
 import { tr } from '../services/i18n';
 import { AuditIntegrity, DatabaseAccess, EmergencyRecipients, PrivilegedRolesReport } from '../modules/audit-tools';
+
+/** A record without a seal: one of the first releases, or one that breaks the integrity of the log. */
+function Unsealed({ record }: { record: Row }) {
+  if (record.sealed !== false) return null;
+  return record.legacy ? <ToneBadge tone="subtle">{tr("Историческая, без подписи")}</ToneBadge> : <ToneBadge tone="danger">{tr("Без подписи")}</ToneBadge>;
+}
 
 const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (a) => formatDateTime(a.created_at), sort: (a) => a.created_at, width: '170px' },
   { key: 'actor', title: tr("Кто"), render: (a) => a.actor, sort: (a) => a.actor },
-  { key: 'action', title: tr("Действие"), render: (a) => <Cell primary={auditActionLabel[a.action] ?? a.action} secondary={<Mono>{a.action}</Mono>} />, sort: (a) => a.action },
+  {
+    key: 'action',
+    title: tr("Действие"),
+    render: (a) => <Cell primary={auditActionLabel[a.action] ?? a.action} secondary={<><Mono>{a.action}</Mono> <Unsealed record={a} /></>} />,
+    sort: (a) => a.action,
+  },
   { key: 'target', title: tr("Объект"), render: (a) => (a.target ? <Mono>{a.target}</Mono> : '—') },
 ];
 
@@ -64,6 +75,7 @@ export function AuditPage() {
                 [tr("Код действия"), <Mono key="action">{open.action}</Mono>],
                 [tr("Объект"), open.target ? <Mono key="target">{open.target}</Mono> : ''],
                 [tr("ID записи"), <Mono key="id">{open.id}</Mono>],
+                [tr("Подпись"), open.sealed === false ? <Unsealed key="seal" record={open} /> : open.sealed ? tr("Есть, запись в цепочке") : ''],
               ]}
             />
             <SectionTitle>{tr("Подробности")}</SectionTitle>

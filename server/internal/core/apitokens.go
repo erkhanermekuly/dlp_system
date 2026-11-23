@@ -57,11 +57,17 @@ func apiTokenOf(c *Ctx) (*APIToken, error) {
 	return token, nil
 }
 
-// apiUser stands for the token in the handlers: the audit records name «api:<name>».
+// apiUser stands for the token in the handlers: the audit records name «api:<name>». The handlers keep that name where
+// they keep a login (who asked for a medium, who trusted it, who issued an enrollment token), in columns as wide as a
+// login (users.username, 100 characters), so it is cut to that width: the name of a token may be 200 long. The ID is
+// no account: a handler that keeps something per account (Source "api") must not store it.
 func apiUser(token *APIToken) *User {
-	return &User{ID: "api:" + token.ID, Username: "api:" + token.Name, Name: token.Name, Role: "api", Enabled: true, Source: "api",
-		APIPermissions: token.Permissions.Strings()}
+	return &User{ID: "api:" + token.ID, Username: "api:" + Truncate(token.Name, loginWidth-len("api:")), Name: token.Name, Role: "api",
+		Enabled: true, Source: "api", APIPermissions: token.Permissions.Strings()}
 }
+
+// loginWidth is the width of the columns that keep a login (users.username VARCHAR(100)).
+const loginWidth = 100
 
 // authorizeToken checks that the token holds the permission of the route.
 func authorizeToken(token *APIToken, permission string) error {

@@ -110,6 +110,16 @@ func AuditIntegrity(t *Tx) (M, error) {
 		return nil, err
 	}
 	rows.Close()
+	// A record without a seal is either one of the first releases (audit_legacy, a closed set) or it was put in past
+	// the server, or its seal was removed (from the end of the chain, where no later seal notices).
+	stray, err := Scalar[string](t, `SELECT a.id FROM audit_log a WHERE NOT EXISTS (SELECT 1 FROM audit_seals s WHERE s.audit_id = a.id)
+		AND NOT EXISTS (SELECT 1 FROM audit_legacy l WHERE l.audit_id = a.id) ORDER BY a.created_at LIMIT 1`)
+	if err != nil {
+		return nil, err
+	}
+	if stray != "" {
+		return M{"valid": false, "failed_record": stray, "reason": "Запись без подписи: добавлена в обход сервера или лишена подписи"}, nil
+	}
 	total, err := Scalar[int64](t, "SELECT count(*) FROM audit_log")
 	if err != nil {
 		return nil, err

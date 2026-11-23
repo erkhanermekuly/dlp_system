@@ -154,7 +154,12 @@ func checkSettings(v *core.Check, kind string, s *Settings, secret string) {
 	}
 }
 
+// createTarget adds a recipient. What it receives leaves the platform (incidents, the audit log), so a new one,
+// a change and a removal need the password entered within the last minutes (ASVS 3.7.1).
 func createTarget(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Name        string   `json:"name"`
 		Kind        string   `json:"kind"`
@@ -237,6 +242,9 @@ func lockTarget(c *core.Ctx) (*Target, error) {
 }
 
 func changeTarget(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	var body struct {
 		Enabled     *bool    `json:"enabled"`
 		Streams     []string `json:"streams"`
@@ -294,7 +302,11 @@ func restartCursors(t *core.Tx, target *Target) error {
 	return nil
 }
 
+// deleteTarget removes a recipient; like switching it off, that silences a SIEM, so it is confirmed the same way.
 func deleteTarget(c *core.Ctx) (any, error) {
+	if err := core.RequireConfirmation(c); err != nil {
+		return nil, err
+	}
 	target, err := lockTarget(c)
 	if err != nil {
 		return nil, err

@@ -182,6 +182,42 @@ def test_audit_tampering_detected(client):
     assert client.get("/api/v1/audit-integrity").json()["valid"] is True
 
 
+def test_an_unsealed_record_breaks_the_log_unless_it_is_historic(client):
+    """Every record is sealed in the transaction that writes it, since release 0.5.0 and in this server: a record
+    without a seal is either one of the first releases (taken into audit_legacy when the database came under this
+    server) or it was put in past the server. The check fails on the second kind, and the list marks both."""
+    from sqlalchemy import text
+
+    assert client.get("/api/v1/audit-integrity").json()["valid"] is True
+    forged = str(uuid4())
+    with Session() as db:
+        db.add(Audit(id=forged, created_at=now(), actor="admin", action="user.created", target="ghost-" + forged[:8], details={}))
+        db.commit()
+
+    def listed():
+        return next(row for row in client.get("/api/v1/audit-log", params={"q": "user.created"}).json() if row["id"] == forged)
+
+    try:
+        state = client.get("/api/v1/audit-integrity").json()
+        assert state["valid"] is False and state["failed_record"] == forged, state
+        assert listed()["sealed"] is False and listed()["legacy"] is False
+        assert all(row["sealed"] for row in client.get("/api/v1/audit-log").json() if row["id"] != forged)
+        # The same record among those of the first releases is history, counted as such.
+        with Session() as db:
+            db.execute(text("INSERT INTO audit_legacy (audit_id) VALUES (:id)"), {"id": forged})
+            db.commit()
+        state = client.get("/api/v1/audit-integrity").json()
+        assert state["valid"] is True and state["legacy_unsigned"] == 1, state
+        assert listed()["sealed"] is False and listed()["legacy"] is True
+    finally:
+        with Session() as db:
+            db.execute(text("DELETE FROM audit_legacy WHERE audit_id=:id"), {"id": forged})
+            db.execute(text("DELETE FROM audit_log WHERE id=:id"), {"id": forged})
+            db.commit()
+    state = client.get("/api/v1/audit-integrity").json()
+    assert state["valid"] is True and state["legacy_unsigned"] == 0, state
+
+
 def test_integration_scope_and_revocation(client):
     i, h, _ = make_agent(client)
     other, _, _ = make_agent(client)
