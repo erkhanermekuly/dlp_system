@@ -67,16 +67,32 @@ export function DashboardPage() {
   const [open, setOpen] = useState('');
   const investigator = can('read');
   const summary = useLoader<Row>(() => api('/reports/summary?days=' + days), [days], 60);
-  const incidents = useLoader<Row[]>(() => (investigator ? api('/incidents') : Promise.resolve([])), [], 60);
+  // The newest incidents for the table, and the counts the server makes of the open critical incidents and of those
+  // nobody has taken: no page of the list holds them all.
+  const incidents = useLoader<{ recent: Row[]; critical: number; unassigned: number }>(
+    () =>
+      investigator
+        ? Promise.all([
+            api<Row>('/incidents' + query({ view: 'all', limit: 5 })),
+            api<Row>('/incidents' + query({ view: 'open', severity: 'critical', limit: 1 })),
+            api<Row>('/incidents' + query({ view: 'unassigned', limit: 1 })),
+          ]).then(([recent, critical, unassigned]) => ({
+            recent: (recent.items ?? []) as Row[],
+            critical: Number(critical.total ?? 0),
+            unassigned: Number(unassigned.total ?? 0),
+          }))
+        : Promise.resolve({ recent: [], critical: 0, unassigned: 0 }),
+    [],
+    60,
+  );
   const alerts = useLoader<Row>(() => (investigator ? api('/operations/alerts' + query({ status: 'active', limit: 1 })) : Promise.resolve({ total: 0 })), [], 60);
   const s = summary.data;
   const reload = () => Promise.all([summary.reload(), incidents.reload(), alerts.reload()]);
 
   const tasks = useMemo<Task[]>(() => {
     if (!s) return [];
-    const active = (incidents.data ?? []).filter((incident) => !['closed', 'false_positive'].includes(incident.status));
-    const critical = active.filter((incident) => incident.severity === 'critical').length;
-    const unassigned = active.filter((incident) => !incident.assignee).length;
+    const critical = incidents.data?.critical ?? 0;
+    const unassigned = incidents.data?.unassigned ?? 0;
     const candidates: Task[] = [
       { key: 'critical', count: critical, level: 'danger', title: tr("Открытые критические инциденты"), hint: tr("Проверить в первую очередь"), route: 'incidents?view=open&severity=critical' },
       { key: 'unassigned', count: unassigned, level: 'severe', title: tr("Инциденты без ответственного"), hint: tr("Назначить аналитика"), route: 'incidents?view=unassigned' },
@@ -178,7 +194,7 @@ export function DashboardPage() {
               <DataTable
                 label={tr("Последние инциденты")}
                 columns={incidentColumns}
-                rows={(incidents.data ?? []).slice(0, 5)}
+                rows={incidents.data?.recent ?? []}
                 rowKey={(row) => row.id}
                 onOpen={(row) => setOpen(row.id)}
                 activeKey={open}

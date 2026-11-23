@@ -131,7 +131,42 @@ func listIncidents(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	where, args = where+restricted, append(args, restrictedArgs...)
-	rows, err := core.Select[incidentRow](c.Tx, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id "+where+" ORDER BY i.created_at DESC LIMIT 500", args...)
+	// The views of the list: open is every incident still being dealt with, unassigned those of them nobody has taken,
+	// mine those of the person (or the token) asking, all every one.
+	views := map[string]string{"open": " AND i.status NOT IN ('closed', 'false_positive')", "all": ""}
+	views["unassigned"] = views["open"] + " AND i.assignee=''"
+	views["mine"] = views["open"] + " AND i.assignee=?"
+	argsOf := func(view string) []any {
+		if view == "mine" {
+			return append(append([]any{}, args...), c.User.Name)
+		}
+		return args
+	}
+	view := c.Query("view")
+	if view == "" {
+		view = "all"
+	}
+	if _, known := views[view]; !known {
+		return nil, core.Invalid("view", "Вид списка: open, unassigned, mine или all")
+	}
+	from := " FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id " + where
+	count := func(view string) (int, error) {
+		return core.Scalar[int](c.Tx, "SELECT count(*)"+from+views[view], argsOf(view)...)
+	}
+	paged := c.Query("limit") != "" || c.Query("offset") != ""
+	limit, offset := 500, 0
+	if paged {
+		var err error
+		if limit, err = c.QueryInt("limit", 50); err != nil {
+			return nil, err
+		}
+		if offset, err = c.QueryInt("offset", 0); err != nil {
+			return nil, err
+		}
+		limit, offset = min(max(limit, 1), 500), max(offset, 0)
+	}
+	rows, err := core.Select[incidentRow](c.Tx, "SELECT "+incidentColumns+from+views[view]+" ORDER BY i.created_at DESC, i.id DESC LIMIT ? OFFSET ?",
+		append(argsOf(view), limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +174,24 @@ func listIncidents(c *core.Ctx) (any, error) {
 	for i := range rows {
 		out = append(out, core.IncidentJSON(&rows[i].Incident, rows[i].Hostname, rows[i].Department))
 	}
-	return out, nil
+	if !paged {
+		// The answer of the first releases: the newest 500 as a list. How many match in all is told in a header, so
+		// that an external system knows when the list is cut; the console asks page by page (limit, offset).
+		total, err := count(view)
+		if err != nil {
+			return nil, err
+		}
+		return &core.Response{Body: out, Headers: map[string]string{"X-Total-Count": strconv.Itoa(total)}}, nil
+	}
+	counts := core.M{}
+	for name := range views {
+		number, err := count(name)
+		if err != nil {
+			return nil, err
+		}
+		counts[name] = number
+	}
+	return core.M{"items": out, "total": counts[view], "counts": counts, "offset": offset, "limit": limit}, nil
 }
 
 func incidentWithDevice(c *core.Ctx, where string, args ...any) (*incidentRow, error) {

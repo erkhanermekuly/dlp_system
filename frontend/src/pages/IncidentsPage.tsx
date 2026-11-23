@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DownloadOutlined, UploadOutlined, UserSwitchOutlined } from '@ant-design/icons';
 import { api, ensureConfirmed, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
@@ -62,6 +62,8 @@ import { tr } from '../services/i18n';
 
 const statuses = ['new', 'assigned', 'investigating', 'waiting', 'confirmed', 'false_positive', 'closed'];
 const isActive = (incident: Row) => !['closed', 'false_positive'].includes(incident.status);
+/** Incidents on one page of the list; the server counts the rest. */
+const PAGE = 50;
 
 export const incidentColumns: Column<Row>[] = [
   { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
@@ -411,7 +413,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
 }
 
 export function IncidentsPage() {
-  const { can, me } = useApp();
+  const { can } = useApp();
   // A link from the overview, the search or a notification may say what to show first.
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
@@ -419,20 +421,15 @@ export function IncidentsPage() {
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [view, setView] = useState(params.get('view') ?? (params.get('open') ? 'all' : 'open'));
   const [open, setOpen] = useState(params.get('open') ?? '');
+  const [offset, setOffset] = useState(0);
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
-  const list = useLoader<Row[]>(() => api('/incidents' + query({ q, severity, status })), [q, severity, status], 60);
-  const views = useMemo(() => {
-    const all = list.data ?? [];
-    const active = all.filter(isActive);
-    return {
-      open: active,
-      unassigned: active.filter((incident) => !incident.assignee),
-      mine: active.filter((incident) => incident.assignee === me.name),
-      all,
-    } as Record<string, Row[]>;
-  }, [list.data, me.name]);
-  const rows = views[view] ?? views.all;
+  useEffect(() => setOffset(0), [q, severity, status, view]);
+  // The server pages the list and counts every view itself: an open incident older than any page is still counted
+  // and found, however many incidents there are.
+  const list = useLoader<Row>(() => api('/incidents' + query({ q, severity, status, view, offset, limit: PAGE })), [q, severity, status, view, offset], 60);
+  const counts: Row = list.data?.counts ?? {};
+  const rows: Row[] = list.data?.items ?? [];
   return (
     <Page
       title={tr("Инциденты")}
@@ -468,10 +465,10 @@ export function IncidentsPage() {
               setStatus('');
             }}
             options={[
-              { value: 'open', label: tr("Открытые"), count: views.open.length },
-              { value: 'unassigned', label: tr("Без ответственного"), count: views.unassigned.length },
-              { value: 'mine', label: tr("Мои"), count: views.mine.length },
-              { value: 'all', label: tr("Все"), count: views.all.length },
+              { value: 'open', label: tr("Открытые"), count: counts.open },
+              { value: 'unassigned', label: tr("Без ответственного"), count: counts.unassigned },
+              { value: 'mine', label: tr("Мои"), count: counts.mine },
+              { value: 'all', label: tr("Все"), count: counts.all },
             ]}
           />
         }
@@ -512,7 +509,11 @@ export function IncidentsPage() {
           activeKey={open}
           orderRef={order}
           loading={list.loading}
-          empty={<EmptyState title={list.data?.length ? tr("В этом виде инцидентов нет") : tr("Инцидентов нет")} hint={list.data?.length ? tr("Выберите другой вид или измените фильтры.") : tr("Они появятся, когда событие совпадёт с опубликованной политикой.")} />}
+          pageSize={PAGE}
+          total={list.data?.total}
+          offset={offset}
+          onOffset={setOffset}
+          empty={<EmptyState title={counts.all ? tr("В этом виде инцидентов нет") : tr("Инцидентов нет")} hint={counts.all ? tr("Выберите другой вид или измените фильтры.") : tr("Они появятся, когда событие совпадёт с опубликованной политикой.")} />}
         />
       </Panel>
       {open && (
