@@ -53,6 +53,12 @@ export function NotificationBell() {
               className={'dlp-row-link' + (item.read ? ' is-read' : '')}
               onClick={() => {
                 setOpen(false);
+                // A person waits at a computer for access to a medium: the request stays unread until it is decided,
+                // and the decision is taken where the requests are.
+                if (item.kind === 'media_request') {
+                  navigate('media');
+                  return;
+                }
                 if (!item.read) void markRead(item.id);
                 navigate('incidents?open=' + item.incident_id);
               }}
@@ -63,7 +69,7 @@ export function NotificationBell() {
                 {relativeTime(item.created_at)}
               </span>
             </button>
-            {!item.read && (
+            {!item.read && item.kind !== 'media_request' && (
               <Tooltip title={tr("Отметить прочитанным")}>
                 <Button type="text" size="small" aria-label={tr("Отметить прочитанным")} icon={<CheckOutlined />} onClick={() => void markRead(item.id)} />
               </Tooltip>

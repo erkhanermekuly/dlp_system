@@ -154,6 +154,37 @@ export function Input({ onChange, ...rest }: InputProps) {
   return <AntInput {...rest} onChange={onChange && ((event) => onChange(event, { value: event.target.value }))} />;
 }
 
+/** The items of a list written in one line and separated by commas; spaces around an item are not part of it. */
+export function splitList(text: string): string[] {
+  return text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
+ * A list typed in one line, separated by commas («ДОМЕН\группа, другая группа»). The text stays as it is typed — a
+ * comma or a space at its end begins the next item or word — and the list it means is handed on at every key. A list
+ * given from outside that the text does not already mean (another record opened) replaces the text.
+ */
+export function ListInput({ value, onChange, ...rest }: Omit<InputProps, 'value' | 'onChange' | 'defaultValue'> & { value: string[]; onChange: (items: string[]) => void }) {
+  const [text, setText] = useState(() => value.join(', '));
+  const meaning = value.join('\n');
+  useEffect(() => {
+    setText((current) => (splitList(current).join('\n') === meaning ? current : meaning.split('\n').filter(Boolean).join(', ')));
+  }, [meaning]);
+  return (
+    <Input
+      {...rest}
+      value={text}
+      onChange={(_, data) => {
+        setText(data.value);
+        onChange(splitList(data.value));
+      }}
+    />
+  );
+}
+
 /** How strong a new password looks (OWASP ASVS 2.1.8): length counts most, then the kinds of characters. */
 export function passwordStrength(value: string, minimum = 12): { score: 0 | 1 | 2 | 3; label: string } {
   const letters = [...value];

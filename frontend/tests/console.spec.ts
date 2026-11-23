@@ -44,8 +44,13 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   const editor = page.getByRole('dialog');
   const policyName = 'UI test ' + Date.now();
   await editor.getByLabel('Название').fill(policyName);
-  // PL-02: the rule is limited to people of groups of the directory
-  await editor.getByLabel('Группы пользователей AD').fill('KAZTBU\\Бухгалтерия, Деканат');
+  // PL-02: the rule is limited to people of groups of the directory. Typed key by key, as a person types: the comma
+  // and the space inside a name of a group stay where they were typed.
+  await editor.getByLabel('Группы пользователей AD').pressSequentially('KAZTBU\\Отдел кадров, Деканат');
+  await expect(editor.getByLabel('Группы пользователей AD')).toHaveValue('KAZTBU\\Отдел кадров, Деканат');
+  await editor.getByLabel('Исключения').pressSequentially('temp, backup');
+  await expect(editor.getByLabel('Исключения')).toHaveValue('temp, backup');
+  await editor.getByLabel('Исключения').fill('');
   await editor.getByLabel('Дата начала действия').waitFor();
   await editor.getByRole('button', { name: 'Тестировать' }).click();
   await expect(editor.getByText('Правило сработало', { exact: true })).toBeVisible();
@@ -58,7 +63,7 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(policyName);
   await expect(page.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('tbody tr').first()).toContainText('действует v1');
-  await expect(page.locator('tbody tr').first()).toContainText('группы AD: KAZTBU\\Бухгалтерия, Деканат');
+  await expect(page.locator('tbody tr').first()).toContainText('группы AD: KAZTBU\\Отдел кадров, Деканат');
   await page.locator('tbody tr').first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'В архив' }).click();
   await page.getByRole('button', { name: 'Перенести в архив' }).click();

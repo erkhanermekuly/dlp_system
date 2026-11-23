@@ -138,7 +138,7 @@ function AlertList() {
         flush
         title={tr("Тревоги")}
         count={list.data?.total}
-        description={tr("Последняя проверка условий: {0}", list.data?.last_check ? formatDateTime(list.data.last_check) : 'ещё не выполнялась')}
+        description={tr("Последняя проверка условий: {0}", list.data?.last_check ? formatDateTime(list.data.last_check) : tr("ещё не выполнялась"))}
         actions={
           <Filters>
             <FilterSelect aria-label={tr("Состояние тревоги")} value={status} onChange={(_, data) => setStatus(data.value)}>

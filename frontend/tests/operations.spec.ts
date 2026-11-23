@@ -17,7 +17,18 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   const identity = await enrollment.json();
   const sent = await page.request.post('/api/v1/agents/events:batch', {
     headers: { Authorization: 'Bearer ' + identity.agent_token },
-    data: { events: [{ event_id: randomUUID(), event_type: 'agent.queue_overflow', occurred_at: new Date().toISOString(), details: { dropped_total: 42, synthetic: true } }] },
+    data: {
+      events: [
+        { event_id: randomUUID(), event_type: 'agent.queue_overflow', occurred_at: new Date().toISOString(), details: { dropped_total: 42, synthetic: true } },
+        // The person at the synthetic computer asks for access to a medium the agent took away.
+        {
+          event_id: randomUUID(),
+          event_type: 'usb.access_requested',
+          occurred_at: new Date().toISOString(),
+          details: { path: 'E:\\', device_type: 'removable_storage', removable: true, serial: 'UI-STICK-' + suffix, model: 'Synthetic UDisk', transport: 'usb', enforcement_status: 'audit' },
+        },
+      ],
+    },
   });
   expect(sent.ok()).toBe(true);
 
@@ -78,6 +89,15 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   // Notifications centre
   await open(page, 'Уведомления');
   await expect(page.getByRole('heading', { name: 'Центр уведомлений' })).toBeVisible();
+
+  // The bell: the request for a medium leads to where it is decided, and asks nothing of the notifications
+  await page.locator('.dlp-bell button').click();
+  const asked = page.locator('.dlp-flyout').getByRole('button', { name: new RegExp('Запрошен доступ к съёмному носителю: компьютер ' + hostname) });
+  await expect(asked).toBeVisible();
+  await expect(page.locator('.dlp-flyout-row').filter({ hasText: hostname }).getByRole('button', { name: 'Отметить прочитанным' })).toHaveCount(0);
+  await asked.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Съёмные носители', exact: true })).toBeVisible();
+  await expect(page.locator('.ant-notification-notice-error')).toHaveCount(0);
 
   // Registration of the synthetic computer is revoked from its card
   await open(page, 'Устройства');

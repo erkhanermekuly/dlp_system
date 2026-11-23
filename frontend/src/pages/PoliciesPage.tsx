@@ -53,6 +53,7 @@ import {
   Checkbox,
   Field,
   Input,
+  ListInput,
   MultiSelect,
   Select,
   Text,
@@ -91,12 +92,6 @@ const blank: Row = {
   effective_from: '',
   notify_user: false,
 };
-
-const split = (text: string) =>
-  text
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
 
 function scope(policy: Row): string {
   const parts = [
@@ -385,10 +380,10 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                 <Input value={policy.group} list="policy-groups" placeholder={tr("Все группы")} onChange={(_, data) => set('group', data.value)} />
               </Field>
               <Field label={tr("Группы пользователей AD")} hint={tr("Через запятую: «ДОМЕН\\группа» или «группа». Правило действует, пока за компьютером работает человек из одной из групп; агент сообщает группы при каждом выходе на связь.")}>
-                <Input value={(policy.ad_groups ?? []).join(', ')} placeholder={tr("Все пользователи")} onChange={(_, data) => set('ad_groups', split(data.value))} />
+                <ListInput value={policy.ad_groups ?? []} placeholder={tr("Все пользователи")} onChange={(items) => set('ad_groups', items)} />
               </Field>
               <Field label={tr("Устройства: UUID через запятую")} hint={tr("Режим Block требует явный список испытанных устройств.")}>
-                <Input value={(policy.endpoint_ids ?? []).join(', ')} onChange={(_, data) => set('endpoint_ids', split(data.value))} />
+                <ListInput value={policy.endpoint_ids ?? []} onChange={(items) => set('endpoint_ids', items)} />
               </Field>
               {policy.channel === 'web' && (
                 <Field label={tr("Сайты")} hint={tr("Пусто — все сайты. Категория или домен: правило действует на этих сайтах и их поддоменах. Правило для ИИ-сервиса действует и на его настольное приложение (ChatGPT, Claude, Copilot): агент проверяет буфер обмена.")}>
@@ -407,7 +402,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                 </Field>
               )}
               <Field label={tr("Исключения")} hint={tr("Подстроки пути, имени файла, домена или серийного номера через запятую.")}>
-                <Input value={(policy.exceptions ?? []).join(', ')} onChange={(_, data) => set('exceptions', split(data.value))} />
+                <ListInput value={policy.exceptions ?? []} onChange={(items) => set('exceptions', items)} />
               </Field>
               <Field label={tr("Дата начала действия")} hint={tr("Пусто — сразу после публикации.")}>
                 <Input type="datetime-local" value={isoToLocal(policy.effective_from ?? '')} onChange={(_, data) => set('effective_from', localToIso(data.value))} />

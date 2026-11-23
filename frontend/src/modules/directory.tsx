@@ -43,7 +43,7 @@ export function DirectoryTab() {
       <Note>
         {tr("Каталог нужен для сверки компьютеров домена с агентами, инцидента о пропавшем агенте работающего компьютера и перечня привилегированных учётных записей из групп. Вход в консоль доменной учётной записью не используется.")}
       </Note>
-      <ErrorBar message={settings.error ?? result.error} onRetry={() => void (settings.reload(), result.reload())} />
+      <ErrorBar message={settings.error || result.error} onRetry={() => void (settings.reload(), result.reload())} />
       {!data && !settings.error && <Busy />}
       {data && (
         <Panel title={tr("Подключение")}>

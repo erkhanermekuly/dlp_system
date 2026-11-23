@@ -437,7 +437,7 @@ function Access() {
   const term = <TermField />;
   return (
     <Stack>
-      <ErrorBar message={requests.error ?? grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
+      <ErrorBar message={requests.error || grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
       <Note>
         
         {tr("Съёмные носители закрыты по умолчанию: агент извлекает носитель, не разрешённый на компьютере, и предлагает человеку запросить доступ. Доступ открывается для одного носителя на одном компьютере на срок. Файлы, которые записывают на открытый носитель, по-прежнему проверяются: документ с ИИН, ключом ЭЦП, номером карты или счётом на носителе не останется.")}

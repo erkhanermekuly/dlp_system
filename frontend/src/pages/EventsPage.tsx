@@ -96,9 +96,17 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
   );
 }
 
-/** A day of a date field as the bounds of the stored moments (UTC). */
-const dayStart = (day: string) => (day ? day + 'T00:00:00.000000+00:00' : '');
-const dayEnd = (day: string) => (day ? day + 'T23:59:59.999999+00:00' : '');
+/** A moment in the form the server stores it (UTC, microseconds): the bounds are compared with stored moments as text. */
+const stamp = (moment: Date) => moment.toISOString().replace('Z', '000+00:00');
+/** Midnight at the start of a day of a date field, in the time zone of the browser — the one the list shows times in. */
+const midnight = (day: string, after = 0) => {
+  const moment = new Date(day + 'T00:00:00');
+  moment.setDate(moment.getDate() + after);
+  return moment;
+};
+/** A day of a date field as the bounds of the stored moments: from its first to its last microsecond, local time. */
+const dayStart = (day: string) => (day ? stamp(midnight(day)) : '');
+const dayEnd = (day: string) => (day ? stamp(new Date(midnight(day, 1).getTime() - 1)).replace(/\.\d{6}\+/, '.999999+') : '');
 const hashShape = /^[0-9a-fA-F]{8,64}$/;
 
 export function EventsPage() {
