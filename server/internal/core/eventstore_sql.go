@@ -53,6 +53,17 @@ func likeEscape(text string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text)
 }
 
+// accountCondition is the condition that the stored user name of an event is the account `name` (already in the form
+// of AccountName) in any of the forms AccountName reads as that account: the bare name, DOMAIN\name, path/name, and
+// name@domain alone or after a domain or a path. The name before the at sign starts the user name or follows a
+// separator: «ivanov» is not «a.ivanov@kaztbu.edu.kz», whose account is «a.ivanov».
+func accountCondition(name string) (string, []any) {
+	escaped := likeEscape(name)
+	return `(lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!'` +
+			` OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!')`,
+		[]any{name, `%\` + escaped, "%/" + escaped, escaped + "@%", `%\` + escaped + "@%", "%/" + escaped + "@%"}
+}
+
 // where builds the condition of a query.
 func (SQLEvents) where(q EventQuery) (string, []any) {
 	var conditions []string
@@ -80,19 +91,17 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		add("("+strings.Join(parts, " OR ")+")", values...)
 	}
 	if name := AccountName(q.Username); name != "" {
-		// DOMAIN\user, user@domain and the bare name are the same account (as AccountName reads them).
-		escaped := likeEscape(name)
-		add(`(lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!')`,
-			name, `%\`+escaped, "%/"+escaped, "%"+escaped+"@%")
+		condition, values := accountCondition(name)
+		add(condition, values...)
 	}
 	if len(q.Hidden) > 0 {
-		// The same four forms of an account as the user filter above, for each restricted account.
+		// The same forms of an account as the user filter above, for each restricted account.
 		var forms []string
 		var values []any
 		for _, name := range q.Hidden {
-			escaped := likeEscape(name)
-			forms = append(forms, `lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!'`)
-			values = append(values, name, `%\`+escaped, "%/"+escaped, "%"+escaped+"@%")
+			form, more := accountCondition(name)
+			forms = append(forms, form)
+			values = append(values, more...)
 		}
 		condition := "NOT (" + strings.Join(forms, " OR ") + ")"
 		if len(q.Shown) > 0 {

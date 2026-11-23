@@ -194,6 +194,55 @@ func TestSQLEventStore(t *testing.T) {
 	}
 }
 
+// TestAccountFilterMeansOneAccount: the user filter and the hiding of a restricted account (DT-05) find exactly the
+// events whose user name AccountName reads as that account, whatever form the name was stored in.
+func TestAccountFilterMeansOneAccount(t *testing.T) {
+	db := scratchDB(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
+	names := []string{`KAZTBU\Ivanov`, "ivanov@kaztbu.edu.kz", "a.ivanov@kaztbu.edu.kz", "petrivanov@kaztbu.edu.kz", `KAZTBU\a.ivanov`, "ivanov",
+		`KAZTBU\ivanov@kaztbu.edu.kz`, "s.ivanov", "PC-07/ivanov@kaztbu.edu.kz", "PC-07/s.ivanov", "ivanov_admin", "ivanov2@kaztbu.edu.kz"}
+	var events []*Event
+	for n, name := range names {
+		events = append(events, &Event{ID: "e" + string(rune('a'+n)), EndpointID: "pc-1", EventType: "usb.file_written",
+			OccurredAt: Stamp(time.Date(2026, 11, 10, 9, n, 0, 0, time.UTC)), ReceivedAt: Stamp(time.Date(2026, 11, 10, 9, n, 0, 0, time.UTC)),
+			Username: name, Severity: "low", Outcome: "audit", Details: ToJSON(M{}), Matches: ToJSON([]M{})})
+	}
+	store := Events()
+	if err := store.Add(tx, events...); err != nil {
+		t.Fatal(err)
+	}
+	found := func(q EventQuery) map[string]bool {
+		t.Helper()
+		rows, err := store.Find(tx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, event := range rows {
+			out[event.Username] = true
+		}
+		return out
+	}
+	for _, name := range names {
+		account := AccountName(name)
+		shown, hidden := found(EventQuery{Username: name}), found(EventQuery{Hidden: []string{account}})
+		for _, other := range names {
+			same := AccountName(other) == account
+			if shown[other] != same {
+				t.Errorf("filter by %q (account %q): %q found=%v, its account is %q", name, account, other, shown[other], AccountName(other))
+			}
+			if hidden[other] == same {
+				t.Errorf("hiding %q: %q visible=%v, its account is %q", account, other, hidden[other], AccountName(other))
+			}
+		}
+	}
+}
+
 func TestFileHashInput(t *testing.T) {
 	for value, want := range map[string]bool{"9f86d081": true, "9F86D081884C": true, "9f86d08": false, "zz86d081": false, strings.Repeat("a", 65): false} {
 		if IsFileHash(value) != want {
