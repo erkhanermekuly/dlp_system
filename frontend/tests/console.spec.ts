@@ -12,6 +12,11 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await expect(page.getByRole('heading', { name: 'Часто срабатывающие политики' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Последние административные действия' })).toBeVisible();
   await expect(page.locator('tbody tr').first()).toBeVisible();
+  // The badge of the incidents is the number of open incidents the server counts, not that of one page of the list
+  const openIncidents = Number((await (await page.request.get('/api/v1/incidents?view=open&limit=1')).json()).total);
+  const badge = page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Инциденты', exact: true }).locator('.dlp-nav-count');
+  if (openIncidents > 0) await expect(badge).toHaveText(String(openIncidents));
+  else await expect(badge).toHaveCount(0);
   await capture(page, 'overview');
 
   // A tooltip appears over the page and leaves the page visible

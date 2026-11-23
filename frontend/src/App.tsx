@@ -4,7 +4,7 @@ import { Alert, App as AntApp, Button, ConfigProvider, Spin, theme as antdTheme 
 import ruRU from 'antd/locale/ru_RU';
 import kkKZ from 'antd/locale/kk_KZ';
 import enUS from 'antd/locale/en_US';
-import { api, type Row } from './services/api';
+import { api, query, type Row } from './services/api';
 import { beforeSigningOut, clearRouteParams, useHashRoute, useStored } from './services/hooks';
 import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
@@ -148,7 +148,8 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     const holds = (permission: string) => Boolean(me.permissions?.includes(permission));
     const background = { background: true };
     if (holds('read'))
-      Promise.all([api<Row[]>('/incidents', 'GET', undefined, background), api<Row[]>('/notifications', 'GET', undefined, background)])
+      // The open incidents are counted by the server: a list of the newest would miss the older open ones.
+      Promise.all([api<Row>('/incidents' + query({ view: 'open', limit: 1 }), 'GET', undefined, background), api<Row[]>('/notifications', 'GET', undefined, background)])
         .then(([incidents, notifications]) => {
           const requests = notifications.filter((notification) => notification.kind === 'media_request');
           // Somebody is waiting at a computer: say so at once, wherever in the console the officer is.
@@ -157,7 +158,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
           toldRequests.current = new Set(requests.map((request) => String(request.id)));
           setCounters((now) => ({
             ...now,
-            openIncidents: incidents.filter((incident) => !['closed', 'false_positive'].includes(incident.status)).length,
+            openIncidents: Number(incidents.total ?? 0),
             unread: notifications.filter((notification) => !notification.read).length,
             media: requests.length,
           }));
