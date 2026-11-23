@@ -3,7 +3,6 @@ package operations
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
 	"sort"
 
 	"universitydlp/internal/core"
@@ -228,12 +227,10 @@ func readinessView(c *core.Ctx) (any, error) { return readiness(c) }
 // readinessDownload hands out the snapshot together with its signature, so that a copy kept elsewhere
 // can later be checked for changes (readinessVerify).
 func readinessDownload(c *core.Ctx) (any, error) {
-	auditor, err := core.Can(c.Tx, c.User, "audit")
-	if err != nil {
+	// The snapshot is the view of «Покрытие защиты» (audit) taken out of the system (export, the right of the
+	// route): both are needed, as the console shows the button only to whom holds both.
+	if err := c.Require("audit"); err != nil {
 		return nil, err
-	}
-	if !auditor {
-		return nil, core.Fail(http.StatusForbidden, "")
 	}
 	snapshot, err := readiness(c)
 	if err != nil {

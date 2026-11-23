@@ -249,6 +249,16 @@ func CurrentUser(c *Ctx) (*User, error) {
 
 // Authorize checks that the account is safe to use and holds the permission.
 func Authorize(c *Ctx, user *User, permission string) error {
+	if user.Source == "api" {
+		// The token of an external system holds exactly the rights it was given (IG-03); it has no MFA and no
+		// password of its own. A handler that asks for a second right refuses with the name of that right.
+		for _, granted := range user.APIPermissions {
+			if granted == permission {
+				return nil
+			}
+		}
+		return Fail(http.StatusForbidden, "У токена API нет права «"+permission+"»")
+	}
 	roles, permissions, err := Effective(c.Tx, user)
 	if err != nil {
 		return err

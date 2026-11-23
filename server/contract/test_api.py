@@ -86,3 +86,22 @@ def test_api_tokens_of_external_systems(client):
     assert httpx.get(base + "/api/v1/events", headers=bearer).status_code == 401
     assert httpx.get(base + "/api/v1/events", headers={"Authorization": "Bearer dlpapi_wrong"}).status_code == 401
     assert any(row["action"] == "api_token.revoked" for row in client.get("/api/v1/audit-log", params={"q": "api_token"}).json())
+
+
+def test_a_route_that_needs_two_rights_names_the_missing_one_to_a_token(client):
+    """The verifiable coverage report is the view of the auditor (audit) taken out of the system (export): a token
+    with only one of the two is refused with the name of the other, a token with both receives the signed report."""
+    base = harness.start()
+
+    def bearer(*permissions):
+        made = client.post("/api/v1/api-tokens", json={"name": "Coverage " + "+".join(permissions), "permissions": list(permissions)})
+        assert made.status_code == 201, made.text
+        return {"Authorization": "Bearer " + made.json()["token"]}
+
+    only_export = httpx.get(base + "/api/v1/operations/readiness/download", headers=bearer("export"))
+    assert only_export.status_code == 403 and "audit" in only_export.json()["detail"], only_export.text
+    only_audit = httpx.get(base + "/api/v1/operations/readiness/download", headers=bearer("audit"))
+    assert only_audit.status_code == 403 and "export" in only_audit.json()["detail"], only_audit.text
+    both = httpx.get(base + "/api/v1/operations/readiness/download", headers=bearer("audit", "export"))
+    assert both.status_code == 200, both.text
+    assert both.json()["report"]["schema"] == "university-dlp.readiness.v1"
