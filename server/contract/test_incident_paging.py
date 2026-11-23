@@ -36,12 +36,17 @@ def test_the_views_of_the_incident_list_are_paged_and_counted_by_the_server(clie
         assert int(legacy.headers["X-Total-Count"]) >= 521
         assert old["id"] not in [row["id"] for row in legacy.json()]
 
-        # The view of open incidents finds the old one; the counts are those of the database.
+        # The pages of the view of open incidents hold the old one (the oldest, so on the last page when other scenarios
+        # left open incidents of their own); the counts are those of the database.
         page = client.get("/api/v1/incidents", params={"view": "open", "limit": 50}).json()
-        assert old["id"] in [row["id"] for row in page["items"]], page["counts"]
         assert page["total"] == page["counts"]["open"] and page["counts"]["all"] >= 521 and page["limit"] == 50
-        assert all(row["status"] not in ("closed", "false_positive") for row in page["items"])
         assert page["counts"]["unassigned"] <= page["counts"]["open"] and page["counts"]["mine"] <= page["counts"]["open"]
+        opened = []
+        for offset in range(0, page["counts"]["open"], 50):
+            items = client.get("/api/v1/incidents", params={"view": "open", "limit": 50, "offset": offset}).json()["items"]
+            assert all(row["status"] not in ("closed", "false_positive") for row in items)
+            opened += [row["id"] for row in items]
+        assert old["id"] in opened and len(opened) == len(set(opened)) == page["counts"]["open"], page["counts"]
 
         # The pages of all incidents follow one another without a gap or a repeat.
         seen = []
