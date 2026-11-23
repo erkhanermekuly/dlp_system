@@ -23,6 +23,12 @@ def events_of(client, account):
     return {e["id"] for e in (found["items"] if isinstance(found, dict) else found)}
 
 
+def investigated(client, department):
+    """The closed incidents the operational report lists, and how many incidents of the department it counts."""
+    report = client.get("/api/v1/reports/operational", params={"days": 1}).json()
+    return {r["number"] for r in report["investigations"]["results"]}, report["incidents_by_department"].get(department, 0)
+
+
 def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client):
     department = "DT05 " + uuid4().hex[:6]
     _, headers, _ = make_agent(client, department=department)
@@ -56,6 +62,9 @@ def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client)
         assert third in events_of(client, other)
         assert closed["id"] not in {i["id"] for i in client.get("/api/v1/incidents").json()}
         assert all(i["status"] not in ("closed", "false_positive") for i in open_incident)
+        # The operational report leaves the closed incident out as the list does: its row of results and its count.
+        results, counted = investigated(client, department)
+        assert closed["number"] not in results
 
         assert client.post(f"/api/v1/processing-restrictions/{restriction['id']}/lift", json={"reason": "x"}).status_code == 422
         r = client.post(f"/api/v1/processing-restrictions/{restriction['id']}/lift", json={"reason": "Заявление отозвано"})
@@ -63,6 +72,8 @@ def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client)
         assert audited("privacy.lifted", restriction["id"]) == 1
         assert first in events_of(client, person)
         assert closed["id"] in {i["id"] for i in client.get("/api/v1/incidents").json()}
+        results, lifted = investigated(client, department)
+        assert closed["number"] in results and lifted == counted + 1
         listed = client.get("/api/v1/processing-restrictions").json()
         assert any(r["id"] == restriction["id"] and r["lift_reason"] == "Заявление отозвано" for r in listed)
     finally:

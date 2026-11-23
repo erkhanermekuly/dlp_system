@@ -45,5 +45,8 @@
   approval_pending, failed, not_inspected; `blocked` — только подтверждённая механизмом блокировка.
 - Инциденты: `GET /api/v1/incidents`, `GET /api/v1/incidents/{incident_id}`, действие —
   `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`).
-- Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`).
+- Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`). Файл
+  событий или инцидентов содержит не больше 10 000 самых новых строк (PDF событий — 2000); если подходящих больше,
+  последняя строка файла говорит, сколько из скольких выгружено. Заголовок ответа CSV `X-Total-Count` — число всех
+  подходящих строк.
 - Поток в SIEM без опроса — получатели «Пользователи и роли → Внешние системы» (syslog CEF/JSON, веб-хук, Telegram).

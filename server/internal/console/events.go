@@ -538,7 +538,8 @@ func summary(c *core.Ctx) (any, error) {
 	}, nil
 }
 
-// exportEvents serves the filtered events as CSV or PDF (UI-05); the download is written to the audit log.
+// exportEvents serves the filtered events as CSV or PDF (UI-05); the download is written to the audit log. A file holds
+// the newest events, at most 10 000 (a PDF 2000), and says so when more of them matched (core.ExportCut).
 func exportEvents(format string) core.Handler {
 	return func(c *core.Ctx) (any, error) {
 		q, err := eventFilter(c)
@@ -553,6 +554,12 @@ func exportEvents(format string) core.Handler {
 		if err != nil {
 			return nil, err
 		}
+		total := int64(len(rows))
+		if len(rows) == q.Limit {
+			if total, err = core.Events().Count(c.Tx, q); err != nil {
+				return nil, err
+			}
+		}
 		devices, err := core.EventDevices(c.Tx, rows)
 		if err != nil {
 			return nil, err
@@ -564,14 +571,17 @@ func exportEvents(format string) core.Handler {
 				core.EnforcementStatus(&row)})
 		}
 		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат", "enforcement_status"}
-		if err := c.Audit(c.User.Username, "report.exported", "events."+format, core.M{"rows": len(rows)}); err != nil {
+		if err := c.Audit(c.User.Username, "report.exported", "events."+format, core.M{"rows": len(rows), "total": total}); err != nil {
 			return nil, err
 		}
 		if format == "csv" {
-			return core.CSV("events.csv", header, lines), nil
+			return core.CutCSV("events.csv", header, lines, total), nil
 		}
-		doc := pdfdoc.New("События", "строк: "+itoa(len(lines)), true)
+		doc := pdfdoc.New("События", core.ExportRows(len(lines), total), true)
 		doc.Table(header, []float64{2.2, 1.5, 1.1, 1.2, 1.2, 1.4, 0.8, 0.9, 1}, lines)
+		if note := core.ExportCut(len(lines), total); note != "" {
+			doc.Paragraph(note)
+		}
 		data, err := doc.Bytes()
 		if err != nil {
 			return nil, err

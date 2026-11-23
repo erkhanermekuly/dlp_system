@@ -165,12 +165,18 @@ func operational(c *core.Ctx) (any, error) {
 		}
 	}
 
-	// Investigation outcomes come from the action log of the incidents.
+	// Investigation outcomes come from the action log of the incidents. The closed incidents of a person under a
+	// restriction of processing (DT-05) leave the report as they leave the list and the exports of incidents.
 	where, args := "WHERE i.created_at>=?", []any{cutoff}
 	if limited {
 		where += " AND x.department=?"
 		args = append(args, department)
 	}
+	restricted, restrictedArgs, err := core.RestrictedIncidents(t, "i")
+	if err != nil {
+		return nil, err
+	}
+	where, args = where+restricted, append(args, restrictedArgs...)
 	incidents, err := core.Select[incidentRow](t, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id "+where, args...)
 	if err != nil {
 		return nil, err
@@ -370,12 +376,14 @@ func adminActions(t *core.Tx, cutoff string) ([]core.M, error) {
 	return out, nil
 }
 
-// table is an export: its title, columns with their widths in the PDF, and rows (UI-05: CSV and PDF).
+// table is an export: its title, columns with their widths in the PDF, and rows (UI-05: CSV and PDF). total is how many
+// rows matched, more than the rows when the export holds only the newest of them.
 type table struct {
 	name, title string
 	header      []string
 	widths      []float64
 	rows        [][]string
+	total       int64
 }
 
 // exported serves a table as CSV or PDF; the download is written to the audit log either way.
@@ -385,15 +393,19 @@ func exported(build func(c *core.Ctx) (*table, error), format string) core.Handl
 		if err != nil {
 			return nil, err
 		}
+		total := max(out.total, int64(len(out.rows)))
 		file := out.name + "." + format
-		if err := c.Audit(c.User.Username, "report.exported", file, core.M{"rows": len(out.rows)}); err != nil {
+		if err := c.Audit(c.User.Username, "report.exported", file, core.M{"rows": len(out.rows), "total": total}); err != nil {
 			return nil, err
 		}
 		if format == "csv" {
-			return core.CSV(file, out.header, out.rows), nil
+			return core.CutCSV(file, out.header, out.rows, total), nil
 		}
-		doc := pdfdoc.New(out.title, "строк: "+strconv.Itoa(len(out.rows)), true)
+		doc := pdfdoc.New(out.title, core.ExportRows(len(out.rows), total), true)
 		doc.Table(out.header, out.widths, out.rows)
+		if note := core.ExportCut(len(out.rows), total); note != "" {
+			doc.Paragraph(note)
+		}
 		data, err := doc.Bytes()
 		if err != nil {
 			return nil, err
@@ -427,9 +439,17 @@ func incidentTable(c *core.Ctx) (*table, error) {
 		return nil, err
 	}
 	where, args = where+restricted, append(args, restrictedArgs...)
-	rows, err := core.Select[incidentRow](t, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id "+where+" ORDER BY i.created_at DESC LIMIT 10000", args...)
+	const most = 10000
+	from := " FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id " + where
+	rows, err := core.Select[incidentRow](t, "SELECT "+incidentColumns+from+" ORDER BY i.created_at DESC LIMIT "+strconv.Itoa(most), args...)
 	if err != nil {
 		return nil, err
+	}
+	total := int64(len(rows))
+	if len(rows) == most {
+		if total, err = core.Scalar[int64](t, "SELECT count(*)"+from, args...); err != nil {
+			return nil, err
+		}
 	}
 	policies, err := core.Select[core.Policy](t, "SELECT id, name FROM policies")
 	if err != nil {
@@ -449,7 +469,7 @@ func incidentTable(c *core.Ctx) (*table, error) {
 			row.Assignee, row.Resolution, strconv.Itoa(len(row.EventIDs.List())), row.UpdatedAt})
 	}
 	return &table{name: "incidents", title: "Инциденты", header: []string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус",
-		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, widths: []float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, rows: lines}, nil
+		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, widths: []float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, rows: lines, total: total}, nil
 }
 
 func endpointTable(c *core.Ctx) (*table, error) {
@@ -519,8 +539,13 @@ func operationalPDF(c *core.Ctx) (any, error) {
 	}
 	doc := pdfdoc.New("Операционный отчёт", fmt.Sprintf("%v · за %v дн.", report["scope"], report["days"]), true)
 	investigations := report["investigations"].(core.M)
+	// No incident closed in the period: there is no average, and Fields prints «—» for the empty value.
+	average := ""
+	if value, closed := investigations["average_hours_to_close"].(hours); closed {
+		average = strconv.FormatFloat(float64(value), 'f', 1, 64)
+	}
 	doc.Fields([][2]string{{"Инцидентов за период", strconv.Itoa(investigations["total"].(int))},
-		{"Среднее время до закрытия, ч", fmt.Sprint(investigations["average_hours_to_close"])}, {"Примечание", fmt.Sprint(report["note"])}})
+		{"Среднее время до закрытия, ч", average}, {"Примечание", fmt.Sprint(report["note"])}})
 	doc.Heading("События по дням")
 	dayRows := [][]string{}
 	for _, day := range report["events_by_day"].([]core.M) {
