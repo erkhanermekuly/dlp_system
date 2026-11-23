@@ -12,11 +12,19 @@ import (
 )
 
 // eventFilter reads the search of the event list and its exports (UI-03): text, user, computer, department,
-// channel, policy, severity, period and file hash.
+// channel, policy, severity, period and file hash. The period is two moments with their time zone: the console sends
+// the local midnights of the days chosen.
 func eventFilter(c *core.Ctx) (core.EventQuery, error) {
 	q := core.EventQuery{
 		Severity: c.Query("severity"), Channel: core.Truncate(c.Query("channel"), 20), Username: core.Truncate(c.Query("username"), 200),
-		Policy: core.Truncate(c.Query("policy_id"), 64), OccurredFrom: c.Query("since"), OccurredUntil: c.Query("until"),
+		Policy: core.Truncate(c.Query("policy_id"), 64),
+	}
+	var err error
+	if q.OccurredFrom, err = c.QueryMoment("since"); err != nil {
+		return q, err
+	}
+	if q.OccurredUntil, err = c.QueryMoment("until"); err != nil {
+		return q, err
 	}
 	if text := core.Truncate(c.Query("q"), 200); text != "" {
 		q.Text = text
@@ -198,7 +206,21 @@ func incidentWithDevice(c *core.Ctx, where string, args ...any) (*incidentRow, e
 	return core.Get[incidentRow](c.Tx, "SELECT "+incidentColumns+" FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id WHERE "+where, args...)
 }
 
+// incidentEventsPage is how many events of an incident its card holds: an incident of a whole folder copied to a stick
+// gathers tens of thousands within its hour.
+const incidentEventsPage = 500
+
+// incidentDetail is an incident with its events, the newest first: a page of them (events_offset, events_limit; the
+// newest 500 by default) and how many there are in all (events_total).
 func incidentDetail(c *core.Ctx) (any, error) {
+	offset, err := c.QueryInt("events_offset", 0)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := c.QueryInt("events_limit", incidentEventsPage)
+	if err != nil {
+		return nil, err
+	}
 	row, err := incidentWithDevice(c, "i.id=?", c.Param("incident_id"))
 	if err != nil {
 		return nil, err
@@ -206,19 +228,22 @@ func incidentDetail(c *core.Ctx) (any, error) {
 	if row == nil {
 		return nil, core.NotFound()
 	}
-	ids := row.EventIDs.Strings()
-	events := []core.Event{}
-	if len(ids) > 0 {
-		if events, err = core.Events().Find(c.Tx, core.EventQuery{IDs: ids}); err != nil {
-			return nil, err
-		}
+	linked := core.EventQuery{Incident: row.ID}
+	total, err := core.Events().Count(c.Tx, linked)
+	if err != nil {
+		return nil, err
+	}
+	linked.Limit, linked.Offset = min(max(limit, 1), incidentEventsPage), max(offset, 0)
+	events, err := core.Events().Find(c.Tx, linked)
+	if err != nil {
+		return nil, err
 	}
 	items := []core.M{}
 	for i := range events {
 		items = append(items, core.EventJSON(&events[i], row.Hostname, row.Department))
 	}
 	out := core.IncidentJSON(&row.Incident, row.Hostname, row.Department)
-	out["events"] = items
+	out["events"], out["events_total"] = items, total
 	return out, nil
 }
 

@@ -41,10 +41,14 @@
 
 - События: `GET /api/v1/events` — поиск по тексту `q`, пользователю `username`, компьютеру `endpoint_id`, подразделению
   `department`, каналу `channel`, политике `policy_id`, критичности `severity`, периоду `since`/`until`, хешу файла
-  `hash`; `limit` (до 500) и `offset`. Поле `enforcement_status` каждого события — одно из audit, allowed, blocked,
-  approval_pending, failed, not_inspected; `blocked` — только подтверждённая механизмом блокировка.
+  `hash`; `limit` (до 500) и `offset`. Границы периода — моменты ISO 8601 с часовым поясом
+  (`2026-11-20T00:00:00+05:00`, `…Z`), обе включаются; значение без пояса — ответ 422. Пользователь `username`
+  находится в любом написании: `KAZTBU\Айгерим`, `айгерим@kaztbu.edu.kz` и `Айгерим` — одна учётная запись. Поле
+  `enforcement_status` каждого события — одно из audit, allowed, blocked, approval_pending, failed, not_inspected;
+  `blocked` — только подтверждённая механизмом блокировка.
 - Инциденты: `GET /api/v1/incidents`, `GET /api/v1/incidents/{incident_id}`, действие —
-  `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`).
+  `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`). Карточка инцидента содержит его события, самые
+  новые первыми: страницу `events` (`events_limit` до 500, по умолчанию 500; `events_offset`) и их число `events_total`.
 - Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`). Файл
   событий или инцидентов содержит не больше 10 000 самых новых строк (PDF событий — 2000); если подходящих больше,
   последняя строка файла говорит, сколько из скольких выгружено. Заголовок ответа CSV `X-Total-Count` — число всех

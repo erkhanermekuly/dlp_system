@@ -66,6 +66,8 @@ var schemas = M{
 			"assignee": M{"type": "string"}, "created_at": M{"type": "string"}, "updated_at": M{"type": "string"}, "resolution": M{"type": "string"},
 			"event_ids": M{"type": "array", "items": M{"type": "string"}}, "history": M{"type": "array", "items": M{"type": "object"}},
 			"hostname": M{"type": "string"}, "department": M{"type": "string"}, "username": M{"type": "string"},
+			// The card of one incident: a page of its events, the newest first (events_offset, events_limit), and their number.
+			"events": M{"type": "array", "items": M{"$ref": "#/components/schemas/Event"}}, "events_total": M{"type": "integer"},
 		}},
 	"EventBatch": M{"type": "object", "required": []string{"events"}, "properties": M{
 		"events": M{"type": "array", "minItems": 1, "maxItems": 100, "items": M{"type": "object", "required": []string{"event_id", "event_type", "occurred_at"},

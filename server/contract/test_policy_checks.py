@@ -75,6 +75,38 @@ def test_policy_on_a_set_of_documents(client):
     assert client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}).status_code == 422
 
 
+def test_web_rules_on_a_set_of_documents(client):
+    """PL-06 for the rules of the browser: the documents are taken as sent to a site of the rule, by the event the agent
+    sends for them (web.upload). A rule limited to sites (the ready-made «Персональные данные в ИИ-сервисах») and a rule
+    on «content not inspected» (an encrypted archive sent through the browser) matched no document at all."""
+    import json
+    from pathlib import Path
+
+    samples = Path(__file__).resolve().parent.parent / "internal" / "inspect" / "testdata"
+
+    def tried(rule, files):
+        answer = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}, files=files)
+        assert answer.status_code == 200, answer.text
+        return {item["filename"]: item["matched"] for item in answer.json()["items"]}
+
+    documents = [("files", ("согласие.txt", "Согласие на обработку персональных данных студента".encode("utf-8"), "text/plain")),
+                 ("files", ("письмо.txt", "Добрый день, совещание в среду.".encode("utf-8"), "text/plain"))]
+    ai = {"name": "Персональные данные в ИИ-сервисах", "channel": "web", "condition": "classifier", "value": "personal_data_marker",
+          "inspect_content": True, "mode": "block", "location": "any", "sites": ["category:ai"]}
+    assert tried(ai, documents) == {"согласие.txt": True, "письмо.txt": False}
+    # A site of the category the rule spares is not the one the test sends to: the content decides.
+    assert tried(ai | {"exceptions": ["aistudio.google.com"]}, documents) == {"согласие.txt": True, "письмо.txt": False}
+    assert tried(ai | {"sites": ["files.example.kz"]}, documents) == {"согласие.txt": True, "письмо.txt": False}
+
+    locked = [("files", ("архив.zip", (samples / "encrypted-zipcrypto.zip").read_bytes(), "application/zip")),
+              ("files", ("письмо.txt", "Добрый день, совещание в среду.".encode("utf-8"), "text/plain"))]
+    encrypted = {"name": "Зашифрованные архивы через браузер", "channel": "web", "condition": "uninspected", "value": "encrypted",
+                 "inspect_content": True, "mode": "block", "location": "any"}
+    assert tried(encrypted, locked) == {"архив.zip": True, "письмо.txt": False}
+    # The same rule for files on media, as before.
+    assert tried(encrypted | {"channel": "file", "location": "removable"}, locked) == {"архив.zip": True, "письмо.txt": False}
+
+
 def test_rule_limited_to_sites_and_categories(client):
     """WB-04: a rule of the channel «web» limited to sites — domains and categories — concerns only those sites; the agent
     gets the categories as domains."""

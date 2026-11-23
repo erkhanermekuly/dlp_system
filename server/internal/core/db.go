@@ -140,6 +140,8 @@ type Tx struct {
 	points int
 	// committed runs once the transaction is durable (OnCommit).
 	committed []func()
+	// done is the work the transaction does only once (Once).
+	done map[string]bool
 }
 
 func (t *Tx) Dialect() string { return t.db.Dialect }
@@ -165,6 +167,20 @@ func (t *Tx) Rollback() error {
 // OnCommit runs work after the transaction commits, never when it is rolled back (sending a notice about a record
 // that would otherwise not exist).
 func (t *Tx) OnCommit(work func()) { t.committed = append(t.committed, work) }
+
+// Once tells whether the work named by key is still to be done in this transaction and counts it as done from now on:
+// what a batch repeats for every row (the account of a user name of the events) is written once. Work undone by a
+// savepoint is forgotten, so it is done again.
+func (t *Tx) Once(key string) bool {
+	if t.done[key] {
+		return false
+	}
+	if t.done == nil {
+		t.done = map[string]bool{}
+	}
+	t.done[key] = true
+	return true
+}
 
 // ForUpdate is appended to a SELECT that must lock its rows. SQLite already holds the write lock.
 func (t *Tx) ForUpdate() string {
@@ -201,6 +217,7 @@ func (t *Tx) Savepoint(work func() error) error {
 	if err := work(); err != nil {
 		_, _ = t.tx.Exec("ROLLBACK TO SAVEPOINT " + name)
 		_, _ = t.tx.Exec("RELEASE SAVEPOINT " + name)
+		t.done = nil
 		return err
 	}
 	_, err := t.tx.Exec("RELEASE SAVEPOINT " + name)
@@ -503,6 +520,12 @@ func Like(column string, text string, args *[]any) string {
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
+// migrationSteps are the parts of migrations that SQL cannot do, by version. A step runs in the transaction of its
+// migration, after the statements of the file.
+var migrationSteps = map[int]func(t *Tx) error{
+	24: fillEventAccounts, // the accounts of the user names of events stored before (eventstore_sql.go)
+}
+
 type migration struct {
 	version int
 	name    string
@@ -650,6 +673,11 @@ func (d *DB) Migrate() ([]string, error) {
 					continue
 				}
 				if _, err := t.tx.Exec(statement); err != nil {
+					return fmt.Errorf("migration %s: %w", step.name, err)
+				}
+			}
+			if work := migrationSteps[step.version]; work != nil {
+				if err := work(t); err != nil {
 					return fmt.Errorf("migration %s: %w", step.name, err)
 				}
 			}

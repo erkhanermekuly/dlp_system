@@ -28,6 +28,8 @@ PostgreSQL 17 для сети, SQLite для локального запуска
 
 `sessions`, `enrollment_tokens`, `enrollment_receipts`, `user_security`, `user_access_state`, `policy_publications`, `policy_reviews`, `trusted_devices`, `approval_requests`, `integrations`, `settings`, `audit_seals`, `agent_releases`, `enforcement_tests`, `operational_alerts`, `backup_runs`.
 
+`event_accounts` (с миграции 0024) — учётная запись каждого имени пользователя, записанного в событиях: `KAZTBU\Айгерим`, `айгерим@kaztbu.edu.kz` и `Айгерим` — одна запись `айгерим`. По ней фильтр событий «Пользователь» и ограничение обработки (DT-05) находят события в любом написании имени. Регистр букв приводит сервер: SQLite и PostgreSQL с локалью C приводят только латинские буквы. Миграция заполняет таблицу по именам уже сохранённых событий, новые имена сервер добавляет вместе с первым событием.
+
 ## Особый контроль (0.7.0)
 
 Миграция `0002_special_control` добавляет пять таблиц; существующие таблицы не меняются.

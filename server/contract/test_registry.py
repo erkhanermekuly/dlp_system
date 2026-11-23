@@ -99,6 +99,45 @@ def test_exceptions_apply_to_locally_inspected_content(client):
     assert not stored(client, i["endpoint_id"], not_inspected)["matches"]
 
 
+def test_a_local_match_of_an_earlier_version_of_the_same_rule_counts(client):
+    """A laptop offline finds the word under version 1 and keeps the event; meanwhile the officer publishes version 2
+    with another severity. The server cannot see the content: the match the agent made is the only evidence, and it was
+    dropped because it named version 1 — no match, no incident. An earlier version that looked for the same content
+    counts; one that looked for other words does not."""
+    dept = department()
+    i, h, _ = make_agent(client, dept)
+    word = "секретно-" + uuid4().hex[:6]
+    p = publish(client, channel="file", condition="keyword", value=word, inspect_content=True, department=dept, severity="medium", create_incident=True)
+
+    def republish(**change):
+        current = next(x for x in client.get("/api/v1/policies").json() if x["id"] == p["id"])
+        edited = client.put(f"/api/v1/policies/{p['id']}?expected_version={current['version']}", json=current | change)
+        assert edited.status_code == 200, edited.text
+        assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 200
+        return edited.json()["version"]
+
+    def inspected(version):
+        event, _ = send(client, h, "file.inspected", {"path": "C:\\share\\" + uuid4().hex + ".txt", "inspection_status": "inspected",
+                                                       "local_rule_matches": [{"policy_id": p["id"], "version": version}]})
+        return stored(client, i["endpoint_id"], event)
+
+    try:
+        assert republish(severity="high") == 2
+        late = inspected(1)
+        assert [(m["id"], m["version"]) for m in late["matches"]] == [(p["id"], 2)], late["matches"]
+        assert late["severity"] == "high"
+        opened = [x for x in client.get("/api/v1/incidents").json() if x["policy_id"] == p["id"]]
+        assert len(opened) == 1 and late["id"] in opened[0]["event_ids"], opened
+        # Other words from version 3 on: what the agent found under version 2 is no evidence for them.
+        assert republish(value=word + "-иное") == 3
+        assert not inspected(2)["matches"]
+        assert inspected(3)["matches"]
+        # A version the server never published is no evidence either.
+        assert not inspected(9)["matches"]
+    finally:
+        client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "paused"})
+
+
 def test_usb_without_serial_is_not_trusted(client):
     dept = department()
     i, h, _ = make_agent(client, dept)

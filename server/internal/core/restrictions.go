@@ -22,21 +22,14 @@ func RestrictedAccounts(t *Tx) ([]string, error) {
 }
 
 // HideRestricted makes an event query leave out the events of restricted accounts, except those of their open incidents.
+// The event store finds those through the links of the incidents: an open incident may hold more events than one
+// statement may list.
 func HideRestricted(t *Tx, q *EventQuery) error {
 	accounts, err := RestrictedAccounts(t)
 	if err != nil || len(accounts) == 0 {
 		return err
 	}
-	list, args := In(accounts)
-	shown := []string{}
-	raw, err := Column[string](t, "SELECT event_ids FROM incidents WHERE username IN ("+list+") AND status NOT IN ('closed','false_positive')", args...)
-	if err != nil {
-		return err
-	}
-	for _, ids := range raw {
-		shown = append(shown, JSON(ids).Strings()...)
-	}
-	q.Hidden, q.Shown = accounts, shown
+	q.Hidden = accounts
 	return nil
 }
 

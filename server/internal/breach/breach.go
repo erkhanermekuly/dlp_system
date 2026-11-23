@@ -75,12 +75,10 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 	if incident == nil {
 		return nil, nil, core.NotFound()
 	}
-	ids := incident.EventIDs.Strings()
-	events := []core.Event{}
-	if len(ids) > 0 {
-		if events, err = core.Events().Find(c.Tx, core.EventQuery{IDs: ids, Order: core.OldestFirst}); err != nil {
-			return nil, nil, err
-		}
+	// Through the links of the incident: it may hold more events than one statement may list.
+	events, err := core.Events().Find(c.Tx, core.EventQuery{Incident: incident.ID, Order: core.OldestFirst})
+	if err != nil {
+		return nil, nil, err
 	}
 	devices, err := core.EventDevices(c.Tx, events)
 	if err != nil {

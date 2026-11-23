@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,6 @@ func TestSQLEventStore(t *testing.T) {
 		{"types", EventQuery{Types: []string{"web.upload", "file.modified"}}, "e4,e2"},
 		{"receiving order after a cursor", EventQuery{After: &EventCursor{At: day(10, 9), ID: "e1"}, Order: ReceivedOrder, Limit: 2}, "e2,e3"},
 		{"page", EventQuery{Limit: 2, Offset: 1}, "e3,e2"},
-		{"identifiers", EventQuery{IDs: []string{"e3", "e1"}, Order: OldestFirst}, "e1,e3"},
 	}
 	for _, c := range cases {
 		if got := ids(c.query); got != c.want {
@@ -182,6 +182,9 @@ func TestSQLEventStore(t *testing.T) {
 	if _, err := tx.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", "i1", "e3"); err != nil {
 		t.Fatal(err)
 	}
+	if got := ids(EventQuery{Incident: "i1"}); got != "e3" {
+		t.Errorf("the events of an incident: %q", got)
+	}
 	cutoff := day(14, 0)
 	if expired, err := store.Expired(tx, cutoff); err != nil || expired != 2 {
 		t.Errorf("expired: %d %v", expired, err)
@@ -195,7 +198,9 @@ func TestSQLEventStore(t *testing.T) {
 }
 
 // TestAccountFilterMeansOneAccount: the user filter and the hiding of a restricted account (DT-05) find exactly the
-// events whose user name AccountName reads as that account, whatever form the name was stored in.
+// events whose user name AccountName reads as that account, whatever form and alphabet the name was stored in: SQLite
+// folds the case of Latin letters only, so «PC01\Айгерим» and «Администратор» were not found as «айгерим» and
+// «администратор».
 func TestAccountFilterMeansOneAccount(t *testing.T) {
 	db := scratchDB(t)
 	tx, err := db.Begin()
@@ -205,7 +210,8 @@ func TestAccountFilterMeansOneAccount(t *testing.T) {
 	defer tx.Rollback()
 	addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
 	names := []string{`KAZTBU\Ivanov`, "ivanov@kaztbu.edu.kz", "a.ivanov@kaztbu.edu.kz", "petrivanov@kaztbu.edu.kz", `KAZTBU\a.ivanov`, "ivanov",
-		`KAZTBU\ivanov@kaztbu.edu.kz`, "s.ivanov", "PC-07/ivanov@kaztbu.edu.kz", "PC-07/s.ivanov", "ivanov_admin", "ivanov2@kaztbu.edu.kz"}
+		`KAZTBU\ivanov@kaztbu.edu.kz`, "s.ivanov", "PC-07/ivanov@kaztbu.edu.kz", "PC-07/s.ivanov", "ivanov_admin", "ivanov2@kaztbu.edu.kz",
+		`PC01\Айгерим`, "АЙГЕРИМ@kaztbu.edu.kz", "айгерим", "Айгерим.С", "Администратор", `PC01\администратор`, "ӘСЕЛ", `KAZTBU\әсел`}
 	var events []*Event
 	for n, name := range names {
 		events = append(events, &Event{ID: "e" + string(rune('a'+n)), EndpointID: "pc-1", EventType: "usb.file_written",
@@ -240,6 +246,150 @@ func TestAccountFilterMeansOneAccount(t *testing.T) {
 				t.Errorf("hiding %q: %q visible=%v, its account is %q", account, other, hidden[other], AccountName(other))
 			}
 		}
+	}
+	if got := found(EventQuery{Username: "айгерим"}); len(got) != 3 || !got[`PC01\Айгерим`] || !got["АЙГЕРИМ@kaztbu.edu.kz"] {
+		t.Errorf("«айгерим»: %v", got)
+	}
+}
+
+// TestEventAccountsOfEarlierEvents: the events stored before the accounts were kept (migration 0024) are found by
+// their account as well; the migration reads their user names.
+func TestEventAccountsOfEarlierEvents(t *testing.T) {
+	db := scratchDB(t)
+	if err := db.InTx(func(tx *Tx) error {
+		addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
+		// The database as release 0.9 left it: events, no accounts of their names.
+		if _, err := tx.Exec("DROP TABLE event_accounts"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM schema_version WHERE version=24"); err != nil {
+			return err
+		}
+		for n, name := range []string{`PC01\Айгерим`, "Айгерим@kaztbu.edu.kz", "Администратор", "petrov", ""} {
+			moment := Stamp(time.Date(2026, 11, 10, 9, n, 0, 0, time.UTC))
+			if _, err := tx.Exec(`INSERT INTO dlp_events (id, endpoint_id, event_type, occurred_at, received_at, username, severity, outcome, details, matches, held)
+				VALUES (?, 'pc-1', 'usb.file_written', ?, ?, ?, 'low', 'audit', '{}', '[]', ?)`, "old-"+string(rune('a'+n)), moment, moment, name, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	applied, err := db.Migrate()
+	if err != nil || len(applied) == 0 || applied[0] != "0024_event_accounts" {
+		t.Fatalf("migration: %v %v", applied, err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	count := func(q EventQuery) int64 {
+		t.Helper()
+		n, err := Events().Count(tx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if count(EventQuery{Username: "айгерим"}) != 2 || count(EventQuery{Username: `KAZTBU\АДМИНИСТРАТОР`}) != 1 || count(EventQuery{Hidden: []string{"айгерим"}}) != 3 {
+		t.Errorf("earlier events by their accounts: %d %d %d", count(EventQuery{Username: "айгерим"}), count(EventQuery{Username: `KAZTBU\АДМИНИСТРАТОР`}),
+			count(EventQuery{Hidden: []string{"айгерим"}}))
+	}
+}
+
+// TestEventMomentBounds: a period compares right with both forms the moments of events are stored in — a whole second
+// without a fraction (the intake, release 0.5.0) and with one (the server). An event at the very first second of a
+// day belongs to that day, one at the first second of the next day does not.
+func TestEventMomentBounds(t *testing.T) {
+	db := scratchDB(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
+	moments := map[string]string{
+		"midnight": "2026-11-19T19:00:00+00:00", "midnight-stamp": "2026-11-19T19:00:00.000000+00:00", "before": "2026-11-19T18:59:59.999999+00:00",
+		"last": "2026-11-20T18:59:59.999999+00:00", "next": "2026-11-20T19:00:00+00:00", "next-stamp": "2026-11-20T19:00:00.000000+00:00",
+	}
+	for id, moment := range moments {
+		if err := Events().Add(tx, &Event{ID: id, EndpointID: "pc-1", EventType: "usb.file_written", OccurredAt: moment, ReceivedAt: moment,
+			Severity: "low", Outcome: "audit", Details: ToJSON(M{}), Matches: ToJSON([]M{})}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 20 November in Almaty (UTC+5), as the console asks for it.
+	start, end := Stamp(time.Date(2026, 11, 19, 19, 0, 0, 0, time.UTC)), Stamp(time.Date(2026, 11, 20, 18, 59, 59, 999999000, time.UTC))
+	next := Stamp(time.Date(2026, 11, 20, 19, 0, 0, 0, time.UTC))
+	for name, q := range map[string]EventQuery{
+		"from … until":  {OccurredFrom: start, OccurredUntil: end, Order: OldestFirst},
+		"from … before": {OccurredFrom: start, OccurredBefore: next, Order: OldestFirst},
+		"received":      {ReceivedFrom: start, ReceivedUntil: end, Order: OldestFirst},
+	} {
+		found, err := Events().Find(tx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, event := range found {
+			got[event.ID] = true
+		}
+		if len(got) != 3 || !got["midnight"] || !got["midnight-stamp"] || !got["last"] {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// TestEventsOfALargeIncident: an incident may hold more events than SQLite binds values in one statement (32 766). Its
+// events, and those that stay visible while its account is restricted, are read through its links, not as a list.
+func TestEventsOfALargeIncident(t *testing.T) {
+	db := scratchDB(t)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
+	if _, err := tx.Exec("INSERT INTO policies (id, name, status, version, config, updated_at) VALUES ('p1', 'Флешка', 'active', 1, '{}', '')"); err != nil {
+		t.Fatal(err)
+	}
+	const total = 33000
+	opened := Stamp(time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+	for _, incident := range []Incident{{ID: "open", Number: "INC-OPEN", Status: "investigating"}, {ID: "closed", Number: "INC-CLOSED", Status: "closed"}} {
+		incident.Title, incident.EndpointID, incident.PolicyID, incident.Severity, incident.Username = "Флешка", "pc-1", "p1", "high", "айгерим"
+		incident.CreatedAt, incident.UpdatedAt, incident.EventIDs, incident.History = opened, opened, ToJSON([]string{}), ToJSON([]M{})
+		if err := Insert(tx, "incidents", &incident); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 0; n < total+1; n++ {
+		moment := Stamp(time.Date(2026, 11, 10, 9, 0, 0, n*1000, time.UTC))
+		id := "e" + strconv.Itoa(n)
+		if err := Events().Add(tx, &Event{ID: id, EndpointID: "pc-1", EventType: "file.removable_write", OccurredAt: moment, ReceivedAt: moment,
+			Username: `PC01\Айгерим`, Severity: "high", Outcome: "audit", Details: ToJSON(M{}), Matches: ToJSON([]M{})}); err != nil {
+			t.Fatal(err)
+		}
+		incident := "open"
+		if n == total {
+			incident = "closed"
+		}
+		if _, err := tx.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := Events().Find(tx, EventQuery{Incident: "open", Limit: 500})
+	if err != nil || len(page) != 500 || page[0].ID != "e"+strconv.Itoa(total-1) {
+		t.Fatalf("the newest page of the incident: %d events, %v", len(page), err)
+	}
+	if linked, err := Events().Count(tx, EventQuery{Incident: "open"}); err != nil || linked != total {
+		t.Fatalf("the events of the incident: %d %v", linked, err)
+	}
+	// Restricted: the events of the open incident stay, the one of the closed incident leaves.
+	visible, err := Events().Count(tx, EventQuery{Hidden: []string{"айгерим"}})
+	if err != nil || visible != total {
+		t.Fatalf("visible while restricted: %d %v", visible, err)
 	}
 }
 

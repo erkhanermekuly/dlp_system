@@ -11,11 +11,49 @@ type SQLEvents struct{}
 
 const eventTable = "dlp_events"
 
+// accountTable keeps the account (AccountName) of every user name stored with events: the user filter and the hiding
+// of restricted accounts compare accounts there. The server folds the case of the names; the databases fold only Latin
+// letters (SQLite, PostgreSQL in the C locale), so a comparison of lower(username) never found «PC01\Айгерим» as
+// «айгерим».
+const accountTable = "event_accounts"
+
 func (SQLEvents) Name() string { return "sql" }
 
 func (SQLEvents) Add(t *Tx, events ...*Event) error {
 	for _, event := range events {
 		if err := Insert(t, eventTable, event); err != nil {
+			return err
+		}
+		if err := noteAccount(t, event.Username); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// noteAccount keeps the account of a user name, once per name in a transaction: a batch of an agent names one or two.
+func noteAccount(t *Tx, username string) error {
+	if username == "" || !t.Once(accountTable+"\n"+username) {
+		return nil
+	}
+	_, err := t.Exec("INSERT INTO "+accountTable+" (username, account) VALUES (?, ?) ON CONFLICT (username) DO NOTHING", username, AccountName(username))
+	return err
+}
+
+// fillEventAccounts gives the user names of the events stored before migration 0024 their accounts.
+func fillEventAccounts(t *Tx) error {
+	names, err := Column[string](t, "SELECT DISTINCT username FROM "+eventTable+" WHERE username<>''")
+	if err != nil {
+		return err
+	}
+	for start := 0; start < len(names); start += 500 {
+		chunk := names[start:min(start+500, len(names))]
+		rows, args := make([]string, len(chunk)), make([]any, 0, 2*len(chunk))
+		for i, name := range chunk {
+			rows[i] = "(?, ?)"
+			args = append(args, name, AccountName(name))
+		}
+		if _, err := t.Exec("INSERT INTO "+accountTable+" (username, account) VALUES "+strings.Join(rows, ", ")+" ON CONFLICT (username) DO NOTHING", args...); err != nil {
 			return err
 		}
 	}
@@ -53,18 +91,24 @@ func likeEscape(text string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text)
 }
 
-// accountCondition is the condition that the stored user name of an event is the account `name` (already in the form
-// of AccountName) in any of the forms AccountName reads as that account: the bare name, DOMAIN\name, path/name, and
-// name@domain alone or after a domain or a path. The name before the at sign starts the user name or follows a
-// separator: «ivanov» is not «a.ivanov@kaztbu.edu.kz», whose account is «a.ivanov».
-func accountCondition(name string) (string, []any) {
-	escaped := likeEscape(name)
-	return `(lower(username)=? OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!'` +
-			` OR lower(username) LIKE ? ESCAPE '!' OR lower(username) LIKE ? ESCAPE '!')`,
-		[]any{name, `%\` + escaped, "%/" + escaped, escaped + "@%", `%\` + escaped + "@%", "%/" + escaped + "@%"}
+// accountIn is the condition that the stored user name of an event is one of the accounts (in the form of AccountName)
+// in any form AccountName reads as that account: the bare name, DOMAIN\name, path/name, name@domain. «ivanov» is not
+// «a.ivanov@kaztbu.edu.kz», whose account is «a.ivanov».
+func accountIn(accounts []string) (string, []any) {
+	list, args := In(accounts)
+	return "username IN (SELECT username FROM " + accountTable + " WHERE account IN (" + list + "))", args
 }
 
-// where builds the condition of a query.
+// startBound writes a moment that a range starts at (>=) or ends before (<) so that it compares right with both forms
+// the moments of events are stored in: a whole second without a fraction («…:05+00:00», as the intake and release 0.5.0
+// write it) and with one («…:05.000000+00:00», as Now writes it). «+» sorts before «.»: a bound of a whole second with
+// the fraction put an event of that very second outside the range. An inclusive end keeps the fraction for the same
+// reason.
+func startBound(moment string) string { return strings.Replace(moment, ".000000+", "+", 1) }
+
+// where builds the condition of a query. No list of the query is as long as the events it selects: the events of an
+// incident and the visible ones of a restricted account are read through the links of incidents, so a statement never
+// binds more values than the database takes (32 766 on SQLite).
 func (SQLEvents) where(q EventQuery) (string, []any) {
 	var conditions []string
 	var args []any
@@ -72,9 +116,8 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		conditions = append(conditions, condition)
 		args = append(args, values...)
 	}
-	if len(q.IDs) > 0 {
-		list, values := In(q.IDs)
-		add("id IN ("+list+")", values...)
+	if q.Incident != "" {
+		add("id IN (SELECT event_id FROM incident_events WHERE incident_id=?)", q.Incident)
 	}
 	if q.ByEndpoint {
 		list, values := In(q.Endpoints)
@@ -91,25 +134,16 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		add("("+strings.Join(parts, " OR ")+")", values...)
 	}
 	if name := AccountName(q.Username); name != "" {
-		condition, values := accountCondition(name)
+		condition, values := accountIn([]string{name})
 		add(condition, values...)
 	}
 	if len(q.Hidden) > 0 {
-		// The same forms of an account as the user filter above, for each restricted account.
-		var forms []string
-		var values []any
-		for _, name := range q.Hidden {
-			form, more := accountCondition(name)
-			forms = append(forms, form)
-			values = append(values, more...)
-		}
-		condition := "NOT (" + strings.Join(forms, " OR ") + ")"
-		if len(q.Shown) > 0 {
-			list, ids := In(q.Shown)
-			condition = "(" + condition + " OR id IN (" + list + "))"
-			values = append(values, ids...)
-		}
-		add(condition, values...)
+		// The same forms of an account as the user filter above; the events of the incidents of these accounts that are
+		// still open stay.
+		hidden, values := accountIn(q.Hidden)
+		list, accounts := In(q.Hidden)
+		add("(NOT ("+hidden+") OR id IN (SELECT l.event_id FROM incident_events l JOIN incidents i ON i.id = l.incident_id WHERE i.username IN ("+list+
+			") AND i.status NOT IN ('closed','false_positive')))", append(values, accounts...)...)
 	}
 	if q.Severity != "" {
 		add("severity=?", q.Severity)
@@ -135,8 +169,8 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 	for _, bound := range []struct {
 		value, condition string
 	}{
-		{q.OccurredFrom, "occurred_at>=?"}, {q.OccurredUntil, "occurred_at<=?"}, {q.OccurredBefore, "occurred_at<?"},
-		{q.ReceivedFrom, "received_at>=?"}, {q.ReceivedUntil, "received_at<=?"},
+		{startBound(q.OccurredFrom), "occurred_at>=?"}, {q.OccurredUntil, "occurred_at<=?"}, {startBound(q.OccurredBefore), "occurred_at<?"},
+		{startBound(q.ReceivedFrom), "received_at>=?"}, {q.ReceivedUntil, "received_at<=?"},
 	} {
 		if bound.value != "" {
 			add(bound.condition, bound.value)

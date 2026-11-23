@@ -1265,6 +1265,7 @@
  "Поиск и команды": "Search and commands",
  "Пока действует пароль, выданный администратором, остальные разделы закрыты. Форма смены пароля — ниже на этой странице.": "While the password issued by an administrator is in use, the other sections are closed. The password change form is further down this page.",
  "Показан в карточке инцидента этого устройства.": "Shown on the incident card of this device.",
+ "Показаны последние {0} событий из {1}.": "The latest {0} of {1} events are shown.",
  "Показатели за период и выгрузки.": "Metrics for the period and exports.",
  "Показывать пользователю компьютера уведомление при срабатывании": "Show the computer user a notification when triggered",
  "Показываются 500 самых новых записей": "The 500 newest records are shown",

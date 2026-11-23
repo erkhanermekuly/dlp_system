@@ -54,6 +54,26 @@ func checkPolicy(c *core.Ctx) (any, error) {
 // MaxCorpusFiles bounds one test of a policy on a set of documents (PL-06).
 const MaxCorpusFiles = 50
 
+// corpusSite is the site the documents of a test are taken as sent to: for a rule limited to sites, the first of them
+// that its exceptions do not spare, so that only the content decides; "" for a rule of every site.
+func corpusSite(config *core.PolicyConfig) string {
+	domains := core.SiteDomains(config.Sites)
+	for _, domain := range domains {
+		spared := false
+		for _, exception := range config.Exceptions {
+			exception = strings.ToLower(strings.TrimSpace(exception))
+			spared = spared || exception != "" && strings.Contains(domain, exception)
+		}
+		if !spared {
+			return domain
+		}
+	}
+	if len(domains) > 0 {
+		return domains[0]
+	}
+	return ""
+}
+
 // corpusTest is PL-06: a rule that is not published yet is tried on a set of control documents the officer uploads;
 // every document is read by the same parsers as on the agents, and the answer says how many match and which.
 func corpusTest(c *core.Ctx) (any, error) {
@@ -131,7 +151,8 @@ func corpusTest(c *core.Ctx) (any, error) {
 		for _, kind := range result.KeyContainers {
 			keys = append(keys, kind)
 		}
-		// The test is about the content: the place of the file (a medium, trusted or not) is taken as matching.
+		// The test is about the content: the place of the file (a medium, trusted or not, a site of the rule) is taken as
+		// matching.
 		details := core.M{"filename": doc.name, "path": doc.name, "classifications": classifications, "key_containers": keys,
 			"inspection_status": result.Status, "reason": result.Reason, "removable": true, "trusted": false}
 		if result.Status == "inspected" {
@@ -139,7 +160,15 @@ func corpusTest(c *core.Ctx) (any, error) {
 		} else {
 			unread++
 		}
-		evaluated := core.Evaluate(&config, config.Channel+".inspected", details, false)
+		kind := config.Channel + ".inspected"
+		if config.Channel == "web" {
+			// A document sent through the browser is the event «web.upload» of the agent, to a site of the rule.
+			kind = "web.upload"
+			if site := corpusSite(&config); site != "" {
+				details["domain"] = site
+			}
+		}
+		evaluated := core.Evaluate(&config, kind, details, false)
 		hit := evaluated["matched"] == true
 		if hit {
 			matched++

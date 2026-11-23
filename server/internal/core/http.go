@@ -254,6 +254,21 @@ func (c *Ctx) QueryInt(name string, fallback int) (int, error) {
 	return value, nil
 }
 
+// QueryMoment is a moment of the query string (ISO 8601 with a time zone: «2026-11-20T00:00:00+05:00», «…Z») in the
+// form moments are stored in, "" when absent; 422 when it is not a moment. Stored moments are compared as text, so a
+// bound in another zone or form would cut the range at the wrong hour.
+func (c *Ctx) QueryMoment(name string) (string, error) {
+	text := strings.TrimSpace(c.Query(name))
+	if text == "" {
+		return "", nil
+	}
+	moment, err := ParseTime(text)
+	if err != nil {
+		return "", &Error{Status: 422, Detail: []M{{"loc": []string{"query", name}, "msg": "Дата и время должны быть в формате ISO 8601 с часовым поясом", "type": "datetime_parsing"}}}
+	}
+	return Stamp(moment), nil
+}
+
 // ClientIP is the address the request came from.
 func (c *Ctx) ClientIP() string {
 	if c.App.Cfg.TrustProxy {

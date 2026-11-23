@@ -45,7 +45,8 @@ type EventStore interface {
 
 // EventQuery selects events. Empty fields do not restrict.
 type EventQuery struct {
-	IDs []string
+	// Incident restricts to the events linked to this incident (however many: they are not listed in the query).
+	Incident string
 	// Endpoints restricts to these computers when ByEndpoint is set (an empty list then matches nothing).
 	Endpoints  []string
 	ByEndpoint bool
@@ -60,9 +61,9 @@ type EventQuery struct {
 	Policy        string   // events that matched this policy
 	Hash          string   // events about a file with this SHA-256 (hex, or its first 8+ characters)
 	Matched       bool     // only events that matched at least one rule
-	// Hidden accounts (restriction of processing, DT-05) leave the result, except the events listed in Shown.
+	// Hidden accounts (restriction of processing, DT-05, in the form of AccountName) leave the result, except the events
+	// of their incidents that are still open: the investigation needs them.
 	Hidden []string
-	Shown  []string
 	// Moments are stored times in the form of Now(); From is inclusive, Until inclusive, Before exclusive.
 	OccurredFrom, OccurredUntil, OccurredBefore string
 	ReceivedFrom, ReceivedUntil                 string

@@ -8,6 +8,7 @@ import {
   eventTypeName,
   formatBytes,
   formatDateTime,
+  formatNumber,
   incidentStatusLabel,
   incidentStatusTone,
   outcomeLabel,
@@ -275,7 +276,10 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                   [tr("Итог расследования"), data.resolution],
                 ]}
               />
-              <SectionTitle>{tr("Связанные события (")}{data.events.length})</SectionTitle>
+              <SectionTitle>{tr("Связанные события (")}{formatNumber(data.events_total ?? data.events.length)})</SectionTitle>
+              {data.events_total > data.events.length && (
+                <Muted>{tr("Показаны последние {0} событий из {1}.", formatNumber(data.events.length), formatNumber(data.events_total))}</Muted>
+              )}
               <Timeline
                 items={data.events.map((event: Row) => {
                   // What a program did and what the agent did about it, for the events that say so.

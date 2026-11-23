@@ -59,6 +59,49 @@ func (b *BatchInput) Validate() error {
 	return v.Err()
 }
 
+// localKey names a version of a policy, as an agent refers to the rules it matched on its side.
+type localKey struct {
+	policy  string
+	version int
+}
+
+// matchedLocally tells whether the agent's own match of a rule counts for the published version of the policy. The
+// agent matched words or an expression against content the server never sees, by the version it held; an event that
+// waited in the queue of an offline laptop names an earlier version than the one published since. An earlier version
+// counts when it looked for the same content in the same channel (only the severity, the exceptions or the scope
+// changed, as an exception added from a false positive does): Evaluate still applies the channel and the exceptions of
+// the published version. same keeps the answers of one batch.
+func matchedLocally(t *Tx, policy *ActivePolicy, local map[localKey]bool, same map[localKey]bool) (bool, error) {
+	if !policy.Config.InspectContent {
+		return false, nil
+	}
+	if local[localKey{policy.ID, policy.Version}] {
+		return true, nil
+	}
+	for key := range local {
+		if key.policy != policy.ID || key.version < 1 || key.version >= policy.Version {
+			continue
+		}
+		equal, known := same[key]
+		if !known {
+			earlier, err := Get[PolicyVersion](t, "SELECT * FROM policy_versions WHERE policy_id=? AND version=?", key.policy, key.version)
+			if err != nil {
+				return false, err
+			}
+			if earlier != nil {
+				config, current := ParsePolicy(earlier.Config), &policy.Config
+				equal = config.Channel == current.Channel && config.Condition == current.Condition && config.Value == current.Value &&
+					config.InspectContent == current.InspectContent
+			}
+			same[key] = equal
+		}
+		if equal {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 var severityRank = map[string]int{"low": 0, "medium": 1, "high": 2, "critical": 3}
 
 // SeverityRank orders severities: low 0 ... critical 3.
@@ -99,8 +142,11 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	if err != nil {
 		return nil, err
 	}
-	open := map[string]*Incident{} // policy -> incident opened or found for this batch
-	var latest *EventInput         // the accepted event of this batch that happened last
+	open := map[string]*Incident{}  // policy -> incident opened or found for this batch
+	grown := map[string][]string{}  // incident -> the events this batch added to it after it was found or opened
+	var growing []*Incident         // those incidents, in the order they grew
+	var latest *EventInput          // the accepted event of this batch that happened last
+	sameRule := map[localKey]bool{} // earlier versions of the published policies named by local matches (matchedLocally)
 	for n := range batch.Events {
 		item := &batch.Events[n]
 		if owner, known := owners[item.EventID]; known {
@@ -163,10 +209,6 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			delete(details, "trusted")
 		}
 
-		type localKey struct {
-			policy  string
-			version int
-		}
 		local := map[localKey]bool{}
 		if found, isList := rule["local_rule_matches"].([]any); isList && rule["inspection_status"] == "inspected" {
 			for _, entry := range found {
@@ -183,7 +225,11 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			policy := &active[i]
 			config := policy.Config
 			// Content matched locally on the agent still passes the channel and exception checks of the rule.
-			result := Evaluate(&config, item.EventType, rule, policy.Config.InspectContent && local[localKey{policy.ID, policy.Version}])
+			localMatch, err := matchedLocally(t, policy, local, sameRule)
+			if err != nil {
+				return nil, err
+			}
+			result := Evaluate(&config, item.EventType, rule, localMatch)
 			if result["matched"] == true {
 				matching = append(matching, policy)
 			}
@@ -312,13 +358,13 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				}
 			}
 			if incident != nil {
-				incident.EventIDs = ToJSON(append(incident.EventIDs.List(), item.EventID))
+				if grown[incident.ID] == nil {
+					growing = append(growing, incident)
+				}
+				grown[incident.ID] = append(grown[incident.ID], item.EventID)
 				incident.UpdatedAt = Now()
 				if severityRank[incident.Severity] < severityRank[incidentSeverity] {
 					incident.Severity = incidentSeverity
-				}
-				if _, err := t.Exec("UPDATE incidents SET event_ids=?, updated_at=?, severity=? WHERE id=?", incident.EventIDs, incident.UpdatedAt, incident.Severity, incident.ID); err != nil {
-					return nil, err
 				}
 			} else {
 				opened := Now()
@@ -358,6 +404,18 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		accepted = append(accepted, item.EventID)
 		if latest == nil || item.OccurredAt >= latest.OccurredAt {
 			latest = item
+		}
+	}
+	// An incident that grew is written once per batch: its list of events is rewritten whole, and an incident of a folder
+	// copied to a stick grows by a hundred events a batch, for tens of thousands of events.
+	for _, incident := range growing {
+		ids := incident.EventIDs.List()
+		for _, id := range grown[incident.ID] {
+			ids = append(ids, id)
+		}
+		incident.EventIDs = ToJSON(ids)
+		if _, err := t.Exec("UPDATE incidents SET event_ids=?, updated_at=?, severity=? WHERE id=?", incident.EventIDs, incident.UpdatedAt, incident.Severity, incident.ID); err != nil {
+			return nil, err
 		}
 	}
 	// The latest event of the agent itself is kept with the device: the registry status «Агент удалён или остановлен»
