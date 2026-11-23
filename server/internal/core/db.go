@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -636,11 +637,7 @@ func (d *DB) Migrate() ([]string, error) {
 			}
 			base := strings.TrimSuffix(filepath.Base(d.Path), filepath.Ext(d.Path))
 			backup = filepath.Join(folder, fmt.Sprintf("%s-schema-%04d-%s.db", base, current, time.Now().Format("20060102-150405")))
-			source, err := os.ReadFile(d.Path)
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(backup, source, 0o600); err != nil {
+			if err := copyFile(d.Path, backup); err != nil {
 				return err
 			}
 		}
@@ -667,4 +664,31 @@ func (d *DB) Migrate() ([]string, error) {
 		applied = append(applied, "копия прежней базы: "+backup)
 	}
 	return applied, err
+}
+
+// copyFile copies a file in pieces: a database of a year of events and evidence is many gigabytes, more than a server
+// may have free memory, and it must still be copied before its structure changes. The copy is on the disk before it
+// counts; one that failed half-way is removed rather than left looking complete.
+func copyFile(source, target string) (err error) {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closed := out.Close(); err == nil {
+			err = closed
+		}
+		if err != nil {
+			_ = os.Remove(target)
+		}
+	}()
+	if _, err = io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Sync()
 }
