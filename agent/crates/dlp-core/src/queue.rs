@@ -10,11 +10,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{clock, dpapi, Emit};
+use crate::{clock, dpapi, fsx, Emit};
 
 /// Priority of events that must not wait: attempts to stop, change, cut off or remove the agent.
 pub const URGENT: i32 = 3;
@@ -57,6 +57,31 @@ fn sql(error: rusqlite::Error) -> io::Error {
     io::Error::other(format!("queue: {error}"))
 }
 
+/// A queue file that could not be used and was replaced by a new one (see [`DurableQueue::open_or_replace`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// «not_a_database» or «damaged».
+    pub reason: &'static str,
+    /// The name the file has now, in the same folder.
+    pub kept_as: String,
+}
+
+/// Why a queue file did not open: damaged, or something a new file would not cure (no access, a full disk).
+enum Unopened {
+    Damaged(&'static str),
+    Failed(io::Error),
+}
+
+impl From<rusqlite::Error> for Unopened {
+    fn from(error: rusqlite::Error) -> Self {
+        match error.sqlite_error_code() {
+            Some(ErrorCode::NotADatabase) => Unopened::Damaged("not_a_database"),
+            Some(ErrorCode::DatabaseCorrupt) => Unopened::Damaged("damaged"),
+            _ => Unopened::Failed(sql(error)),
+        }
+    }
+}
+
 impl DurableQueue {
     pub const DEFAULT_LIMIT: i64 = 10_000;
 
@@ -64,25 +89,60 @@ impl DurableQueue {
         Self::open_bounded(path, Self::DEFAULT_LIMIT)
     }
 
+    /// As [`Self::open`], for the service, which owns the queue. A file that is no database or is damaged (a power
+    /// cut, a bad sector) would keep the agent from starting at all, at every start: it is moved aside together with
+    /// its journal — kept, not deleted — and a new queue is made. What was queued in it is lost; the caller tells the
+    /// server so. A failure a new file would not cure (no access, a full disk) is returned.
+    pub fn open_or_replace(path: &Path) -> io::Result<(DurableQueue, Option<Replaced>)> {
+        let reason = match Self::open_checked(path) {
+            Ok(queue) => return Ok((queue, None)),
+            Err(Unopened::Failed(error)) => return Err(error),
+            Err(Unopened::Damaged(reason)) => reason,
+        };
+        let suffix = format!("damaged-{}", clock::file_stamp(clock::now()));
+        let kept = fsx::set_aside(path, &suffix)?;
+        // The journal of the old file must not be applied to the new one.
+        for journal in ["-wal", "-shm"] {
+            let mut name = path.as_os_str().to_owned();
+            name.push(journal);
+            fsx::set_aside(Path::new(&name), &suffix)?;
+        }
+        let kept_as = kept.as_deref().and_then(Path::file_name).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok((Self::open(path)?, Some(Replaced { reason, kept_as })))
+    }
+
+    /// Opens the queue and has SQLite look at every page of it: a file whose first pages are whole can be damaged
+    /// further on, and would fail only when its events are read.
+    fn open_checked(path: &Path) -> Result<DurableQueue, Unopened> {
+        let queue = Self::connect(path, Self::DEFAULT_LIMIT)?;
+        let verdict: String = queue.connection.lock().unwrap_or_else(|e| e.into_inner()).query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        if verdict != "ok" {
+            return Err(Unopened::Damaged("damaged"));
+        }
+        Ok(queue)
+    }
+
     pub fn open_bounded(path: &Path, limit: i64) -> io::Result<DurableQueue> {
-        let connection = Connection::open(path).map_err(sql)?;
-        connection.busy_timeout(std::time::Duration::from_secs(10)).map_err(sql)?;
+        Self::connect(path, limit).map_err(sql)
+    }
+
+    fn connect(path: &Path, limit: i64) -> rusqlite::Result<DurableQueue> {
+        let connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(10))?;
         connection
             .execute_batch(
                 "PRAGMA journal_mode=WAL;
                  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,payload BLOB NOT NULL,priority INTEGER NOT NULL DEFAULT 0);
                  CREATE TABLE IF NOT EXISTS counters(name TEXT PRIMARY KEY,value INTEGER NOT NULL);
                  INSERT OR IGNORE INTO counters VALUES('dropped',0);",
-            )
-            .map_err(sql)?;
+            )?;
         // Queue files created by agent 0.2.1 have no priority column.
-        let has_priority: i64 =
-            connection.query_row("SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='priority'", [], |row| row.get(0)).map_err(sql)?;
+        let has_priority: i64 = connection.query_row("SELECT COUNT(*) FROM pragma_table_info('events') WHERE name='priority'", [], |row| row.get(0))?;
         if has_priority == 0 {
-            connection.execute("ALTER TABLE events ADD COLUMN priority INTEGER NOT NULL DEFAULT 0", []).map_err(sql)?;
+            connection.execute("ALTER TABLE events ADD COLUMN priority INTEGER NOT NULL DEFAULT 0", [])?;
         }
-        let dropped: i64 = connection.query_row("SELECT value FROM counters WHERE name='dropped'", [], |row| row.get(0)).map_err(sql)?;
-        let urgent: i64 = connection.query_row("SELECT COUNT(*) FROM events WHERE priority >= ?1", [URGENT], |row| row.get(0)).map_err(sql)?;
+        let dropped: i64 = connection.query_row("SELECT value FROM counters WHERE name='dropped'", [], |row| row.get(0))?;
+        let urgent: i64 = connection.query_row("SELECT COUNT(*) FROM events WHERE priority >= ?1", [URGENT], |row| row.get(0))?;
         Ok(DurableQueue {
             connection: Mutex::new(connection),
             limit,
@@ -304,6 +364,51 @@ mod tests {
         assert_eq!(default_priority("app.launch_blocked"), 2);
         assert_eq!(default_priority("file.inspected"), 1);
         assert_eq!(default_priority("file.modified"), 0);
+        drop(queue);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_queue_file_that_is_no_database_or_is_damaged_is_kept_aside_and_replaced() {
+        let folder = scratch("damaged");
+        let path = folder.join("queue.db");
+        // A whole queue is kept as it is.
+        {
+            let queue = DurableQueue::open(&path).unwrap();
+            for n in 0..300 {
+                queue.add("file.created", json!({"path": format!(r"C:\Документы\{n}.txt"), "filler": "x".repeat(200)}), None);
+            }
+        }
+        let (queue, replaced) = DurableQueue::open_or_replace(&path).unwrap();
+        assert_eq!((replaced, queue.len().unwrap()), (None, 300));
+        drop(queue);
+
+        // A page in the middle of the file overwritten (a bad sector): found by the check of every page.
+        let mut bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 8 * 4096, "{} bytes", bytes.len());
+        bytes[4 * 4096..5 * 4096].fill(0xA5);
+        std::fs::write(&path, &bytes).unwrap();
+        let (queue, replaced) = DurableQueue::open_or_replace(&path).unwrap();
+        let replaced = replaced.expect("the damaged file is replaced");
+        assert_eq!(replaced.reason, "damaged");
+        assert!(replaced.kept_as.starts_with("queue.db.damaged-"), "{}", replaced.kept_as);
+        assert_eq!(std::fs::read(folder.join(&replaced.kept_as)).unwrap(), bytes, "the damaged file is kept as it was");
+        assert!(queue.is_empty().unwrap());
+        queue.add("agent.queue_reset", json!({"reason": replaced.reason}), None);
+        assert_eq!(queue.read(10).unwrap()[0].event_type, "agent.queue_reset");
+        drop(queue);
+
+        // Not a database at all.
+        std::fs::remove_file(&path).unwrap();
+        for journal in ["queue.db-wal", "queue.db-shm"] {
+            let _ = std::fs::remove_file(folder.join(journal));
+        }
+        std::fs::write(&path, b"not a database, written over by something else. ".repeat(200)).unwrap();
+        assert!(DurableQueue::open(&path).is_err(), "the queue as it was opened before");
+        let (queue, replaced) = DurableQueue::open_or_replace(&path).unwrap();
+        assert_eq!(replaced.as_ref().map(|replaced| replaced.reason), Some("not_a_database"));
+        queue.add("file.created", json!({}), None);
+        assert_eq!(queue.len().unwrap(), 1);
         drop(queue);
         std::fs::remove_dir_all(&folder).unwrap();
     }

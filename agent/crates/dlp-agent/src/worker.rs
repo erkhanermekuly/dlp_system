@@ -5,7 +5,8 @@
 //! without the server. Beside it run the channels, each on its own thread: folders and removable media, the
 //! gate of the browser extension, the watch over the clipboard for the desktop applications of AI services, the
 //! search for data at rest, the recording of special control, the control of programs, the watch over the agent
-//! itself.
+//! itself. The channels start before the server is reached — its address or the file of its certificate authority
+//! may come later, with a group policy — and never wait for it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -17,6 +18,7 @@ use dlp_core::http::Client;
 use dlp_core::intercept::Interception;
 use dlp_core::policy::Policies;
 use dlp_core::queue::{self, DurableQueue};
+use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
 use dlp_core::{clock, fsx, json, logging, notice, session, Emit};
 use dlp_identity::{update, AgentCertificate};
@@ -26,6 +28,12 @@ use serde_json::{json, Map, Value};
 use crate::channels::{Channels, Hooks};
 use crate::exchange::{Exchange, ExchangeError};
 use crate::settings;
+
+/// The codes the service ends with when it cannot do its work at all (see `service::Body`); the watchdog starts it
+/// again and reports the end with the code.
+const EXIT_DATA_FOLDER: u32 = 1;
+const EXIT_QUEUE: u32 = 2;
+const EXIT_RECORDINGS: u32 = 3;
 
 /// The mechanisms of stage 1 behind the interception interface (AR-03): the standard mechanisms of Windows. A
 /// kernel driver of stage 2 is put together here, and nowhere else.
@@ -57,22 +65,106 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Option<JoinHandle<
     }
 }
 
-/// Waits for the address of the server: an installation by group policy may bring it after the service started.
-fn server_address(stop: &StopToken) -> Option<String> {
+/// Every event the service queues names the person at the computer at the moment it is queued: a name remembered
+/// at the last exchange with the server would, right after a logon, be the previous person's.
+fn name_events(queue: &DurableQueue, who: &Who) {
+    let who = who.clone();
+    queue.set_user_provider(move || who());
+}
+
+/// The queue of events, its events named by `who`. A damaged file would keep the agent from starting at every
+/// start: it is set aside and replaced (`DurableQueue::open_or_replace`), and the server is told. `None` when no
+/// queue can be had at all.
+fn open_queue(root: &Path, who: &Who) -> Option<Arc<DurableQueue>> {
+    let (queue, replaced) = match DurableQueue::open_or_replace(&root.join("queue.db")) {
+        Ok(opened) => opened,
+        Err(error) => {
+            log::error!("The queue of events cannot be opened ({})", error.kind());
+            return None;
+        }
+    };
+    name_events(&queue, who);
+    if let Some(replaced) = replaced {
+        log::error!("The queue of events was damaged ({}): it was kept as {} and a new one was made; what it held is lost", replaced.reason, replaced.kept_as);
+        queue.add("agent.queue_reset", json!({"reason": replaced.reason, "kept_as": replaced.kept_as}), None);
+    }
+    Some(Arc::new(queue))
+}
+
+/// The pools of connections to the server, one for each part of the agent that talks to it.
+struct Connections {
+    client: Arc<Client>,
+    watch: Arc<Client>,
+    sessions: Arc<Client>,
+    live: Arc<Client>,
+}
+
+fn connections(certificate: &Arc<AgentCertificate>) -> Result<Connections, String> {
+    let server = std::env::var("DLP_SERVER_URL")
+        .ok()
+        .filter(|address| !address.trim().is_empty())
+        .ok_or_else(|| "Set DLP_SERVER_URL: the agent does not know its server".to_string())?;
+    let connect = |timeout: u64| Client::new(&server, Duration::from_secs(timeout), certificate.identity());
+    let failed = |error: dlp_core::http::HttpError| format!("The connection to the server cannot be set up: {error}");
+    let client = Arc::new(connect(30).map_err(failed)?);
+    // The token is set on the first pool (at start or after enrolment); the others share it: without it the uploads
+    // of special control, the server sessions and live control would wait for ever.
+    let shared = |timeout: u64| connect(timeout).map(|pool| Arc::new(pool.sharing_token(&client))).map_err(failed);
+    Ok(Connections { watch: shared(30)?, sessions: shared(30)?, live: shared(80)?, client })
+}
+
+/// Waits for a way to the server: an installation by group policy may bring its address, or the file of its
+/// certificate authority, after the service started. `None` when the agent stops first.
+fn connect(stop: &StopToken, certificate: &Arc<AgentCertificate>) -> Option<Connections> {
     loop {
-        if let Some(address) = std::env::var("DLP_SERVER_URL").ok().filter(|address| !address.trim().is_empty()) {
-            match dlp_core::http::server_address(&address) {
-                Ok(_) => return Some(address),
-                Err(error) => log::error!("The address of the server is not acceptable: {error}"),
-            }
-        } else {
-            log::error!("Set DLP_SERVER_URL: the agent does not know its server");
+        match connections(certificate) {
+            Ok(connections) => return Some(connections),
+            Err(problem) => log::error!("{problem}"),
         }
         if stop.wait(Duration::from_secs(60)) {
             return None;
         }
         settings::load();
     }
+}
+
+/// What follows the heartbeat in a cycle. The queue is delivered also when the server refused the heartbeat — a
+/// group too many for it, a fault of its own must not hold the events back — and that refusal stays the result of
+/// the cycle. Without any answer from the server nothing more is tried.
+fn deliver_after(heartbeat: Result<(), ExchangeError>, deliver: impl FnOnce() -> Result<(), ExchangeError>) -> Result<(), ExchangeError> {
+    if matches!(heartbeat, Err(ExchangeError::Unreachable(_))) {
+        return heartbeat;
+    }
+    let delivered = deliver();
+    if let (Err(_), Err(error)) = (&heartbeat, &delivered) {
+        log::warn!("The events were not delivered either ({})", logging::describe(error));
+    }
+    heartbeat.and(delivered)
+}
+
+/// The server does not know the registration of this computer: revoked in the console, or never issued by this
+/// server. With an enrolment token configured on the computer the registration and its certificate are put aside —
+/// kept under another name, not deleted — and the next exchange registers the computer anew; true then. Without a
+/// token they are kept (an administrator may still bring the registration back) and the journal says so once.
+fn registration_lost(exchange: &mut Exchange, certificate: &AgentCertificate, root: &Path, client: &Client, token_configured: bool, told: &mut bool) -> bool {
+    if !token_configured {
+        if !std::mem::replace(told, true) {
+            log::error!(
+                "The server does not know the registration of this computer (revoked, or never issued): it is kept; a new enrollment token (DLP_ENROLLMENT_TOKEN) registers the computer again"
+            );
+        }
+        return false;
+    }
+    let suffix = format!("unknown-{}", clock::file_stamp(clock::now()));
+    if let Err(error) = exchange.set_aside(&suffix) {
+        log::error!("The registration the server does not know could not be put aside ({})", error.kind());
+        return false;
+    }
+    if let Err(error) = certificate.set_aside(root, &suffix, client) {
+        log::warn!("The certificate of the registration the server does not know was not put aside ({})", error.kind());
+    }
+    log::warn!("The server does not know the registration of this computer: it was put aside (*.{suffix}); the computer registers again with the enrollment token configured here");
+    true
 }
 
 struct Agent {
@@ -91,7 +183,7 @@ struct Agent {
     watch_orders: Arc<dlp_watch::WatchState>,
     watch_sessions: Arc<dlp_watch::SessionState>,
     tamper: Arc<TamperWatch>,
-    user: Arc<RwLock<String>>,
+    who: Who,
     /// PV-07: the privileged accounts whose commands are registered, as the server names them with the policies.
     command_accounts: crate::commands::Accounts,
     can_watch: bool,
@@ -101,16 +193,17 @@ struct Agent {
     extension_watch: crate::extension_watch::ExtensionWatch,
     reported_drops: i64,
     update_settings: update::Settings,
+    /// The server does not know this registration and no token was there: said once in the journal.
+    unknown_told: bool,
 }
 
 impl Agent {
     /// One exchange with the server. An error ends it; the caller repeats it later.
     fn cycle(&mut self) -> Result<(), ExchangeError> {
-        let user = session::interactive_user();
-        *self.user.write().unwrap_or_else(|e| e.into_inner()) = user.clone();
+        let user = (self.who)();
         self.channels.tidy();
 
-        if self.exchange.ensure_enrolled(&user)? {
+        if self.exchange.ensure_enrolled(&user, settings::enrollment_token)? {
             // The token did its work; it must not stay in the settings of the computer.
             settings::forget_enrollment_token();
             if let Err(error) = dlp_protect::integrity::rebaseline(&self.install_dir, &self.root) {
@@ -126,7 +219,13 @@ impl Agent {
                     None,
                 ),
                 Ok(false) => {}
-                Err(error) => (self.emit)("agent.certificate_failed", json!({"reason": error.reason()}), None),
+                // A certificate that is due is asked for at every exchange: the same refusal is told once.
+                Err(error) => {
+                    if error.worth_telling(&self.root) {
+                        log::warn!("The agent has no new certificate: {error}");
+                        (self.emit)("agent.certificate_failed", json!({"reason": error.reason()}), None);
+                    }
+                }
             }
         }
         // AG-07: a signed update is staged and handed to its installer; the stop it needs is authorised here,
@@ -136,25 +235,36 @@ impl Agent {
                 let root = self.root.clone();
                 let authorize = move || dlp_protect::authorize::grant(&root, 20, "update", "agent");
                 if let Err(error) = update::apply(&staged, &self.root, &self.update_settings, &authorize) {
-                    (self.emit)("agent.update_failed", json!({"reason": error.reason()}), None);
+                    (self.emit)("agent.update_failed", json!({"reason": error.reason(), "version": staged.version}), None);
                 }
             }
             Ok(None) => {}
-            Err(error) => (self.emit)("agent.update_failed", json!({"reason": error.reason()}), None),
+            Err(error) => self.update_failed(&error),
         }
 
         let answer = self.exchange.policy()?;
+        // AG-03: the server names the certificate it pins for this agent. One it no longer pins (reset in the
+        // console, or the answer to a renewal was lost on the way) is forgotten, and a new one is asked for.
+        if self.https {
+            if let Some(pinned) = answer.get("certificate_sha256").and_then(Value::as_str) {
+                if !self.certificate.agrees_with(pinned) {
+                    log::warn!("The server pins another certificate for this agent than the one it holds: a new one is asked for");
+                    self.certificate.forget(&self.client);
+                }
+            }
+        }
         let policies: Vec<Value> = json::list(&answer, "policies").to_vec();
         self.policies.set(policies.clone());
         self.discovery.update(dlp_discovery::parse_tasks(&answer));
 
-        // Reference documents and exports of exact data the policies name: fetched when their version changes.
+        // Reference documents and exports of exact data the policies name: fetched when their version changes. They
+        // may take longer to come than a request may: they come over the connections for transfers.
         let sets_path = self.root.join("content-sets.bin");
         let sets_version = json::text(&answer, "content_sets");
         if sets_version.is_empty() {
             let _ = dlp_content::sets::clear(&sets_path);
         } else if sets_version != dlp_content::sets::version() {
-            let fetched = self.client.get("api/v1/agents/content-sets").map_err(|error| error.to_string()).and_then(|reply| {
+            let fetched = self.client.fetch("api/v1/agents/content-sets").map_err(|error| error.to_string()).and_then(|reply| {
                 if reply.ok() {
                     dlp_content::sets::replace(&reply.body, &sets_path).map_err(|error| error.kind().to_string())
                 } else {
@@ -227,24 +337,56 @@ impl Agent {
             }
         }
 
-        // PL-02: the groups of the person at the computer decide the rules limited to groups of the directory.
+        // PL-02: the groups of the person at the computer decide the rules limited to groups of the directory. The
+        // heartbeat comes before the events: those rules judge the events by the groups it tells.
         let groups = if user.is_empty() { Vec::new() } else { session::interactive_groups() };
-        self.exchange.heartbeat(&user, &groups, &Value::Object(state), &capabilities)?;
-        // The new version has talked to its server: the update is confirmed and will not be rolled back.
-        if let Ok(Some(version)) = update::confirm_update(&self.root) {
-            log::info!("Update to {version} confirmed");
-            // The stop that the update was allowed is no longer needed.
-            dlp_protect::authorize::revoke(&self.root);
-        }
-        if let Err(error) = update::report_status(&self.client, &self.root) {
-            log::warn!("The state of the update was not reported ({error})");
+        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities).map(drop);
+        if heartbeat.is_ok() {
+            // The new version has talked to its server: the update is confirmed and will not be rolled back.
+            if let Ok(Some(version)) = update::confirm_update(&self.root) {
+                log::info!("Update to {version} confirmed");
+                // The stop that the update was allowed is no longer needed.
+                dlp_protect::authorize::revoke(&self.root);
+            }
+            if let Err(error) = update::report_status(&self.client, &self.root) {
+                log::warn!("The state of the update was not reported ({error})");
+            }
         }
         if self.queue.dropped() > self.reported_drops {
             log::warn!("Queue overflow: {} oldest events dropped", self.queue.dropped() - self.reported_drops);
             self.reported_drops = self.queue.dropped();
             (self.emit)("agent.queue_overflow", json!({"dropped_total": self.queue.dropped()}), None);
         }
-        self.deliver()
+        deliver_after(heartbeat, || self.deliver())
+    }
+
+    /// A failure of the update: told to the server when an offer failed, once per version and reason; no answer of
+    /// the server, or a refusal of the question, is no news for it.
+    fn update_failed(&self, error: &update::UpdateError) {
+        if !error.worth_telling(&self.root) {
+            return;
+        }
+        log::warn!("The update offered was not taken: {error}");
+        let mut details = json!({"reason": error.reason()});
+        if let Some(version) = error.offered() {
+            details["version"] = json!(version);
+        }
+        (self.emit)("agent.update_failed", details, None);
+    }
+
+    /// What a refusal of the server asks of the agent besides waiting: a new certificate, or a new registration.
+    fn react(&mut self, error: &ExchangeError) {
+        match error {
+            ExchangeError::Certificate(_) if self.https && self.certificate.fingerprint().is_some() => {
+                log::warn!("The server refuses the certificate of the agent: a new one is asked for");
+                self.certificate.forget(&self.client);
+            }
+            ExchangeError::Unknown(_) => {
+                let configured = settings::enrollment_token().is_some();
+                registration_lost(&mut self.exchange, &self.certificate, &self.root, &self.client, configured, &mut self.unknown_told);
+            }
+            _ => {}
+        }
     }
 
     /// Sends the queue; policies with «уведомлять пользователя» answer with a short notice, shown only where
@@ -299,47 +441,21 @@ impl Agent {
     }
 }
 
-/// Runs the agent until the stop is raised.
-pub fn run(stop: StopToken) {
+/// Runs the agent until the stop is raised; returns the code the service ends with (0: stopped as it was told).
+pub fn run(stop: StopToken) -> u32 {
     let root = fsx::data_root();
     if let Err(error) = std::fs::create_dir_all(&root) {
         log::error!("The data folder cannot be made ({})", error.kind());
-        return;
+        return EXIT_DATA_FOLDER;
     }
     let install_dir = fsx::install_dir();
-    let Some(server) = server_address(&stop) else { return };
     let service = session::is_system();
 
-    let certificate = AgentCertificate::load(&root);
-    let connect = |timeout: u64| Client::new(&server, Duration::from_secs(timeout), certificate.identity());
-    let (client, watch_client, session_client, live_client) = match (connect(30), connect(30), connect(30), connect(80)) {
-        // The token is set on the first pool (at start or after enrolment); the others share it: without it the
-        // uploads of special control, the server sessions and live control would wait for ever.
-        (Ok(a), Ok(b), Ok(c), Ok(d)) => {
-            let a = Arc::new(a);
-            let (b, c, d) = (Arc::new(b.sharing_token(&a)), Arc::new(c.sharing_token(&a)), Arc::new(d.sharing_token(&a)));
-            (a, b, c, d)
-        }
-        (Err(error), ..) | (_, Err(error), ..) | (_, _, Err(error), _) | (_, _, _, Err(error)) => {
-            log::error!("The connection to the server cannot be set up: {error}");
-            return;
-        }
-    };
-    let https = client.address().https;
-
-    let queue = match DurableQueue::open(&root.join("queue.db")) {
-        Ok(queue) => Arc::new(queue),
-        Err(error) => {
-            log::error!("The queue of events cannot be opened ({})", error.kind());
-            return;
-        }
-    };
+    // Events and files taken into quarantine name the person at the computer when they happen.
+    let who = session::at_the_console();
+    let Some(queue) = open_queue(&root, &who) else { return EXIT_QUEUE };
     let emit = queue::emitter(&queue);
-    let user = Arc::new(RwLock::new(session::interactive_user()));
-    {
-        let user = user.clone();
-        queue.set_user_provider(move || user.read().unwrap_or_else(|e| e.into_inner()).clone());
-    }
+    let certificate = AgentCertificate::load(&root);
 
     let policies = Policies::new();
     if policies.load(&root.join("policy.bin")).is_err() {
@@ -361,7 +477,7 @@ pub fn run(stop: StopToken) {
         Ok(spool) => Arc::new(spool),
         Err(error) => {
             log::error!("The folder of recordings cannot be made ({})", error.kind());
-            return;
+            return EXIT_RECORDINGS;
         }
     };
     let can_watch = dlp_watch::supervisor::available();
@@ -372,17 +488,16 @@ pub fn run(stop: StopToken) {
             Arc::new(move |trigger: &str| tap.frame(trigger))
         },
         shadow: {
-            let (tap, user) = (tap.clone(), user.clone());
+            let (tap, who) = (tap.clone(), who.clone());
             Arc::new(move |path: &Path, channel: &str, filename: &str, destination: &str, truncated: bool| {
-                let who = user.read().unwrap_or_else(|e| e.into_inner()).clone();
-                tap.shadow_copy(&who, path, channel, filename, destination, truncated)
+                tap.shadow_copy(&who(), path, channel, filename, destination, truncated)
             })
         },
     };
 
     let folders = settings::folders("DLP_WATCH_DIRECTORIES");
     let (channels, inspections) =
-        Channels::new(&root, policies.clone(), emit.clone(), analysis.clone(), interception.clone(), user.clone(), hooks.clone(), folders.clone());
+        Channels::new(&root, policies.clone(), emit.clone(), analysis.clone(), interception.clone(), who.clone(), hooks.clone(), folders.clone());
     let attached = channels.track_attached();
     if !service {
         channels.track_lab_volumes(&std::env::var("DLP_LAB_REMOVABLE_ROOTS").unwrap_or_default());
@@ -400,11 +515,8 @@ pub fn run(stop: StopToken) {
             gate.on_shadow(move |path: &Path, filename: &str, site: &str, truncated: bool| shadow(path, "web", filename, site, truncated));
             let in_front = tap.clone();
             gate.on_active(move |url: &str, title: &str| in_front.active_page(url, title));
-            let (tap, user) = (tap.clone(), user.clone());
-            gate.on_visit(move |url: &str, title: &str| {
-                let who = user.read().unwrap_or_else(|e| e.into_inner()).clone();
-                tap.visit(&who, url, title)
-            });
+            let (tap, who) = (tap.clone(), who.clone());
+            gate.on_visit(move |url: &str, title: &str| tap.visit(&who(), url, title));
             Some(Arc::new(gate))
         }
         Err(_) => {
@@ -475,36 +587,6 @@ pub fn run(stop: StopToken) {
         start("print", Box::new(move || crate::printing::run(root, Arc::new(crate::printing::WindowsJournal), emit, frame, &stop)));
     }
 
-    // The search for protected data at rest: tasks come with the policies, scans run in the background.
-    let mut scanner = dlp_discovery::DiscoveryScanner::new(root.clone(), analysis.clone());
-    if service {
-        // The scan waits while the person works (DS-03). A service in session 0 cannot see their keyboard and
-        // mouse: a probe inside their session tells how long ago they last touched them.
-        scanner = scanner.with_user_idle(|| session::console_session().and_then(dlp_watch::user_idle));
-    }
-    let discovery = Arc::new(dlp_discovery::DiscoveryRunner::new(scanner, client.clone(), emit.clone()));
-    {
-        let (discovery, stop) = (discovery.clone(), stop.clone());
-        start("discovery", Box::new(move || discovery.run(&stop)));
-    }
-
-    // Recording runs beside the delivery of events: uploads have their own connection, helpers their own watch.
-    if can_watch {
-        let live = Arc::new(dlp_watch::LiveChannel::new(live_client, &root));
-        let uploader =
-            dlp_watch::WatchUploader::new(watch_client, spool.clone(), dlp_watch::SpoolRouter::new(watch_orders.clone(), watch_sessions.clone()), emit.clone());
-        let supervisor = dlp_watch::WatchSupervisor::new(&root, watch_orders.clone(), watch_sessions.clone(), spool.clone(), emit.clone(), Some(live.clone()));
-        let reporter = dlp_watch::SessionReporter::new(session_client, watch_sessions.clone(), spool.clone());
-        let poll = Duration::from_secs(settings::number("DLP_POLL_SECONDS", 5, 300, 60) as u64);
-        let stops = [stop.clone(), stop.clone(), stop.clone(), stop.clone()];
-        let [first, second, third, fourth] = stops;
-        start("watch-upload", Box::new(move || uploader.run(&first)));
-        start("watch-supervisor", Box::new(move || supervisor.run(&second)));
-        start("live", Box::new(move || live.run(&third)));
-        // The login of an administrator reaches the server on its own connection, before any frame of that session.
-        start("sessions", Box::new(move || reporter.run(poll, &fourth)));
-    }
-
     // Programs a policy forbids are closed, those it watches are registered (MS-03).
     {
         let (programs, policies, emit, stop) = (interception.programs.clone(), policies.clone(), emit.clone(), stop.clone());
@@ -536,6 +618,46 @@ pub fn run(stop: StopToken) {
         start("self-protection", Box::new(move || tamper.run(&stop)));
     }
 
+    // Everything above works from what the computer keeps. The server may not be reachable yet.
+    let Some(connections) = connect(&stop, &certificate) else {
+        for thread in threads {
+            let _ = thread.join();
+        }
+        return 0;
+    };
+    let client = connections.client;
+    let https = client.address().https;
+
+    // The search for protected data at rest: tasks come with the policies, scans run in the background.
+    let mut scanner = dlp_discovery::DiscoveryScanner::new(root.clone(), analysis.clone());
+    if service {
+        // The scan waits while the person works (DS-03). A service in session 0 cannot see their keyboard and
+        // mouse: a probe inside their session tells how long ago they last touched them.
+        scanner = scanner.with_user_idle(|| session::console_session().and_then(dlp_watch::user_idle));
+    }
+    let discovery = Arc::new(dlp_discovery::DiscoveryRunner::new(scanner, client.clone(), emit.clone()));
+    {
+        let (discovery, stop) = (discovery.clone(), stop.clone());
+        start("discovery", Box::new(move || discovery.run(&stop)));
+    }
+
+    // Recording runs beside the delivery of events: uploads have their own connection, helpers their own watch.
+    if can_watch {
+        let live = Arc::new(dlp_watch::LiveChannel::new(connections.live, &root));
+        let uploader =
+            dlp_watch::WatchUploader::new(connections.watch, spool.clone(), dlp_watch::SpoolRouter::new(watch_orders.clone(), watch_sessions.clone()), emit.clone());
+        let supervisor = dlp_watch::WatchSupervisor::new(&root, watch_orders.clone(), watch_sessions.clone(), spool.clone(), emit.clone(), Some(live.clone()));
+        let reporter = dlp_watch::SessionReporter::new(connections.sessions, watch_sessions.clone(), spool.clone());
+        let poll = Duration::from_secs(settings::number("DLP_POLL_SECONDS", 5, 300, 60) as u64);
+        let stops = [stop.clone(), stop.clone(), stop.clone(), stop.clone()];
+        let [first, second, third, fourth] = stops;
+        start("watch-upload", Box::new(move || uploader.run(&first)));
+        start("watch-supervisor", Box::new(move || supervisor.run(&second)));
+        start("live", Box::new(move || live.run(&third)));
+        // The login of an administrator reaches the server on its own connection, before any frame of that session.
+        start("sessions", Box::new(move || reporter.run(poll, &fourth)));
+    }
+
     let mut agent = Agent {
         exchange: Exchange::new(client.clone(), &root),
         root,
@@ -552,7 +674,7 @@ pub fn run(stop: StopToken) {
         watch_orders,
         watch_sessions,
         tamper,
-        user,
+        who,
         command_accounts,
         can_watch,
         https,
@@ -560,6 +682,7 @@ pub fn run(stop: StopToken) {
         extension_watch: Default::default(),
         reported_drops: queue.dropped(),
         update_settings: update::Settings::from_env(),
+        unknown_told: false,
     };
 
     let poll = settings::number("DLP_POLL_SECONDS", 5, 300, 60) as u64;
@@ -569,6 +692,7 @@ pub fn run(stop: StopToken) {
         let pause = match agent.cycle() {
             Ok(()) => {
                 backoff = 5;
+                agent.unknown_told = false;
                 log::info!("Heartbeat and queue sync successful");
                 // While a person waits for the officer's answer about a medium, the server is asked more often.
                 if agent.channels.waits_for_access() {
@@ -581,6 +705,7 @@ pub fn run(stop: StopToken) {
                 // A failed cycle (network, malformed answer, local storage, missing token) is repeated with growing
                 // pauses; the agent never ends because of one bad answer. Nothing that could hold a secret is logged.
                 log::warn!("Server sync failed ({}); retry in {backoff}s", logging::describe(&error));
+                agent.react(&error);
                 let pause = backoff;
                 backoff = (backoff * 2).min(300);
                 pause
@@ -598,6 +723,7 @@ pub fn run(stop: StopToken) {
                 if agent.exchange.identity().is_some() {
                     if let Err(error) = agent.deliver() {
                         log::warn!("An urgent event was not delivered at once ({})", logging::describe(&error));
+                        agent.react(&error);
                     }
                 }
             }
@@ -611,5 +737,123 @@ pub fn run(stop: StopToken) {
     }
     for thread in threads {
         let _ = thread.join();
+    }
+    0
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::testing::{Request, Stub};
+    use dlp_core::http::NoIdentity;
+    use dlp_core::identity::AgentIdentity;
+    use std::sync::Mutex;
+
+    fn scratch(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("dlp-agent-worker-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A student logs off, another logs on and plugs a stick in before the agent next talks to its server: the
+    /// events name the one at the computer when they happen.
+    #[test]
+    fn an_event_names_the_person_at_the_computer_when_it_happens() {
+        let folder = scratch("who");
+        let at_the_console = Arc::new(Mutex::new(r"KAZTBU\student.a".to_string()));
+        let who: Who = {
+            let at_the_console = at_the_console.clone();
+            Arc::new(move || at_the_console.lock().unwrap().clone())
+        };
+        let queue = open_queue(&folder, &who).unwrap();
+        let emit = queue::emitter(&queue);
+        emit("usb.volume_connected", json!({"serial": "S1"}), None);
+        *at_the_console.lock().unwrap() = r"KAZTBU\student.b".to_string();
+        emit("usb.volume_connected", json!({"serial": "S2"}), None);
+        let named: Vec<String> = queue.read(10).unwrap().into_iter().map(|event| event.username).collect();
+        assert_eq!(named, [r"KAZTBU\student.a", r"KAZTBU\student.b"]);
+        drop((emit, queue));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A queue file a power cut left damaged: before, the agent ended at every start — no channel ran, nothing was
+    /// enforced, and the service said it stopped normally.
+    #[test]
+    fn a_damaged_queue_is_set_aside_a_new_one_is_made_and_the_server_is_told() {
+        let folder = scratch("queue");
+        std::fs::write(folder.join("queue.db"), b"written over after a power cut. ".repeat(256)).unwrap();
+        let who: Who = Arc::new(|| r"KAZTBU\student".to_string());
+        let queue = open_queue(&folder, &who).expect("a queue to work with");
+        let events = queue.read(10).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "agent.queue_reset");
+        assert_eq!(events[0].details["reason"], json!("not_a_database"));
+        let kept = events[0].details["kept_as"].as_str().unwrap().to_string();
+        assert!(kept.starts_with("queue.db.damaged-"), "{kept}");
+        assert_eq!(std::fs::read(folder.join(&kept)).unwrap(), b"written over after a power cut. ".repeat(256));
+        drop(queue);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_events_are_delivered_also_when_the_heartbeat_is_refused_but_not_without_any_answer() {
+        let delivered = std::cell::Cell::new(0);
+        let deliver = || {
+            delivered.set(delivered.get() + 1);
+            Ok(())
+        };
+        let refused = deliver_after(Err(ExchangeError::Server("Heartbeat refused (422): user_groups".into())), deliver);
+        assert!(matches!(refused, Err(ExchangeError::Server(_))), "the refusal stays the result of the cycle");
+        assert_eq!(delivered.get(), 1);
+        assert!(matches!(deliver_after(Err(ExchangeError::Unreachable("no answer".into())), deliver), Err(ExchangeError::Unreachable(_))));
+        assert_eq!(delivered.get(), 1, "no delivery is tried without a server");
+        assert!(deliver_after(Ok(()), deliver).is_ok());
+        assert_eq!(delivered.get(), 2);
+
+        // With the real exchange: a server that refuses the heartbeat (too many groups for it) takes the events.
+        let folder = scratch("refused-heartbeat");
+        let stub = Stub::start(|request: &Request| match request.path.as_str() {
+            "/api/v1/agents/heartbeat" => (422, json!({"detail": "Не больше 500"})),
+            _ => {
+                let ids: Vec<Value> = request.json()["events"].as_array().unwrap().iter().map(|event| event["event_id"].clone()).collect();
+                (200, json!({"accepted": ids}))
+            }
+        });
+        let client = Arc::new(Client::new(&stub.address, Duration::from_secs(20), Arc::new(NoIdentity)).unwrap());
+        client.set_token(Some("agent-token".into()));
+        let exchange = Exchange::new(client, &folder);
+        let queue = DurableQueue::open(&folder.join("queue.db")).unwrap();
+        queue.add("file.removable_write", json!({"path": r"E:\отчёт.docx"}), None);
+        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[]).map(drop);
+        let outcome = deliver_after(heartbeat, || exchange.deliver(&queue).map(drop));
+        assert!(matches!(outcome, Err(ExchangeError::Server(_))));
+        assert!(queue.is_empty().unwrap());
+        drop(queue);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_registration_the_server_does_not_know_is_kept_without_a_token_and_put_aside_with_one() {
+        let folder = scratch("unknown");
+        AgentIdentity { endpoint_id: "e-1".into(), agent_token: "old-token".into() }.save(&folder.join("identity.bin")).unwrap();
+        std::fs::write(folder.join("client-cert.pem"), "a certificate of the old registration").unwrap();
+        let stub = Stub::start(|_: &Request| (401, json!({"detail": "Регистрация агента отозвана", "agent": "unknown"})));
+        let client = Arc::new(Client::new(&stub.address, Duration::from_secs(20), Arc::new(NoIdentity)).unwrap());
+        let mut exchange = Exchange::new(client.clone(), &folder);
+        let certificate = AgentCertificate::load(&folder);
+        let mut told = false;
+        // No token on the computer: everything stays as it is, and the journal says it once.
+        assert!(!registration_lost(&mut exchange, &certificate, &folder, &client, false, &mut told));
+        assert!(told && exchange.identity().is_some() && folder.join("identity.bin").exists() && client.has_token());
+        assert!(!registration_lost(&mut exchange, &certificate, &folder, &client, false, &mut told));
+        // With a token: put aside under another name, kept; the next exchange registers the computer anew.
+        assert!(registration_lost(&mut exchange, &certificate, &folder, &client, true, &mut told));
+        assert!(exchange.identity().is_none() && !client.has_token());
+        let names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let aside = |name: &str| names.iter().find(|file| file.starts_with(&format!("{name}.unknown-"))).cloned();
+        assert!(!folder.join("identity.bin").exists() && !folder.join("client-cert.pem").exists(), "{names:?}");
+        assert_eq!(AgentIdentity::load(&folder.join(aside("identity.bin").unwrap())).unwrap().unwrap().endpoint_id, "e-1");
+        assert_eq!(std::fs::read_to_string(folder.join(aside("client-cert.pem").unwrap())).unwrap(), "a certificate of the old registration");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

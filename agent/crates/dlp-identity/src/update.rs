@@ -21,6 +21,7 @@
 //! update-pending.json    left by the script while it exchanges the files and until the new version has
 //!                        confirmed itself: the new version is on probation
 //! update-status.json     what the server is told after the next heartbeat (installed, failed, rolled_back)
+//! update-failures.json   the offers whose rejection the server was told about, by version and reason
 //! ```
 //!
 //! Automatic rollback. `apply-update.ps1` keeps the program files in `previous\`, puts the new ones, leaves
@@ -49,6 +50,7 @@ use time::{Duration, OffsetDateTime};
 
 use crate::authenticode;
 use crate::der;
+use crate::told;
 
 /// How long a new version has to make its first successful exchange with the server.
 pub const PROBATION: Duration = Duration::minutes(10);
@@ -61,6 +63,9 @@ pub const WATCHDOG_GRACE: Duration = Duration::minutes(5);
 const MAX_PACKAGE: i64 = 96 * 1024 * 1024;
 
 const PACKAGE_ROUTE: &str = "api/v1/agents/update/";
+
+/// The rejected offers the server was told about.
+const TOLD: &str = "update-failures.json";
 
 fn pending_path(root: &Path) -> PathBuf {
     root.join("update-pending.json")
@@ -146,6 +151,8 @@ pub enum UpdateError {
     Rejected(&'static str),
     /// A file of the update could not be read or written.
     Io(io::Error),
+    /// What went wrong with an update the server offered, and the version it offered.
+    Offer(String, Box<UpdateError>),
 }
 
 impl UpdateError {
@@ -156,6 +163,43 @@ impl UpdateError {
             UpdateError::Answer(_) => "JsonException",
             UpdateError::Rejected(_) => "CryptographicException",
             UpdateError::Io(_) => "IOException",
+            UpdateError::Offer(_, error) => error.reason(),
+        }
+    }
+
+    /// The version the server offered, when the failure is about an offer.
+    pub fn offered(&self) -> Option<&str> {
+        match self {
+            UpdateError::Offer(version, _) => Some(version),
+            _ => None,
+        }
+    }
+
+    /// The failure itself, without the offer it is about.
+    pub fn cause(&self) -> &UpdateError {
+        match self {
+            UpdateError::Offer(_, error) => error.cause(),
+            other => other,
+        }
+    }
+
+    /// No answer from the server, or an answer that stopped coming: a matter of the network, not of the update.
+    pub fn unreachable(&self) -> bool {
+        match self {
+            UpdateError::Http(HttpError::Transport(_)) => true,
+            UpdateError::Offer(_, error) => error.unreachable(),
+            _ => false,
+        }
+    }
+
+    /// Whether the server is to be told of this failure (`agent.update_failed`). Only an offer that failed: without
+    /// an offer the server could not be reached, or refused the question, and knows why itself. And an offer once
+    /// per version and reason — the server offers the same release at every exchange, and a rejection told every
+    /// minute would fill the queue. Remembered in the data folder `root`.
+    pub fn worth_telling(&self, root: &Path) -> bool {
+        match self {
+            UpdateError::Offer(version, error) if !error.unreachable() => told::first_time(&root.join(TOLD), &format!("{version} {error}")),
+            _ => false,
         }
     }
 }
@@ -167,6 +211,7 @@ impl fmt::Display for UpdateError {
             UpdateError::Answer(text) => write!(f, "the offer of an update: {text}"),
             UpdateError::Rejected(text) => f.write_str(text),
             UpdateError::Io(error) => write!(f, "the files of the update: {}", error.kind()),
+            UpdateError::Offer(version, error) => write!(f, "{error} (version {version:?})"),
         }
     }
 }
@@ -274,6 +319,19 @@ fn check_as(client: &Client, root: &Path, settings: &Settings, running: &str) ->
         Some(Value::Null) => return Ok(None),
         Some(update) => update,
     };
+    take_offer(client, root, key_file, running, update).map_err(|error| UpdateError::Offer(offered_version(update), Box::new(error)))
+}
+
+/// The version an offer names, read before its signature is checked: only to tell one offer from another in what
+/// the server is told, never believed. The identifier of the release when the manifest names none.
+fn offered_version(update: &Value) -> String {
+    let manifest: Option<Value> = update.get("manifest_json").and_then(Value::as_str).and_then(|text| serde_json::from_str(text).ok());
+    let version = manifest.as_ref().map_or("", |manifest| json::text(manifest, "version"));
+    let named = if version.is_empty() { json::text(update, "id") } else { version };
+    named.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).take(64).collect()
+}
+
+fn take_offer(client: &Client, root: &Path, key_file: &Path, running: &str, update: &Value) -> Result<Option<Staged>, UpdateError> {
     let field = |name: &str| update.get(name).and_then(Value::as_str).ok_or_else(|| UpdateError::Answer(format!("no {name}")));
     let manifest_text = field("manifest_json")?;
     let signature = STANDARD.decode(field("signature")?).map_err(|_| UpdateError::Rejected("Update manifest signature rejected"))?;
@@ -777,8 +835,8 @@ mod tests {
         let rejected = |release: &Arc<Mutex<Release>>| {
             let server = release_server(release.clone());
             let error = check(&client_of(&server), root, &settings).unwrap_err();
-            assert!(matches!(error, UpdateError::Rejected("Update manifest signature rejected")), "{error}");
-            assert_eq!(error.reason(), "CryptographicException");
+            assert!(matches!(error.cause(), UpdateError::Rejected("Update manifest signature rejected")), "{error}");
+            assert_eq!((error.reason(), error.offered()), ("CryptographicException", Some("9.9.9")));
             assert_eq!(count(release, "GET /api/v1/agents/update/release-1/package"), 0);
             assert!(statuses(release).is_empty());
             assert!(!root.join("updates").exists());
@@ -816,17 +874,17 @@ mod tests {
 
         settings.public_key_file = Some(root.join("missing.pem"));
         let error = check(&client_of(&server), root, &settings).unwrap_err();
-        assert!(matches!(error, UpdateError::Io(_)), "{error}");
+        assert!(matches!(error.cause(), UpdateError::Io(_)), "{error}");
         assert_eq!(error.reason(), "IOException");
 
         fs::write(root.join("text.pem"), "not a key").unwrap();
         settings.public_key_file = Some(root.join("text.pem"));
-        assert!(matches!(check(&client_of(&server), root, &settings), Err(UpdateError::Rejected("The pinned release key is not a public key in PEM"))));
+        assert!(matches!(check(&client_of(&server), root, &settings).unwrap_err().cause(), UpdateError::Rejected("The pinned release key is not a public key in PEM")));
 
         // A public key of another kind (here: 91 bytes that are not a P-256 key).
         fs::write(root.join("other.pem"), pem("PUBLIC KEY", &[0x30; 91])).unwrap();
         settings.public_key_file = Some(root.join("other.pem"));
-        assert!(matches!(check(&client_of(&server), root, &settings), Err(UpdateError::Rejected("The pinned release key is not an ECDSA P-256 key"))));
+        assert!(matches!(check(&client_of(&server), root, &settings).unwrap_err().cause(), UpdateError::Rejected("The pinned release key is not an ECDSA P-256 key")));
         assert!(!root.join("updates").exists());
     }
 
@@ -875,19 +933,68 @@ mod tests {
         // The same size, another content.
         let mut other = PROGRAM.to_vec();
         other[10] ^= 0x20;
-        assert!(matches!(fetch(&other), UpdateError::Rejected("Update hash rejected")));
+        assert!(matches!(fetch(&other).cause(), UpdateError::Rejected("Update hash rejected")));
         // Shorter than the manifest says.
-        assert!(matches!(fetch(&PROGRAM[..PROGRAM.len() - 1]), UpdateError::Rejected("Incomplete update")));
+        assert!(matches!(fetch(&PROGRAM[..PROGRAM.len() - 1]).cause(), UpdateError::Rejected("Incomplete update")));
         // Longer than the manifest says: the download stops at the size that was signed.
         let mut longer = PROGRAM.to_vec();
         longer.extend_from_slice(b" and more");
-        assert!(matches!(fetch(&longer), UpdateError::Http(HttpError::Body(_))));
+        assert!(matches!(fetch(&longer).cause(), UpdateError::Http(HttpError::Body(_))));
         // The server has no such package.
         let release = Release::new(&key, "9.9.9", PROGRAM);
         release.lock().unwrap().route = "api/v1/agents/update/release-2/package".into();
         let server = release_server(release);
-        assert!(matches!(check(&client_of(&server), root, &settings), Err(UpdateError::Http(_))));
+        assert!(matches!(check(&client_of(&server), root, &settings).unwrap_err().cause(), UpdateError::Http(_)));
         assert!(staged_files(root, "9.9.9").is_empty());
+    }
+
+    /// The server offers the same release at every exchange (each minute) and the server may be away for weeks:
+    /// neither must fill the queue of the agent with failures of the update.
+    #[test]
+    fn a_rejected_offer_is_told_once_per_version_and_reason_and_no_answer_is_never_told() {
+        let folder = TempFolder::new("told-update");
+        let root = folder.path();
+        let key = ReleaseKey::new(root, "release-public.pem");
+        let other = ReleaseKey::new(root, "other-public.pem");
+        let settings = settings_of(&key, root);
+        // A release signed by a key that is not the pinned one, offered at every exchange.
+        let release = Release::new(&other, "9.9.9", PROGRAM);
+        let server = release_server(release.clone());
+        let client = client_of(&server);
+        let error = check(&client, root, &settings).unwrap_err();
+        assert_eq!((error.offered(), error.unreachable()), (Some("9.9.9"), false));
+        assert!(error.worth_telling(root));
+        for _ in 0..50 {
+            assert!(!check(&client, root, &settings).unwrap_err().worth_telling(root));
+        }
+        // The next release, rejected for the same reason, is told; and so is another reason for it.
+        {
+            let mut release = release.lock().unwrap();
+            release.manifest = manifest_of("9.9.10", PROGRAM);
+            release.signature = other.sign(&release.manifest);
+        }
+        assert!(check(&client, root, &settings).unwrap_err().worth_telling(root));
+        assert!(!check(&client, root, &settings).unwrap_err().worth_telling(root));
+        {
+            let mut release = release.lock().unwrap();
+            release.signature = key.sign(&release.manifest);
+            release.package[10] ^= 0x20;
+        }
+        let error = check(&client, root, &settings).unwrap_err();
+        assert!(matches!(error.cause(), UpdateError::Rejected("Update hash rejected")), "{error}");
+        assert!(error.worth_telling(root));
+        assert!(!check(&client, root, &settings).unwrap_err().worth_telling(root));
+
+        // No server at all: nothing to tell, however long it lasts.
+        let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let away = Client::new(&format!("http://{nobody}"), StdDuration::from_secs(5), Arc::new(NoIdentity)).unwrap();
+        for _ in 0..3 {
+            let error = check(&away, root, &settings).unwrap_err();
+            assert!(error.unreachable() && !error.worth_telling(root), "{error}");
+        }
+        // A server that refuses the question (it knows why) or gives no offer: nothing to tell either.
+        let refusing = TestServer::plain(|_request: &Request| Answer::json(401, json!({ "detail": "Регистрация агента отозвана", "agent": "unknown" })));
+        assert!(!check(&client_of(&refusing), root, &settings).unwrap_err().worth_telling(root));
     }
 
     #[test]
@@ -908,7 +1015,10 @@ mod tests {
             let server = release_server(release.clone());
             let outcome = check(&client_of(&server), root, &settings);
             assert_eq!(count(&release, "GET /api/v1/agents/update/release-1/package"), 0);
-            outcome.unwrap_err()
+            match outcome.unwrap_err() {
+                UpdateError::Offer(_, error) => *error,
+                other => panic!("a failure that is not about the offer: {other}"),
+            }
         };
         let good_route = "api/v1/agents/update/release-1/package";
         let with = |platform: &str, size: &str, version: &str| format!(r#"{{"platform":"{platform}","sha256":"{digest}","size":{size},"version":"{version}"}}"#);
@@ -951,8 +1061,8 @@ mod tests {
         assert_eq!(offered("0.9.1", false, "0.9.1").unwrap(), None);
         assert!(!root.join("updates").exists());
         // An older release without the permission to go back: a replayed release is not installed.
-        assert!(matches!(offered("0.9.0", false, "0.9.1"), Err(UpdateError::Rejected("Update is older than this agent"))));
-        assert!(matches!(offered("0.8.12", false, "0.9.1"), Err(UpdateError::Rejected("Update is older than this agent"))));
+        assert!(matches!(offered("0.9.0", false, "0.9.1").unwrap_err().cause(), UpdateError::Rejected("Update is older than this agent")));
+        assert!(matches!(offered("0.8.12", false, "0.9.1").unwrap_err().cause(), UpdateError::Rejected("Update is older than this agent")));
         assert!(!root.join("updates").exists());
         // With the permission inside the signed manifest it is staged; a newer one always is.
         assert_eq!(offered("0.9.0", true, "0.9.1").unwrap().unwrap().version, "0.9.0");

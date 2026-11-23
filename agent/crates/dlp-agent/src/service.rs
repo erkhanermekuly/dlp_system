@@ -7,13 +7,18 @@
 //! shutdown of the computer always stops it.
 
 use std::ffi::OsString;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dlp_core::stop::StopToken;
 
-/// What a service does until it is told to stop.
-pub type Body = Arc<dyn Fn(StopToken) + Send + Sync>;
+/// What a service does until it is told to stop. It returns the code it ends with: 0 when it stopped as it was
+/// told, another number when it could not do its work — the service control manager and the watchdog see it.
+pub type Body = Arc<dyn Fn(StopToken) -> u32 + Send + Sync>;
+
+/// The code the body ended with, for the program to end with.
+static ENDED_WITH: AtomicU32 = AtomicU32::new(0);
 
 /// Decides whether a stop asked through the service control manager is obeyed. Returning false leaves the service
 /// running; the decision reports the attempt itself.
@@ -45,12 +50,13 @@ mod imp {
 
     define_windows_service!(ffi_service_main, service_main);
 
-    fn status(state: ServiceState, accepted: ServiceControlAccept, wait: Duration) -> ServiceStatus {
+    fn status(state: ServiceState, accepted: ServiceControlAccept, wait: Duration, code: u32) -> ServiceStatus {
         ServiceStatus {
             service_type: ServiceType::OWN_PROCESS,
             current_state: state,
             controls_accepted: accepted,
-            exit_code: ServiceExitCode::Win32(0),
+            // A failure of the service itself: the watchdog restarts it and reports the end with this code.
+            exit_code: if code == 0 { ServiceExitCode::Win32(0) } else { ServiceExitCode::ServiceSpecific(code) },
             checkpoint: 0,
             wait_hint: wait,
             process_id: None,
@@ -79,9 +85,10 @@ mod imp {
         };
         let Ok(handle) = service_control_handler::register(hosted.name, handler) else { return };
         let accepted = ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN;
-        let _ = handle.set_service_status(status(ServiceState::Running, accepted, Duration::default()));
-        (hosted.body)(stop);
-        let _ = handle.set_service_status(status(ServiceState::Stopped, ServiceControlAccept::empty(), Duration::default()));
+        let _ = handle.set_service_status(status(ServiceState::Running, accepted, Duration::default(), 0));
+        let code = (hosted.body)(stop);
+        ENDED_WITH.store(code, Ordering::SeqCst);
+        let _ = handle.set_service_status(status(ServiceState::Stopped, ServiceControlAccept::empty(), Duration::default(), code));
     }
 
     pub fn run() -> Result<Started, String> {
@@ -125,8 +132,8 @@ mod imp {
 }
 
 /// Runs a body as the named service when the program was started by the service control manager, otherwise in
-/// the foreground until Ctrl+C. Returns how it ran.
-pub fn host(name: &'static str, body: Body, may_stop: StopDecision) -> Result<Started, String> {
+/// the foreground until Ctrl+C. Returns how it ran and the code the body ended with.
+pub fn host(name: &'static str, body: Body, may_stop: StopDecision) -> Result<(Started, u32), String> {
     if HOSTED.set(Hosted { name, body: body.clone(), may_stop }).is_err() {
         return Err("a service is hosted already".into());
     }
@@ -134,7 +141,7 @@ pub fn host(name: &'static str, body: Body, may_stop: StopDecision) -> Result<St
     if started == Started::FromConsole {
         let stop = StopToken::new();
         imp::on_console_break(stop.clone());
-        body(stop);
+        ENDED_WITH.store(body(stop), Ordering::SeqCst);
     }
-    Ok(started)
+    Ok((started, ENDED_WITH.load(Ordering::SeqCst)))
 }

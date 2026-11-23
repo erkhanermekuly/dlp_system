@@ -80,6 +80,21 @@ pub fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Moves a file aside under its own name and `suffix` («identity.bin» → «identity.bin.unknown-20261123T101500Z»):
+/// kept, not deleted, for an administrator who wants to look at it or put it back. Returns where it went;
+/// `Ok(None)` when there is no such file.
+pub fn set_aside(path: &Path, suffix: &str) -> io::Result<Option<PathBuf>> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(suffix);
+    let aside = PathBuf::from(name);
+    match fs::rename(path, &aside) {
+        Ok(()) => Ok(Some(aside)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
@@ -97,6 +112,20 @@ mod tests {
         assert!(read_protected(&file).is_err());
         remove(&file).unwrap();
         remove(&file).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_set_aside_keeps_its_content_under_a_name_of_its_own() {
+        let folder = std::env::temp_dir().join(format!("dlp-core-aside-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("identity.bin");
+        fs::write(&file, b"registration").unwrap();
+        let aside = set_aside(&file, "unknown-20261123T101500Z").unwrap().unwrap();
+        assert_eq!(aside, folder.join("identity.bin.unknown-20261123T101500Z"));
+        assert_eq!(fs::read(&aside).unwrap(), b"registration");
+        assert!(!file.exists());
+        assert_eq!(set_aside(&file, "again").unwrap(), None);
         fs::remove_dir_all(&folder).unwrap();
     }
 }

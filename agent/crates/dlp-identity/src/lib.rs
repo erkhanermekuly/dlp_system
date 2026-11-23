@@ -15,6 +15,7 @@ mod certificate;
 mod csr;
 mod der;
 mod key;
+mod told;
 #[cfg(windows)]
 mod tpm;
 pub mod update;

@@ -33,9 +33,13 @@ use time::{Duration, OffsetDateTime};
 
 use crate::csr;
 use crate::key::{AgentKey, KeyError, SoftwareKey, Storage, TlsKey};
+use crate::told;
 
 /// A new certificate is asked for this long before the current one ends.
 const RENEW_BEFORE: Duration = Duration::days(30);
+
+/// The failures to get a certificate the server was told about, until a certificate comes.
+const TOLD: &str = "certificate-failures.json";
 
 fn cert_path(root: &Path) -> PathBuf {
     root.join("client-cert.pem")
@@ -78,6 +82,19 @@ impl CertificateError {
             CertificateError::Certificate(_) | CertificateError::NotForThisKey | CertificateError::Key(_) => "CryptographicException",
             CertificateError::Io(_) => "IOException",
         }
+    }
+
+    /// Whether the server is to be told of this failure (`agent.certificate_failed`). Not when it could not be
+    /// reached at all — there is nobody to tell, and it is no fault of the certificate — and the same failure once:
+    /// a certificate that is due is asked for at every exchange. Remembered in the data folder `root` until a
+    /// certificate comes.
+    pub fn worth_telling(&self, root: &Path) -> bool {
+        let failure = match self {
+            CertificateError::Http(HttpError::Transport(_)) => return false,
+            CertificateError::Refused(status) => format!("refused {status}"),
+            other => other.reason().to_string(),
+        };
+        told::first_time(&root.join(TOLD), &failure)
     }
 }
 
@@ -261,6 +278,38 @@ impl AgentCertificate {
         self.held().map(|held| held.expires)
     }
 
+    /// The SHA-256 of the certificate held, of its DER in hexadecimal: the way the server pins it.
+    pub fn fingerprint(&self) -> Option<String> {
+        let held = self.held()?;
+        let der = held.certified.cert.first()?;
+        Some(ring::digest::digest(&ring::digest::SHA256, der).as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    /// Whether the certificate held is the one the server pinned for this agent («certificate_sha256» of the policy
+    /// answer; "" when it pins none). Holding none agrees with anything: one is asked for anyway.
+    pub fn agrees_with(&self, pinned: &str) -> bool {
+        self.fingerprint().is_none_or(|held| held.eq_ignore_ascii_case(pinned.trim()))
+    }
+
+    /// Forgets the certificate held: no connection presents it any more, and a new one is due. For a server that
+    /// pins another one or none — the certificate was reset in the console, or the answer to a renewal was lost on
+    /// the way — and refuses this one. The files stay until a new certificate replaces them.
+    pub fn forget(&self, client: &Client) {
+        *self.current.write().unwrap_or_else(|e| e.into_inner()) = None;
+        // A connection presents the certificate of its handshake for as long as it lives.
+        client.renew_connections();
+    }
+
+    /// Puts the files of the certificate and of its key aside, renamed with `suffix` (kept, not deleted), and forgets
+    /// it: the registration it was issued for is gone. A key in the TPM stays there, named by the file set aside.
+    pub fn set_aside(&self, root: &Path, suffix: &str, client: &Client) -> io::Result<()> {
+        self.forget(client);
+        for file in [cert_path(root), tpm_path(root), key_path(root)] {
+            fsx::set_aside(&file, suffix)?;
+        }
+        Ok(())
+    }
+
     /// Asks the server for a certificate when one is due and keeps it; true when a new one was received. The
     /// first one is asked for with the token of the agent; a renewal goes over a connection that already
     /// presents the current certificate. Call it over HTTPS only (`client.address().https`).
@@ -297,6 +346,10 @@ impl AgentCertificate {
         }
         fsx::atomic_write(&cert_path(root), pem.as_bytes())?;
         *self.current.write().unwrap_or_else(|e| e.into_inner()) = Some(held);
+        // The server pins the new certificate from now on: a connection still open with the old one (another part of
+        // the agent had it in hand) would be refused.
+        client.renew_connections();
+        told::forget(&root.join(TOLD));
         // The key of the certificate that was replaced is of no use any more.
         if let Some(previous) = previous_tpm.filter(|previous| !matches!(&kept, Kept::TpmName(name) if name == previous)) {
             delete_tpm_key(&previous, machine);
@@ -369,19 +422,21 @@ mod tests {
     /// which certificate it was shown.
     fn issuing_server(authority: Arc<Authority>, versions: &[&'static SupportedProtocolVersion], seen: Arc<Mutex<Seen>>) -> TestServer {
         let tls = authority.server_tls(versions, false);
-        TestServer::tls(tls, move |request: &Request| {
-            let presented = request.peer.as_deref().map(sha256_hex).unwrap_or_default();
-            let mut seen = seen.lock().unwrap();
-            seen.requests.push((format!("{} {}", request.method, request.path), presented.clone()));
-            if request.path == "/api/v1/agents/certificate" {
-                let csr = STANDARD.decode(request.json()["csr"].as_str().unwrap()).unwrap();
-                let days = if seen.issued.is_empty() { 10 } else { 365 };
-                let certificate = authority.answer_request(&csr, Duration::days(days));
-                seen.issued.push(certificate.clone());
-                return Answer::json(200, json!({ "certificate": pem("CERTIFICATE", &certificate), "sha256": sha256_hex(&certificate) }));
-            }
-            Answer::json(200, json!({ "presented": presented }))
-        })
+        TestServer::tls(tls, move |request: &Request| issue(&authority, &seen, request))
+    }
+
+    fn issue(authority: &Authority, seen: &Mutex<Seen>, request: &Request) -> Answer {
+        let presented = request.peer.as_deref().map(sha256_hex).unwrap_or_default();
+        let mut seen = seen.lock().unwrap();
+        seen.requests.push((format!("{} {}", request.method, request.path), presented.clone()));
+        if request.path == "/api/v1/agents/certificate" {
+            let csr = STANDARD.decode(request.json()["csr"].as_str().unwrap()).unwrap();
+            let days = if seen.issued.is_empty() { 10 } else { 365 };
+            let certificate = authority.answer_request(&csr, Duration::days(days));
+            seen.issued.push(certificate.clone());
+            return Answer::json(200, json!({ "certificate": pem("CERTIFICATE", &certificate), "sha256": sha256_hex(&certificate) }));
+        }
+        Answer::json(200, json!({ "presented": presented }))
     }
 
     fn presented_to(client: &Client) -> String {
@@ -471,6 +526,136 @@ mod tests {
     #[test]
     fn a_software_key_gets_a_certificate_presents_it_and_renews_it_over_tls_1_2() {
         a_certificate_is_received_presented_and_renewed(false, &[&rustls::version::TLS12]);
+    }
+
+    /// The server pins another certificate than the one held (reset in the console, a lost answer to a renewal):
+    /// the agent forgets it, the next connection presents none — not even one kept open from before — and the new
+    /// certificate is asked for without it.
+    #[test]
+    fn a_certificate_the_server_does_not_pin_is_forgotten_and_a_new_one_is_asked_for_without_it() {
+        let folder = TempFolder::new("forget");
+        let root = folder.path();
+        let authority = Arc::new(Authority::new());
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let server = issuing_server(authority.clone(), &[&rustls::version::TLS13], seen.clone());
+        let certificate = AgentCertificate::load(root);
+        let client = https_client(&server.url, &authority.write_pem(root), certificate.identity());
+        assert!(certificate.agrees_with(""), "holding none agrees with anything");
+        assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+        assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+        let held = seen.lock().unwrap().issued[1].clone();
+        assert!(!certificate.due(clock::now()));
+        assert_eq!(certificate.fingerprint(), Some(sha256_hex(&held)));
+        assert!(certificate.agrees_with(&sha256_hex(&held).to_uppercase()));
+        assert!(!certificate.agrees_with(""), "the server pins none: this one was reset");
+        assert!(!certificate.agrees_with(&sha256_hex(&seen.lock().unwrap().issued[0])));
+        // A connection that presents it is kept open for the next request.
+        assert_eq!(presented_to(&client), sha256_hex(&held));
+
+        certificate.forget(&client);
+        assert!(certificate.due(clock::now()));
+        assert_eq!((certificate.key_storage(), certificate.fingerprint()), ("none", None));
+        assert_eq!(presented_to(&client), "", "the connection opened with the forgotten certificate is not used again");
+        assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+        let issued = seen.lock().unwrap().issued[2].clone();
+        let asked = seen.lock().unwrap().requests.iter().rev().find(|(request, _)| request == "POST /api/v1/agents/certificate").cloned().unwrap();
+        assert_eq!(asked.1, "", "the new certificate is asked for without the forgotten one");
+        assert_eq!(presented_to(&client), sha256_hex(&issued));
+        assert_eq!(fs::read_to_string(cert_path(root)).unwrap(), pem("CERTIFICATE", &issued));
+    }
+
+    /// Another part of the agent (the search for data at rest) had a connection in hand while the certificate was
+    /// renewed: that connection, opened with the old certificate, is not used for what follows.
+    #[test]
+    fn a_connection_opened_before_a_renewal_does_not_present_the_old_certificate_afterwards() {
+        let folder = TempFolder::new("in-hand");
+        let root = folder.path();
+        let authority = Arc::new(Authority::new());
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        // «/slow» waits until the test lets it answer.
+        let gate = Arc::new((Mutex::new((false, false)), std::sync::Condvar::new()));
+        let server = {
+            let (authority, seen, gate) = (authority.clone(), seen.clone(), gate.clone());
+            TestServer::tls(authority.server_tls(&[&rustls::version::TLS13], false), move |request: &Request| {
+                if request.path == "/slow" {
+                    let (state, changed) = &*gate;
+                    let mut state = state.lock().unwrap();
+                    state.0 = true;
+                    changed.notify_all();
+                    while !state.1 {
+                        state = changed.wait(state).unwrap();
+                    }
+                }
+                issue(&authority, &seen, request)
+            })
+        };
+        let certificate = AgentCertificate::load(root);
+        let client = https_client(&server.url, &authority.write_pem(root), certificate.identity());
+        // Ten days left: a renewal is due.
+        assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+        let first = seen.lock().unwrap().issued[0].clone();
+        assert_eq!(presented_to(&client), sha256_hex(&first));
+        std::thread::scope(|scope| {
+            let in_hand = scope.spawn(|| client.get("slow").unwrap());
+            let (state, changed) = &*gate;
+            let mut arrived = state.lock().unwrap();
+            while !arrived.0 {
+                arrived = changed.wait(arrived).unwrap();
+            }
+            drop(arrived);
+            assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+            state.lock().unwrap().1 = true;
+            changed.notify_all();
+            in_hand.join().unwrap();
+        });
+        let renewed = seen.lock().unwrap().issued[1].clone();
+        assert_eq!(presented_to(&client), sha256_hex(&renewed));
+    }
+
+    #[test]
+    fn the_files_of_a_certificate_set_aside_are_kept_under_their_names_and_it_is_forgotten() {
+        let folder = TempFolder::new("aside");
+        let root = folder.path();
+        let authority = Arc::new(Authority::new());
+        let server = issuing_server(authority.clone(), &[&rustls::version::TLS13], Arc::new(Mutex::new(Seen::default())));
+        let certificate = AgentCertificate::load(root);
+        let client = https_client(&server.url, &authority.write_pem(root), certificate.identity());
+        assert!(certificate.ensure_with(&client, root, "DESKTOP-CHECK", false).unwrap());
+        let kept = (fs::read(cert_path(root)).unwrap(), fs::read(key_path(root)).unwrap());
+        certificate.set_aside(root, "unknown-20261123T101500Z", &client).unwrap();
+        assert!(no_files(root));
+        assert_eq!(fs::read(root.join("client-cert.pem.unknown-20261123T101500Z")).unwrap(), kept.0);
+        assert_eq!(fs::read(root.join("client-key.bin.unknown-20261123T101500Z")).unwrap(), kept.1);
+        assert!(certificate.due(clock::now()) && certificate.certified_key().is_none());
+        assert_eq!(presented_to(&client), "");
+        assert_eq!(AgentCertificate::load(root).key_storage(), "none");
+    }
+
+    #[test]
+    fn a_failure_to_get_a_certificate_is_told_once_and_never_when_the_server_is_not_there() {
+        let folder = TempFolder::new("told-certificate");
+        let root = folder.path();
+        let certificate = AgentCertificate::load(root);
+        let refused = answering(401, json!({ "detail": "Требуется сертификат агента", "certificate": "renew" }));
+        let error = certificate.ensure_with(&plain_client(&refused), root, "DESKTOP-CHECK", false).unwrap_err();
+        assert!(error.worth_telling(root));
+        // At every following exchange the renewal is due and refused again: told no more.
+        for _ in 0..5 {
+            assert!(!certificate.ensure_with(&plain_client(&refused), root, "DESKTOP-CHECK", false).unwrap_err().worth_telling(root));
+        }
+        let other = certificate.ensure_with(&plain_client(&answering(403, json!({ "detail": "no" }))), root, "DESKTOP-CHECK", false).unwrap_err();
+        assert!(other.worth_telling(root), "another refusal is told");
+        let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let away = Client::new(&format!("http://{nobody}"), StdDuration::from_secs(5), Arc::new(NoIdentity)).unwrap();
+        let unreachable = certificate.ensure_with(&away, root, "DESKTOP-CHECK", false).unwrap_err();
+        assert!(matches!(unreachable, CertificateError::Http(HttpError::Transport(_))));
+        assert!(!unreachable.worth_telling(root), "a server that is not there is not told anything");
+        // A certificate came: a later refusal is news again.
+        let authority = Arc::new(Authority::new());
+        let server = issuing_server(authority.clone(), &[&rustls::version::TLS13], Arc::new(Mutex::new(Seen::default())));
+        assert!(certificate.ensure_with(&https_client(&server.url, &authority.write_pem(root), certificate.identity()), root, "DESKTOP-CHECK", false).unwrap());
+        certificate.forget(&plain_client(&refused));
+        assert!(certificate.ensure_with(&plain_client(&refused), root, "DESKTOP-CHECK", false).unwrap_err().worth_telling(root));
     }
 
     #[cfg(windows)]

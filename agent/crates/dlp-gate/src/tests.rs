@@ -425,6 +425,35 @@ fn the_same_letter_to_addresses_of_the_university_only_is_kept_out_of_the_refusa
     assert_eq!((events[3].1["recipients_truncated"].clone(), events[3].1["recipients_count"].clone()), (json!(true), json!(1000)));
 }
 
+/// A mailing to a thousand long addresses made an event of half a megabyte; seven of them, a delivery larger than
+/// the server reads, refused at every exchange with all events behind it.
+#[test]
+fn the_event_of_a_letter_to_many_names_a_hundred_recipients_and_says_the_list_is_cut() {
+    let stand = Stand::new(vec![outside_rule()]);
+    let long = |n: usize| format!("{}{n}@kaztbu.edu.kz", "very-long-name-of-a-teacher.".repeat(10));
+    // Judged by all of them: the one outside address is the last.
+    let mut recipients: Vec<String> = (0..149).map(long).collect();
+    recipients.push("someone@gmail.com".into());
+    let letter = |recipients: &[String]| json!({"subject": "Список", "text": format!("ИИН {IIN}"), "recipients": recipients, "site": "mail.kaztbu.edu.kz"});
+    let (_, outside) = stand.letter(letter(&recipients));
+    assert_eq!(outside["allowed"], json!(false));
+    // All of them inside the university: spared, though the event would not have named them all.
+    let inside: Vec<String> = (0..150).map(long).collect();
+    let (_, spared) = stand.letter(letter(&inside));
+    assert_eq!(spared["allowed"], json!(true));
+    let (_, mailing) = stand.letter(letter(&(0..1000).map(long).chain(["someone@gmail.com".to_string()]).collect::<Vec<_>>()));
+    assert_eq!(mailing["allowed"], json!(false));
+
+    let events = stand.events();
+    assert_eq!(events.len(), 2, "the letter that stayed inside concerns no rule");
+    let named = |details: &Value| details["recipients"].as_array().unwrap().iter().map(|r| r.as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(named(&events[0].1), recipients[..100]);
+    assert_eq!((events[0].1["recipients_count"].clone(), events[0].1["recipients_truncated"].clone()), (json!(150), json!(true)));
+    assert_eq!(named(&events[1].1).len(), 100);
+    assert_eq!((events[1].1["recipients_count"].clone(), events[1].1["recipients_truncated"].clone()), (json!(1000), json!(true)));
+    assert!(events[1].1.to_string().len() < 64 * 1024, "{} bytes", events[1].1.to_string().len());
+}
+
 #[test]
 fn a_finding_in_the_text_and_in_the_html_of_one_letter_is_counted_once() {
     let stand = Stand::new(vec![iin_rule()]);

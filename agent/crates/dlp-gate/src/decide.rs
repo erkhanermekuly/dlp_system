@@ -24,6 +24,11 @@ const MECHANISM: &str = "browser.extension";
 /// can be pasted (`ClipboardMechanism` on the server).
 pub const CLIPBOARD_MECHANISM: &str = "agent.clipboard";
 
+/// How many recipients the event of a letter names. The letter is judged by all of them; a mailing to a thousand
+/// long addresses would make one event of half a megabyte, and a few such events a delivery the server refuses.
+/// The others are counted, and the list is marked as cut: the server then spares the letter by no recipient.
+const EVENT_RECIPIENTS: usize = 100;
+
 /// The desktop application of an AI service the content of the clipboard was about to be pasted into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Desktop<'a> {
@@ -328,10 +333,11 @@ impl Decider {
                 "subject": title,
                 "domain": letter.site,
                 "how": letter.how,
-                // All of them: the server decides the exceptions by every recipient, as the agent did.
-                "recipients": letter.recipients,
+                // The server decides the exceptions by every recipient named, as the agent did; a cut list spares
+                // nothing there either.
+                "recipients": &letter.recipients[..letter.recipients.len().min(EVENT_RECIPIENTS)],
                 "recipients_count": letter.recipients.len(),
-                "recipients_truncated": letter.recipients_truncated,
+                "recipients_truncated": letter.recipients_truncated || letter.recipients.len() > EVENT_RECIPIENTS,
                 "forwarded": !letter.quoted_text.is_empty(),
                 "size": letter.subject.len() + letter.text.len(),
                 "inspection_status": "inspected",

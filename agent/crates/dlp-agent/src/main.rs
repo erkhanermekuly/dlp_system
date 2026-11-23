@@ -30,6 +30,8 @@ mod printing;
 mod selftest;
 mod service;
 mod settings;
+#[cfg(test)]
+mod testing;
 mod volumes;
 mod worker;
 
@@ -93,7 +95,7 @@ fn hosted(name: &'static str, journal: &str, kind: &'static str, body: service::
         Some(Err(error)) => log::error!("The data folder could not be closed to the users of the computer ({})", error.kind()),
     }
     match service::host(name, body, stop_decision(&root, kind)) {
-        Ok(_) => 0,
+        Ok((_, code)) => code as i32,
         Err(error) => {
             log::error!("The service could not run: {error}");
             1
@@ -104,7 +106,7 @@ fn hosted(name: &'static str, journal: &str, kind: &'static str, body: service::
 /// The watchdog (SP-02): it restarts the agent when it ends abnormally and reports that; and it stands by an
 /// update on probation — when the new version never confirms itself and the script that installed it is gone
 /// (the computer was restarted meanwhile), the watchdog starts the way back to the previous version (AG-07).
-fn watchdog(stop: dlp_core::stop::StopToken) {
+fn watchdog(stop: dlp_core::stop::StopToken) -> u32 {
     let root = fsx::data_root();
     let probation = {
         let (root, stop) = (root.clone(), stop.clone());
@@ -116,6 +118,7 @@ fn watchdog(stop: dlp_core::stop::StopToken) {
     };
     dlp_protect::guard::run(&root, &stop);
     let _ = probation.join();
+    0
 }
 
 fn test_notice() -> i32 {

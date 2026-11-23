@@ -26,6 +26,12 @@ pub fn now_iso() -> String {
     iso(now())
 }
 
+/// «20261123T101500Z»: a moment in UTC as a part of a file name.
+pub fn file_stamp(moment: OffsetDateTime) -> String {
+    let utc = moment.to_offset(time::UtcOffset::UTC);
+    format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", utc.year(), u8::from(utc.month()), utc.day(), utc.hour(), utc.minute(), utc.second())
+}
+
 /// Reads a time of the server or of the C# agent («…Z», «…+00:00», with or without fractions).
 pub fn parse(text: &str) -> Option<OffsetDateTime> {
     let text = text.trim();
@@ -53,6 +59,7 @@ mod tests {
         let text = iso(moment);
         assert_eq!(text, "2026-11-17T09:00:00.1234560+00:00");
         assert_eq!(parse(&text), Some(moment));
+        assert_eq!(file_stamp(moment), "20261117T090000Z");
         assert_eq!(parse("2026-11-17T09:00:00Z").map(|t| t.unix_timestamp()), Some(1_794_906_000));
         assert_eq!(parse(""), None);
         assert_eq!(parse("yesterday"), None);

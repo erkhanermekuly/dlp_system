@@ -52,6 +52,23 @@ pub fn load() {
     }
 }
 
+/// The enrolment token configured on this computer: in the environment of the process, or put into the settings
+/// of the group policy or of the installer since the agent started — those are read again, so that a computer whose
+/// registration the server no longer knows registers with a new token without a restart.
+pub fn enrollment_token() -> Option<String> {
+    token_of(std::env::var(TOKEN).ok(), || vec![registry_values(POLICY_KEY), registry_values(INSTALLED_KEY)])
+}
+
+fn token_of(own: Option<String>, sources: impl FnOnce() -> Vec<Vec<(String, String)>>) -> Option<String> {
+    if let Some(token) = own.map(|token| token.trim().to_string()).filter(|token| !token.is_empty()) {
+        return Some(token);
+    }
+    let token = merge(&sources()).into_iter().find(|(name, _)| name == TOKEN).map(|(_, value)| value)?;
+    // As if it had been there at the start: every part of the agent reads its settings from the environment.
+    std::env::set_var(TOKEN, &token);
+    Some(token)
+}
+
 /// Removes the enrolment token once the computer is registered: it is of no use any more and must not lie around
 /// (a token given by group policy is the policy's to take away; it runs out by itself).
 pub fn forget_enrollment_token() {
@@ -112,6 +129,19 @@ mod tests {
             merged,
             pairs(&[("DLP_POLL_SECONDS", "5"), ("DLP_SERVER_URL", "https://policy.example"), ("DLP_WATCH_DIRECTORIES", r"C:\Docs")])
         );
+    }
+
+    #[test]
+    fn the_enrollment_token_is_the_one_of_the_environment_or_one_put_into_the_settings_since() {
+        let never = || -> Vec<Vec<(String, String)>> { panic!("the registry is read only when the environment has no token") };
+        assert_eq!(token_of(Some(" T-1 ".into()), never), Some("T-1".into()));
+        // Put by the group policy, or by a new installation, after the agent started.
+        let token = token_of(None, || vec![pairs(&[("DLP_SERVER_URL", "https://dlp")]), pairs(&[("dlp_enrollment_token", "T-2")])]);
+        assert_eq!(token.as_deref(), Some("T-2"));
+        assert_eq!(std::env::var(TOKEN).as_deref(), Ok("T-2"));
+        std::env::remove_var(TOKEN);
+        assert_eq!(token_of(Some(String::new()), || vec![pairs(&[("DLP_ENROLLMENT_TOKEN", "  ")])]), None);
+        assert!(std::env::var(TOKEN).is_err());
     }
 
     #[test]

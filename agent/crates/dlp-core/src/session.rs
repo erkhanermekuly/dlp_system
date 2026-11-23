@@ -229,6 +229,15 @@ pub fn interactive_user() -> String {
     console_session().map(session_user).unwrap_or_default()
 }
 
+/// Who is at the computer, asked at the very moment it matters — an event, a file taken into quarantine — and never
+/// remembered: right after a logon a remembered name would be the previous person's.
+pub type Who = std::sync::Arc<dyn Fn() -> String + Send + Sync>;
+
+/// The person at the console, as a [`Who`].
+pub fn at_the_console() -> Who {
+    std::sync::Arc::new(interactive_user)
+}
+
 /// The security identifier («S-1-5-21-…») of an account.
 pub fn account_sid(account: &str) -> Option<String> {
     imp::account_sid(account)

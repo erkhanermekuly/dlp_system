@@ -17,6 +17,7 @@ use std::time::Duration;
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
 use dlp_core::intercept::{Interception, VolumeWatch};
 use dlp_core::policy::{self, Policies};
+use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
 use dlp_core::{clock, json, notice, texts, Emit};
 use dlp_media::debounce::ChangeDebouncer;
@@ -68,7 +69,8 @@ pub struct Channels {
     emit: Emit,
     analysis: Arc<dyn ContentAnalysis>,
     interception: Interception,
-    user: Arc<RwLock<String>>,
+    /// The person at the computer when a file is taken off a medium.
+    who: Who,
     hooks: Hooks,
     debouncer: ChangeDebouncer,
     approved_roots: Vec<PathBuf>,
@@ -99,7 +101,7 @@ impl Channels {
         emit: Emit,
         analysis: Arc<dyn ContentAnalysis>,
         interception: Interception,
-        user: Arc<RwLock<String>>,
+        who: Who,
         hooks: Hooks,
         approved_roots: Vec<PathBuf>,
     ) -> (Arc<Channels>, Receiver<(String, PathBuf)>) {
@@ -110,7 +112,7 @@ impl Channels {
             emit,
             analysis,
             interception,
-            user,
+            who,
             hooks,
             debouncer: ChangeDebouncer::default(),
             approved_roots,
@@ -129,7 +131,7 @@ impl Channels {
     }
 
     fn session_user(&self) -> String {
-        self.user.read().unwrap_or_else(|e| e.into_inner()).clone()
+        (self.who)()
     }
 
     /// Housekeeping of every exchange: bursts of changes older than a minute are forgotten.
@@ -744,7 +746,7 @@ mod tests {
                 network: Arc::new(OpenNetwork),
             };
             std::env::set_var("DLP_MEDIA_REQUEST", "auto");
-            let (channels, queue) = Channels::new(&root, policies.clone(), emit, Arc::new(Words), interception, Arc::new(RwLock::new("KAZTBU\\student".into())), hooks, vec![]);
+            let (channels, queue) = Channels::new(&root, policies.clone(), emit, Arc::new(Words), interception, Arc::new(|| "KAZTBU\\student".to_string()), hooks, vec![]);
             channels.track_lab_volumes(&format!("{}=LAB-1", stick.display()));
             Stand { channels, queue: Some(queue), events, frames, policies, root, stick }
         }

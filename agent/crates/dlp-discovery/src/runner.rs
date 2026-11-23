@@ -15,8 +15,10 @@ use crate::task::{due, local, TaskInfo};
 
 /// Findings wait for a batch of this size while the scan goes on…
 const BATCH_WORTH_SENDING: usize = 50;
-/// …and travel at most so many at a time (the server takes up to 500).
+/// …and travel at most so many at a time (the server takes up to 500)…
 const BATCH_LIMIT: usize = 200;
+/// …in at most so many bytes: well below the 2 MiB the server reads of a request (long paths, many readers).
+const BATCH_BYTES: usize = 1 << 20;
 /// How many times the last findings of a run are offered to the server.
 const DELIVERY_ATTEMPTS: usize = 3;
 /// How soon a scan that has ended lets go of the watch for the stop of the agent.
@@ -107,14 +109,37 @@ impl DiscoveryRunner {
                 if pending.is_empty() || (!all && pending.len() < BATCH_WORTH_SENDING) {
                     return true;
                 }
-                pending.iter().take(BATCH_LIMIT).cloned().collect()
+                within_bytes(&pending[..pending.len().min(BATCH_LIMIT)], BATCH_BYTES).to_vec()
             };
-            match self.client.post_json(&format!("api/v1/agents/discovery/runs/{run_id}/findings"), &json!({ "findings": batch })) {
-                Ok(reply) if reply.ok() => {}
-                _ => return false,
-            }
+            let left = self.send(run_id, &batch);
             // The scan only adds at the end: what was sent is still at the front.
-            lock(pending).drain(..batch.len());
+            lock(pending).drain(..left);
+            if left < batch.len() {
+                return false;
+            }
+        }
+    }
+
+    /// Sends findings and tells how many of the first of them left. A batch larger than the server reads (413) is
+    /// halved; a single finding it still refuses as too large is given up with a line in the journal, so that it does
+    /// not hold back every finding after it.
+    fn send(&self, run_id: &str, findings: &[Finding]) -> usize {
+        match self.client.post_json(&format!("api/v1/agents/discovery/runs/{run_id}/findings"), &json!({ "findings": findings })) {
+            Ok(reply) if reply.ok() => findings.len(),
+            Ok(reply) if reply.status == 413 && findings.len() > 1 => {
+                let half = findings.len() / 2;
+                let first = self.send(run_id, &findings[..half]);
+                if first < half {
+                    first
+                } else {
+                    half + self.send(run_id, &findings[half..])
+                }
+            }
+            Ok(reply) if reply.status == 413 => {
+                log::warn!("A finding of the search is larger than the server takes ({} bytes); it was left out", encoded_size(&findings[0]));
+                1
+            }
+            _ => 0,
         }
     }
 
@@ -181,6 +206,25 @@ impl DiscoveryRunner {
             (self.emit)("agent.discovery_unreported", json!({ "task_id": task.id, "run_id": run_id, "state": state }), None);
         }
     }
+}
+
+/// The size of a finding in a batch, in bytes.
+fn encoded_size(finding: &Finding) -> usize {
+    serde_json::to_vec(finding).map_or(0, |bytes| bytes.len())
+}
+
+/// The first findings whose batch stays within `limit` bytes; at least one.
+fn within_bytes(findings: &[Finding], limit: usize) -> &[Finding] {
+    let mut size = r#"{"findings":[]}"#.len();
+    let mut count = 0;
+    for finding in findings {
+        size += encoded_size(finding) + 1;
+        if count > 0 && size > limit {
+            break;
+        }
+        count += 1;
+    }
+    &findings[..count]
 }
 
 #[cfg(test)]
@@ -444,6 +488,52 @@ mod tests {
         assert!(requests.iter().all(|request| request.path == "/api/v1/agents/discovery/runs/r1/findings"));
         assert_eq!(requests[0].json()["findings"][0]["path"], json!(r"C:\Users\ivanov\Documents\список-0.docx"));
         assert_eq!(requests[3].json()["findings"][9]["path"], json!(r"C:\Users\ivanov\Documents\список-459.docx"));
+    }
+
+    /// A finding whose path is about `bytes` long in a batch.
+    fn long(n: usize, bytes: usize) -> Finding {
+        Finding { path: format!(r"\\fs\share\{}{n}.docx", r"long-folder-name\".repeat(bytes / 18)), format: "docx".into(), ..Finding::default() }
+    }
+
+    fn paths(requests: &[Request], taken: impl Fn(&Request) -> bool) -> Vec<String> {
+        requests
+            .iter()
+            .filter(|request| taken(request))
+            .flat_map(|request| request.json()["findings"].as_array().unwrap().iter().map(|finding| finding["path"].as_str().unwrap().to_string()).collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// The server reads 2 MiB of a request: findings with long paths (network shares) travel in batches it takes.
+    #[test]
+    fn findings_with_long_paths_travel_in_batches_the_server_reads() {
+        let scratch = Scratch::new("bytes");
+        let stub = Stub::start(|request| if request.body.len() > 2 << 20 { Some((413, json!({"detail": "Запрос превышает 2 MiB"}))) } else { willing(request) });
+        let (runner, _) = runner(&stub, scanner(&scratch));
+        let findings: Vec<Finding> = (0..10).map(|n| long(n, 300_000)).collect();
+        let pending = Mutex::new(findings.clone());
+        assert!(runner.flush("r1", &pending, true));
+        assert!(pending.lock().unwrap().is_empty());
+        let requests = stub.requests();
+        assert!(requests.iter().all(|request| request.body.len() <= BATCH_BYTES), "{:?}", requests.iter().map(|request| request.body.len()).collect::<Vec<_>>());
+        assert_eq!(paths(&requests, |_| true), findings.iter().map(|finding| finding.path.clone()).collect::<Vec<_>>());
+    }
+
+    /// A server behind a gateway that reads less: a refused batch is halved until it is taken, and a finding that
+    /// is too large alone is left out instead of holding back all the others for ever.
+    #[test]
+    fn a_batch_too_large_for_the_server_is_halved_and_a_finding_too_large_alone_is_left_out() {
+        let scratch = Scratch::new("halved");
+        let stub = Stub::start(|request| if request.body.len() > 200_000 { Some((413, json!({"detail": "Request Entity Too Large"}))) } else { willing(request) });
+        let (runner, _) = runner(&stub, scanner(&scratch));
+        let mut findings: Vec<Finding> = (0..15).map(|n| long(n, 20_000)).collect();
+        findings.push(long(15, 300_000));
+        findings.extend((16..31).map(|n| long(n, 20_000)));
+        let pending = Mutex::new(findings.clone());
+        assert!(runner.flush("r1", &pending, true));
+        assert!(pending.lock().unwrap().is_empty());
+        let taken = paths(&stub.requests(), |request| request.body.len() <= 200_000);
+        let expected: Vec<String> = findings.iter().filter(|finding| !finding.path.ends_with(r"\15.docx")).map(|finding| finding.path.clone()).collect();
+        assert_eq!(taken, expected, "every other finding arrives, in the order found");
     }
 
     #[test]
