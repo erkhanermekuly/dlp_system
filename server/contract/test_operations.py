@@ -217,6 +217,38 @@ def test_readiness_export_integrity(client):
     assert client.get("/api/v1/operations/backups").status_code == 401
 
 
+def test_readiness_counts_registered_agents_only(client):
+    """The fleet of the readiness snapshot is the registered computers, as the monitor and the licence count them. A
+    record whose registration was revoked stays enabled, with its last contact, for the history: it is neither an
+    enabled agent, nor one without contact, nor a computer the published policies cover."""
+    settings = client.get("/api/v1/operations/monitor-config").json()
+    # A day of silence before a computer counts as offline: no agent of the other scenarios crosses the line while this
+    # one runs, so the snapshot changes only by what the scenario does.
+    assert client.put("/api/v1/operations/monitor-config", json=settings | {"offline_seconds": 86400}).status_code == 200
+    department = "Revoked " + str(uuid4())
+    i, _, _ = make_agent(client, department)
+    p = make_policy(client, department=department, condition="any", value=str(uuid4()))
+    assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 200
+    try:
+        with Session() as db:
+            db.get(Endpoint, i["endpoint_id"]).last_seen = "2001-01-01T00:00:00+00:00"
+            db.commit()
+
+        def snapshot():
+            report = client.get("/api/v1/operations/readiness").json()
+            return report["fleet"], next(row["targeted_endpoints"] for row in report["coverage"] if row["channel"] == "usb")
+
+        fleet, targeted = snapshot()
+        r = client.post("/api/v1/endpoints/" + i["endpoint_id"] + "/unregister", json={"reason": "Устаревшая запись после переустановки"})
+        assert r.status_code == 200, r.text
+        after, targeted_after = snapshot()
+        assert after == fleet | {"registered": fleet["registered"] - 1, "enabled": fleet["enabled"] - 1, "offline": fleet["offline"] - 1}, (fleet, after)
+        assert targeted_after == targeted - 1
+    finally:
+        client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "paused"})
+        assert client.put("/api/v1/operations/monitor-config", json=settings).status_code == 200
+
+
 def test_monitor_settings_validate_priorities(client):
     data = client.get("/api/v1/operations/monitor-config").json()
     assert client.put("/api/v1/operations/monitor-config", json=data | {"offline_seconds": 1}).status_code == 422

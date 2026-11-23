@@ -69,7 +69,9 @@ func readiness(c *core.Ctx) (*report, error) {
 	clock := rightNow()
 	out := &report{Schema: "university-dlp.readiness.v1", GeneratedAt: core.Stamp(clock), ServerVersion: core.Version}
 
-	endpoints, err := core.LoadEndpoints(t, "")
+	// The fleet is the registered computers, as the monitor and the licence count them: a record whose registration was
+	// revoked stays for the history (enabled, with its last contact) but is no agent, neither enabled nor silent.
+	endpoints, err := core.LoadEndpoints(t, "WHERE registered=?", true)
 	if err != nil {
 		return nil, err
 	}

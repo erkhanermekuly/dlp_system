@@ -8,7 +8,7 @@ from uuid import uuid4
 from sqlalchemy import text
 
 import harness
-from test_system import client  # noqa: F401
+from test_system import client, make_agent  # noqa: F401
 from app.database import Session
 
 TOKEN = "test-metrics-token-dp06"
@@ -58,6 +58,31 @@ def test_disk_space_metric_and_alert_follow_the_threshold(client, monkeypatch):
         assert active(client, "disk_low") == []
     finally:
         assert config(client, disk_free_percent=10).status_code == 200
+
+
+def test_a_revoked_registration_is_no_agent_without_contact(client, monkeypatch):
+    """A computer whose registration was revoked stays in the registry, enabled and with its last contact, for the
+    history. It is no agent that went silent: dlp_endpoints_offline (and the DlpAgentsOffline alert built on it) leaves
+    it out, as the monitor and the registry do."""
+    previous = client.get("/api/v1/operations/monitor-config").json()["offline_seconds"]
+    # A day of silence before a computer counts as offline: no agent of the other scenarios crosses the line while this
+    # one runs, so the metric changes only by what the scenario does.
+    assert config(client, offline_seconds=86400).status_code == 200
+    try:
+        identity, _, _ = make_agent(client, "Revoked " + uuid4().hex[:6])
+        with Session() as db:
+            db.execute(text("UPDATE endpoints SET last_seen='2001-01-01T00:00:00.000000+00:00' WHERE id=:id"), {"id": identity["endpoint_id"]})
+            db.commit()
+
+        def offline():
+            return int(re.search(r"^dlp_endpoints_offline (\d+)$", metrics(client, monkeypatch), re.M).group(1))
+
+        silent = offline()
+        r = client.post("/api/v1/endpoints/" + identity["endpoint_id"] + "/unregister", json={"reason": "Компьютер списан"})
+        assert r.status_code == 200, r.text
+        assert offline() == silent - 1
+    finally:
+        assert config(client, offline_seconds=previous).status_code == 200
 
 
 def test_recipient_that_stopped_taking_data_raises_an_alert(client, monkeypatch):

@@ -34,7 +34,7 @@
 | `dlp_disk_free_bytes{path}`, `dlp_disk_size_bytes{path}` | свободно и всего на каждом диске установки |
 | `dlp_event_delay_seconds{quantile="0.5"}`, `{quantile="0.95"}` | задержка событий за 15 минут: медиана по компьютерам и 95-й процентиль по всем событиям |
 | `dlp_events_received_recent` | сколько событий пришло за эти 15 минут |
-| `dlp_endpoints_offline` | компьютеры без связи дольше порога |
+| `dlp_endpoints_offline` | зарегистрированные и включённые компьютеры без связи дольше порога (запись с отозванной регистрацией не считается) |
 | `dlp_recipients_failing` | получатели, которые не принимают данные |
 | `dlp_parsers_up` | 1 — разборщики документов отвечают, 0 — нет (только при отдельной службе разбора) |
 | `dlp_backup_last_success_timestamp_seconds`, `dlp_restore_last_success_timestamp_seconds` | время последней успешной копии и проверки восстановления |

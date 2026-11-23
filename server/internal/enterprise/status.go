@@ -148,7 +148,10 @@ func serviceMetrics(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	offline, err := core.Scalar[int64](t, "SELECT count(*) FROM endpoints WHERE enabled=? AND last_seen<?", true, core.Stamp(time.Now().Add(-time.Duration(silence)*time.Second)))
+	// Agents, as the monitor counts them: a record whose registration was revoked keeps enabled and its last contact for
+	// the history, but it is no agent that went silent, and counting it would keep DlpAgentsOffline firing for ever.
+	offline, err := core.Scalar[int64](t, "SELECT count(*) FROM endpoints WHERE enabled=? AND registered=? AND last_seen<?",
+		true, true, core.Stamp(time.Now().Add(-time.Duration(silence)*time.Second)))
 	if err != nil {
 		return nil, err
 	}
