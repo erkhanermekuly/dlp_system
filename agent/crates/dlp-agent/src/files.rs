@@ -91,7 +91,13 @@ mod imp {
         io::Error::other(error.to_string())
     }
 
-    pub fn watch(directory: &Path, stop: &StopToken, on_event: &mut dyn FnMut(FileEvent)) -> io::Result<()> {
+    /// A folder opened to be followed.
+    pub struct Watch {
+        directory: PathBuf,
+        handles: Handles,
+    }
+
+    pub fn open(directory: &Path) -> io::Result<Watch> {
         let name: Vec<u16> = directory.as_os_str().to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: the name is NUL-terminated and outlives the call.
         let handle = unsafe {
@@ -107,72 +113,89 @@ mod imp {
         }
         .map_err(io_error)?;
         // SAFETY: a manual-reset event without a name.
-        let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(io_error)?;
-        let handles = Handles { directory: handle, event };
-        // The entries are aligned to four bytes: a buffer of u32 gives that.
-        let mut buffer = vec![0u32; 16 * 1024];
-        let bytes = (buffer.len() * 4) as u32;
-        let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
-        loop {
-            let mut overlapped = OVERLAPPED { hEvent: handles.event, ..Default::default() };
-            // SAFETY: buffer and overlapped stay alive until the operation completes or is cancelled below.
-            unsafe {
-                let _ = ResetEvent(handles.event);
-                ReadDirectoryChangesW(handles.directory, buffer.as_mut_ptr().cast(), bytes, true, filter, None, Some(&mut overlapped), None)
-                    .map_err(io_error)?;
-            }
-            loop {
-                // SAFETY: the event handle is valid.
-                let waited = unsafe { WaitForSingleObject(handles.event, 500) };
-                if waited == WAIT_OBJECT_0 {
-                    break;
+        let event = match unsafe { CreateEventW(None, true, false, PCWSTR::null()) } {
+            Ok(event) => event,
+            Err(error) => {
+                // SAFETY: the handle of the folder was opened just above and is closed once.
+                unsafe {
+                    let _ = CloseHandle(handle);
                 }
-                if waited != WAIT_TIMEOUT || stop.stopped() {
-                    // SAFETY: cancels the pending read on this handle and waits for it to end before the buffer goes.
-                    unsafe {
-                        let _ = CancelIo(handles.directory);
-                        let mut ignored = 0u32;
-                        let _ = GetOverlappedResult(handles.directory, &overlapped, &mut ignored, true);
+                return Err(io_error(error));
+            }
+        };
+        Ok(Watch { directory: directory.to_path_buf(), handles: Handles { directory: handle, event } })
+    }
+
+    impl Watch {
+        pub fn follow(self, stop: &StopToken, on_event: &mut dyn FnMut(FileEvent)) -> io::Result<()> {
+            let Watch { directory, handles } = &self;
+            // The entries are aligned to four bytes: a buffer of u32 gives that.
+            let mut buffer = vec![0u32; 16 * 1024];
+            let bytes = (buffer.len() * 4) as u32;
+            let filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+            loop {
+                let mut overlapped = OVERLAPPED { hEvent: handles.event, ..Default::default() };
+                // SAFETY: buffer and overlapped stay alive until the operation completes or is cancelled below.
+                unsafe {
+                    let _ = ResetEvent(handles.event);
+                    ReadDirectoryChangesW(handles.directory, buffer.as_mut_ptr().cast(), bytes, true, filter, None, Some(&mut overlapped), None)
+                        .map_err(io_error)?;
+                }
+                loop {
+                    // SAFETY: the event handle is valid.
+                    let waited = unsafe { WaitForSingleObject(handles.event, 500) };
+                    if waited == WAIT_OBJECT_0 {
+                        break;
                     }
-                    return Ok(());
-                }
-            }
-            let mut returned = 0u32;
-            // SAFETY: the operation has completed (its event is set).
-            unsafe { GetOverlappedResult(handles.directory, &overlapped, &mut returned, false) }.map_err(io_error)?;
-            if returned == 0 {
-                on_event(FileEvent::Overflow);
-                continue;
-            }
-            let mut offset = 0usize;
-            let mut renamed_from: Option<PathBuf> = None;
-            loop {
-                // SAFETY: the system filled `returned` bytes with entries; every entry lies inside the buffer.
-                let (action, name, next) = unsafe {
-                    let entry = (buffer.as_ptr() as *const u8).add(offset) as *const FILE_NOTIFY_INFORMATION;
-                    let length = (*entry).FileNameLength as usize / 2;
-                    let name = std::slice::from_raw_parts((*entry).FileName.as_ptr(), length);
-                    ((*entry).Action, String::from_utf16_lossy(name), (*entry).NextEntryOffset as usize)
-                };
-                let path = directory.join(name);
-                if action == FILE_ACTION_ADDED {
-                    on_event(FileEvent::Created(path));
-                } else if action == FILE_ACTION_MODIFIED {
-                    on_event(FileEvent::Modified(path));
-                } else if action == FILE_ACTION_REMOVED {
-                    on_event(FileEvent::Deleted(path));
-                } else if action == FILE_ACTION_RENAMED_OLD_NAME {
-                    renamed_from = Some(path);
-                } else if action == FILE_ACTION_RENAMED_NEW_NAME {
-                    match renamed_from.take() {
-                        Some(from) => on_event(FileEvent::Renamed { from, to: path }),
-                        None => on_event(FileEvent::Created(path)),
+                    let failed = waited != WAIT_TIMEOUT;
+                    if failed || stop.stopped() {
+                        // SAFETY: cancels the pending read on this handle and waits for it to end before the buffer goes.
+                        unsafe {
+                            let _ = CancelIo(handles.directory);
+                            let mut ignored = 0u32;
+                            let _ = GetOverlappedResult(handles.directory, &overlapped, &mut ignored, true);
+                        }
+                        // A wait that failed is no stop: the watch ended, and the caller begins it again.
+                        return if failed { Err(io::Error::other("the wait for changes of the folder failed")) } else { Ok(()) };
                     }
                 }
-                if next == 0 || offset + next >= returned as usize {
-                    break;
+                let mut returned = 0u32;
+                // SAFETY: the operation has completed (its event is set).
+                unsafe { GetOverlappedResult(handles.directory, &overlapped, &mut returned, false) }.map_err(io_error)?;
+                if returned == 0 {
+                    on_event(FileEvent::Overflow);
+                    continue;
                 }
-                offset += next;
+                let mut offset = 0usize;
+                let mut renamed_from: Option<PathBuf> = None;
+                loop {
+                    // SAFETY: the system filled `returned` bytes with entries; every entry lies inside the buffer.
+                    let (action, name, next) = unsafe {
+                        let entry = (buffer.as_ptr() as *const u8).add(offset) as *const FILE_NOTIFY_INFORMATION;
+                        let length = (*entry).FileNameLength as usize / 2;
+                        let name = std::slice::from_raw_parts((*entry).FileName.as_ptr(), length);
+                        ((*entry).Action, String::from_utf16_lossy(name), (*entry).NextEntryOffset as usize)
+                    };
+                    let path = directory.join(name);
+                    if action == FILE_ACTION_ADDED {
+                        on_event(FileEvent::Created(path));
+                    } else if action == FILE_ACTION_MODIFIED {
+                        on_event(FileEvent::Modified(path));
+                    } else if action == FILE_ACTION_REMOVED {
+                        on_event(FileEvent::Deleted(path));
+                    } else if action == FILE_ACTION_RENAMED_OLD_NAME {
+                        renamed_from = Some(path);
+                    } else if action == FILE_ACTION_RENAMED_NEW_NAME {
+                        match renamed_from.take() {
+                            Some(from) => on_event(FileEvent::Renamed { from, to: path }),
+                            None => on_event(FileEvent::Created(path)),
+                        }
+                    }
+                    if next == 0 || offset + next >= returned as usize {
+                        break;
+                    }
+                    offset += next;
+                }
             }
         }
     }
@@ -182,15 +205,30 @@ mod imp {
 mod imp {
     use super::*;
 
-    pub fn watch(_directory: &Path, _stop: &StopToken, _on_event: &mut dyn FnMut(FileEvent)) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "folder watching is implemented for Windows only"))
+    pub struct Watch;
+
+    fn unsupported() -> io::Error {
+        io::Error::new(io::ErrorKind::Unsupported, "folder watching is implemented for Windows only")
+    }
+
+    pub fn open(_directory: &Path) -> io::Result<Watch> {
+        Err(unsupported())
+    }
+
+    impl Watch {
+        pub fn follow(self, _stop: &StopToken, _on_event: &mut dyn FnMut(FileEvent)) -> io::Result<()> {
+            Err(unsupported())
+        }
     }
 }
 
-/// Follows a folder and everything below it until the agent stops; every change is handed to `on_event`.
-/// Returns an error when the folder cannot be watched at all.
-pub fn watch(directory: &Path, stop: &StopToken, on_event: &mut dyn FnMut(FileEvent)) -> io::Result<()> {
-    imp::watch(directory, stop, on_event)
+/// A folder opened to be followed, with everything below it: [`Watch::follow`] hands every change to its callback
+/// until the agent stops. The folder is watched from the moment it is opened.
+pub use imp::Watch;
+
+/// Opens a folder to follow it; an error when it cannot be followed at all (not there, no access).
+pub fn open(directory: &Path) -> io::Result<Watch> {
+    imp::open(directory)
 }
 
 #[cfg(all(test, windows))]
@@ -212,7 +250,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let watcher = {
             let (folder, stop) = (folder.clone(), stop.clone());
-            std::thread::spawn(move || watch(&folder, &stop, &mut |event| sender.send(event).unwrap()))
+            std::thread::spawn(move || open(&folder)?.follow(&stop, &mut |event| sender.send(event).unwrap()))
         };
         std::thread::sleep(Duration::from_millis(300));
         let file = folder.join("отчёт.txt");
@@ -233,6 +271,27 @@ mod tests {
         stop.stop();
         watcher.join().unwrap().unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The channel begins a watch again when its folder is back: that rests on a removed folder ending its watch with
+    /// an error, and on a folder that is not there not being opened.
+    #[test]
+    fn a_folder_removed_while_it_is_watched_ends_the_watch_with_an_error() {
+        let folder = scratch("removed");
+        let stop = StopToken::new();
+        let watcher = {
+            let (folder, stop) = (folder.clone(), stop.clone());
+            std::thread::spawn(move || open(&folder)?.follow(&stop, &mut |_| {}))
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let started = std::time::Instant::now();
+        while !watcher.is_finished() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        stop.stop();
+        assert!(watcher.join().unwrap().is_err(), "the watch of a removed folder went on");
+        assert!(open(&folder).is_err());
     }
 
     #[test]

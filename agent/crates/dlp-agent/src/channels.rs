@@ -7,15 +7,15 @@
 //! volume is reported, copied for an order of special control, taken into quarantine when a rule forbids it —
 //! at once when the rule needs no content, after the content was read otherwise.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
-use dlp_core::intercept::{Interception, VolumeWatch};
+use dlp_core::intercept::{FileChange, Interception, VolumeWatch};
 use dlp_core::policy::{self, Policies};
 use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
@@ -29,6 +29,27 @@ use crate::files::{self, FileEvent};
 use crate::volumes::Volumes;
 
 const NOTICE_TITLE: &str = "University DLP";
+
+/// How many changes of one volume are acted upon in one look. The rest waits, first in line at the next look: a burst
+/// on one medium holds up neither the others nor itself for long, and nothing found is left out.
+const CHANGES_PER_LOOK: usize = 500;
+/// A volume with more changes than this waiting is told once, until they are all acted upon: what was written last
+/// is acted upon only after a while.
+const BACKLOG_TOLD: usize = 5_000;
+/// How many files the queue of the content check holds.
+const INSPECTION_QUEUE: usize = 200;
+/// How many files of removable media may wait for room in that queue. A file beyond that would be read too late to
+/// keep it off the medium: it is decided at once as content not inspected (CI-09).
+const WAITING_LIMIT: usize = 1_000;
+/// Why a file of a medium that was decided without being read was not inspected: a reason the rules on «content not
+/// inspected» can name (`server/internal/core/rules.go`, UnreadReasons).
+const UNREAD_IN_TIME: &str = "time_limit";
+/// Files that found the queue of the content check full are told once the burst is over, and every five minutes
+/// while it lasts.
+const OVERFLOW_TOLD_EVERY: Duration = Duration::from_secs(300);
+/// How long a folder of the installation that is not there, or whose watch failed, is waited for before it is
+/// looked for again.
+const FOLDER_RETRY: Duration = Duration::from_secs(30);
 
 /// Takes a copy of a file that leaves by a controlled channel: path, channel, name, destination, whether it was cut.
 pub type Shadow = dyn Fn(&Path, &str, &str, &str, bool) + Send + Sync;
@@ -63,6 +84,52 @@ fn content_rule(policy: &Value) -> bool {
     json::text(policy, "channel") == "file" && json::flag(policy, "inspect_content")
 }
 
+/// Files that found the queue of the content check full: those of media that wait for room in it, and the burst not
+/// told yet.
+#[derive(Default)]
+struct Overflow {
+    /// Files of removable media waiting for room in the queue, in the order they came.
+    waiting: VecDeque<(String, PathBuf)>,
+    /// When the burst not told yet began.
+    since: Option<Instant>,
+    /// Files of media that waited for their turn.
+    delayed: usize,
+    /// Files that were not read: of the folders, or of media beyond the limit of those that may wait.
+    uninspected: usize,
+    /// A few of their paths, for the officer.
+    paths: Vec<String>,
+}
+
+impl Overflow {
+    fn count(&mut self, path: &str, delayed: bool) {
+        self.since.get_or_insert_with(Instant::now);
+        if delayed {
+            self.delayed += 1;
+        } else {
+            self.uninspected += 1;
+        }
+        if self.paths.len() < 5 {
+            self.paths.push(path.to_string());
+        }
+    }
+
+    /// The burst as the event tells it, a new one begun; `None` when nothing found the queue full.
+    fn take(&mut self) -> Option<Value> {
+        self.since.take()?;
+        let (delayed, uninspected) = (std::mem::take(&mut self.delayed), std::mem::take(&mut self.uninspected));
+        Some(json!({"reason": "inspection_queue_full", "files": delayed + uninspected, "delayed": delayed, "uninspected": uninspected, "paths": std::mem::take(&mut self.paths)}))
+    }
+
+    /// The burst when it has lasted long enough to be told before its end.
+    fn due(&mut self) -> Option<Value> {
+        if self.since.is_some_and(|since| since.elapsed() >= OVERFLOW_TOLD_EVERY) {
+            self.take()
+        } else {
+            None
+        }
+    }
+}
+
 pub struct Channels {
     root: PathBuf,
     policies: Policies,
@@ -78,7 +145,17 @@ pub struct Channels {
     devices: RwLock<BTreeMap<String, Map<String, Value>>>,
     /// The watch of each volume: files written since the last look.
     watches: Mutex<BTreeMap<String, Box<dyn VolumeWatch>>>,
+    /// The changes of each volume found and not acted upon yet, in the order they were found.
+    backlog: Mutex<BTreeMap<String, VecDeque<FileChange>>>,
+    /// Volumes whose long backlog was told.
+    backlog_reported: Mutex<BTreeSet<String>>,
+    /// [`CHANGES_PER_LOOK`] and [`BACKLOG_TOLD`]; smaller in the tests.
+    changes_per_look: usize,
+    backlog_told: usize,
     inspections: SyncSender<(String, PathBuf)>,
+    overflow: Mutex<Overflow>,
+    /// [`WAITING_LIMIT`]; smaller in the tests.
+    waiting_limit: usize,
     /// When the person was last asked about a medium, by its serial number.
     asked: Mutex<HashMap<String, OffsetDateTime>>,
     /// Media a request for access was sent for.
@@ -89,7 +166,8 @@ pub struct Channels {
     taken_lab: Mutex<BTreeMap<String, Map<String, Value>>>,
     /// Tests: ask for access without a dialog.
     ask_nobody: bool,
-    folders_watched: AtomicBool,
+    /// The watches of folders of the installation running now.
+    folders_watched: AtomicUsize,
     limit_reported: Mutex<BTreeSet<String>>,
 }
 
@@ -105,7 +183,7 @@ impl Channels {
         hooks: Hooks,
         approved_roots: Vec<PathBuf>,
     ) -> (Arc<Channels>, Receiver<(String, PathBuf)>) {
-        let (inspections, queue) = std::sync::mpsc::sync_channel(200);
+        let (inspections, queue) = std::sync::mpsc::sync_channel(INSPECTION_QUEUE);
         let channels = Channels {
             root: root.to_path_buf(),
             policies,
@@ -118,13 +196,19 @@ impl Channels {
             approved_roots,
             devices: RwLock::new(BTreeMap::new()),
             watches: Mutex::new(BTreeMap::new()),
+            backlog: Mutex::new(BTreeMap::new()),
+            backlog_reported: Mutex::new(BTreeSet::new()),
+            changes_per_look: CHANGES_PER_LOOK,
+            backlog_told: BACKLOG_TOLD,
             inspections,
+            overflow: Mutex::new(Overflow::default()),
+            waiting_limit: WAITING_LIMIT,
             asked: Mutex::new(HashMap::new()),
             requested: Mutex::new(BTreeSet::new()),
             busy: Mutex::new(BTreeSet::new()),
             taken_lab: Mutex::new(BTreeMap::new()),
             ask_nobody: std::env::var("DLP_MEDIA_REQUEST").is_ok_and(|value| value == "auto"),
-            folders_watched: AtomicBool::new(false),
+            folders_watched: AtomicUsize::new(0),
             limit_reported: Mutex::new(BTreeSet::new()),
         };
         (Arc::new(channels), queue)
@@ -141,8 +225,9 @@ impl Channels {
 
     // ---- what the agent tells the server it can do ----
 
+    /// Whether a folder of the installation is watched now: not while every one of them is missing or lost.
     pub fn watches_folders(&self) -> bool {
-        self.folders_watched.load(Ordering::SeqCst)
+        self.folders_watched.load(Ordering::SeqCst) > 0
     }
 
     #[cfg(test)]
@@ -174,7 +259,13 @@ impl Channels {
 
     fn untrack_volume(&self, key: &str) -> bool {
         self.watches.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
-        self.devices.write().unwrap_or_else(|e| e.into_inner()).remove(key).is_some()
+        let device = self.devices.write().unwrap_or_else(|e| e.into_inner()).remove(key);
+        let left = self.backlog.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+        self.backlog_reported.lock().unwrap_or_else(|e| e.into_inner()).remove(&key.to_lowercase());
+        if let (Some(device), Some(left)) = (&device, left) {
+            self.report_left_behind(left, device);
+        }
+        device.is_some()
     }
 
     /// The medium a file lies on, when it lies on a followed volume.
@@ -408,17 +499,156 @@ impl Channels {
         }
     }
 
+    /// Queues a file for the content check. When the queue is full a file of a removable medium waits for room in
+    /// it — it must not stay on the medium unread because others came first — and beyond the limit of those that may
+    /// wait it is decided at once as content not inspected; a file of a folder is not read. The burst is told once.
     fn queue_inspection(&self, event_type: &str, path: &Path) {
-        let name = path.to_string_lossy();
+        let name = path.to_string_lossy().into_owned();
         if !self.debouncer.try_begin_inspection(&name) {
             return;
         }
-        match self.inspections.try_send((event_type.to_string(), path.to_path_buf())) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                self.debouncer.end_inspection(&name);
-                (self.emit)("agent.inspection_overflow", json!({"inspection_status": "not_inspected", "reason": "inspection_queue_full"}), None);
+        let removable = self.volume_of(&name).is_some();
+        let mut overflow = self.overflow.lock().unwrap_or_else(|e| e.into_inner());
+        // While files of media wait, a new one of a medium takes its place behind them.
+        if !removable || overflow.waiting.is_empty() {
+            match self.inspections.try_send((event_type.to_string(), path.to_path_buf())) {
+                Ok(()) => return,
+                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {}
             }
+        }
+        let waits = removable && overflow.waiting.len() < self.waiting_limit;
+        if waits {
+            overflow.waiting.push_back((event_type.to_string(), path.to_path_buf()));
+        }
+        overflow.count(&name, waits);
+        let told = overflow.due();
+        drop(overflow);
+        if let Some(details) = told {
+            (self.emit)("agent.inspection_overflow", details, None);
+        }
+        if waits {
+            return;
+        }
+        self.debouncer.end_inspection(&name);
+        if removable {
+            self.judge_unread(path, UNREAD_IN_TIME);
+        }
+    }
+
+    /// The next file to read, waiting at most `wait` for one; `None` when none came. A place freed in the queue goes
+    /// first to the file of a medium that waited longest for one. Once nothing is left to read, a burst of files that
+    /// found the queue full is over and told. `Err` when the queue is closed.
+    fn next_inspection(&self, queue: &Receiver<(String, PathBuf)>, wait: Duration) -> Result<Option<PathBuf>, RecvTimeoutError> {
+        {
+            let mut overflow = self.overflow.lock().unwrap_or_else(|e| e.into_inner());
+            while let Some(waiting) = overflow.waiting.pop_front() {
+                if let Err(TrySendError::Full(waiting) | TrySendError::Disconnected(waiting)) = self.inspections.try_send(waiting) {
+                    overflow.waiting.push_front(waiting);
+                    break;
+                }
+            }
+        }
+        match queue.try_recv() {
+            Ok((_, path)) => return Ok(Some(path)),
+            Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
+            Err(TryRecvError::Empty) => {}
+        }
+        let told = {
+            let mut overflow = self.overflow.lock().unwrap_or_else(|e| e.into_inner());
+            if overflow.waiting.is_empty() {
+                overflow.take()
+            } else {
+                None
+            }
+        };
+        if let Some(details) = told {
+            (self.emit)("agent.inspection_overflow", details, None);
+        }
+        match queue.recv_timeout(wait) {
+            Ok((_, path)) => Ok(Some(path)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// A file of a medium the content check cannot reach in time: decided without reading it, as content not
+    /// inspected (CI-09). The rules on content not inspected and those on its name apply; the others need the content.
+    fn judge_unread(&self, path: &Path, reason: &str) {
+        let name = path.to_string_lossy().into_owned();
+        let Some(device) = self.volume_of(&name) else { return };
+        let policies = self.policies.get();
+        let mut details = object(json!({
+            "path": name, "inspection_status": "not_inspected", "reason": reason, "classifications": [], "local_rule_matches": [], "rule_errors": [],
+            "enforcement_status": "audit",
+        }));
+        dlp_media::add_medium(&mut details, &device);
+        let serial = dlp_media::serial(&device).to_string();
+        let blocking: Vec<Value> = policies.iter().filter(|policy| block::matches(policy, &name, &serial, None, None, Some(reason))).cloned().collect();
+        if !blocking.is_empty() {
+            self.block(&mut details, path, &blocking);
+        }
+        (self.emit)("file.inspected", Value::Object(details), Some(if blocking.is_empty() { 1 } else { 2 }));
+    }
+
+    /// The changes of a volume to act upon in this look: those left from the last look first, then those found now,
+    /// at most [`CHANGES_PER_LOOK`]; the rest waits for the next look. A backlog longer than [`BACKLOG_TOLD`] is told
+    /// once, until it is gone.
+    fn take_changes(&self, root: &str, found: Vec<FileChange>) -> Vec<FileChange> {
+        let (batch, left) = {
+            let mut backlog = self.backlog.lock().unwrap_or_else(|e| e.into_inner());
+            let waiting = backlog.entry(root.to_string()).or_default();
+            waiting.extend(found);
+            let batch: Vec<FileChange> = waiting.drain(..waiting.len().min(self.changes_per_look)).collect();
+            let left = waiting.len();
+            if left == 0 {
+                backlog.remove(root);
+            }
+            (batch, left)
+        };
+        let tell = {
+            let mut reported = self.backlog_reported.lock().unwrap_or_else(|e| e.into_inner());
+            if left == 0 {
+                reported.remove(&root.to_lowercase());
+            }
+            left > self.backlog_told && reported.insert(root.to_lowercase())
+        };
+        if tell {
+            (self.emit)("agent.capability_error", json!({"channel": "file", "reason": "removable_backlog", "path": root, "waiting": left}), None);
+        }
+        batch
+    }
+
+    /// What was found written on a medium, as «file.removable_write».
+    fn written(change: &FileChange, device: &Map<String, Value>) -> Map<String, Value> {
+        let mut written = object(json!({
+            "path": change.path.to_string_lossy(), "operation": change.operation, "size": change.size, "inspection_status": "not_inspected", "enforcement_status": "audit",
+        }));
+        dlp_media::add_medium(&mut written, device);
+        written
+    }
+
+    /// The rules that take a file off a medium without its content (any file, an extension).
+    fn blocking_by_name(policies: &[Value], path: &str, serial: &str) -> Vec<Value> {
+        policies.iter().filter(|policy| !block::needs_content(policy) && block::matches(policy, path, serial, None, None, None)).cloned().collect()
+    }
+
+    /// The medium went before every change found on it was acted upon (a burst, then unplugged at once): what was
+    /// written is reported all the same, with the rules that could no longer act on it.
+    fn report_left_behind(&self, left: impl IntoIterator<Item = FileChange>, device: &Map<String, Value>) {
+        if !self.policies.observes("file") {
+            return;
+        }
+        let policies = self.policies.get();
+        let serial = dlp_media::serial(device).to_string();
+        for change in left {
+            let mut written = Self::written(&change, device);
+            let blocking = Self::blocking_by_name(&policies, &change.path.to_string_lossy(), &serial);
+            if !blocking.is_empty() {
+                written.insert("enforcement_status".into(), "failed".into());
+                written.insert("enforcement_reason".into(), "medium_removed".into());
+                written.insert("blocked_by".into(), Value::Array(blocking.iter().map(policy::reference).collect()));
+            }
+            (self.emit)("file.removable_write", Value::Object(written), Some(2));
         }
     }
 
@@ -434,29 +664,32 @@ impl Channels {
         for root in roots {
             // The watch is taken out for the look, so that a slow medium does not hold up the others.
             let Some(mut watch) = self.watches.lock().unwrap_or_else(|e| e.into_inner()).remove(&root) else { continue };
+            let Some(device) = self.devices.read().unwrap_or_else(|e| e.into_inner()).get(&root).cloned() else { continue };
             let changes = watch.changes();
             let truncated = watch.truncated();
-            let still_attached = self.devices.read().unwrap_or_else(|e| e.into_inner()).get(&root).cloned();
-            let Some(device) = still_attached else { continue };
-            self.watches.lock().unwrap_or_else(|e| e.into_inner()).insert(root.clone(), watch);
+            if !self.devices.read().unwrap_or_else(|e| e.into_inner()).contains_key(&root) {
+                // The medium went while it was looked at: what the look found is reported, nothing more is done.
+                self.report_left_behind(changes, &device);
+                continue;
+            }
+            // A watch begun meanwhile for a medium put in again is the one that stays.
+            self.watches.lock().unwrap_or_else(|e| e.into_inner()).entry(root.clone()).or_insert(watch);
             if !observing {
+                // Without a rule on files nothing is reported, and what waited is not reported later either.
+                self.backlog.lock().unwrap_or_else(|e| e.into_inner()).remove(&root);
                 continue;
             }
             let serial = dlp_media::serial(&device).to_string();
-            for change in changes.into_iter().take(500) {
+            for change in self.take_changes(&root, changes) {
                 let path = change.path.to_string_lossy().into_owned();
-                let mut written = object(json!({
-                    "path": path, "operation": change.operation, "size": change.size, "inspection_status": "not_inspected", "enforcement_status": "audit",
-                }));
-                dlp_media::add_medium(&mut written, &device);
+                let mut written = Self::written(&change, &device);
                 // The copy for an order of special control is taken before a rule may move the file off the medium.
                 if change.operation != "deleted" {
                     let model = device.get("model").and_then(Value::as_str).unwrap_or("");
                     (self.hooks.shadow)(&change.path, "usb", &path, format!("{serial} {model}").trim(), false);
                 }
                 // A blocking rule that does not need the content (any file, an extension) is applied at once.
-                let blocking: Vec<Value> =
-                    policies.iter().filter(|policy| !block::needs_content(policy) && block::matches(policy, &path, &serial, None, None, None)).cloned().collect();
+                let blocking = Self::blocking_by_name(&policies, &path, &serial);
                 if !blocking.is_empty() {
                     self.block(&mut written, &change.path, &blocking);
                 }
@@ -522,13 +755,50 @@ impl Channels {
 
     /// Follows one folder of the installation until the agent stops.
     pub fn run_folder_watch(&self, folder: &Path, stop: &StopToken) {
-        if !folder.is_dir() {
-            log::warn!("Configured directory does not exist");
-            return;
-        }
-        self.folders_watched.store(true, Ordering::SeqCst);
-        if files::watch(folder, stop, &mut |event| self.on_file_event(event)).is_err() {
-            (self.emit)("agent.watcher_error", json!({"reason": "filesystem_watcher_failed"}), None);
+        self.follow_folder(folder, stop, FOLDER_RETRY);
+    }
+
+    /// A folder that is not there — a share before the network is up, a folder removed — is looked for again every
+    /// `pause`, and a watch that failed is begun again once the folder is back: one failure must not end the watch
+    /// until the agent restarts. A failure is told once each time the folder is lost, not at every try.
+    fn follow_folder(&self, folder: &Path, stop: &StopToken, pause: Duration) {
+        let (mut missing_told, mut failure_told) = (false, false);
+        loop {
+            let failed = if !folder.is_dir() {
+                if !missing_told {
+                    log::warn!("Configured directory does not exist: it is watched once it is there");
+                    missing_told = true;
+                }
+                false
+            } else {
+                match files::open(folder) {
+                    Ok(watch) => {
+                        let began = Instant::now();
+                        self.folders_watched.fetch_add(1, Ordering::SeqCst);
+                        let followed = watch.follow(stop, &mut |event| self.on_file_event(event));
+                        self.folders_watched.fetch_sub(1, Ordering::SeqCst);
+                        if stop.stopped() {
+                            return;
+                        }
+                        if let Err(error) = followed {
+                            log::warn!("The watch of a configured directory ended ({})", error.kind());
+                        }
+                        // Watched for a while, the folder is lost anew; a watch that fails at once every time is one loss.
+                        if began.elapsed() >= pause {
+                            (missing_told, failure_told) = (false, false);
+                        }
+                        true
+                    }
+                    Err(_) => true,
+                }
+            };
+            if failed && !failure_told {
+                (self.emit)("agent.watcher_error", json!({"reason": "filesystem_watcher_failed", "path": folder.to_string_lossy()}), None);
+                failure_told = true;
+            }
+            if stop.wait(pause) {
+                return;
+            }
         }
     }
 
@@ -638,10 +908,10 @@ impl Channels {
     /// Reads the content of queued files, one at a time.
     pub fn run_inspections(&self, queue: Receiver<(String, PathBuf)>, stop: &StopToken) {
         loop {
-            match queue.recv_timeout(Duration::from_millis(500)) {
-                Ok((_, path)) => self.inspect(&path, stop),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            match self.next_inspection(&queue, Duration::from_millis(500)) {
+                Ok(Some(path)) => self.inspect(&path, stop),
+                Ok(None) => {}
+                Err(_) => return,
             }
             if stop.stopped() {
                 return;
@@ -757,14 +1027,25 @@ mod tests {
 
         /// Two looks at the volume (a file is acted upon once it stayed unchanged) and the queued content checks.
         fn settle(&mut self) {
+            self.channels.scan_volumes();
+            self.channels.scan_volumes();
+            self.inspect_queued();
+        }
+
+        /// The content checks queued, as the thread of the inspections takes them.
+        fn inspect_queued(&mut self) {
             let stop = StopToken::new();
-            self.channels.scan_volumes();
-            self.channels.scan_volumes();
             let queue = self.queue.take().unwrap();
-            while let Ok((_, path)) = queue.try_recv() {
+            while let Ok(Some(path)) = self.channels.next_inspection(&queue, Duration::ZERO) {
                 self.channels.inspect(&path, &stop);
             }
             self.queue = Some(queue);
+        }
+
+        /// The bounds of the channels, smaller than those of the agent.
+        fn bounded(&mut self, changes_per_look: usize, backlog_told: usize, waiting_limit: usize) {
+            let channels = Arc::get_mut(&mut self.channels).expect("the channels are not shared yet");
+            (channels.changes_per_look, channels.backlog_told, channels.waiting_limit) = (changes_per_look, backlog_told, waiting_limit);
         }
     }
 
@@ -831,6 +1112,153 @@ mod tests {
         assert_eq!(written[0]["enforcement_status"], "quarantined");
         assert!(stand.of("file.inspected").is_empty());
         assert!(!stand.stick.join("архив.zip").exists());
+    }
+
+    fn files_on(folder: &Path) -> usize {
+        std::fs::read_dir(folder).unwrap().count()
+    }
+
+    /// More files settle at once than are acted upon in one look — an archive unpacked onto the stick, five hundred
+    /// decoys put first: none is left out, what did not fit is acted upon first at the next look.
+    #[test]
+    fn every_file_of_a_burst_is_acted_upon_however_many_settle_at_once() {
+        let mut stand = Stand::new();
+        stand.policies.set(vec![json!({"id": "p2", "version": 1, "name": "Тексты на носителях", "channel": "file", "mode": "block", "location": "removable",
+            "condition": "extension", "value": "txt", "inspect_content": false})]);
+        stand.settle();
+        for n in 0..600 {
+            std::fs::write(stand.stick.join(format!("{n:03}.txt")), "x").unwrap();
+        }
+        stand.settle();
+        assert_eq!(stand.of("file.removable_write").len(), CHANGES_PER_LOOK);
+        stand.channels.scan_volumes();
+        let written = stand.of("file.removable_write");
+        assert_eq!(written.len(), 600);
+        assert!(written.iter().all(|event| event["enforcement_status"] == "quarantined"));
+        assert_eq!(files_on(&stand.stick), 0);
+        assert!(stand.of("agent.capability_error").is_empty());
+    }
+
+    /// A backlog longer than the bound is told once; a medium unplugged before its backlog was acted upon leaves
+    /// nothing untold: what was written on it is reported with the rules that could no longer act.
+    #[test]
+    fn a_long_backlog_is_told_once_and_what_a_medium_takes_away_is_still_reported() {
+        let mut stand = Stand::new();
+        stand.bounded(10, 20, WAITING_LIMIT);
+        stand.policies.set(vec![json!({"id": "p2", "version": 1, "name": "Тексты на носителях", "channel": "file", "mode": "block", "location": "removable",
+            "condition": "extension", "value": "txt", "inspect_content": false})]);
+        stand.settle();
+        for n in 0..50 {
+            std::fs::write(stand.stick.join(format!("{n:02}.txt")), "x").unwrap();
+        }
+        stand.settle();
+        stand.channels.scan_volumes();
+        assert_eq!(stand.of("file.removable_write").len(), 20);
+        let told = stand.of("agent.capability_error");
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!((told[0]["reason"].as_str(), told[0]["waiting"].as_u64()), (Some("removable_backlog"), Some(40)));
+        // Unplugged now: the thirty files still waiting left with the medium.
+        assert!(stand.channels.untrack_volume(&volume_key(&stand.stick.to_string_lossy())));
+        let written = stand.of("file.removable_write");
+        assert_eq!(written.len(), 50);
+        let left: Vec<&Value> = written.iter().filter(|event| event["enforcement_status"] == "failed").collect();
+        assert_eq!(left.len(), 30);
+        assert!(left.iter().all(|event| event["enforcement_reason"] == "medium_removed" && event["serial"] == "LAB-1" && event["blocked_by"] == json!([{"policy_id": "p2", "version": 1}])));
+        assert_eq!(stand.of("agent.capability_error").len(), 1);
+    }
+
+    /// More files to read than the queue of the content check holds: the files of a medium wait for their turn
+    /// instead of staying unread and on the medium, and one event tells how many had to wait.
+    #[test]
+    fn files_of_a_medium_that_find_the_content_check_busy_wait_for_their_turn() {
+        let mut stand = Stand::new();
+        stand.policies.set(vec![json!({"id": "p1", "version": 3, "name": "ИИН на носителях", "channel": "file", "mode": "block", "location": "removable",
+            "condition": "classifier", "value": "kz_iin", "inspect_content": true, "minimum_matches": 1})]);
+        stand.settle();
+        for n in 0..300 {
+            std::fs::write(stand.stick.join(format!("список-{n:03}.txt")), "Иванов, ИИН 900515300018").unwrap();
+        }
+        stand.settle();
+        let inspected = stand.of("file.inspected");
+        assert_eq!(inspected.len(), 300);
+        assert!(inspected.iter().all(|event| event["enforcement_status"] == "quarantined" && event["inspection_status"] == "inspected"));
+        assert_eq!(files_on(&stand.stick), 0);
+        let overflow = stand.of("agent.inspection_overflow");
+        assert_eq!(overflow.len(), 1, "{overflow:?}");
+        assert_eq!((overflow[0]["reason"].as_str(), overflow[0]["files"].as_u64()), (Some("inspection_queue_full"), Some(100)));
+        assert_eq!((overflow[0]["delayed"].as_u64(), overflow[0]["uninspected"].as_u64()), (Some(100), Some(0)));
+        assert_eq!(overflow[0]["paths"].as_array().map(Vec::len), Some(5));
+    }
+
+    /// Beyond the files that may wait, a file of a medium would be read too late to keep it off the medium: it is
+    /// decided at once as content not inspected, and a rule on that takes it away.
+    #[test]
+    fn a_file_of_a_medium_beyond_those_that_may_wait_is_decided_as_content_not_inspected() {
+        let mut stand = Stand::new();
+        stand.bounded(CHANGES_PER_LOOK, BACKLOG_TOLD, 20);
+        stand.policies.set(vec![
+            json!({"id": "p1", "version": 3, "name": "ИИН на носителях", "channel": "file", "mode": "block", "location": "removable",
+                "condition": "classifier", "value": "kz_iin", "inspect_content": true, "minimum_matches": 1}),
+            json!({"id": "p6", "version": 1, "name": "Не проверено вовремя", "channel": "file", "mode": "block", "location": "removable",
+                "condition": "uninspected", "value": "time_limit", "inspect_content": true}),
+        ]);
+        stand.settle();
+        for n in 0..300 {
+            std::fs::write(stand.stick.join(format!("список-{n:03}.txt")), "Иванов, ИИН 900515300018").unwrap();
+        }
+        stand.settle();
+        let inspected = stand.of("file.inspected");
+        assert_eq!(inspected.len(), 300);
+        let (read, unread): (Vec<&Value>, Vec<&Value>) = inspected.iter().partition(|event| event["inspection_status"] == "inspected");
+        assert_eq!((read.len(), unread.len()), (220, 80));
+        assert!(read.iter().all(|event| event["blocked_by"] == json!([{"policy_id": "p1", "version": 3}])));
+        assert!(unread.iter().all(|event| event["reason"] == UNREAD_IN_TIME && event["serial"] == "LAB-1" && event["enforcement_status"] == "quarantined"
+            && event["blocked_by"] == json!([{"policy_id": "p6", "version": 1}])));
+        assert_eq!(files_on(&stand.stick), 0);
+        let overflow = stand.of("agent.inspection_overflow");
+        assert_eq!(overflow.len(), 1, "{overflow:?}");
+        assert_eq!((overflow[0]["files"].as_u64(), overflow[0]["delayed"].as_u64(), overflow[0]["uninspected"].as_u64()), (Some(100), Some(20), Some(80)));
+    }
+
+    fn soon(what: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !what() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        what()
+    }
+
+    /// A watched folder that is not there at the start (a share before the network is up) is watched once it is
+    /// there; removed and made again, it is watched again. The capability is told only while a watch runs.
+    #[test]
+    fn a_watched_folder_that_comes_late_or_comes_back_is_watched_again() {
+        let stand = Stand::new();
+        stand.policies.set(vec![json!({"id": "p5", "version": 1, "name": "Документы", "channel": "file", "mode": "audit", "location": "any", "condition": "any"})]);
+        let folder = stand.root.join("share");
+        let stop = StopToken::new();
+        let watcher = {
+            let (channels, folder, stop) = (stand.channels.clone(), folder.clone(), stop.clone());
+            std::thread::spawn(move || channels.follow_folder(&folder, &stop, Duration::from_millis(100)))
+        };
+        let created = |name: &str| stand.of("file.created").iter().any(|event| event["path"].as_str().is_some_and(|path| path.ends_with(name)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!stand.channels.watches_folders());
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(soon(|| stand.channels.watches_folders()), "the folder that came is not watched");
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(folder.join("приказ.docx"), "x").unwrap();
+        assert!(soon(|| created("приказ.docx")));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(soon(|| !stand.channels.watches_folders()), "a folder that is gone is told as watched");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(soon(|| stand.channels.watches_folders()), "the folder made again is not watched");
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(folder.join("ведомость.xlsx"), "y").unwrap();
+        assert!(soon(|| created("ведомость.xlsx")));
+        assert_eq!(stand.of("agent.watcher_error").len(), 1, "{:?}", stand.of("agent.watcher_error"));
+        stop.stop();
+        watcher.join().unwrap();
+        assert!(!stand.channels.watches_folders());
     }
 
     #[test]

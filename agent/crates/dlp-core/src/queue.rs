@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection, ErrorCode, OptionalExtension};
+use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -55,6 +55,14 @@ pub struct DurableQueue {
 
 fn sql(error: rusqlite::Error) -> io::Error {
     io::Error::other(format!("queue: {error}"))
+}
+
+/// A change of the queue. The service, its clipboard helper, the watchdog and «--stop» write to the same file from
+/// their own processes: the lock for writing is taken at the start, while SQLite still waits for a writer of another
+/// process to finish (`busy_timeout`). A transaction that read first and asks for that lock later is refused at
+/// once when another process holds it or has written since, and its event would be lost.
+fn writing(connection: &mut Connection) -> io::Result<Transaction<'_>> {
+    connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql)
 }
 
 /// A queue file that could not be used and was replaced by a new one (see [`DurableQueue::open_or_replace`]).
@@ -189,7 +197,7 @@ impl DurableQueue {
         let rank = priority.unwrap_or_else(|| default_priority(event_type));
         let payload = dpapi::protect(&serde_json::to_vec(&event).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?)?;
         let mut connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
-        let transaction = connection.transaction().map_err(sql)?;
+        let transaction = writing(&mut connection)?;
         let count: i64 = transaction.query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0)).map_err(sql)?;
         if count >= self.limit {
             // The oldest event of the lowest priority goes first. A new event that ranks below everything already
@@ -253,7 +261,7 @@ impl DurableQueue {
     /// Removes events the server has taken.
     pub fn ack<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
         let mut connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
-        let transaction = connection.transaction().map_err(sql)?;
+        let transaction = writing(&mut connection)?;
         for id in ids {
             transaction.execute("DELETE FROM events WHERE id=?1", [id]).map_err(sql)?;
         }
@@ -364,6 +372,41 @@ mod tests {
         assert_eq!(default_priority("app.launch_blocked"), 2);
         assert_eq!(default_priority("file.inspected"), 1);
         assert_eq!(default_priority("file.modified"), 0);
+        drop(queue);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The service, its clipboard helper, the watchdog and «--stop» write to the same file from their own processes:
+    /// one writing while another does may wait for its turn, never lose its event.
+    #[test]
+    fn two_writers_of_one_queue_file_both_keep_every_event() {
+        let folder = scratch("writers");
+        let path = folder.join("queue.db");
+        DurableQueue::open(&path).unwrap();
+        let writers: Vec<_> = (0..2)
+            .map(|writer| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let queue = DurableQueue::open(&path).unwrap();
+                    let mut failures = Vec::new();
+                    for n in 0..2000 {
+                        if let Err(error) = queue.try_add("file.created", json!({"writer": writer, "n": n}), None) {
+                            failures.push(error.to_string());
+                        }
+                        if n % 400 == 0 {
+                            // A delivery takes what the server accepted away meanwhile; nothing is taken here.
+                            queue.ack(["none"]).unwrap();
+                        }
+                    }
+                    failures
+                })
+            })
+            .collect();
+        let failures: Vec<String> = writers.into_iter().flat_map(|writer| writer.join().unwrap()).collect();
+        assert!(failures.is_empty(), "{} events lost, the first: {}", failures.len(), failures[0]);
+        let queue = DurableQueue::open(&path).unwrap();
+        assert_eq!(queue.len().unwrap(), 4000);
+        assert_eq!(queue.dropped(), 0);
         drop(queue);
         std::fs::remove_dir_all(&folder).unwrap();
     }

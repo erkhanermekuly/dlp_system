@@ -6,10 +6,14 @@
 //! a print — and sends each document as «print.document»; the server judges it by the rules of the channel «print»
 //! (any print, a word or an extension in the name of the document, exceptions by printer). WT-03: while the person is
 //! under special control, a print also asks for a frame of the screen.
+//!
+//! What would silence this channel is an attempt on the protection («agent.tamper.*»): the journal cleared, or
+//! switched off after the agent switched it on — it is switched on again.
 
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -24,6 +28,9 @@ const CURSOR_FILE: &str = "print-journal.txt";
 const LOOK: Duration = Duration::from_secs(5);
 /// How often a journal that cannot be read or switched on is tried again.
 const RETRY: Duration = Duration::from_secs(600);
+/// How often the journal is looked at again once it is on: an administrator of the computer may have switched it
+/// off since.
+const RECHECK: Duration = Duration::from_secs(60);
 /// At most this many documents are read in one look (a queue of a busy print server comes in parts).
 const BATCH: usize = 200;
 
@@ -109,8 +116,18 @@ pub(crate) fn attribute<'a>(xml: &'a str, name: &str, attribute: &str) -> Option
     let key = format!("{attribute}=");
     let value = &tag[tag.find(&key)? + key.len()..];
     let quote = value.chars().next()?;
-    let value = &value[1..];
+    let value = &value[quote.len_utf8()..];
     Some(&value[..value.find(quote)?])
+}
+
+/// The number of a record of a journal.
+pub(crate) fn record_number(xml: &str) -> Option<u64> {
+    element(xml, "EventRecordID")?.trim().parse().ok()
+}
+
+/// The number of the newest record of a journal from a reading of one record, newest first: 0 for an empty journal.
+pub(crate) fn newest_record(newest: Result<Vec<String>, String>) -> Result<u64, String> {
+    newest.map(|events| events.first().and_then(|xml| record_number(xml)).unwrap_or(0))
 }
 
 /// Reads an event of the journal rendered as XML; None for anything but a printed document.
@@ -121,7 +138,7 @@ pub fn parse(xml: &str) -> Option<Printed> {
     let data = element(xml, "DocumentPrinted")?;
     let param = |number: u32| element(data, &format!("Param{number}")).map(unescape).unwrap_or_default().trim().to_string();
     Some(Printed {
-        record: element(xml, "EventRecordID")?.trim().parse().ok()?,
+        record: record_number(xml)?,
         at: attribute(xml, "TimeCreated", "SystemTime").map(unescape).unwrap_or_default(),
         job: param(1),
         document: param(2),
@@ -179,7 +196,7 @@ pub trait Journal: Send + Sync {
 pub fn run(root: PathBuf, journal: Arc<dyn Journal>, emit: Emit, frame: Arc<dyn Fn(&str) + Send + Sync>, stop: &StopToken) {
     let cursor_path = root.join(CURSOR_FILE);
     let mut reported = false;
-    let mut cursor = loop {
+    let cursor = loop {
         if stop.stopped() {
             return;
         }
@@ -190,7 +207,7 @@ pub fn run(root: PathBuf, journal: Arc<dyn Journal>, emit: Emit, frame: Arc<dyn 
             match load_cursor(&cursor_path) {
                 Some(record) => Ok(record),
                 // The first start: prints made before the agent are not its business.
-                None => journal.read("*", true, 1).map(|newest| newest.first().and_then(|xml| element(xml, "EventRecordID")?.trim().parse().ok()).unwrap_or(0)),
+                None => newest_record(journal.read("*", true, 1)),
             }
         });
         match ready {
@@ -210,27 +227,114 @@ pub fn run(root: PathBuf, journal: Arc<dyn Journal>, emit: Emit, frame: Arc<dyn 
             }
         }
     };
+    let mut reader = Reader { cursor_path, journal, emit, frame, cursor, enabled_seen: Instant::now(), told: false };
     while !stop.wait(LOOK) {
-        let events = match journal.read(&after(cursor), false, BATCH) {
+        reader.look(Instant::now());
+    }
+}
+
+/// What the reading of the journal keeps from one look to the next.
+struct Reader {
+    cursor_path: PathBuf,
+    journal: Arc<dyn Journal>,
+    emit: Emit,
+    frame: Arc<dyn Fn(&str) + Send + Sync>,
+    /// The number of the last record read.
+    cursor: u64,
+    /// When the journal was last found on; it is looked at again after [`RECHECK`].
+    enabled_seen: Instant,
+    /// What is wrong with the journal now was told: once, until it is right again.
+    told: bool,
+}
+
+impl Reader {
+    fn look(&mut self, now: Instant) {
+        self.keep_enabled(now);
+        self.read_records();
+    }
+
+    /// Switched on at the start, the journal is kept on. Switched off afterwards (the Event Viewer, «wevtutil sl
+    /// /e:false») no print would reach it: it is switched on again and the attempt is reported.
+    fn keep_enabled(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.enabled_seen) < RECHECK {
+            return;
+        }
+        match self.journal.enable() {
+            Ok(switched) => {
+                if switched && !self.told {
+                    log::warn!("The journal of the print service had been switched off: it was switched on again");
+                    dlp_protect::tamper(&self.emit, "logging_disabled", json!({"channel": "print", "journal": CHANNEL, "restored": true}));
+                }
+                self.told = false;
+                self.enabled_seen = now;
+            }
+            Err(error) => {
+                if !self.told {
+                    log::warn!("The journal of the print service cannot be switched on: {error}");
+                    dlp_protect::tamper(&self.emit, "logging_disabled", json!({"channel": "print", "journal": CHANNEL, "restored": false}));
+                    self.told = true;
+                }
+            }
+        }
+    }
+
+    fn read_records(&mut self) {
+        let events = match self.journal.read(&after(self.cursor), false, BATCH) {
             Ok(events) => events,
             Err(error) => {
                 log::warn!("The journal of the print service cannot be read: {error}");
-                continue;
+                return;
             }
         };
-        let mut moved = false;
-        for xml in &events {
-            let Some(printed) = parse(xml) else { continue };
-            if printed.record <= cursor {
-                continue;
+        if events.is_empty() {
+            if self.cleared() {
+                // What was printed since the journal was cleared is read at once.
+                self.read_records();
             }
-            emit("print.document", details(&printed), None);
-            frame("print");
-            cursor = printed.record;
-            moved = true;
+            return;
         }
-        if moved {
-            save_cursor(&cursor_path, cursor);
+        let mut last = self.cursor;
+        for xml in &events {
+            // A record that cannot be handled is passed over: it stops neither this thread nor the reading after it,
+            // and it is not read again at every look.
+            if std::panic::catch_unwind(AssertUnwindSafe(|| self.report(xml))).is_err() {
+                log::warn!("A record of the journal of the print service could not be handled: it is passed over");
+            }
+            if let Some(record) = record_number(xml) {
+                last = last.max(record);
+            }
+        }
+        if last > self.cursor {
+            self.cursor = last;
+            save_cursor(&self.cursor_path, last);
+        }
+    }
+
+    fn report(&self, xml: &str) {
+        let Some(printed) = parse(xml) else { return };
+        if printed.record <= self.cursor {
+            return;
+        }
+        (self.emit)("print.document", details(&printed), None);
+        (self.frame)("print");
+    }
+
+    /// A journal whose newest record lies below the position kept was cleared: its records are numbered from 1 again,
+    /// and asking for those after the position would find no print for weeks. The prints it held are gone: an attempt
+    /// on the protection. The journal is read again from its beginning.
+    fn cleared(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        match newest_record(self.journal.read("*", true, 1)) {
+            Ok(newest) if newest < self.cursor => {
+                log::warn!("The journal of the print service was cleared: it is read again from its beginning");
+                dlp_protect::tamper(&self.emit, "journal_cleared", json!({"channel": "print", "journal": CHANNEL, "position": self.cursor, "newest": newest}));
+                self.cursor = 0;
+                save_cursor(&self.cursor_path, 0);
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -416,11 +520,22 @@ mod tests {
         events: Mutex<Vec<String>>,
         enabled: Mutex<bool>,
         queries: Mutex<Vec<String>>,
+        /// The journal cannot be switched on (its settings closed to the agent).
+        locked: Mutex<bool>,
+    }
+
+    impl FakeJournal {
+        fn new(events: Vec<String>) -> FakeJournal {
+            FakeJournal { events: Mutex::new(events), enabled: Mutex::new(false), queries: Mutex::new(Vec::new()), locked: Mutex::new(false) }
+        }
     }
 
     impl Journal for FakeJournal {
         fn enable(&self) -> Result<bool, String> {
             let mut enabled = self.enabled.lock().unwrap();
+            if !*enabled && *self.locked.lock().unwrap() {
+                return Err("Отказано в доступе".into());
+            }
             let switched = !*enabled;
             *enabled = true;
             Ok(switched)
@@ -442,7 +557,7 @@ mod tests {
     fn prints_after_the_start_are_sent_once_across_a_restart() {
         let root = std::env::temp_dir().join(format!("dlp-print-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let journal = Arc::new(FakeJournal { events: Mutex::new(vec![event(5, "до агента.docx", 1)]), enabled: Mutex::new(false), queries: Mutex::new(Vec::new()) });
+        let journal = Arc::new(FakeJournal::new(vec![event(5, "до агента.docx", 1)]));
         let sent: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
         let frames: Arc<Mutex<Vec<String>>> = Arc::default();
         let start = |journal: Arc<FakeJournal>| {
@@ -473,6 +588,81 @@ mod tests {
         thread.join().unwrap();
         assert_eq!(sent.lock().unwrap().len(), 3);
         assert_eq!(sent.lock().unwrap()[2].1["document"], "Справка.docx");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    type Sent = Arc<Mutex<Vec<(String, Value, Option<i32>)>>>;
+
+    fn recorder() -> (Emit, Sent) {
+        let sent: Sent = Arc::default();
+        let sink = sent.clone();
+        (Arc::new(move |kind: &str, details: Value, priority: Option<i32>| sink.lock().unwrap().push((kind.to_string(), details, priority))), sent)
+    }
+
+    /// The journal was cleared while the agent kept its position at 50: its records are numbered from 1 again. The
+    /// prints are sent, and the clearing is reported as an attempt on the protection.
+    #[test]
+    fn a_cleared_journal_is_read_again_from_its_beginning_and_the_clearing_is_reported() {
+        let root = std::env::temp_dir().join(format!("dlp-print-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        save_cursor(&root.join(CURSOR_FILE), 50);
+        let journal = Arc::new(FakeJournal::new(vec![event(1, "Ведомость.xlsx", 2), event(2, "Приказ.pdf", 4), event(3, "Справка.docx", 1)]));
+        let (emit, sent) = recorder();
+        let stop = StopToken::new();
+        let thread = {
+            let (root, journal, stopper) = (root.clone(), journal.clone(), stop.clone());
+            std::thread::spawn(move || run(root, journal, emit, Arc::new(|_: &str| {}), &stopper))
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while sent.lock().unwrap().len() < 4 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stop.stop();
+        thread.join().unwrap();
+        let sent = sent.lock().unwrap().clone();
+        let kept = load_cursor(&root.join(CURSOR_FILE));
+        std::fs::remove_dir_all(&root).unwrap();
+        let documents: Vec<&str> = sent.iter().filter(|(kind, _, _)| kind == "print.document").map(|(_, details, _)| details["document"].as_str().unwrap()).collect();
+        assert_eq!(documents, ["Ведомость.xlsx", "Приказ.pdf", "Справка.docx"]);
+        let tampering: Vec<_> = sent.iter().filter(|(kind, _, _)| kind.starts_with("agent.tamper.")).collect();
+        assert_eq!(tampering.len(), 1, "{sent:?}");
+        assert_eq!((tampering[0].0.as_str(), tampering[0].2), ("agent.tamper.journal_cleared", Some(dlp_core::queue::URGENT)));
+        assert_eq!(tampering[0].1, json!({"channel": "print", "journal": CHANNEL, "position": 50, "newest": 3}));
+        assert_eq!(kept, Some(3));
+    }
+
+    /// The journal switched off after the start: switched on again at the next check, and the attempt is reported; a
+    /// journal the agent can no longer switch on is reported once, until it is on again.
+    #[test]
+    fn a_journal_switched_off_after_the_start_is_switched_on_again_and_reported() {
+        let root = std::env::temp_dir().join(format!("dlp-print-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let journal = Arc::new(FakeJournal::new(vec![event(5, "до агента.docx", 1)]));
+        *journal.enabled.lock().unwrap() = true;
+        let (emit, sent) = recorder();
+        let start = Instant::now();
+        let mut reader = Reader { cursor_path: root.join(CURSOR_FILE), journal: journal.clone(), emit, frame: Arc::new(|_: &str| {}), cursor: 5, enabled_seen: start, told: false };
+        let tampering = || sent.lock().unwrap().iter().map(|(kind, details, _)| (kind.clone(), details.clone())).collect::<Vec<_>>();
+        *journal.enabled.lock().unwrap() = false;
+        reader.look(start + LOOK);
+        assert!(!*journal.enabled.lock().unwrap(), "looked at again before the check is due");
+        reader.look(start + RECHECK + LOOK);
+        assert!(*journal.enabled.lock().unwrap());
+        let restored = ("agent.tamper.logging_disabled".to_string(), json!({"channel": "print", "journal": CHANNEL, "restored": true}));
+        assert_eq!(tampering(), std::slice::from_ref(&restored));
+        reader.look(start + RECHECK * 2 + LOOK);
+        assert_eq!(tampering().len(), 1, "a journal that stayed on is no news");
+        *journal.enabled.lock().unwrap() = false;
+        *journal.locked.lock().unwrap() = true;
+        for checks in 3..6 {
+            reader.look(start + RECHECK * checks + LOOK);
+        }
+        let refused = ("agent.tamper.logging_disabled".to_string(), json!({"channel": "print", "journal": CHANNEL, "restored": false}));
+        assert_eq!(tampering(), [restored.clone(), refused.clone()]);
+        *journal.locked.lock().unwrap() = false;
+        reader.look(start + RECHECK * 6 + LOOK);
+        assert!(*journal.enabled.lock().unwrap());
+        assert_eq!(tampering(), [restored, refused]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

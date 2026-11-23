@@ -52,7 +52,8 @@ pub use watch::TamperWatch;
 
 /// Reports an attempt on the agent: the event «agent.tamper.<kind>», out of turn (SP-04). The kinds the server
 /// names are `stopped`, `killed`, `guard_stopped`, `integrity`, `service_config`, `firewall`, `uninstall_denied`
-/// and `unlock_denied`.
+/// and `unlock_denied`; the agent also reports `browser_extension`, and for the journals it reads (commands, prints)
+/// `journal_cleared` and `logging_disabled`, which the server takes as any other attempt.
 pub fn tamper(emit: &Emit, kind: &str, details: Value) {
     emit(&format!("agent.tamper.{kind}"), details, Some(URGENT));
 }
