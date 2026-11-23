@@ -8,7 +8,8 @@ type Module struct {
 	Name string
 	// Routes registers the HTTP routes.
 	Routes func(app *App)
-	// Background starts periodic work; it must return quickly and stop its goroutines when ctx is done.
+	// Background starts periodic work; it must return quickly, run the work with app.Go (the server waits for it
+	// when it stops) and end it when ctx is done.
 	Background func(ctx context.Context, app *App)
 	// Command serves "dlp-server <name> ..."; handled is false when the name is not this module's.
 	Command func(name string, args []string, app *App) (handled bool, err error)

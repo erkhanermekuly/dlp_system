@@ -87,6 +87,33 @@ type App struct {
 	windows map[string][]time.Time
 	// routes is the route table, for the description in OpenAPI (AP-01).
 	routes []routeInfo
+	// background counts the periodic work of the modules (Go), which the server lets finish before it exits.
+	background sync.WaitGroup
+}
+
+// Go runs periodic work of a module in a goroutine of its own. The work must return once the context the module
+// got is done; a stopping server waits for it (WaitBackground), so a pass is not cut off in the middle.
+func (a *App) Go(work func()) {
+	a.background.Add(1)
+	go func() {
+		defer a.background.Done()
+		work()
+	}()
+}
+
+// WaitBackground waits until the work started with Go has returned; false when the time ran out first.
+func (a *App) WaitBackground(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		a.background.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 func NewApp(db *DB, cfg *Config, mfaMode string) *App {

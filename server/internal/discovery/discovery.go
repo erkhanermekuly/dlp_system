@@ -603,7 +603,7 @@ func finishRun(c *core.Ctx) (any, error) {
 // background closes runs nobody finished for two days and forgets runs older than 180 days (their findings are
 // replaced by newer runs; those of an old run nobody replaced go with it).
 func background(ctx context.Context, app *core.App) {
-	go func() {
+	app.Go(func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
@@ -625,5 +625,5 @@ func background(ctx context.Context, app *core.App) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }

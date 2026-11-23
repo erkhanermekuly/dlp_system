@@ -502,7 +502,7 @@ func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return
 	}
-	go func() {
+	app.Go(func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for {
@@ -513,7 +513,7 @@ func background(ctx context.Context, app *core.App) {
 				Sync(ctx, app, "system")
 			}
 		}
-	}()
+	})
 }
 
 // silentWhileWorking: the agent has not called for more than a day and the directory saw its computer log on to the

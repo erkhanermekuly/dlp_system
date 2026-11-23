@@ -549,5 +549,6 @@ func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks || !app.Cfg.MonitorEnabled {
 		return
 	}
-	go monitorLoop(ctx, app, monitorInterval())
+	interval := monitorInterval()
+	app.Go(func() { monitorLoop(ctx, app, interval) })
 }

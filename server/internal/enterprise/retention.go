@@ -197,7 +197,7 @@ func keepEventMonths(ctx context.Context, app *core.App) {
 	if app.DB.Dialect != "postgres" {
 		return
 	}
-	go func() {
+	app.Go(func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -211,5 +211,5 @@ func keepEventMonths(ctx context.Context, app *core.App) {
 			case <-ticker.C:
 			}
 		}
-	}()
+	})
 }

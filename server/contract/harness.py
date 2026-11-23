@@ -29,6 +29,7 @@ WORK = Path(tempfile.mkdtemp(prefix="university-dlp-contract-"))
 
 _process = None
 _url = ""
+_binary = ""
 
 
 def configure_environment():
@@ -61,10 +62,10 @@ def _build():
 
 def start():
     """Start the server once per test run and return its address."""
-    global _process, _url
+    global _process, _url, _binary
     if _process and _process.poll() is None:
         return _url
-    binary = _build()
+    binary = _binary = _build()
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -107,6 +108,12 @@ def stop():
 
 
 atexit.register(stop)
+
+
+def binary():
+    """The dlp-server program the run is testing, for a scenario that needs a server process of its own."""
+    start()
+    return _binary
 
 
 def server_log(tail=3000):

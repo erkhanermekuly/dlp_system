@@ -230,7 +230,7 @@ func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return // the tests drive the passes through a hook
 	}
-	go func() {
+	app.Go(func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -241,7 +241,7 @@ func background(ctx context.Context, app *core.App) {
 				RunOnce(ctx, app, 2*time.Second)
 			}
 		}
-	}()
+	})
 }
 
 // ---- sending ----

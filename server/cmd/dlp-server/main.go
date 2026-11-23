@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -200,24 +201,50 @@ func main() {
 			}
 		}()
 	}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-stop.Done()
-		shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
-		defer done()
-		for _, each := range servers {
-			_ = each.Shutdown(shutdown)
-		}
+		cancel() // a second signal ends the process at once
+		drain(app, servers)
 	}()
+	serve := server.ListenAndServe
 	if certificate != "" && secureAddress == "" {
 		fmt.Printf("University DLP %s: https://%s\n", core.Version, address)
-		if err := server.ListenAndServeTLS(certificate, key); err != nil && err != http.ErrServerClosed {
-			fatal(err)
-		}
-		return
+		serve = func() error { return server.ListenAndServeTLS(certificate, key) }
+	} else {
+		fmt.Printf("University DLP %s: http://%s\n", core.Version, address)
 	}
-	fmt.Printf("University DLP %s: http://%s\n", core.Version, address)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := serve(); err != nil && err != http.ErrServerClosed {
 		fatal(err)
+	}
+	// ListenAndServe returns as soon as the listeners close; the process ends only after drain.
+	<-stopped
+}
+
+// drain stops the server gracefully on SIGTERM or Ctrl+C (systemd waits TimeoutStopSec, 30 s, before it kills): no
+// new connections, the requests in progress finish, then the periodic work of the modules and the letters still
+// queued in memory (incident warnings, PV-06 notices to the head of information security). Every wait is bounded,
+// so a hung client or mail server does not keep the process past its stop timeout.
+func drain(app *core.App, servers []*http.Server) {
+	shutdown, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	var closing sync.WaitGroup
+	for _, each := range servers {
+		closing.Add(1)
+		go func() {
+			defer closing.Done()
+			if err := each.Shutdown(shutdown); err != nil {
+				fmt.Fprintln(os.Stderr, "dlp-server: requests still running at exit on", each.Addr)
+			}
+		}()
+	}
+	closing.Wait()
+	if !app.WaitBackground(5 * time.Second) {
+		fmt.Fprintln(os.Stderr, "dlp-server: periodic work still running at exit")
+	}
+	if !core.MailIdle(10 * time.Second) {
+		fmt.Fprintln(os.Stderr, "dlp-server: letters still queued at exit were not sent")
 	}
 }
 

@@ -65,7 +65,7 @@ func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return // the tests drive the passes through the hook
 	}
-	go func() {
+	app.Go(func() {
 		ticker := time.NewTicker(DatabaseWatchInterval)
 		defer ticker.Stop()
 		lastSnapshot := time.Time{}
@@ -85,5 +85,5 @@ func background(ctx context.Context, app *core.App) {
 				}
 			}
 		}
-	}()
+	})
 }
