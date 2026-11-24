@@ -2,6 +2,7 @@ package core
 
 import (
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"mime"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,7 +29,41 @@ type mailConfig struct {
 	startTLS                                              bool
 }
 
+// MailServer is the mail server the administrator set in the console («Уведомления → Почта»). It is used only while
+// the environment of the server names none (DLP_SMTP_HOST): an installation configured by its deployment keeps that.
+type MailServer struct {
+	Host       string
+	Port       int
+	From       string
+	Username   string
+	Password   string
+	StartTLS   bool
+	Recipients []string
+	Minimum    string
+}
+
+var consoleMail atomic.Pointer[MailServer]
+
+// SetMailServer puts the mail server of the console in force (nil: none).
+func SetMailServer(server *MailServer) { consoleMail.Store(server) }
+
+// MailFromEnvironment: the deployment names the mail server, the console settings are not used.
+func MailFromEnvironment() bool { return strings.TrimSpace(os.Getenv("DLP_SMTP_HOST")) != "" }
+
 func mailConfiguration() mailConfig {
+	if server := consoleMail.Load(); !MailFromEnvironment() && server != nil && strings.TrimSpace(server.Host) != "" {
+		minimum := strings.ToLower(server.Minimum)
+		if _, known := severityRank[minimum]; !known {
+			minimum = "high"
+		}
+		port := server.Port
+		if port <= 0 {
+			port = 587
+		}
+		return mailConfig{host: strings.TrimSpace(server.Host), port: port, sender: strings.TrimSpace(server.From), recipients: server.Recipients,
+			username: strings.TrimSpace(server.Username), password: server.Password, startTLS: server.StartTLS, minimum: minimum,
+			consoleURL: strings.TrimRight(os.Getenv("DLP_PUBLIC_URL"), "/")}
+	}
 	password := os.Getenv("DLP_SMTP_PASSWORD")
 	if file := os.Getenv("DLP_SMTP_PASSWORD_FILE"); password == "" && file != "" {
 		if content, err := os.ReadFile(file); err == nil {
@@ -79,7 +115,14 @@ func MailStatus() M {
 	config := mailConfiguration()
 	mail.Lock()
 	defer mail.Unlock()
-	return M{"enabled": config.enabled(), "minimum_severity": config.minimum, "recipients": len(config.recipients), "starttls": config.startTLS,
+	source := ""
+	switch {
+	case MailFromEnvironment():
+		source = "environment"
+	case config.host != "":
+		source = "console"
+	}
+	return M{"enabled": config.enabled(), "source": source, "minimum_severity": config.minimum, "recipients": len(config.recipients), "starttls": config.startTLS,
 		"queued": len(mail.queue), "sent": mail.sent, "failed": mail.failed, "dropped": mail.dropped, "last_error": mail.lastError, "last_sent_at": mail.lastSentAt}
 }
 
@@ -143,9 +186,37 @@ func compose(config mailConfig, incident M) []byte {
 	clean := func(value string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(value) }
 	header := "From: " + clean(config.sender) + "\r\nTo: " + clean(strings.Join(config.recipients, ", ")) +
 		"\r\nSubject: " + mime.QEncoding.Encode("utf-8", clean(subject)) +
-		"\r\nDate: " + time.Now().Format(time.RFC1123Z) +
-		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"
-	return []byte(header + strings.Join(lines, "\r\n") + "\r\n")
+		"\r\nDate: " + time.Now().Format(time.RFC1123Z) + "\r\nMIME-Version: 1.0\r\n"
+	text := strings.Join(lines, "\r\n") + "\r\n"
+	attachments, _ := incident["attachments"].([]MailAttachment)
+	if len(attachments) == 0 {
+		return []byte(header + "Content-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + text)
+	}
+	// A letter with documents: the text, then each file in base64.
+	boundary := "dlp-" + UID()
+	var out strings.Builder
+	out.WriteString(header + "Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n")
+	out.WriteString("--" + boundary + "\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + text)
+	for _, file := range attachments {
+		name := mime.QEncoding.Encode("utf-8", clean(file.Name))
+		out.WriteString("--" + boundary + "\r\nContent-Type: " + clean(file.ContentType) + "; name=\"" + name + "\"\r\n" +
+			"Content-Disposition: attachment; filename=\"" + name + "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n")
+		encoded := base64.StdEncoding.EncodeToString(file.Data)
+		for len(encoded) > 76 {
+			out.WriteString(encoded[:76] + "\r\n")
+			encoded = encoded[76:]
+		}
+		out.WriteString(encoded + "\r\n")
+	}
+	out.WriteString("--" + boundary + "--\r\n")
+	return []byte(out.String())
+}
+
+// MailAttachment is a file sent with a letter (the act of an incident, for one).
+type MailAttachment struct {
+	Name        string
+	ContentType string
+	Data        []byte
 }
 
 func deliver(config mailConfig, message []byte) error {
@@ -198,13 +269,20 @@ func mailWorker() {
 		if to, named := incident["to"].([]string); named && len(to) > 0 {
 			config.recipients = to
 		}
+		done, _ := incident["done"].(func(error))
 		if !config.enabled() {
+			if done != nil {
+				done(errMailOff)
+			}
 			mail.Lock()
 			mail.pending--
 			mail.Unlock()
 			continue
 		}
 		err := deliver(config, compose(config, incident))
+		if done != nil {
+			done(err)
+		}
 		mail.Lock()
 		mail.pending--
 		if err != nil {
@@ -257,6 +335,33 @@ func queueMail(message M) bool {
 // MailNotice queues a letter to named recipients (or, when to is empty, to the recipients of incident warnings).
 func MailNotice(to []string, subject string, lines []string) bool {
 	return queueMail(M{"kind": "notice", "to": to, "subject": subject, "lines": lines})
+}
+
+// errMailOff is what done hears when the mail server was switched off between queueing and sending.
+var errMailOff = fmt.Errorf("mail is not configured")
+
+// MailDocument queues a letter with files to named recipients (or, when to is empty, to the recipients of incident
+// warnings); done hears how the delivery ended (nil: the mail server took it). False: nothing was queued (no mail
+// server, nobody to write to, or the queue is full) and done is not called.
+func MailDocument(to []string, subject string, lines []string, files []MailAttachment, done func(error)) bool {
+	return queueMail(M{"kind": "notice", "to": to, "subject": subject, "lines": lines, "attachments": files, "done": done})
+}
+
+// MailRecipients are the recipients of incident warnings in force (DLP_SMTP_TO or the console).
+func MailRecipients() []string { return append([]string(nil), mailConfiguration().recipients...) }
+
+// MailCanSend: a mail server and a sender are configured.
+func MailCanSend() bool { return mailConfiguration().canSend() }
+
+// SendTestMail delivers a letter at once, without the queue, so that the administrator sees whether the mail server
+// takes it. The request must not hold the database meanwhile: delivery may take up to 45 seconds.
+func SendTestMail(to []string, subject string, lines []string) error {
+	config := mailConfiguration()
+	if !config.canSend() {
+		return errMailOff
+	}
+	config.recipients = to
+	return deliver(config, compose(config, M{"kind": "notice", "subject": subject, "lines": lines}))
 }
 
 // MailNotify queues a warning about a newly opened incident. It reports whether the warning was queued.

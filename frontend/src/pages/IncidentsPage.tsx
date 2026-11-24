@@ -19,6 +19,7 @@ import {
 import { useApp } from '../components/app-context';
 import { PlaceWatchDialog } from '../modules/watch-place';
 import { BreachNotice } from '../modules/breach';
+import { IncidentActs } from '../modules/acts';
 import {
   Actions,
   Busy,
@@ -215,6 +216,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   const [busy, setBusy] = useState(false);
   const [watch, setWatch] = useState(false);
   const [breach, setBreach] = useState(false);
+  const [acts, setActs] = useState(false);
   // IN-06: a false positive offers an exception in the rule that opened the incident.
   const [exception, setException] = useState(false);
   // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
@@ -248,6 +250,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
             </Actions>
             <Actions>
+              <Button onClick={() => setActs(true)}>{tr("Акт об инциденте…")}</Button>
               {can('investigate') && <Button onClick={() => setBreach(true)}>{tr("Сведения для уполномоченного органа…")}</Button>}
               {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
               {can('investigate') && isActive(data) && data.assignee !== me.name && (
@@ -384,6 +387,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
         </Stack>
       )}
       {data && breach && <BreachNotice incidentId={data.id} onClose={() => setBreach(false)} />}
+      {data && acts && <IncidentActs incidentId={data.id} onClose={() => setActs(false)} />}
       {data && watch && (
         <PlaceWatchDialog
           preset={{

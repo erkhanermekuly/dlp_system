@@ -65,6 +65,12 @@ func hoursBetween(start, end string) (float64, error) {
 }
 
 // truthy tells whether a value reported by an agent counts as given: null, false, 0 and empty text, lists and objects do not.
+// reported: the agent said the policy failed or is not supported (not just «no confirmation yet»).
+func reported(failure core.M) bool {
+	status, _ := failure["reported_status"].(string)
+	return status == "failed" || status == "unsupported"
+}
+
 func truthy(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -163,6 +169,8 @@ func operational(c *core.Ctx) (any, error) {
 			}
 			application = append(application, core.M{"policy": policy.Name, "version": policy.Version, "mode": policy.Config.Mode, "targeted": targeted, "confirmed": confirmed})
 		}
+		// The report keeps 500 rows: errors an agent reported come before computers that have not confirmed yet.
+		sort.SliceStable(failures, func(i, j int) bool { return reported(failures[i]) && !reported(failures[j]) })
 	}
 
 	// Investigation outcomes come from the action log of the incidents. The closed incidents of a person under a

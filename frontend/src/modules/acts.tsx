@@ -1,0 +1,488 @@
+// Official acts about incidents: the journal of acts (registration number, incident, to whom it was mailed, SHA-256),
+// the check of a file against the journal, and the settings — the requisites printed on the acts and the mail server
+// they go out through. Every new incident gets its act and the act is mailed to the information security officer.
+import { useEffect, useState } from 'react';
+import { DownloadOutlined, FileDoneOutlined, MailOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { api, fileUrl, formValues, query, type Row } from '../services/api';
+import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { formatDateTime, severityLabel, type Tone } from '../services/labels';
+import { useApp } from '../components/app-context';
+import {
+  Actions,
+  Busy,
+  Button,
+  Cell,
+  Checkbox,
+  DataTable,
+  EmptyState,
+  ErrorBar,
+  Field,
+  FileField,
+  FormGrid,
+  Input,
+  KeyValues,
+  Modal,
+  Mono,
+  Muted,
+  Note,
+  Page,
+  Panel,
+  RefreshButton,
+  Search,
+  Select,
+  SeverityBadge,
+  Stack,
+  Tab,
+  TabList,
+  Textarea,
+  ToneBadge,
+  type Column,
+} from '../components/ui';
+import { IncidentSheet } from '../pages/IncidentsPage';
+import { tr } from '../services/i18n';
+
+const mailStatusLabel: Record<string, string> = {
+  queued: tr("Отправляется"),
+  sent: tr("Отправлен"),
+  failed: tr("Не отправлен"),
+  not_configured: tr("Почта не настроена"),
+  off: tr("Не отправлялся"),
+};
+const mailStatusTone: Record<string, Tone> = { queued: 'informative', sent: 'success', failed: 'danger', not_configured: 'warning', off: 'subtle' };
+
+const lines = (value: string) =>
+  value
+    .split(/[\n,;]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+function MailBadge({ act }: { act: Row }) {
+  return <ToneBadge tone={mailStatusTone[act.mail_status] ?? 'subtle'}>{mailStatusLabel[act.mail_status] ?? act.mail_status}</ToneBadge>;
+}
+
+/** Checks a file of an act against the journal by its SHA-256. */
+function VerifyDialog({ onClose }: { onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<Row | null>(null);
+  const [error, setError] = useState('');
+  return (
+    <Modal
+      title={tr("Проверить подлинность акта")}
+      onClose={onClose}
+      onSubmit={async (form) => {
+        setBusy(true);
+        setError('');
+        try {
+          setAnswer(await api<Row>('/incident-documents/verify', 'POST', new FormData(form)));
+        } catch (problem) {
+          setError((problem as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+      actions={
+        <Button appearance="primary" type="submit" disabled={busy}>
+          {tr("Проверить")}
+        </Button>
+      }
+    >
+      <Stack>
+        <Muted>{tr("Выберите PDF акта, полученный по почте или скачанный из системы. Его контрольная сумма сравнивается с журналом: изменённый, пересохранённый или чужой файл не будет найден.")}</Muted>
+        <FileField label={tr("Файл акта")} name="file" accept=".pdf,application/pdf" required onSelect={() => setAnswer(null)} />
+        <ErrorBar message={error} />
+        {answer &&
+          (answer.found ? (
+            <Note title={tr("Акт подлинный")}>
+              {tr("Акт № {0} по инциденту {1} от {2}, сформировал: {3}.", answer.document.number, answer.document.incident_number, formatDateTime(answer.document.created_at), answer.document.created_by === 'system' ? tr("система") : answer.document.created_by)}
+            </Note>
+          ) : (
+            <Note title={tr("Акт не найден в журнале")}>{tr("Файл изменён, пересохранён или выдан не этой системой. SHA-256: {0}", answer.sha256)}</Note>
+          ))}
+      </Stack>
+    </Modal>
+  );
+}
+
+function Journal() {
+  const { can, notify } = useApp();
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search);
+  const list = useLoader<Row>(() => api('/incident-documents' + query({ q })), [q], 30);
+  const [verifying, setVerifying] = useState(false);
+  const [open, setOpen] = useState('');
+  const rows = (list.data?.items ?? []) as Row[];
+  const mail = (list.data?.mail ?? {}) as Row;
+  const settings = (list.data?.settings ?? {}) as Row;
+  const resend = async (act: Row) => {
+    try {
+      await api('/incident-documents/' + act.id + '/send', 'POST');
+      notify(tr("Акт {0} поставлен в очередь на отправку", act.number), 'success');
+      await list.reload();
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    }
+  };
+  const columns: Column<Row>[] = [
+    { key: 'number', title: tr("Акт"), render: (act) => <Cell primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />, sort: (act) => act.created_at, width: '200px' },
+    {
+      key: 'incident',
+      title: tr("Инцидент"),
+      render: (act) => (
+        <Cell
+          primary={
+            <Button appearance="transparent" size="small" onClick={() => setOpen(act.incident_id)}>
+              {act.incident_number || '—'}
+            </Button>
+          }
+          secondary={act.incident_title}
+          truncate
+        />
+      ),
+    },
+    { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '130px' },
+    { key: 'by', title: tr("Сформировал"), render: (act) => (act.created_by === 'system' ? tr("система, сразу") : act.created_by), width: '130px' },
+    {
+      key: 'mail',
+      title: tr("Отправка"),
+      render: (act) => <Cell primary={<MailBadge act={act} />} secondary={(act.mailed_to ?? []).join(', ') || act.mail_error || undefined} truncate />,
+      width: '200px',
+    },
+    { key: 'sha', title: 'SHA-256', render: (act) => <Mono>{String(act.sha256).slice(0, 12)}…</Mono>, width: '140px' },
+    {
+      key: 'actions',
+      title: '',
+      width: '250px',
+      render: (act) => (
+        <Actions>
+          {can('investigate') && (
+            <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<DownloadOutlined />}>
+              {tr("PDF")}
+            </Button>
+          )}
+          {can('investigate') && (
+            <Button size="small" icon={<MailOutlined />} onClick={() => void resend(act)}>
+              {tr("Отправить")}
+            </Button>
+          )}
+        </Actions>
+      ),
+    },
+  ];
+  return (
+    <Stack>
+      {!mail.enabled && (
+        <Note title={tr("Почта не настроена")}>
+          {tr("Акты формируются и хранятся в журнале, но на почту не уходят. Укажите почтовый сервер и получателей во вкладке «Почта и реквизиты».")}
+        </Note>
+      )}
+      {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Почта и реквизиты».")}</Note>}
+      <ErrorBar message={list.error} onRetry={list.reload} />
+      <Panel
+        flush
+        title={tr("Журнал актов")}
+        count={rows.length}
+        actions={
+          <Actions>
+            <Search value={search} onChange={setSearch} placeholder={tr("Номер акта, инцидента или правило")} />
+            <Button icon={<SafetyCertificateOutlined />} onClick={() => setVerifying(true)}>
+              {tr("Проверить подлинность")}
+            </Button>
+            <RefreshButton onClick={list.reload} />
+          </Actions>
+        }
+      >
+        <DataTable
+          label={tr("Журнал актов")}
+          columns={columns}
+          rows={rows}
+          rowKey={(act) => act.id}
+          loading={list.loading && !list.data}
+          empty={<EmptyState icon={<FileDoneOutlined />} title={tr("Актов пока нет")} hint={tr("Акт появляется сам при каждом новом инциденте.")} />}
+        />
+      </Panel>
+      {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}
+      {open && <IncidentSheet incidentId={open} onClose={() => setOpen('')} />}
+    </Stack>
+  );
+}
+
+function ActSettings() {
+  const { notify, can } = useApp();
+  const saved = useLoader<Row>(() => api('/settings/incident-documents'), []);
+  const [form, setForm] = useState<Row | null>(null);
+  useEffect(() => {
+    if (saved.data) setForm({ ...saved.data, recipients: (saved.data.recipients ?? []).join('\n') });
+  }, [saved.data]);
+  if (!form) return <ErrorBar message={saved.error} onRetry={saved.reload} />;
+  const set = (key: string) => (_: unknown, data: { value: string }) => setForm((now) => ({ ...now, [key]: data.value }));
+  return (
+    <Panel
+      title={tr("Акты об инцидентах")}
+      description={tr("Реквизиты, которые печатаются в акте, и кому он уходит. Акт формируется сразу при регистрации инцидента, получает регистрационный номер и уходит на почту вложением (PDF) вместо обычного оповещения.")}
+      actions={
+        can('settings') && (
+          <Button
+            appearance="primary"
+            onClick={async () => {
+              try {
+                const body = { ...form, recipients: lines(String(form.recipients ?? '')), utc_offset_hours: Number(form.utc_offset_hours) };
+                const answer = await api<Row>('/settings/incident-documents', 'PUT', body);
+                setForm({ ...answer, recipients: (answer.recipients ?? []).join('\n') });
+                notify(tr("Настройки актов сохранены"), 'success');
+              } catch (problem) {
+                notify((problem as Error).message, 'error');
+              }
+            }}
+          >
+            {tr("Сохранить")}
+          </Button>
+        )
+      }
+    >
+      <Stack>
+        <Checkbox
+          label={tr("Формировать акт при каждом новом инциденте и отправлять его на почту")}
+          checked={Boolean(form.enabled)}
+          onChange={(_, data) => setForm((now) => ({ ...now, enabled: data.checked }))}
+        />
+        <FormGrid>
+          <Field label={tr("Для инцидентов критичности от")}>
+            <Select value={form.minimum_severity} onChange={set('minimum_severity')}>
+              {['low', 'medium', 'high', 'critical'].map((value) => (
+                <option key={value} value={value}>
+                  {severityLabel[value] ?? value}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={tr("Часовой пояс в акте, часов от UTC")} hint={tr("Казахстан — +5")}>
+            <Input type="number" min={-12} max={14} value={String(form.utc_offset_hours)} onChange={set('utc_offset_hours')} />
+          </Field>
+        </FormGrid>
+        <Field label={tr("Кому отправлять акты")} hint={tr("По адресу в строке. Пусто — получателям оповещений, указанным для почтового сервера.")}>
+          <Textarea value={form.recipients} rows={3} onChange={set('recipients')} placeholder="ib.specialist@kaztbu.edu.kz" />
+        </Field>
+        <FormGrid>
+          <Field label={tr("Организация")}>
+            <Input value={form.organization} maxLength={300} onChange={set('organization')} />
+          </Field>
+          <Field label={tr("Подразделение, которое рассматривает акт")}>
+            <Input value={form.unit} maxLength={300} onChange={set('unit')} />
+          </Field>
+          <Field label={tr("Город")}>
+            <Input value={form.city} maxLength={100} onChange={set('city')} />
+          </Field>
+          <Field label={tr("Руководитель подразделения ИБ")} hint={tr("Фамилия и инициалы под строкой подписи")}>
+            <Input value={form.head} maxLength={200} onChange={set('head')} />
+          </Field>
+        </FormGrid>
+      </Stack>
+    </Panel>
+  );
+}
+
+function MailServerSettings() {
+  const { notify } = useApp();
+  const saved = useLoader<Row>(() => api('/settings/mail-server'), []);
+  const [form, setForm] = useState<Row | null>(null);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    if (saved.data) setForm({ ...saved.data, recipients: (saved.data.recipients ?? []).join('\n'), password: '' });
+  }, [saved.data]);
+  if (!form) return <ErrorBar message={saved.error} onRetry={saved.reload} />;
+  const set = (key: string) => (_: unknown, data: { value: string }) => setForm((now) => ({ ...now, [key]: data.value }));
+  const status = (form.status ?? {}) as Row;
+  return (
+    <Panel
+      title={tr("Почтовый сервер")}
+      description={tr("Через него уходят акты и оповещения об инцидентах. Например, почтовый сервер университета и отдельная учётная запись dlp@kaztbu.edu.kz.")}
+      actions={
+        <Button
+          appearance="primary"
+          disabled={Boolean(form.environment)}
+          onClick={async () => {
+            try {
+              const body = { ...form, port: Number(form.port), recipients: lines(String(form.recipients ?? '')) };
+              const answer = await api<Row>('/settings/mail-server', 'PUT', body);
+              setForm({ ...answer, recipients: (answer.recipients ?? []).join('\n'), password: '' });
+              notify(tr("Почтовый сервер сохранён"), 'success');
+            } catch (problem) {
+              notify((problem as Error).message, 'error');
+            }
+          }}
+        >
+          {tr("Сохранить")}
+        </Button>
+      }
+    >
+      <Stack>
+        {form.environment && (
+          <Note title={tr("Почта задана при развёртывании")}>{tr("Сервер настроен переменными DLP_SMTP_* на самом сервере DLP: настройки ниже не используются, пока они заданы.")}</Note>
+        )}
+        <KeyValues
+          items={[
+            [tr("Почта"), status.enabled ? tr("включена") : tr("не настроена")],
+            [tr("Отправлено писем"), String(status.sent ?? 0)],
+            [tr("Ошибок отправки"), String(status.failed ?? 0)],
+            [tr("Последняя ошибка"), status.last_error || '—'],
+          ]}
+        />
+        <FormGrid>
+          <Field label={tr("Сервер (SMTP)")}>
+            <Input value={form.host} placeholder="mail.kaztbu.edu.kz" onChange={set('host')} />
+          </Field>
+          <Field label={tr("Порт")} hint={tr("587 — с STARTTLS, 25 — внутренний без шифрования")}>
+            <Input type="number" min={1} max={65535} value={String(form.port)} onChange={set('port')} />
+          </Field>
+          <Field label={tr("Адрес отправителя")}>
+            <Input value={form.from} placeholder="dlp@kaztbu.edu.kz" onChange={set('from')} />
+          </Field>
+          <Field label={tr("Учётная запись")} hint={tr("Пусто — без входа на сервер")}>
+            <Input value={form.username} autoComplete="off" onChange={set('username')} />
+          </Field>
+          <Field label={tr("Пароль")} hint={form.password_set ? tr("Задан. Оставьте пустым, чтобы не менять") : tr("Хранится зашифрованным и не показывается")}>
+            <Input type="password" value={form.password} autoComplete="new-password" onChange={set('password')} />
+          </Field>
+          <Field label={tr("Оповещения без акта — от критичности")} hint={tr("Короткое письмо об инциденте, когда акты выключены")}>
+            <Select value={form.minimum_severity} onChange={set('minimum_severity')}>
+              {['low', 'medium', 'high', 'critical'].map((value) => (
+                <option key={value} value={value}>
+                  {severityLabel[value] ?? value}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </FormGrid>
+        <Checkbox label={tr("Шифровать соединение (STARTTLS)")} checked={Boolean(form.starttls)} onChange={(_, data) => setForm((now) => ({ ...now, starttls: data.checked }))} />
+        <Field label={tr("Специалисты ИБ — получатели оповещений и актов")} hint={tr("По адресу в строке")}>
+          <Textarea value={form.recipients} rows={3} onChange={set('recipients')} placeholder="ib.specialist@kaztbu.edu.kz" />
+        </Field>
+        <div>
+          <Button icon={<MailOutlined />} onClick={() => setTesting(true)}>
+            {tr("Отправить проверочное письмо…")}
+          </Button>
+        </div>
+      </Stack>
+      {testing && (
+        <TestMail
+          onClose={() => {
+            setTesting(false);
+            void saved.reload();
+          }}
+        />
+      )}
+    </Panel>
+  );
+}
+
+function TestMail({ onClose }: { onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<Row | null>(null);
+  return (
+    <Modal
+      title={tr("Проверочное письмо")}
+      onClose={onClose}
+      onSubmit={async (form) => {
+        setBusy(true);
+        setAnswer(null);
+        try {
+          setAnswer(await api<Row>('/settings/mail-server/test', 'POST', { to: formValues(form).to }));
+        } catch (problem) {
+          setAnswer({ sent: false, error: (problem as Error).message });
+        } finally {
+          setBusy(false);
+        }
+      }}
+      actions={
+        <Button appearance="primary" type="submit" disabled={busy}>
+          {busy ? tr("Отправляется…") : tr("Отправить")}
+        </Button>
+      }
+    >
+      <Stack>
+        <Field label={tr("Куда отправить")} required>
+          <Input name="to" type="email" required placeholder="ib.specialist@kaztbu.edu.kz" />
+        </Field>
+        {busy && <Busy />}
+        {answer && (answer.sent ? <Note title={tr("Письмо принято почтовым сервером")}>{tr("Проверьте ящик получателя.")}</Note> : <Note title={tr("Письмо не отправлено")}>{answer.error}</Note>)}
+      </Stack>
+    </Modal>
+  );
+}
+
+/** The acts of one incident, in its card: download, make a new one after the investigation, mail it. */
+export function IncidentActs({ incidentId, onClose }: { incidentId: string; onClose: () => void }) {
+  const { notify, can } = useApp();
+  const list = useLoader<Row>(() => api('/incident-documents' + query({ incident_id: incidentId })), [incidentId]);
+  const [busy, setBusy] = useState(false);
+  const [send, setSend] = useState(true);
+  const rows = (list.data?.items ?? []) as Row[];
+  return (
+    <Modal title={tr("Акт об инциденте")} onClose={onClose}>
+      <Stack>
+        <Muted>{tr("Акт сформирован системой при регистрации инцидента. После проверки можно сформировать новый акт: в нём будет текущее состояние инцидента.")}</Muted>
+        <ErrorBar message={list.error} onRetry={list.reload} />
+        {rows.length === 0 && !list.loading && <Muted>{tr("Актов по этому инциденту ещё нет.")}</Muted>}
+        {rows.map((act) => (
+          <Actions key={act.id}>
+            <Cell primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />
+            <MailBadge act={act} />
+            {can('investigate') && (
+              <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<DownloadOutlined />}>
+                {tr("PDF")}
+              </Button>
+            )}
+          </Actions>
+        ))}
+        {can('investigate') && (
+          <>
+            <Checkbox label={tr("Сразу отправить на почту специалистам ИБ")} checked={send} onChange={(_, data) => setSend(data.checked)} />
+            <div>
+              <Button
+                appearance="primary"
+                icon={<FileDoneOutlined />}
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const act = await api<Row>('/incidents/' + incidentId + '/documents', 'POST', { send });
+                    notify(tr("Сформирован акт № {0}", act.number), 'success');
+                    await list.reload();
+                  } catch (problem) {
+                    notify((problem as Error).message, 'error');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                {tr("Сформировать новый акт")}
+              </Button>
+            </div>
+          </>
+        )}
+      </Stack>
+    </Modal>
+  );
+}
+
+export function ActsPage() {
+  const { can } = useApp();
+  const [params] = useState(routeParams);
+  const tabs = ['journal', ...(can('settings') ? ['settings'] : [])];
+  const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'journal');
+  return (
+    <Page title={tr("Акты об инцидентах")} description={tr("Официальный акт о каждом инциденте: регистрационный номер, отправка специалисту ИБ, проверка подлинности.")}>
+      <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
+        <Tab value="journal">{tr("Журнал актов")}</Tab>
+        {can('settings') && <Tab value="settings">{tr("Почта и реквизиты")}</Tab>}
+      </TabList>
+      {tab === 'journal' && <Journal />}
+      {tab === 'settings' && (
+        <Stack>
+          <ActSettings />
+          <MailServerSettings />
+        </Stack>
+      )}
+    </Page>
+  );
+}

@@ -136,6 +136,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	grouping := monitor["incident_group_minutes"]
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
+	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
 	// PV-01: an incident of a privileged account (the list of «Пользователи и роли → Привилегированные», filled by hand
 	// and from the groups of the directory) is of high severity at least.
 	privileged, err := PrivilegedAccounts(t)
@@ -353,13 +354,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			return nil, err
 		}
 		if tamper {
-			incident, opened, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)
+			incident, isNew, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)
 			if err != nil {
 				return nil, err
 			}
-			if opened {
-				warnings = append(warnings, M{"number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+			if isNew {
+				warnings = append(warnings, M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
 					"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": incident.CreatedAt})
+				openedIncidents = append(openedIncidents, OpenedIncident{ID: incident.ID, Number: incident.Number, Severity: incident.Severity, Mode: "system"})
 			}
 		}
 		if item.EventType == "usb.access_requested" {
@@ -426,12 +428,17 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				if err := Insert(t, "incident_actions", &IncidentAction{ID: UID(), IncidentID: incident.ID, At: opened, Actor: "system", Status: "new", Comment: comment}); err != nil {
 					return nil, err
 				}
+				mode := policy.Config.Mode
+				if order != nil && mode == "audit" {
+					mode = "alert"
+				}
+				openedIncidents = append(openedIncidents, OpenedIncident{ID: incident.ID, Number: incident.Number, Severity: incident.Severity, Mode: mode})
 				// Audit only registers; a warning for analysts is produced from Alert upward.
 				if policy.Config.Mode != "audit" || order != nil {
 					if err := NotifyIncident(t, incident); err != nil {
 						return nil, err
 					}
-					warnings = append(warnings, M{"number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+					warnings = append(warnings, M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
 						"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": opened})
 				}
 			}
@@ -477,10 +484,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			return nil, err
 		}
 	}
-	// E-mail goes out only after the incident is durably stored; the mail server never delays intake.
+	// E-mail goes out only after the incident is durably stored; the mail server never delays intake. A module that
+	// sends its own letter about an incident (the official act) replaces the plain warning about it.
 	c.AfterCommit(func() {
+		handled := RunIncidentOpened(c.App, openedIncidents)
 		for _, warning := range warnings {
-			MailNotify(warning)
+			if id, _ := warning["id"].(string); !handled[id] {
+				MailNotify(warning)
+			}
 		}
 	})
 	if len(notices) > 5 {

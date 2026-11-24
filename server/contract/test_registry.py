@@ -768,6 +768,9 @@ def test_incident_warning_is_mailed_without_sensitive_details(client, monkeypatc
         }
         for key, value in settings.items():
             monkeypatch.setenv(key, value)
+        # The plain warning, without the official act (which replaces it when it is on: test_incident_documents.py).
+        documents = client.get("/api/v1/settings/incident-documents").json()
+        assert client.put("/api/v1/settings/incident-documents", json=documents | {"enabled": False}).status_code == 200
         dept = department()
         i, h, _ = make_agent(client, dept)
         loud = publish(client, channel="usb", condition="any", department=dept, severity="high")
@@ -818,6 +821,7 @@ def test_incident_warning_is_mailed_without_sensitive_details(client, monkeypatc
             and notifier.status()["last_error"]
         )
     finally:
+        client.put("/api/v1/settings/incident-documents", json=documents)
         server.shutdown()
         server.server_close()
     monkeypatch.delenv("DLP_SMTP_HOST")

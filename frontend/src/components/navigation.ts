@@ -9,6 +9,7 @@ import {
   DatabaseOutlined,
   DesktopOutlined,
   EyeOutlined,
+  FileDoneOutlined,
   FileProtectOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
@@ -50,6 +51,13 @@ export const navigation: NavGroup[] = [
       { id: 'incidents', label: tr("Инциденты"), icon: AlertOutlined, permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: ThunderboltOutlined, permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
       { id: 'notifications', label: tr("Уведомления"), icon: BellOutlined, permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
+      {
+        id: 'acts',
+        label: tr("Акты об инцидентах"),
+        icon: FileDoneOutlined,
+        permission: 'read',
+        description: tr("Официальный акт о каждом инциденте: регистрационный номер, отправка специалисту ИБ на почту, проверка подлинности."),
+      },
       {
         id: 'watch',
         label: tr("Особый контроль"),

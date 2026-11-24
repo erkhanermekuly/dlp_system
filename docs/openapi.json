@@ -6966,6 +6966,280 @@
         "x-handler": "console.health"
       }
     },
+    "/api/v1/incident-documents": {
+      "get": {
+        "operationId": "get_api_v1_incident_documents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/incident-documents",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.listDocuments",
+        "x-permission": "read"
+      }
+    },
+    "/api/v1/incident-documents/verify": {
+      "post": {
+        "operationId": "post_api_v1_incident_documents_verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/incident-documents/verify",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.verify",
+        "x-permission": "read"
+      }
+    },
+    "/api/v1/incident-documents/{document_id}/file": {
+      "get": {
+        "operationId": "get_api_v1_incident_documents_by_document_id_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/incident-documents/{document_id}/file",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.documentFile",
+        "x-permission": "investigate"
+      }
+    },
+    "/api/v1/incident-documents/{document_id}/send": {
+      "post": {
+        "operationId": "post_api_v1_incident_documents_by_document_id_send",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/incident-documents/{document_id}/send",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.resend",
+        "x-permission": "investigate"
+      }
+    },
     "/api/v1/incidents": {
       "get": {
         "operationId": "get_api_v1_incidents",
@@ -7321,6 +7595,84 @@
           "breach"
         ],
         "x-handler": "breach.saveNotice",
+        "x-permission": "investigate"
+      }
+    },
+    "/api/v1/incidents/{incident_id}/documents": {
+      "post": {
+        "operationId": "post_api_v1_incidents_by_incident_id_documents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/incidents/{incident_id}/documents",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.issueByOfficer",
         "x-permission": "investigate"
       }
     },
@@ -13623,6 +13975,324 @@
           "console"
         ],
         "x-handler": "console.putProtection",
+        "x-permission": "settings"
+      }
+    },
+    "/api/v1/settings/incident-documents": {
+      "get": {
+        "operationId": "get_api_v1_settings_incident_documents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/settings/incident-documents",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.register_1",
+        "x-permission": "read"
+      },
+      "put": {
+        "operationId": "put_api_v1_settings_incident_documents",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "PUT /api/v1/settings/incident-documents",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.putSettings",
+        "x-permission": "settings"
+      }
+    },
+    "/api/v1/settings/mail-server": {
+      "get": {
+        "operationId": "get_api_v1_settings_mail_server",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/settings/mail-server",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.getMailServer",
+        "x-permission": "settings"
+      },
+      "put": {
+        "operationId": "put_api_v1_settings_mail_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "PUT /api/v1/settings/mail-server",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.putMailServer",
+        "x-permission": "settings"
+      }
+    },
+    "/api/v1/settings/mail-server/test": {
+      "post": {
+        "operationId": "post_api_v1_settings_mail_server_test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Ð£ÑÐ¿ÐµÑÐ½ÑÐ¹ Ð¾ÑÐ²ÐµÑ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµ Ð²ÑÐ¿Ð¾Ð»Ð½ÐµÐ½ Ð²ÑÐ¾Ð´ Ð¸Ð»Ð¸ Ð½ÐµÐ´ÐµÐ¹ÑÑÐ²Ð¸ÑÐµÐ»ÐµÐ½ ÑÐ¾ÐºÐµÐ½"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÑ Ð¿ÑÐ°Ð²Ð°"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "ÐÐµÐ²ÐµÑÐ½ÑÐµ Ð´Ð°Ð½Ð½ÑÐµ Ð·Ð°Ð¿ÑÐ¾ÑÐ°"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "POST /api/v1/settings/mail-server/test",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.testMailServer",
         "x-permission": "settings"
       }
     },

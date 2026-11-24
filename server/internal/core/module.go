@@ -50,6 +50,37 @@ func RunSignOut(c *Ctx) error {
 	return nil
 }
 
+// OpenedIncident is an incident just opened by the intake of events: what a module needs to act on it at once.
+type OpenedIncident struct {
+	ID, Number, Severity string
+	// Mode of the rule that opened it ("block", "alert", "audit", "approval"), "system" for an incident of the system
+	// itself (an attempt to tamper with the agent).
+	Mode string
+}
+
+var openedHooks []func(app *App, opened []OpenedIncident) map[string]bool
+
+// RegisterIncidentOpened lets a module act on incidents as soon as they are stored (after the commit). The hook must
+// return at once (heavy work goes to app.Go) and names the incidents whose letter to the security officer it sends
+// itself: the plain warning about them is then left out, so the officer gets one letter per incident.
+func RegisterIncidentOpened(hook func(app *App, opened []OpenedIncident) map[string]bool) {
+	openedHooks = append(openedHooks, hook)
+}
+
+// RunIncidentOpened runs the hooks; the result is the set of incident identifiers whose letter a module sends.
+func RunIncidentOpened(app *App, opened []OpenedIncident) map[string]bool {
+	handled := map[string]bool{}
+	if app == nil || len(opened) == 0 {
+		return handled
+	}
+	for _, hook := range openedHooks {
+		for id, sent := range hook(app, opened) {
+			handled[id] = handled[id] || sent
+		}
+	}
+	return handled
+}
+
 // AgentPolicyPart adds what a module tells an agent to the answer of GET /api/v1/agents/policy (tasks of the search
 // for data at rest, for example). It must not fail on a computer the module has nothing for.
 type AgentPolicyPart func(t *Tx, endpoint *Endpoint, answer M) error

@@ -441,7 +441,7 @@ export function EndpointsPage() {
   // Tabs of the agent: its versions and updates (AG-07), the protocols of USB enforcement tests (PL-03, US-04), the
   // domain of the university the computers are reconciled with (DR-04), the uninstall password and client certificates
   // (AG-08, AG-03).
-  const tabs = ['devices', 'updates', 'tests', 'directory', ...(can('settings') ? ['agent'] : []), 'license'];
+  const tabs = ['devices', 'updates', 'tests', 'directory', ...(can('settings') ? ['agent', 'look'] : []), 'license'];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
