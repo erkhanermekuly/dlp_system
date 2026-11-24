@@ -297,7 +297,10 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	// operations are intercepted with the standard mechanisms of the system, without a driver (AR-03)
 	"app.control": true, "app.transfers": true, "intercept.standard": true,
 	// what is about to be pasted into the desktop applications of AI services is judged by the rules for their sites
-	"clipboard.ai": true, "screen.capture": true}
+	"clipboard.ai": true, "screen.capture": true,
+	// the process of a file operation from the events of the kernel and the files opened by messengers (FL-02, MS-02),
+	// media that are not allowed are not installed by Windows at all (US-02)
+	"file.process": true, "app.file_transfer": true, "usb.install_policy": true}
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {

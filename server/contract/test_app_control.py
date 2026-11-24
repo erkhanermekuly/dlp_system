@@ -18,7 +18,8 @@ from test_system import client, make_agent, make_policy  # noqa: F401
 # Everything an agent may say it can do.
 CAPABILITIES = ["usb.audit", "file.audit", "usb.policy", "file.classification", "user.notice", "removable.write.audit", "file.quarantine", "web.upload",
                 "media.eject", "watch.screen", "session.screen", "session.terminal", "live.screen", "discovery.scan", "mtls.tpm", "mtls.software",
-                "selfprotect", "selfprotect.service", "selfprotect.guard", "app.control", "app.transfers", "intercept.standard"]
+                "selfprotect", "selfprotect.service", "selfprotect.guard", "app.control", "app.transfers", "intercept.standard",
+                "clipboard.ai", "screen.capture", "file.process", "app.file_transfer", "usb.install_policy"]
 
 
 def program_policy(c, department, **changes):
@@ -217,7 +218,7 @@ def test_every_block_the_agent_carries_out_is_confirmed_by_its_own_status(client
 def test_an_agent_may_report_all_it_can_do(client):
     """The agent on Rust names more than twenty capabilities: all the known ones are kept, the unknown ones dropped."""
     identity, headers, _ = make_agent(client)
-    assert len(CAPABILITIES) == 22
+    assert len(CAPABILITIES) == 27
     r = client.post("/api/v1/agents/heartbeat", headers=headers, json={"username": "LAB\\user", "capabilities": CAPABILITIES + ["future.one", "future.two", "future.three"]})
     assert r.status_code == 200, r.text
     assert client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()["capabilities"] == CAPABILITIES
