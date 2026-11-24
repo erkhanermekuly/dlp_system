@@ -265,6 +265,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case requested == "blocked" && item.Details["enforcement_mechanism"] == InstallMechanism:
+			// A medium Windows did not install (US-02) is a block when a published rule of this device keeps such media away.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.DeniesUntrustedMedia() {
+					outcome = "blocked"
+				}
+			}
 		case requested == "ejected":
 			// A medium taken away is a block when a published rule of this device keeps such media away.
 			outcome = "unverified"

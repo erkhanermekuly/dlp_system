@@ -416,8 +416,13 @@ impl Agent {
             capabilities.push("file.audit".into());
             capabilities.push("file.classification".into());
         }
+        // FL-02, MS-02: file operations name their process; files opened by messengers are registered.
+        if self.channels.names_processes() {
+            capabilities.extend(["file.process".to_string(), "app.file_transfer".to_string()]);
+        }
         if dlp_media::storage_policy::enforcement_enabled() {
             capabilities.push("usb.policy".into());
+            capabilities.push("usb.install_policy".into());
         }
         if notice::enabled() {
             capabilities.push("user.notice".into());
@@ -504,6 +509,21 @@ pub fn run(stop: StopToken) -> u32 {
     }
     // The rules kept from the last exchange already apply, with or without the server.
     channels.enforce_media();
+    // FL-02: the process behind each file operation in the folders, from the events of the kernel (the service has the
+    // rights for them). MS-02: a file of those folders opened by a desktop messenger or an AI application is
+    // registered.
+    let (opened, openings) = std::sync::mpsc::sync_channel::<(crate::fileetw::Actor, String)>(256);
+    let attribution = Arc::new(crate::fileetw::Attribution::new(Some(opened)));
+    let attributed = !folders.is_empty() && match crate::fileetw::start(&folders, attribution.clone(), stop.clone()) {
+        Ok(()) => {
+            channels.attribute_with(attribution);
+            true
+        }
+        Err(error) => {
+            log::info!("File operations are reported without their process: the events of the kernel are not available ({error})");
+            false
+        }
+    };
 
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     let mut start = |name: &str, body: Box<dyn FnOnce() + Send>| threads.extend(spawn(name, body));
@@ -550,6 +570,10 @@ pub fn run(stop: StopToken) -> u32 {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("inspections", Box::new(move || channels.run_inspections(inspections, &stop)));
     }
+    if attributed {
+        let (emit, stop) = (emit.clone(), stop.clone());
+        start("application-files", Box::new(move || crate::fileetw::run_openings(openings, emit, &stop)));
+    }
     for folder in folders {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("folder", Box::new(move || channels.run_folder_watch(&folder, &stop)));
@@ -565,6 +589,12 @@ pub fn run(stop: StopToken) -> u32 {
     {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("volume-scan", Box::new(move || channels.run_volume_scan(&stop)));
+    }
+    // US-02: media that are not allowed are not installed by Windows at all (with the switch of the installation).
+    #[cfg(windows)]
+    if dlp_media::storage_policy::enforcement_enabled() {
+        let (channels, stop) = (channels.clone(), stop.clone());
+        start("install-policy", Box::new(move || channels.run_install_policy(&stop)));
     }
     // US-08: phones, Bluetooth and disc drives that come and go.
     #[cfg(windows)]

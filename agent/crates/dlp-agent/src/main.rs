@@ -25,6 +25,7 @@ mod clipboard;
 mod exchange;
 mod commands;
 mod extension_watch;
+mod fileetw;
 mod files;
 mod printing;
 mod selftest;

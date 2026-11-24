@@ -152,3 +152,21 @@ def test_an_opened_medium_is_still_not_a_way_out_for_personal_data(client):
     assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [taken]}).status_code == 200
     row = stored(client, identity, taken["event_id"])
     assert row["details"]["trusted"] is True and row["outcome"] == "blocked" and content["id"] in [m["id"] for m in row["matches"]], row
+
+
+def test_a_medium_windows_did_not_install_is_a_block_of_the_rule(client):
+    """US-02: under the rule, the agent keeps the device installation restrictions of Windows; a medium that is not
+    allowed is never installed, has no volume, and is reported with the mechanism «windows.device_install»."""
+    department = "Установка " + uuid4().hex[:6]
+    identity, headers, _ = make_agent(client, department=department)
+    closed_media(client, department)
+    stick = "HELD-" + uuid4().hex[:10]
+    refused = medium("usb.media_blocked", stick, path="", enforcement_status="blocked", enforcement_mechanism="windows.device_install",
+                     pnp_device_id="USBSTOR\DISK&VEN_GENERAL&PROD_UDISK\\" + stick + "&0")
+    # Without a rule that keeps media away the same claim is not believed.
+    elsewhere, other_headers, _ = make_agent(client, department="Без правила " + uuid4().hex[:6])
+    claimed = medium("usb.media_blocked", stick, path="", enforcement_status="blocked", enforcement_mechanism="windows.device_install")
+    assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [refused]}).status_code == 200
+    assert client.post("/api/v1/agents/events:batch", headers=other_headers, json={"events": [claimed]}).status_code == 200
+    assert stored(client, identity, refused["event_id"])["outcome"] == "blocked"
+    assert stored(client, elsewhere, claimed["event_id"])["outcome"] == "unverified"

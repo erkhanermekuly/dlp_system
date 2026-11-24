@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
@@ -25,6 +25,7 @@ use dlp_media::{block, media_lock, rules, scanner};
 use serde_json::{json, Map, Value};
 use time::OffsetDateTime;
 
+use crate::fileetw;
 use crate::files::{self, FileEvent};
 use crate::volumes::Volumes;
 
@@ -50,6 +51,22 @@ const OVERFLOW_TOLD_EVERY: Duration = Duration::from_secs(300);
 /// How long a folder of the installation that is not there, or whose watch failed, is waited for before it is
 /// looked for again.
 const FOLDER_RETRY: Duration = Duration::from_secs(30);
+
+/// How a medium was taken away, for what the person is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    Ejected,
+    /// Not ejected (it failed), or never installed by Windows (the device installation restrictions).
+    NotEjected,
+}
+
+/// How often the device installation restrictions are brought in line with the rules and the media Windows knows.
+#[cfg(windows)]
+const INSTALL_POLICY_EVERY: Duration = Duration::from_secs(5);
+
+/// How long a reported file operation waits for the event of the kernel that names its process (FL-02): they come in
+/// batches, about a second apart when the computer is idle.
+const ATTRIBUTION_WAIT: Duration = Duration::from_millis(1500);
 
 /// Takes a copy of a file that leaves by a controlled channel: path, channel, name, destination, whether it was cut.
 pub type Shadow = dyn Fn(&Path, &str, &str, &str, bool) + Send + Sync;
@@ -169,6 +186,8 @@ pub struct Channels {
     /// The watches of folders of the installation running now.
     folders_watched: AtomicUsize,
     limit_reported: Mutex<BTreeSet<String>>,
+    /// FL-02: the processes behind file operations, from the events of the kernel; unset without them.
+    attribution: OnceLock<Arc<fileetw::Attribution>>,
 }
 
 impl Channels {
@@ -210,6 +229,7 @@ impl Channels {
             ask_nobody: std::env::var("DLP_MEDIA_REQUEST").is_ok_and(|value| value == "auto"),
             folders_watched: AtomicUsize::new(0),
             limit_reported: Mutex::new(BTreeSet::new()),
+            attribution: OnceLock::new(),
         };
         (Arc::new(channels), queue)
     }
@@ -224,6 +244,27 @@ impl Channels {
     }
 
     // ---- what the agent tells the server it can do ----
+
+    /// FL-02: file operations name their process from here on.
+    pub fn attribute_with(&self, attribution: Arc<fileetw::Attribution>) {
+        let _ = self.attribution.set(attribution);
+    }
+
+    /// Whether file operations name their process (the events of the kernel arrive).
+    pub fn names_processes(&self) -> bool {
+        self.attribution.get().is_some_and(|attribution| attribution.active())
+    }
+
+    /// The process behind a change of a file, written into the details of its event.
+    fn add_process(&self, details: &mut Value, path: &Path, change: fileetw::Change) {
+        let Some(attribution) = self.attribution.get() else { return };
+        if !attribution.active() {
+            return;
+        }
+        if let (Some((actor, basis)), Some(fields)) = (attribution.wait_for(path, change, ATTRIBUTION_WAIT), details.as_object_mut()) {
+            fileetw::describe(fields, &actor, basis);
+        }
+    }
 
     /// Whether a folder of the installation is watched now: not while every one of them is missing or lost.
     pub fn watches_folders(&self) -> bool {
@@ -334,8 +375,6 @@ impl Channels {
     // ---- media closed by default ----
 
     fn take_away(&self, volume: &str, device: &Map<String, Value>) {
-        let serial = dlp_media::serial(device).to_string();
-        let model = device.get("model").and_then(Value::as_str).unwrap_or("").to_string();
         let lab = device.get("transport").and_then(Value::as_str) == Some("lab");
         let failure = if lab { String::new() } else { self.interception.storage.eject(device).err().unwrap_or_default() };
         let mut details = object(json!({
@@ -355,6 +394,14 @@ impl Channels {
         }
         (self.emit)("usb.media_blocked", Value::Object(details), Some(2));
         (self.hooks.frame)("media");
+        self.offer_access(volume, device, if failure.is_empty() { Taken::Ejected } else { Taken::NotEjected });
+    }
+
+    /// Asks the person whether to request access to a medium that was taken away (at most every five minutes for one
+    /// medium) and sends the request.
+    fn offer_access(&self, volume: &str, device: &Map<String, Value>, taken: Taken) {
+        let serial = dlp_media::serial(device).to_string();
+        let model = device.get("model").and_then(Value::as_str).unwrap_or("").to_string();
         let now = clock::now();
         {
             let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
@@ -381,7 +428,7 @@ impl Channels {
             Some(true)
         } else {
             let question = texts::say("Съёмный носитель {0} заблокирован политикой защиты данных", &[&what])
-                + &(if failure.is_empty() { texts::say(" и извлечён.", &[]) } else { ".".to_string() })
+                + &(if taken == Taken::Ejected { texts::say(" и извлечён.", &[]) } else { ".".to_string() })
                 + &texts::say("\n\nЗапросить у службы информационной безопасности доступ к этому носителю на этом компьютере?", &[]);
             notice::ask(&texts::say("University DLP: носитель заблокирован", &[]), &question, 120)
         };
@@ -402,6 +449,80 @@ impl Channels {
                 60,
             );
         }
+    }
+
+    /// US-02: keeps the device installation restrictions of Windows in line with the rules and the USB storage
+    /// devices Windows knows (only with the switch chosen at installation). A medium Windows does not install has no
+    /// volume to eject: it is told here and the person may request access. The installation of a medium that is not
+    /// allowed and not attached is forgotten, so that Windows asks the restrictions when it is plugged in again.
+    #[cfg(windows)]
+    pub fn run_install_policy(self: &Arc<Self>, stop: &StopToken) {
+        use dlp_media::install_policy as install;
+        let mut last: Option<install::Plan> = None;
+        let mut state = "";
+        let mut forgotten: BTreeSet<String> = BTreeSet::new();
+        let mut told: HashMap<String, OffsetDateTime> = HashMap::new();
+        loop {
+            let instances = install::instances();
+            let plan = install::plan(&self.policies.get(), &instances, clock::now());
+            if last.as_ref() != Some(&plan) {
+                let before = last.as_ref().map(|plan| plan.allow.clone()).unwrap_or_default();
+                state = match install::apply(&plan, &self.root) {
+                    Ok(state) => state,
+                    Err(error) => {
+                        log::warn!("The device installation restrictions could not be applied ({})", error.kind());
+                        "failed"
+                    }
+                };
+                if state != "configured_pending_test" && plan.deny {
+                    (self.emit)("agent.enforcement_failed", json!({"channel": "usb", "mechanism": install::MECHANISM, "reason": state}), None);
+                }
+                // A medium allowed while it is plugged in is installed now, without being plugged in again.
+                if state == "configured_pending_test" && instances.iter().any(|instance| instance.present && plan.allow.contains(&instance.id) && !before.contains(&instance.id)) {
+                    install::rescan();
+                }
+                last = Some(plan.clone());
+            }
+            if plan.deny && state == "configured_pending_test" {
+                let now = clock::now();
+                for instance in instances.iter().filter(|instance| !plan.allow.contains(&instance.id)) {
+                    if !instance.present {
+                        if forgotten.insert(instance.id.clone()) {
+                            install::remove_device(&instance.id);
+                        }
+                        continue;
+                    }
+                    // A medium Windows installed before has a volume and is ejected by the watch of the volumes.
+                    if self.has_volume_of(&instance.id) || told.get(&instance.id).is_some_and(|at| now - *at < time::Duration::minutes(5)) {
+                        continue;
+                    }
+                    told.insert(instance.id.clone(), now);
+                    forgotten.remove(&instance.id);
+                    let device = object(json!({
+                        "device_type": "removable_storage", "transport": "usb", "serial": install::serial_of(&instance.id),
+                        "model": install::model_of(&instance.id), "pnp_device_id": instance.id,
+                    }));
+                    let mut details = object(json!({"path": "", "device_type": "removable_storage", "enforcement_status": "blocked", "enforcement_mechanism": install::MECHANISM}));
+                    dlp_media::add_medium(&mut details, &device);
+                    (self.emit)("usb.media_blocked", Value::Object(details), Some(2));
+                    (self.hooks.frame)("media");
+                    self.offer_access("", &device, Taken::NotEjected);
+                }
+            }
+            if stop.wait(INSTALL_POLICY_EVERY) {
+                return;
+            }
+        }
+    }
+
+    /// Whether a followed volume lies on the device of this instance identifier.
+    #[cfg(windows)]
+    fn has_volume_of(&self, instance: &str) -> bool {
+        self.devices
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .any(|device| device.get("pnp_device_id").and_then(Value::as_str).is_some_and(|id| id.eq_ignore_ascii_case(instance)))
     }
 
     /// Brings the attached media in line with the rules: called when a medium comes, when the policies change and
@@ -734,7 +855,9 @@ impl Channels {
             FileEvent::Deleted(path) => ("file.deleted", path),
             FileEvent::Renamed { from, to } => {
                 let network = network_share(&to.to_string_lossy());
-                (self.emit)("file.renamed", json!({"path": to.to_string_lossy(), "old_path": from.to_string_lossy(), "enforcement_status": "audit", "network_share": network}), None);
+                let mut details = json!({"path": to.to_string_lossy(), "old_path": from.to_string_lossy(), "enforcement_status": "audit", "network_share": network});
+                self.add_process(&mut details, from, fileetw::Change::Renamed);
+                (self.emit)("file.renamed", details, None);
                 return;
             }
             FileEvent::Overflow => return,
@@ -746,7 +869,14 @@ impl Channels {
         let name = path.to_string_lossy();
         // A save raises several notifications: the burst is reported once and the file inspected once.
         if self.debouncer.should_report(event_type, &name, clock::ticks()) {
-            (self.emit)(event_type, json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit", "network_share": network_share(&name)}), None);
+            let mut details = json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit", "network_share": network_share(&name)});
+            let change = match event_type {
+                "file.created" => fileetw::Change::Created,
+                "file.deleted" => fileetw::Change::Deleted,
+                _ => fileetw::Change::Modified,
+            };
+            self.add_process(&mut details, path, change);
+            (self.emit)(event_type, details, None);
         }
         if event_type != "file.deleted" {
             self.queue_inspection(event_type, path);

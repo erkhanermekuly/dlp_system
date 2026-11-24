@@ -146,6 +146,13 @@ try {
     Set-ItemProperty $policyKey -Name 'DLP_BROWSER_PORT' -Value ([string](Free-Port))
     # Проверочная программа, которую агент считает настольным приложением ИИ-сервиса (см. проверку буфера обмена).
     Set-ItemProperty $policyKey -Name 'DLP_AI_PROGRAMS' -Value 'dlp-acceptance-ai.exe=chatgpt.com'
+    # Наблюдаемая папка для проверки файловых операций (FL-01, FL-02).
+    $watched = Join-Path $work 'watched'
+    New-Item -ItemType Directory -Force $watched | Out-Null
+    Set-ItemProperty $policyKey -Name 'DLP_WATCH_DIRECTORIES' -Value $watched
+    # Агенту разрешено менять политики съёмных носителей Windows — на время проверки ограничений установки (US-02).
+    Set-ItemProperty $policyKey -Name 'DLP_USB_ENFORCEMENT_ENABLED' -Value 'true'
+    $restrictions = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
 
     # Папку данных заранее «готовит» обычный пользователь (в ProgramData папку может создать любой): владелец — он,
     # доступ открыт всем, внутри ссылка, уводящая карантин наружу. Служба при первом запуске должна забрать папку
@@ -317,6 +324,71 @@ try {
         }
     }
 
+    # --- FL-02, MS-02: процесс файловой операции по событиям ядра (ETW), файл, открытый мессенджером ---
+    Check 'Файловое событие называет процесс, который создал, изменил и удалил файл; файл, открытый мессенджером, регистрируется (FL-02, MS-02)' {
+        $policy = Api POST '/api/v1/policies' @{ name = 'Приёмка: файловые операции'; channel = 'file'; condition = 'any'; mode = 'audit'; severity = 'low'; department = 'Приёмка'; create_incident = $false }
+        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
+        $messenger = Join-Path $work 'telegram.exe'
+        try {
+            Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").policy_state.($policy.id) } 60 'доставка политики' | Out-Null
+            Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").capabilities -contains 'file.process' } 90 'возможность file.process (сеанс событий ядра)' | Out-Null
+            $name = 'fl02-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.txt'
+            $file = Join-Path $watched $name
+            # Создаёт cmd.exe, дописывает этот PowerShell, удаляет cmd.exe.
+            Start-Process cmd.exe -ArgumentList '/c', "echo University DLP> `"$file`"" -WindowStyle Hidden -Wait
+            Start-Sleep -Seconds 3
+            Add-Content -LiteralPath $file -Value 'вторая строка'
+            Start-Sleep -Seconds 3
+            # «Мессенджер»: программа с именем telegram.exe открывает файл, как при отправке.
+            Copy-Item (Join-Path $PSHOME 'powershell.exe') $messenger -Force
+            Start-Process $messenger -ArgumentList '-NoProfile', '-Command', "Get-Content -LiteralPath '$file' | Out-Null" -WindowStyle Hidden -Wait
+            Start-Sleep -Seconds 3
+            Start-Process cmd.exe -ArgumentList '/c', "del `"$file`"" -WindowStyle Hidden -Wait
+            $of = {
+                param([string]$type)
+                $found = Api GET "/api/v1/events?endpoint_id=$script:endpointId&limit=200"
+                @($(if ($found.items) { $found.items } else { $found })) | Where-Object { $_.event_type -eq $type -and ($_.details.path -like "*$name") } | Select-Object -First 1
+            }
+            $created = Wait-Until { & $of 'file.created' } 90 'событие file.created'
+            $modified = Wait-Until { & $of 'file.modified' } 90 'событие file.modified'
+            $deleted = Wait-Until { & $of 'file.deleted' } 90 'событие file.deleted'
+            $transfer = Wait-Until { & $of 'app.file_transfer' } 90 'событие app.file_transfer'
+            if ($created.details.process -ne 'cmd.exe') { throw "создание: процесс «$($created.details.process)»" }
+            if ($modified.details.process -ne 'powershell.exe') { throw "изменение: процесс «$($modified.details.process)»" }
+            if ($deleted.details.process -ne 'cmd.exe') { throw "удаление: процесс «$($deleted.details.process)»" }
+            if ($transfer.details.application -ne 'telegram' -or -not $transfer.details.sha256) { throw "передача: приложение «$($transfer.details.application)», хеш «$($transfer.details.sha256)»" }
+            'создал {0} (pid {1}), изменил {2}, удалил {3}; telegram.exe открыл файл: app.file_transfer, SHA-256 {4}' -f $created.details.process, $created.details.process_id, $modified.details.process, $deleted.details.process, $transfer.details.sha256.Substring(0, 12)
+        } finally {
+            Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
+            Remove-Item $messenger -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    # --- US-02: «только разрешённые носители» — Windows не устанавливает USB-накопитель не из списка ---
+    Check 'Политика «носители без разрешения: блокировка» включает ограничения установки устройств Windows, снятие политики возвращает реестр (US-02)' {
+        $policy = Api POST '/api/v1/policies' @{ name = 'Приёмка: носители только разрешённые'; channel = 'usb'; condition = 'untrusted'; mode = 'block'; severity = 'medium'; department = 'Приёмка'; create_incident = $false }
+        Api POST "/api/v1/policies/$($policy.id)/review" @{ version = $policy.version; comment = 'Приёмочная проверка' } | Out-Null
+        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
+        $archived = $false
+        try {
+            Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").capabilities -contains 'usb.install_policy' } 90 'возможность usb.install_policy' | Out-Null
+            $applied = Wait-Until {
+                $key = Get-ItemProperty $restrictions -ErrorAction SilentlyContinue
+                $denied = @((Get-ItemProperty "$restrictions\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -match '^\d+$' } | ForEach-Object { $_.Value })
+                if ($key.DenyDeviceIDs -eq 1 -and $key.AllowDenyLayered -eq 1 -and $key.AllowDeviceInstanceIDs -eq 1 -and $denied -contains 'USBSTOR\Disk') { $denied }
+            } 90 'ограничения установки устройств в реестре'
+            Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
+            $archived = $true
+            Wait-Until {
+                $denied = @((Get-ItemProperty "$restrictions\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -match '^\d+$' } | ForEach-Object { $_.Value })
+                if ($denied -notcontains 'USBSTOR\Disk') { $true }
+            } 90 'снятие ограничений после снятия политики' | Out-Null
+            'запрещены: {0}; после снятия политики значения агента удалены. Проверка флешкой — вручную: не разрешённая не устанавливается, после разрешения в консоли устанавливается без переподключения' -f ($applied -join ', ')
+        } finally {
+            if (-not $archived) { Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null }
+        }
+    }
+
     # --- WB-05: настольные приложения ИИ-сервисов — буфер обмена проверяет помощник службы в сеансе человека ---
     # Проверка на время меняет буфер обмена этого компьютера: текст, который в нём был, в конце возвращается.
     Check 'Запрещённый текст убирается из буфера обмена, пока перед человеком ИИ-приложение, и возвращается в другой программе (WB-05)' {
@@ -438,7 +510,7 @@ finally {
         $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-cleanup-$stamp.log")
         if ($code -ne 0) { Note 'Уборка: агент не удалён' $false "msiexec вернул $code; пароль удаления этой проверки: $uninstallPassword" }
     }
-    if ($hadPolicyKey) { 'DLP_AGENT_DATA', 'DLP_POLL_SECONDS', 'DLP_BROWSER_PORT' | ForEach-Object { Remove-ItemProperty $policyKey -Name $_ -ErrorAction SilentlyContinue } }
+    if ($hadPolicyKey) { 'DLP_AGENT_DATA', 'DLP_POLL_SECONDS', 'DLP_BROWSER_PORT', 'DLP_AI_PROGRAMS', 'DLP_WATCH_DIRECTORIES', 'DLP_USB_ENFORCEMENT_ENABLED' | ForEach-Object { Remove-ItemProperty $policyKey -Name $_ -ErrorAction SilentlyContinue } }
     elseif (-not $KeepInstalled) { Remove-Item $policyKey -Recurse -Force -ErrorAction SilentlyContinue }
     if ($server -and -not $server.HasExited) { $server.Kill() }
     if (-not $KeepInstalled) { Start-Sleep -Seconds 2; Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }

@@ -110,6 +110,8 @@ export const outcomeLabel: Record<string, string> = {
   browser: tr("Действует: расширение браузера"),
   eject: tr("Действует: носители без разрешения извлекаются"),
   program: tr("Действует: запрещённые программы закрываются"),
+  mail: tr("Действует: почтовый сервер"),
+  held: tr("Задержано до решения"),
   no_browser_extension: tr("Не действует: в браузере нет расширения"),
 };
 export const outcomeTone: Record<string, Tone> = {
@@ -124,6 +126,8 @@ export const outcomeTone: Record<string, Tone> = {
   browser: 'success',
   eject: 'success',
   program: 'success',
+  mail: 'success',
+  held: 'warning',
   no_browser_extension: 'danger',
 };
 
@@ -135,7 +139,7 @@ export const modeLabel: Record<string, string> = {
   audit: tr("Audit — только регистрация"),
   alert: tr("Alert — регистрация и предупреждение"),
   block: tr("Block — запрет (носители: карантин; браузер: расширение; программы: закрытие; USB: после испытания)"),
-  approval: tr("Approval — не публикуется"),
+  approval: tr("Approval — задержка письма до решения ИБ (почта)"),
 };
 
 export const conditionLabel: Record<string, string> = {

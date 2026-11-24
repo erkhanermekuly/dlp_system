@@ -25,6 +25,7 @@ pub mod block;
 pub mod debounce;
 pub mod devices;
 pub mod feedback;
+pub mod install_policy;
 pub mod inventory;
 pub mod media_lock;
 pub mod quarantine;

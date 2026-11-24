@@ -446,6 +446,10 @@ const ProgramMechanism = "agent.process.terminate"
 // BlocksPrograms tells whether the rule asks the agent to close the programs it lists.
 func (p *PolicyConfig) BlocksPrograms() bool { return p.Channel == "app" && p.Mode == "block" }
 
+// InstallMechanism is the refusal of Windows to install a USB storage device that is not allowed on the computer:
+// the agent keeps the device installation restrictions in line with the media allowed there (US-02).
+const InstallMechanism = "windows.device_install"
+
 // MailMechanism is the decision of the mail server about a letter one of the university's people sends (EM-01 …
 // EM-03): the mail server asks the DLP server about every letter before it takes it, and refuses or holds it on the
 // answer. The event carries what the mail server was told to do and whether it enforces answers.
