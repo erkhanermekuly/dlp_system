@@ -823,3 +823,18 @@ fn text_pasted_or_sent_in_a_messenger_is_decided_like_a_letter_and_says_what_it_
     assert_eq!(events[0].1["domain"], json!("chatgpt.com"));
     assert!(events.iter().all(|event| !event.1.to_string().contains(IIN)), "the text itself is never in the event");
 }
+
+#[test]
+fn an_iin_with_a_changed_control_digit_is_refused_in_a_letter_a_message_and_a_file() {
+    // 060203550486: both passes of the control digit give 10 — never issued, yet a date of birth and a person.
+    let stand = Stand::new(vec![iin_rule()]);
+    let (status, verdict) = stand.letter(json!({"subject": "test", "text": "060203550486", "recipients": ["someone@gmail.com"], "site": "mail.google.com"}));
+    assert_eq!((status, verdict["allowed"].clone()), (200, json!(false)), "{verdict}");
+    let (_, message) = stand.letter(json!({"subject": "", "text": "ИИН 0602-0355-0486", "recipients": [], "kind": "message", "site": "web.telegram.org"}));
+    assert_eq!(message["allowed"], json!(false), "{message}");
+    let upload = stand.upload("список.txt", "drive.google.com", "Студент: 060203550486".as_bytes(), &[]);
+    assert_eq!(upload["allowed"], json!(false), "{upload}");
+    // An order number of twelve digits is no date of birth: it goes.
+    let (_, order) = stand.letter(json!({"subject": "Заказ", "text": "Номер заказа 123456789012", "recipients": ["someone@gmail.com"], "site": "mail.google.com"}));
+    assert_eq!(order["allowed"], json!(true), "{order}");
+}

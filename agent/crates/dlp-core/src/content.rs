@@ -26,6 +26,74 @@ pub const MAX_DOCUMENT_BYTES: u64 = 25 << 20;
 /// How many times each classifier was found («kz_iin» → 2), each value once.
 pub type Counts = BTreeMap<String, i64>;
 
+/// An ИИН by its shape (decision of the owner of 16.11.2026, after a letter with an ИИН whose last digit was changed
+/// went out): twelve digits with a date of birth (YYMMDD) and the digit of century and sex 0–6 count as an ИИН in what
+/// a person sends — a letter, a message, a text for an AI service, a file to a site — whatever their control digit:
+/// the control digit is computed from the other eleven, so a changed one hides nothing. The same rule as the mail
+/// server (server/internal/mailgate/shape.go, deploy/mail/rspamd/dlp.lua). A БИН never has this shape: its fifth and
+/// sixth digits (40–63) are no day of a month.
+///
+/// The numbers of that shape in a text, each once: written together (060613555221) or as a whole number in groups
+/// split by single spaces or dashes (060613 555221, 0606-1355-5221). Only the whole grouped number counts, never a
+/// part of a longer one: the first twelve digits of a card number are no ИИН.
+pub fn iins_by_shape(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
+    let shaped = |candidate: &str| {
+        let d: Vec<u32> = candidate.bytes().map(|byte| u32::from(byte - b'0')).collect();
+        d.len() == 12 && d.iter().any(|x| *x != d[0]) && (1..=12).contains(&(d[2] * 10 + d[3])) && (1..=31).contains(&(d[4] * 10 + d[5])) && d[6] <= 6
+    };
+    let mut found: Vec<String> = Vec::new();
+    let mut consider = |candidate: String| {
+        if candidate.len() == 12 && shaped(&candidate) && !found.contains(&candidate) {
+            found.push(candidate);
+        }
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        if !digit(at) || (at > 0 && digit(at - 1)) {
+            at += 1;
+            continue;
+        }
+        let mut groups: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let mut next = at;
+        while next < bytes.len() {
+            let byte = bytes[next];
+            if byte.is_ascii_digit() {
+                current.push(byte as char);
+                next += 1;
+            } else if (byte == b' ' || byte == b'-') && !current.is_empty() && digit(next + 1) {
+                groups.push(std::mem::take(&mut current));
+                next += 1;
+            } else {
+                break;
+            }
+        }
+        if !current.is_empty() {
+            groups.push(current);
+        }
+        for group in &groups {
+            consider(group.clone());
+        }
+        let whole: String = groups.concat();
+        if groups.len() > 1 && whole.len() == 12 {
+            consider(whole);
+        }
+        at = next.max(at + 1);
+    }
+    found
+}
+
+/// Counts the ИИН of a text by their shape: «kz_iin» is at least the number of distinct numbers of that shape.
+pub fn count_iins_by_shape(counts: &mut Counts, text: &str) {
+    let shaped = iins_by_shape(text).len() as i64;
+    if shaped > 0 {
+        let known = counts.entry("kz_iin".to_string()).or_insert(0);
+        *known = (*known).max(shaped);
+    }
+}
+
 /// What the analysis says about one file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inspection {
@@ -97,6 +165,40 @@ pub trait ContentAnalysis: Send + Sync {
     /// How a finding of a reference set is named for the person («фрагмент документа «Положение»»), in their
     /// language; `None` when the classification is not one of a set.
     fn set_finding(&self, classification: &str) -> Option<String>;
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    /// The vectors of the rspamd module and of the mail check of the server.
+    #[test]
+    fn an_iin_counts_by_its_shape_whatever_its_control_digit() {
+        for (text, want) in [
+            ("ИИН 900515300018 в тексте", 1),
+            ("ИИН 900515300017 с неверной контрольной цифрой", 1),
+            ("060613555222", 1),
+            ("060203550486", 1), // both control passes give 10: never issued, yet a date of birth and a person
+            ("ИИН 060613 555221 через пробел", 1),
+            ("ИИН 0606-1355-5221 через дефисы", 1),
+            ("ИИН 060613555221 2 экз.", 1),
+            ("БИН 180640021138", 0),
+            ("Карта 4111 1111 1111 1111", 0),
+            ("Номер заказа 123456789012", 0),
+            ("Индексы 010000 050000", 0),
+            ("Номер заказа 1234 5678 9012 3456", 0),
+            ("060613555221 и снова 060613555221, и 060613555222", 2),
+            ("111111111111", 0),
+        ] {
+            assert_eq!(iins_by_shape(text).len(), want, "{text}: {:?}", iins_by_shape(text));
+        }
+        let mut counts = Counts::new();
+        count_iins_by_shape(&mut counts, "Студент ИИН 060203550486");
+        assert_eq!(counts.get("kz_iin"), Some(&1));
+        let mut counts = Counts::from([("kz_iin".to_string(), 3)]);
+        count_iins_by_shape(&mut counts, "060203550486");
+        assert_eq!(counts.get("kz_iin"), Some(&3));
+    }
 }
 
 #[cfg(test)]

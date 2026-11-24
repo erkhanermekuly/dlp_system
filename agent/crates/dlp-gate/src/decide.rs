@@ -232,6 +232,7 @@ impl Decider {
         let mut content = if inspected { std::mem::take(&mut inspection.text) } else { String::new() };
         if inspected {
             self.content.add_set_matches(&content, &mut counts);
+            dlp_core::content::count_iins_by_shape(&mut counts, &content);
         }
         if upload.truncated && key_containers.is_empty() {
             // Only the beginning of a large file came: enough to know a key container, not to read a document.
@@ -332,6 +333,8 @@ impl Decider {
         let content = clip(&whole, MAX_LETTER_TEXT);
         // A part of a reference document or rows of an export written into the letter.
         self.content.add_set_matches(content, &mut counts);
+        // An ИИН counts by its shape in what a person sends, whatever its control digit.
+        dlp_core::content::count_iins_by_shape(&mut counts, content);
         let sending = Sending {
             filename: "",
             site: letter.site,
