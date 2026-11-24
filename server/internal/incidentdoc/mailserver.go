@@ -91,6 +91,10 @@ func putMailServer(c *core.Ctx) (any, error) {
 	v.Len("username", body.Username, 0, 200)
 	v.Len("password", body.Password, 0, 500)
 	recipients := checkAddresses(&v, "recipients", body.Recipients)
+	// The security officer sets up their own mail: the letters come to that address unless others are named.
+	if len(recipients) == 0 && body.Host != "" && emailShape.MatchString(body.From) {
+		recipients = []string{body.From}
+	}
 	_, known := severities[body.Minimum]
 	v.That(known, "minimum_severity", "Критичность: low, medium, high или critical")
 	if err := v.Err(); err != nil {

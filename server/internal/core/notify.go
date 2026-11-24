@@ -221,7 +221,14 @@ type MailAttachment struct {
 
 func deliver(config mailConfig, message []byte) error {
 	address := net.JoinHostPort(config.host, strconv.Itoa(config.port))
-	connection, err := net.DialTimeout("tcp", address, 15*time.Second)
+	var connection net.Conn
+	var err error
+	if config.port == 465 {
+		// SMTPS: the connection is encrypted from its first byte (Mail.ru, Yandex and others take letters so).
+		connection, err = tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", address, &tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12})
+	} else {
+		connection, err = net.DialTimeout("tcp", address, 15*time.Second)
+	}
 	if err != nil {
 		return err
 	}
@@ -232,7 +239,7 @@ func deliver(config mailConfig, message []byte) error {
 		return err
 	}
 	defer client.Close()
-	if config.startTLS {
+	if config.startTLS && config.port != 465 {
 		if err := client.StartTLS(&tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12}); err != nil {
 			return err
 		}

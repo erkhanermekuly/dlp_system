@@ -163,3 +163,18 @@ def test_settings_of_the_acts_are_checked(client):
     for wrong in ({"host": "mail server!", "from": "dlp@kaztbu.edu.kz"}, {"host": "mail.kaztbu.edu.kz", "from": "nobody"}, {"host": "mail.kaztbu.edu.kz", "from": "dlp@kaztbu.edu.kz", "port": 0}):
         body = {"port": 587, "starttls": True, "recipients": [], "minimum_severity": "high"} | wrong
         assert client.put("/api/v1/settings/mail-server", json=body).status_code == 422, wrong
+
+
+def test_the_officer_sets_up_their_own_mail_and_the_letters_come_to_it(client):
+    """The security officer names their own mailbox: without other recipients the letters go to it alone."""
+    r = client.put("/api/v1/settings/mail-server", json={"host": "127.0.0.1", "port": 1, "from": "ib.officer@kaztbu.edu.kz", "username": "ib.officer@kaztbu.edu.kz",
+                                                         "password": "Officer-Mail-1", "starttls": False, "recipients": [], "minimum_severity": "high"})
+    try:
+        assert r.status_code == 200, r.text
+        assert r.json()["recipients"] == ["ib.officer@kaztbu.edu.kz"] and r.json()["password_set"] is True
+        # The test letter goes to the officer's own address; an unreachable server is told in words.
+        failed = client.post("/api/v1/settings/mail-server/test", json={"to": "ib.officer@kaztbu.edu.kz"}).json()
+        assert failed["sent"] is False and "не отвечает" in failed["error"], failed
+    finally:
+        client.put("/api/v1/settings/mail-server", json={"host": "", "port": 587, "from": "", "starttls": True, "recipients": [], "minimum_severity": "high",
+                                                         "clear_password": True})

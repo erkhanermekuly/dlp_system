@@ -13,13 +13,29 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   await signIn(page);
   const saved = await (await page.request.get('/api/v1/settings/incident-documents')).json();
 
-  // Requisites printed on the acts.
+  // The security officer sets up their own mail: the server follows the address; here it is pointed at a port nobody
+  // listens on, so that no letter of the check ever reaches a real mail server.
   await open(page, 'Акты об инцидентах');
-  await page.getByRole('tab', { name: 'Почта и реквизиты' }).click();
+  await page.getByRole('button', { name: 'Настроить почту' }).click();
+  const mail = page.locator('section.dlp-panel').filter({ hasText: 'Почта специалиста ИБ' });
+  await mail.getByLabel('Ваша почта').fill('ib.officer@kaztbu.edu.kz');
+  await expect(mail.getByText('Почтовый сервер: mail.kaztbu.edu.kz, порт 587')).toBeVisible();
+  await mail.getByLabel('Пароль от почты').fill('Officer-Mail-1');
+  await mail.getByRole('button', { name: 'Изменить сервер' }).click();
+  await mail.getByLabel('Сервер (SMTP)').fill('127.0.0.1');
+  await mail.getByLabel('Порт').fill('1');
+  await mail.getByRole('button', { name: 'Сохранить и отправить проверочное письмо себе' }).click();
+  await expect(mail.getByText('Письмо не отправлено')).toBeVisible();
+  await expect(mail).toContainText('не отвечает');
+  const stored = await (await page.request.get('/api/v1/settings/mail-server')).json();
+  expect([stored.from, stored.username, stored.recipients, stored.password_set]).toEqual(['ib.officer@kaztbu.edu.kz', 'ib.officer@kaztbu.edu.kz', ['ib.officer@kaztbu.edu.kz'], true]);
+  await capture(page, 'acts-mail');
+  // Requisites printed on the acts.
   await page.getByLabel('Руководитель подразделения ИБ').fill('Сериков А. Б.');
-  await page.locator('section.dlp-panel').filter({ hasText: 'Реквизиты, которые печатаются в акте' }).getByRole('button', { name: 'Сохранить' }).click();
+  await page.locator('section.dlp-panel').filter({ hasText: 'Что печатается в акте' }).getByRole('button', { name: 'Сохранить' }).click();
   await expect(toast(page, 'Настройки актов сохранены')).toBeVisible();
-  await expect(page.getByText('Почтовый сервер', { exact: true })).toBeVisible();
+  // No mail server from here on: the acts of the scenarios below are only registered.
+  expect((await page.request.put('/api/v1/settings/mail-server', { data: { host: '', port: 587, from: '', starttls: true, recipients: [], minimum_severity: 'high', clear_password: true } })).ok()).toBe(true);
   await capture(page, 'acts-settings');
 
   // An act from the incident card.
