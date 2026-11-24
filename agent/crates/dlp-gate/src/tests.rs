@@ -897,3 +897,57 @@ fn forbidden_content_is_refused_and_memos_go_only_inside_the_university() {
     assert_eq!(stand.upload("записка@kaztbu.edu.kz.txt", "drive.google.com", file, &[])["allowed"], json!(false));
     assert_eq!(stand.upload("записка.txt", "kaztbu.edu.kz.evil.com", file, &[])["allowed"], json!(false));
 }
+
+/// Screenshots (the channel «screen»): the text read off the picture decides; a refused screenshot is reported with
+/// the program that took it, what was found and the rule — never the picture or its text; a rule of the browser does
+/// not concern screenshots, nor one of screenshots the browser.
+#[test]
+fn a_screenshot_with_an_iin_or_a_card_is_refused_by_the_rules_of_the_screen_only() {
+    let folder = std::env::temp_dir().join(format!("dlp-gate-shot-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&folder).unwrap();
+    let reported: Arc<Mutex<Vec<Reported>>> = Arc::default();
+    let emit: Emit = {
+        let reported = reported.clone();
+        Arc::new(move |kind: &str, details: Value, priority: Option<i32>| reported.lock().unwrap().push((kind.to_string(), details, priority)))
+    };
+    let policies = Policies::new();
+    let decider = Decider::new(policies.clone(), emit, Arc::new(Detectors));
+    let shot = |name: &str, content: &str| {
+        let path = folder.join(name);
+        fs::write(&path, content).unwrap();
+        path
+    };
+    let secret = shot("1.bmp", &format!("Ведомость: Иванов, ИИН {IIN}"));
+    let harmless = shot("2.bmp", "График занятий");
+    let card = shot("3.bmp", &format!("Оплата картой {CARD}"));
+    let stop = StopToken::new();
+    let take = |path: &Path| decider.decide_screenshot(&Screenshot { file: path, filename: "снимок экрана", how: "clipboard", program: "SnippingTool.exe", size: 10 }, &stop);
+    // No rule for screenshots: nothing is read.
+    policies.set(vec![json!({"id": "w1", "name": "ИИН в браузере", "version": 1, "channel": "web", "mode": "block", "condition": "classifier", "value": "kz_iin", "inspect_content": true})]);
+    assert!(!decider.watches_screen());
+    assert_eq!(take(&secret).status, "off");
+    policies.set(vec![
+        json!({"id": "s1", "name": "ИИН на снимках экрана", "version": 2, "channel": "screen", "mode": "block", "condition": "classifier", "value": "kz_iin", "inspect_content": true}),
+        json!({"id": "s2", "name": "Карты на снимках экрана", "version": 1, "channel": "screen", "mode": "block", "condition": "classifier", "value": "payment_card", "inspect_content": true}),
+    ]);
+    assert!(decider.watches_screen() && !decider.watching());
+    let refused = take(&secret);
+    assert!(!refused.allowed && refused.policies == ["ИИН на снимках экрана"] && refused.message.contains("Снимок экрана удалён") && refused.message.contains("ИИН"), "{refused:?}");
+    assert!(!take(&card).allowed);
+    assert!(take(&harmless).allowed);
+    let events = reported.lock().unwrap().clone();
+    assert_eq!(events.iter().map(|event| event.0.as_str()).collect::<Vec<_>>(), ["screen.capture", "screen.capture"]);
+    let details = &events[0].1;
+    assert_eq!((details["program"].clone(), details["how"].clone(), details["enforcement_status"].clone(), details["enforcement_mechanism"].clone()),
+        (json!("SnippingTool.exe"), json!("clipboard"), json!("blocked"), json!("agent.screen")));
+    assert_eq!(details["blocked_by"], json!([{"policy_id": "s1", "version": 2}]));
+    assert!(details["reference"].as_str().is_some_and(|reference| reference.starts_with("DLP-")));
+    assert!(!details.to_string().contains(IIN), "the event carries the text of the screenshot");
+    // A saved file: the message names it.
+    let saved = decider.decide_screenshot(&Screenshot { file: &secret, filename: "Снимок экрана 2026-11-24.png", how: "file", program: "", size: 10 }, &stop);
+    assert!(saved.message.contains("«Снимок экрана 2026-11-24.png» удалён"), "{}", saved.message);
+    // An exception spares the program named in it (a program of the security service, for one).
+    policies.set(vec![json!({"id": "s3", "name": "ИИН на снимках", "version": 1, "channel": "screen", "mode": "block", "condition": "classifier", "value": "kz_iin", "inspect_content": true, "exceptions": ["snippingtool"]})]);
+    assert!(take(&secret).allowed);
+    let _ = fs::remove_dir_all(&folder);
+}

@@ -63,13 +63,14 @@ export const channelLabel: Record<string, string> = {
   email: tr("Электронная почта"),
   print: tr("Печать"),
   app: tr("Программы и мессенджеры"),
+  screen: tr("Снимки экрана"),
   command: tr("Команды администраторов"),
   device: tr("Телефоны, Bluetooth, диски"),
   agent: tr("Агент"),
 };
 
 /** The channels a policy may be written for, in the order the forms and filters offer them. */
-export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app'];
+export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app', 'screen'];
 
 /**
  * Desktop messengers and desktop applications of AI services a policy of the channel «app» names by identifier; any
@@ -110,6 +111,7 @@ export const outcomeLabel: Record<string, string> = {
   browser: tr("Действует: расширение браузера"),
   eject: tr("Действует: носители без разрешения извлекаются"),
   program: tr("Действует: запрещённые программы закрываются"),
+  screen: tr("Действует: снимки экрана проверяются"),
   mail: tr("Действует: почтовый сервер"),
   held: tr("Задержано до решения"),
   no_browser_extension: tr("Не действует: в браузере нет расширения"),
@@ -126,6 +128,7 @@ export const outcomeTone: Record<string, Tone> = {
   browser: 'success',
   eject: 'success',
   program: 'success',
+  screen: 'success',
   mail: 'success',
   held: 'warning',
   no_browser_extension: 'danger',
@@ -276,6 +279,7 @@ export const eventTypeLabel: Record<string, string> = {
   'agent.capability_error': tr("Возможность агента недоступна"),
   'agent.update_failed': tr("Сбой обновления агента"),
   'app.launch_blocked': tr("Запуск программы заблокирован"),
+  'screen.capture': tr("Снимок экрана"),
   'app.launched': tr("Запуск программы"),
   'app.file_transfer': tr("Передача файла в мессенджере"),
   'print.document': tr("Печать документа"),
@@ -630,6 +634,11 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
 
 /** The most telling detail of an event for a one-line summary. */
 export function eventSubject(details: Record<string, unknown>): string {
+  // A screenshot the agent read (the channel «screen»): from the clipboard or a saved file, and the program that took it.
+  if (details?.enforcement_mechanism === 'agent.screen') {
+    const taken = details?.how === 'file' ? tr("Файл снимка «{0}»", String(details?.filename ?? '')) : tr("Снимок в буфере обмена");
+    return details?.program ? `${taken} · ${details.program}` : taken;
+  }
   if (typeof details?.program === 'string' && details.program) {
     // A program that was started, or a file a messenger sent: the program, and the file when it is not the program itself.
     const file = String(details.path ?? '').split(/[\\/]/).pop() ?? '';

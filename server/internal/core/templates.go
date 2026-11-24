@@ -59,6 +59,12 @@ func ibanInBrowser() PolicyTemplate {
 	return item
 }
 
+// onScreen makes a ready-made policy that takes away a screenshot with a classifier on it (decision of the owner of
+// 24.11.2026: personal data, cards and bank accounts must not be screenshotted).
+func onScreen(key, name, classifier, why string) PolicyTemplate {
+	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "screen", "any", classifier })
+}
+
 // browser makes a ready-made policy that refuses files with a classifier on their way to a site.
 func browser(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
@@ -187,6 +193,15 @@ func PolicyTemplates() []PolicyTemplate {
 			p.Channel, p.Condition, p.Value, p.Location, p.InspectContent = "app", "application", strings.Join(banned, ","), "any", false
 		})
 	aiBan.Optional = true
+	// Screenshot programs that send the picture straight to their servers (Lightshot to prnt.sc, Gyazo, Joxi…) and
+	// those that store it past the screenshot folder: the agent cannot read what never reaches the clipboard or that
+	// folder, so they are closed at their start; the tools of Windows stay, under the rules of screenshots.
+	shooters := template("app_screenshot_tools_block", "Сторонние программы снимков экрана: запрет",
+		"Lightshot, Gyazo, ShareX, Greenshot, Snagit, Joxi, Monosnap, Flameshot, PicPick, Screenpresso закрываются при запуске: многие из них сразу отправляют снимок в интернет, мимо проверки. Снимки делают инструменты Windows (PrintScreen, Win+Shift+S, «Ножницы»), и снимок с персональными данными, картой или счётом агент убирает. Агент 0.9.6 и новее.",
+		func(p *PolicyConfig) {
+			p.Channel, p.Condition, p.Location, p.InspectContent = "app", "application", "any", false
+			p.Value = "lightshot.exe,gyazo.exe,gyazowin.exe,sharex.exe,greenshot.exe,snagit32.exe,snagiteditor.exe,joxi.exe,monosnap.exe,flameshot.exe,picpick.exe,screenpresso.exe"
+		})
 	list := []PolicyTemplate{
 		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
 			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
@@ -240,6 +255,17 @@ func PolicyTemplates() []PolicyTemplate {
 				p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "web", "any", "", "audit", "any", "low"
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
+		onScreen("screen_iin_block", "ИИН на снимках экрана: запрет", "kz_iin",
+			"Снимок экрана, на котором виден ИИН (PrintScreen, Win+Shift+S, «Ножницы», любая программа), агент убирает из буфера обмена и из папки «Снимки экрана»: вставить или отправить его нельзя. Агент 0.9.6 и новее."),
+		onScreen("screen_id_document_block", "Удостоверения личности и паспорта на снимках экрана: запрет", "kz_id_document",
+			"Снимок экрана с удостоверением личности или паспортом убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.6 и новее."),
+		onScreen("screen_card_block", "Номера платёжных карт на снимках экрана: запрет", "payment_card",
+			"Снимок экрана с номером платёжной карты убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.6 и новее."),
+		onScreen("screen_iban_block", "Банковские счета на снимках экрана: запрет", "iban_kz",
+			"Снимок экрана с банковским счётом KZ IBAN убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.6 и новее."),
+		onScreen("screen_credentials_block", "Пароли и ключи на снимках экрана: запрет", "credentials",
+			"Снимок экрана с паролем, ключом API или приватным ключом убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.6 и новее."),
+		shooters,
 		closed,
 		aiLaunches,
 		ban,

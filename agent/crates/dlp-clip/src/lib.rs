@@ -31,6 +31,7 @@ pub mod apps;
 pub mod clip;
 pub mod guard;
 pub mod judge;
+pub mod saved;
 
 #[cfg(windows)]
 mod desk;
@@ -45,9 +46,14 @@ pub use apps::{Application, Extras, Front};
 pub use clip::Clip;
 pub use guard::{Desk, Guard, Judge, Put};
 pub use judge::ContentJudge;
+pub use saved::SavedShots;
 
 /// What the agent tells the server it can do: the clipboard is watched for the desktop applications of AI services.
 pub const CAPABILITY: &str = "clipboard.ai";
+/// And screenshots are judged by the rules of the channel «screen»: on the clipboard and in the screenshot folders.
+pub const SCREEN_CAPABILITY: &str = "screen.capture";
+/// How often the screenshot folders are looked at.
+const SAVED_LOOK: Duration = Duration::from_secs(2);
 /// The argument of the program that makes it the watch inside the session of a person; the number of the agent
 /// process follows it.
 pub const HELPER_ARGUMENT: &str = "--clipboard-guard";
@@ -84,14 +90,21 @@ pub fn run(decider: Decider, data_root: &Path, tell: impl Fn(&str) + Send + 'sta
     let desk = desk::WindowsDesk::new(Extras::configured(), clears_history());
     let judge = ContentJudge::new(decider, data_root, stop.clone());
     let mut guard = Guard::new(desk, judge, tell);
+    let mut saved = SavedShots::new(dlp_core::session::screenshot_folders());
+    log::info!("Screenshot folders watched: {}", saved.folders().len());
+    let mut looked = Instant::now();
     loop {
-        // Without a rule for the browser nothing on the desktop is looked at.
+        // Without a rule for the browser or for screenshots nothing on the desktop is looked at.
         let pause = if guard.watching() { LOOK } else { IDLE };
         if stop.wait(pause) {
             break;
         }
         if guard.watching() {
             guard.step(Instant::now());
+        }
+        if guard.screens() && looked.elapsed() >= SAVED_LOOK {
+            looked = Instant::now();
+            saved.step(|path| guard.judge().judge_saved(path), |message| guard.say(message));
         }
     }
     guard.release();
@@ -101,5 +114,5 @@ pub fn run(decider: Decider, data_root: &Path, tell: impl Fn(&str) + Send + 'sta
 #[cfg(not(windows))]
 pub fn run(_decider: Decider, _data_root: &Path, _tell: impl Fn(&str) + Send + 'static, stop: &StopToken) {
     while !stop.wait(Duration::from_secs(3600)) {}
-    let _ = (LOOK, IDLE, Instant::now());
+    let _ = (LOOK, IDLE, SAVED_LOOK, Instant::now());
 }

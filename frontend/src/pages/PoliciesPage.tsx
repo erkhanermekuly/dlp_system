@@ -123,7 +123,11 @@ const channelOptions = () => options(Object.fromEntries(policyChannels.map((chan
 
 /** The conditions a channel works with: programs are named by a list, everything else by the other conditions. */
 const conditionsOf = (channel: string) =>
-  Object.fromEntries(Object.entries(conditionLabel).filter(([condition]) => (condition === 'application') === (channel === 'app')));
+  Object.fromEntries(
+    Object.entries(conditionLabel).filter(
+      ([condition]) => (condition === 'application') === (channel === 'app') && !(channel === 'screen' && ['extension', 'untrusted', 'uninspected'].includes(condition)),
+    ),
+  );
 
 function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row | null; onClose: () => void; onChanged: () => void; onSaved: (id: string) => void }) {
   const form = useFormStyles();
@@ -148,6 +152,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
       return now.channel === 'app' ? { ...now, channel, condition: 'any', value: '' } : { ...now, channel };
     });
     if (channel === 'app') setSample('{"application": "telegram", "program": "Telegram.exe"}');
+    if (channel === 'screen') setSample('{"how": "clipboard", "program": "SnippingTool.exe", "classifications": [{"id": "kz_iin", "count": 1}]}');
   };
 
   const run = async (work: () => Promise<unknown>, done: string, close = false) => {
@@ -434,7 +439,9 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           </fieldset>
           {['block', 'approval'].includes(policy.mode) && (
             <Note intent="warning">
-              {policy.channel === 'app'
+              {policy.channel === 'screen'
+                ? tr("Block для снимков экрана: каждую картинку, попавшую в буфер обмена (PrintScreen, Win+Shift+S, «Ножницы», любая программа), и каждый файл в папке «Снимки экрана» агент 0.9.6 и новее читает распознаванием текста; подошедший под правило снимок он убирает — из буфера обмена навсегда, файл удаляет — и показывает человеку причину. Сторонние программы снимков (Lightshot, Gyazo и другие) закрывает готовая политика канала «Программы». Фото экрана телефоном так не остановить: для этого водяной знак. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
+                : policy.channel === 'app'
                 ? tr("Block для программ: программу из списка агент закрывает через 1–2 секунды после запуска, каждый запуск попадает в события. Это не запрет самого запуска. Укажите подразделения, группы или компьютеры: без области запрет действует везде. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
                 : policy.channel === 'file'
                 ? tr("Block для файлов действует на съёмных носителях (выберите «Только запись на съёмный носитель» или «…на недоверенный носитель»): файл, подошедший под правило, агент через 1–3 секунды после записи убирает с носителя в карантин на компьютере. Это не перехват в момент копирования. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")

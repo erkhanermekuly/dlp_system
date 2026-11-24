@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-agent"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-clip",
  "dlp-content",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-clip"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-core",
  "dlp-gate",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-content"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "base64",
  "dlp-core",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-core"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "base64",
  "log",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-discovery"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-core",
  "log",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-gate"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-core",
  "dlp-media",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-identity"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "base64",
  "dlp-core",
@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-media"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-core",
  "log",
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-protect"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "base64",
  "dlp-core",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-watch"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "dlp-core",
  "jpeg-encoder",

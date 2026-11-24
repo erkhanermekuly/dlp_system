@@ -41,6 +41,7 @@ const channelFilters = [
   { value: 'email', label: tr("Почта") },
   { value: 'print', label: tr("Печать") },
   { value: 'app', label: tr("Программы") },
+  { value: 'screen', label: tr("Снимки экрана") },
 ];
 
 const columns: Column<Row>[] = [

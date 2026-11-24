@@ -439,6 +439,14 @@ const ClipboardMechanism = "agent.clipboard"
 // same rule, pasted into the desktop application of the service.
 func (p *PolicyConfig) BlocksInBrowser() bool { return p.Channel == "web" && p.Mode == "block" }
 
+// ScreenMechanism is the block of a screenshot: the agent reads the text of a picture that reached the clipboard
+// (PrintScreen, Win+Shift+S, the snipping tool, any program) or of a file in the screenshot folder, and takes a
+// refused one away — off the clipboard for good, the file deleted.
+const ScreenMechanism = "agent.screen"
+
+// BlocksScreenshots tells whether the rule asks to take matching screenshots away.
+func (p *PolicyConfig) BlocksScreenshots() bool { return p.Channel == "screen" && p.Mode == "block" }
+
 // ProgramMechanism is the block of a program a policy forbids to run (MS-03): the agent closes it as soon as it
 // starts and reports for every launch what really happened.
 const ProgramMechanism = "agent.process.terminate"
@@ -472,6 +480,8 @@ func AgentReceipt(config *PolicyConfig) string {
 		return "quarantine"
 	case config.BlocksInBrowser():
 		return "browser"
+	case config.BlocksScreenshots():
+		return "screen"
 	case config.DeniesUntrustedMedia():
 		return "eject"
 	case config.BlocksPrograms():
@@ -494,6 +504,9 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	}
 	if config.BlocksPrograms() {
 		return ProgramMechanism
+	}
+	if config.BlocksScreenshots() {
+		return ScreenMechanism
 	}
 	if config.BlocksInMail() || config.HoldsInMail() {
 		return MailMechanism
@@ -551,6 +564,14 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 	}
 	if config.Channel == "app" {
 		// Carried out by the agent itself: it closes a listed program when it starts and reports every launch.
+		return "", nil
+	}
+	if config.Channel == "screen" {
+		// Carried out by the agent itself (0.9.6 and newer): it reads the text of every screenshot and takes away a
+		// refused one, and reports it.
+		if (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent {
+			return "Чтобы убирать снимки экрана по тексту на них, разрешите агенту проверять содержимое этой политикой.", nil
+		}
 		return "", nil
 	}
 	if config.DeniesUntrustedMedia() {

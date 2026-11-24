@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dlp_core::stop::StopToken;
-use dlp_gate::{Answer, Decider, Desktop, Letter, Upload};
+use dlp_gate::{Answer, Decider, Desktop, Letter, Screenshot, Upload};
 use serde_json::Value;
 
 use crate::apps::Application;
@@ -65,6 +65,15 @@ impl ContentJudge {
             log::warn!("A picture of the clipboard was not removed after its reading ({})", error.kind());
         }
         answer
+    }
+}
+
+impl ContentJudge {
+    /// Judges a screenshot saved as a file (the folder «Снимки экрана»).
+    pub fn judge_saved(&self, path: &Path) -> Answer {
+        let size = std::fs::metadata(path).map(|about| about.len()).unwrap_or(0);
+        let name = name_of(path);
+        self.decider.decide_screenshot(&Screenshot { file: path, filename: &name, how: "file", program: "", size }, &self.stop)
     }
 }
 
@@ -192,6 +201,29 @@ impl Judge for ContentJudge {
             }
         }
         allowed()
+    }
+
+    fn screens(&self) -> bool {
+        self.decider.watches_screen()
+    }
+
+    fn judge_shot(&self, clip: &Clip, program: &str) -> Answer {
+        let Some(picture) = clip::picture_file(&clip.image) else { return allowed() };
+        if std::fs::create_dir_all(&self.root).is_err() {
+            return allowed();
+        }
+        let kept = self.root.join(format!("{}.bmp", uuid::Uuid::new_v4().simple()));
+        let answer = match std::fs::write(&kept, &picture) {
+            Ok(()) => self.decider.decide_screenshot(
+                &Screenshot { file: &kept, filename: &dlp_core::texts::say("снимок экрана", &[]), how: "clipboard", program, size: picture.len() as u64 },
+                &self.stop,
+            ),
+            Err(_) => allowed(),
+        };
+        if let Err(error) = dlp_core::fsx::remove(&kept) {
+            log::warn!("A screenshot of the clipboard was not removed after its reading ({})", error.kind());
+        }
+        answer
     }
 }
 

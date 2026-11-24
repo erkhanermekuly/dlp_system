@@ -52,6 +52,15 @@ fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> Stri
         // The agent closes forbidden programs itself; a rule that only registers is confirmed as such.
         return if json::text(policy, "mode") == "block" { "program" } else { "audit" }.to_string();
     }
+    if json::text(policy, "channel") == "screen" {
+        // The watch over the clipboard takes refused screenshots away; switched off, it cannot.
+        return match (json::text(policy, "mode"), crate::clipboard::enabled()) {
+            ("block", true) => "screen",
+            ("block" | "approval", false) => "unsupported",
+            _ => "audit",
+        }
+        .to_string();
+    }
     dlp_media::feedback::status(policy, storage_state, extension_present)
 }
 
@@ -440,8 +449,9 @@ impl Agent {
             capabilities.push("web.upload".into());
         }
         // What is pasted into the desktop applications of AI services is judged by the rules for their sites.
+        // Screenshots too: a picture on the clipboard and a file in the screenshot folders, by the rules of «screen».
         if crate::clipboard::enabled() {
-            capabilities.push(dlp_clip::CAPABILITY.into());
+            capabilities.extend([dlp_clip::CAPABILITY.to_string(), dlp_clip::SCREEN_CAPABILITY.to_string()]);
         }
         if self.can_watch {
             capabilities.extend(["watch.screen".to_string(), "session.screen".to_string(), "live.screen".to_string()]);

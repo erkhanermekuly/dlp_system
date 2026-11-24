@@ -48,7 +48,7 @@ pub fn run_here(decider: Decider, root: &Path, stop: &StopToken) {
     dlp_clip::run(decider, root, tell, stop);
 }
 
-/// The service: one helper in the session of the console while a rule of the channel «web» is in force. A helper
+/// The service: one helper in the session of the console while a rule of the channel «web» or «screen» is in force. A helper
 /// ends by itself when the agent ends or its session does; one that ended otherwise is started again.
 #[cfg(windows)]
 pub fn supervise(root: PathBuf, policies: Policies, stop: &StopToken) {
@@ -56,7 +56,7 @@ pub fn supervise(root: PathBuf, policies: Policies, stop: &StopToken) {
     let mut refused = false;
     while !stop.wait(Duration::from_secs(3)) {
         helpers.retain(|_, helper| !helper.exited());
-        if !policies.observes("web") {
+        if !policies.observes("web") && !policies.observes("screen") {
             continue;
         }
         // Somebody is logged on at the console, and no helper runs there yet.
@@ -172,6 +172,9 @@ pub fn show() -> i32 {
     let extras = dlp_clip::Extras::configured();
     println!("watch over the clipboard: {}", if enabled() { "on" } else { "off" });
     println!("history of the clipboard is cleared on a refusal: {}", if dlp_clip::clears_history() { "yes" } else { "no" });
+    for folder in session::screenshot_folders() {
+        println!("screenshot folder	{}	{}", folder.display(), if folder.is_dir() { "present" } else { "not made yet" });
+    }
     for application in dlp_clip::apps::catalogue() {
         println!("known\t{}\t{}\t{}", application.id, application.name, application.site);
     }

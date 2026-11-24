@@ -16,7 +16,7 @@ import (
 type PolicyConfig struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
-	Channel     string   `json:"channel"`   // usb | file | web | email | print | app
+	Channel     string   `json:"channel"`   // usb | file | web | email | print | app | screen
 	Category    string   `json:"category"`  // data category label
 	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier | application
 	Value       string   `json:"value"`
@@ -104,7 +104,7 @@ func (p *PolicyConfig) Validate() error {
 		v.Len("ad_groups", group, 1, 256)
 	}
 	v.Len("description", p.Description, 0, 2000)
-	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print", "app")
+	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print", "app", "screen")
 	v.Len("category", p.Category, 0, 100)
 	v.OneOf("condition", p.Condition, "any", "untrusted", "keyword", "regex", "extension", "classifier", "uninspected", "fingerprint", "edm", "application")
 	v.Len("value", p.Value, 0, 500)
@@ -136,6 +136,8 @@ func (p *PolicyConfig) Validate() error {
 	switch {
 	case p.Location != "any" && p.Channel != "file":
 		return Invalid("", "Ограничение «съёмный носитель» применимо только к файловому каналу")
+	case p.Channel == "screen" && (p.Condition == "extension" || p.Condition == "untrusted" || p.Condition == "uninspected"):
+		return Invalid("condition", "Снимок экрана проверяется по тексту на нём: выберите классификатор, ключевые слова, выражение, эталон или выгрузку — или «любой снимок»")
 	case p.Channel == "app" && p.Condition != "application":
 		return Invalid("condition", "Для канала «Программы и мессенджеры» выберите условие «Программы из списка»")
 	case p.Condition == "application" && p.Channel != "app":

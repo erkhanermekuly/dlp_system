@@ -27,6 +27,9 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
         # Forbidden content everywhere, memos and invoices only inside the university (owner, 24.11.2026).
         "removable_adult_block", "web_adult_block", "removable_gambling_block", "web_gambling_block", "removable_ads_block", "web_ads_block",
         "removable_memo_block", "web_memo_block", "removable_invoice_block", "web_invoice_block",
+        # Screenshots with personal data, cards and accounts, and the screenshot programs that send to the internet (owner, 24.11.2026).
+        "screen_iin_block", "screen_id_document_block", "screen_card_block", "screen_iban_block", "screen_credentials_block",
+        "app_screenshot_tools_block",
         "usb_untrusted_alert", "app_ai_audit"]
 # Offered, but not part of the set an installation starts with: made only on request, and as a draft.
 OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block", "app_ai_block",

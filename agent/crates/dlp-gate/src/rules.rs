@@ -18,6 +18,23 @@ pub fn blocks(policy: &Value) -> bool {
     for_web(policy) && json::text(policy, "mode") == "block"
 }
 
+/// A policy of the channel «screen»: screenshots — a picture that reaches the clipboard, a file the screenshot tools
+/// of Windows save.
+pub fn for_screen(policy: &Value) -> bool {
+    json::text(policy, "channel") == "screen"
+}
+
+/// A policy that takes away the screenshots it matches.
+pub fn blocks_screen(policy: &Value) -> bool {
+    for_screen(policy) && json::text(policy, "mode") == "block"
+}
+
+/// Decides a rule of the channel «screen» for a screenshot: its name is the program that took it or the name of its
+/// file, it goes to no site; the exceptions and the condition are those of the channel «web».
+pub fn matches_screen(policy: &Value, sending: &Sending) -> bool {
+    for_screen(policy) && !matches!(json::text(policy, "condition"), "extension" | "uninspected" | "untrusted") && decide(policy, sending)
+}
+
 /// What a browser is about to send: a file, or a letter.
 #[derive(Clone, Copy, Debug)]
 pub struct Sending<'a> {
@@ -42,9 +59,11 @@ pub struct Sending<'a> {
 /// its recipients matches an exception: «@kaztbu.edu.kz» lets through letters written only to addresses of the
 /// university.
 pub fn matches(policy: &Value, sending: &Sending) -> bool {
-    if !for_web(policy) {
-        return false;
-    }
+    for_web(policy) && decide(policy, sending)
+}
+
+/// The exceptions and the condition of a rule, whatever its channel.
+fn decide(policy: &Value, sending: &Sending) -> bool {
     let condition = json::text(policy, "condition");
     if sending.letter && matches!(condition, "any" | "extension") {
         return false;

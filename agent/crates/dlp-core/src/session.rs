@@ -167,6 +167,41 @@ mod imp {
         }
     }
 
+    /// The folders screenshots are saved in for the person of this session: «Снимки экрана» (Win+PrintScreen, the
+    /// snipping tool), wherever the person moved it (OneDrive keeps it there too), and «Изображения\\Screenshots».
+    pub fn screenshot_folders() -> Vec<std::path::PathBuf> {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{FOLDERID_Pictures, FOLDERID_Screenshots, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        let token = session_token(current_session());
+        let mut out: Vec<std::path::PathBuf> = Vec::new();
+        for (folder, inside) in [(&FOLDERID_Screenshots, None), (&FOLDERID_Pictures, Some("Screenshots"))] {
+            // SAFETY: the path the call allocates is freed with CoTaskMemFree; the token stays open until below.
+            let found = unsafe {
+                SHGetKnownFolderPath(folder, KNOWN_FOLDER_FLAG(0), token).ok().map(|path| {
+                    let text = path.to_string().ok();
+                    CoTaskMemFree(Some(path.0 as *const _));
+                    text
+                })
+            };
+            if let Some(Some(text)) = found {
+                let mut path = std::path::PathBuf::from(text);
+                if let Some(inside) = inside {
+                    path.push(inside);
+                }
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+        if let Some(token) = token {
+            // SAFETY: the token was opened above and is closed once.
+            unsafe {
+                let _ = CloseHandle(token);
+            }
+        }
+        out
+    }
+
     pub fn is_system() -> bool {
         let mut token = HANDLE::default();
         // SAFETY: the token handle is closed below; the buffer is valid for its size.
@@ -204,6 +239,10 @@ mod imp {
     pub fn session_groups(_session: u32) -> Vec<String> {
         Vec::new()
     }
+    pub fn screenshot_folders() -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
     pub fn is_system() -> bool {
         false
     }
@@ -257,6 +296,11 @@ pub fn interactive_groups() -> Vec<String> {
 /// Whether the agent runs as the service account of the system (installed as a service), not as a person.
 pub fn is_system() -> bool {
     imp::is_system()
+}
+
+/// The folders screenshots of the person of this session are saved in (Windows: «Снимки экрана»); none elsewhere.
+pub fn screenshot_folders() -> Vec<std::path::PathBuf> {
+    imp::screenshot_folders()
 }
 
 #[cfg(test)]

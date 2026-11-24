@@ -14,8 +14,8 @@ use std::time::Duration;
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner, GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetForegroundWindow, GetWindowThreadProcessId};
@@ -228,6 +228,28 @@ impl Desk for WindowsDesk {
     fn sequence(&mut self) -> u32 {
         // SAFETY: no arguments.
         unsafe { GetClipboardSequenceNumber() }
+    }
+
+    fn picture(&mut self) -> bool {
+        // SAFETY: plain questions, the clipboard is not opened: a bitmap of any kind (Windows offers the others from it).
+        unsafe { IsClipboardFormatAvailable(PICTURE).is_ok() || IsClipboardFormatAvailable(2).is_ok() || IsClipboardFormatAvailable(17).is_ok() }
+    }
+
+    fn owner(&mut self) -> String {
+        // SAFETY: a plain question; a window that is gone gives the process 0.
+        let process = unsafe {
+            let Ok(window) = GetClipboardOwner() else { return String::new() };
+            if window.0.is_null() {
+                return String::new();
+            }
+            let mut process = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            process
+        };
+        if process == 0 {
+            return String::new();
+        }
+        programs::describe(process).map(|program| program.program).unwrap_or_default()
     }
 
     fn read(&mut self) -> Option<(u32, Clip)> {
@@ -465,6 +487,12 @@ mod tests {
             fn put(&mut self, clip: &Clip, sequence: u32) -> Put {
                 self.0.put(clip, sequence)
             }
+            fn picture(&mut self) -> bool {
+                self.0.picture()
+            }
+            fn owner(&mut self) -> String {
+                self.0.owner()
+            }
         }
         // Nothing is in front here, and the desk concludes nothing from that.
         assert_eq!(desk.front(), Front::Passing);
@@ -546,6 +574,46 @@ mod tests {
         assert_eq!(events.lock().unwrap()[3].0, "web.message");
         guard.release();
         assert!(raw(TEXT) == Some(whole), "a long text came back cut");
+
+        // Screenshots (the channel «screen»): whatever program is in front, a picture with an IIN on it is taken off
+        // the real clipboard for good, a harmless one is given back, a text is not even read.
+        let shots = Policies::new();
+        shots.set(vec![json!({"id": "s-iin", "name": "ИИН на снимках экрана", "version": 1, "channel": "screen", "mode": "block", "condition": "classifier",
+            "value": "kz_iin", "inspect_content": true})]);
+        let emit: Emit = {
+            let events = events.clone();
+            Arc::new(move |kind: &str, details: Value, _| events.lock().unwrap().push((kind.to_string(), details)))
+        };
+        let judge = ContentJudge::new(Decider::new(shots, emit, Arc::new(Digits)), &folder, StopToken::new());
+        let noticed = Arc::new(Mutex::new(Vec::<String>::new()));
+        let said = noticed.clone();
+        let mut shooter = Guard::new(Staged(WindowsDesk::new(Extras::default(), false), Front::Other), judge, move |message: &str| said.lock().unwrap().push(message.to_string()));
+        assert!(shooter.screens());
+        let mut secret = crate::clip::tests::bitmap(16, 4);
+        secret[40..40 + IIN.len()].copy_from_slice(IIN.as_bytes());
+        let before = events.lock().unwrap().len();
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&Clip { image: secret.clone(), ..Clip::default() }, sequence), Put::Written(_)));
+        shooter.step(now);
+        assert!(desk.read().unwrap().1.is_empty(), "a screenshot with an IIN stayed on the clipboard");
+        assert_eq!(noticed.lock().unwrap().len(), 1);
+        assert!(noticed.lock().unwrap()[0].contains("Снимок экрана удалён"), "{:?}", noticed.lock().unwrap());
+        let reported = events.lock().unwrap()[before].clone();
+        assert_eq!((reported.0.as_str(), reported.1["enforcement_mechanism"].clone()), ("screen.capture", json!("agent.screen")));
+        shooter.step(now);
+        assert!(desk.read().unwrap().1.is_empty(), "a refused screenshot came back");
+        let harmless = crate::clip::tests::bitmap(16, 8);
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&Clip { image: harmless.clone(), ..Clip::default() }, sequence), Put::Written(_)));
+        shooter.step(now);
+        assert_eq!(desk.read().unwrap().1.image, harmless, "a harmless screenshot was not given back");
+        let sequence = desk.sequence();
+        let iin_text = Clip { text: format!("Иванов, ИИН {IIN}"), ..Clip::default() };
+        assert!(matches!(desk.put(&iin_text, sequence), Put::Written(_)));
+        let written = desk.sequence();
+        shooter.step(now);
+        assert_eq!((desk.sequence(), desk.read().unwrap().1), (written, iin_text), "a text was touched by the watch of screenshots");
+        assert_eq!(events.lock().unwrap().len(), before + 1);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

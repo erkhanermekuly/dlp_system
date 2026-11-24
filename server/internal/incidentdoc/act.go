@@ -87,7 +87,8 @@ var modeLabel = map[string]string{
 }
 
 var channelLabel = map[string]string{"usb": "съёмные носители", "file": "файлы на компьютере", "web": "веб-сайты, облака и мессенджеры в браузере",
-	"email": "электронная почта", "print": "печать", "app": "программы и мессенджеры", "discovery": "данные в покое", "agent": "агент"}
+	"email": "электронная почта", "print": "печать", "app": "программы и мессенджеры", "discovery": "данные в покое", "agent": "агент",
+	"screen": "снимки экрана"}
 
 var statusLabel = map[string]string{"new": "Новый", "assigned": "Назначен", "investigating": "Расследуется", "waiting": "Ожидает", "confirmed": "Подтверждён",
 	"false_positive": "Ложное срабатывание", "closed": "Закрыт"}
@@ -100,7 +101,7 @@ var actionLabel = map[string]string{
 	"email.message": "Отправка письма", "email.attachment": "Вложение письма", "email.delivery_observed": "Отправка почты",
 	"app.launch_blocked": "Запуск программы заблокирован", "app.launched": "Запуск программы", "app.file_transfer": "Передача файла в программе",
 	"print.document": "Печать документа", "command.executed": "Команда привилегированной учётной записи",
-	"device.connected": "Подключено устройство", "discovery.finding": "Защищаемые данные в покое",
+	"device.connected": "Подключено устройство", "discovery.finding": "Защищаемые данные в покое", "screen.capture": "Снимок экрана",
 }
 
 var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "заблокировано агентом",
@@ -202,6 +203,9 @@ func result(event *core.Event) string {
 	details := event.Details.Map()
 	if text(details, "enforcement_status") == "quarantined" {
 		return "убрано в карантин"
+	}
+	if event.EventType == "screen.capture" && event.Outcome == "blocked" {
+		return "снимок удалён"
 	}
 	if label, known := outcomeLabel[event.Outcome]; known {
 		return label

@@ -297,7 +297,7 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	// operations are intercepted with the standard mechanisms of the system, without a driver (AR-03)
 	"app.control": true, "app.transfers": true, "intercept.standard": true,
 	// what is about to be pasted into the desktop applications of AI services is judged by the rules for their sites
-	"clipboard.ai": true}
+	"clipboard.ai": true, "screen.capture": true}
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {

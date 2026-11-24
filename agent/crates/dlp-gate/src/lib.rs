@@ -41,7 +41,7 @@ use dlp_core::content::ContentAnalysis;
 use dlp_core::policy::Policies;
 use dlp_core::Emit;
 
-pub use decide::{Answer, Desktop, Letter, Upload, CLIPBOARD_MECHANISM};
+pub use decide::{Answer, Desktop, Letter, Screenshot, Upload, CLIPBOARD_MECHANISM, SCREEN_MECHANISM};
 
 /// The port the extension asks on the loopback address.
 pub const DEFAULT_PORT: u16 = 47600;

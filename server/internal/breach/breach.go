@@ -37,7 +37,7 @@ type Officer struct {
 }
 
 var channelLabel = map[string]string{"usb": "съёмный носитель", "file": "файлы на компьютере", "web": "веб-сайт или облако", "email": "электронная почта",
-	"print": "печать", "app": "программа или мессенджер", "discovery": "данные в покое", "agent": "агент"}
+	"print": "печать", "app": "программа или мессенджер", "discovery": "данные в покое", "agent": "агент", "screen": "снимок экрана"}
 
 var statusLabel = map[string]string{"new": "новый", "assigned": "назначен", "investigating": "расследуется", "waiting": "ожидает", "confirmed": "подтверждён",
 	"false_positive": "ложное срабатывание", "closed": "закрыт"}

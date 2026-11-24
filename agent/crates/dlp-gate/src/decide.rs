@@ -23,6 +23,24 @@ const MECHANISM: &str = "browser.extension";
 /// The mechanism of a refusal for a desktop application: the agent takes the content off the clipboard before it
 /// can be pasted (`ClipboardMechanism` on the server).
 pub const CLIPBOARD_MECHANISM: &str = "agent.clipboard";
+/// The mechanism of a screenshot taken away: the picture is taken off the clipboard, or the file a screenshot tool
+/// saved is deleted (`ScreenMechanism` on the server).
+pub const SCREEN_MECHANISM: &str = "agent.screen";
+
+/// A screenshot: a picture that reached the clipboard (PrintScreen, Win+Shift+S, the snipping tool, any program), or
+/// a file a screenshot tool saved.
+#[derive(Clone, Copy, Debug)]
+pub struct Screenshot<'a> {
+    /// Where its bytes are kept for the time of the inspection.
+    pub file: &'a Path,
+    /// The name the event and the person see: the name of the saved file, or «снимок экрана».
+    pub filename: &'a str,
+    /// «clipboard» or «file».
+    pub how: &'a str,
+    /// The program that put the picture on the clipboard, when Windows tells it.
+    pub program: &'a str,
+    pub size: u64,
+}
 
 /// How many recipients the event of a letter names. The letter is judged by all of them; a mailing to a thousand
 /// long addresses would make one event of half a megabyte, and a few such events a delivery the server refuses.
@@ -339,6 +357,87 @@ impl Decider {
         };
         let service = upload.application.map_or_else(|| upload.site.to_string(), |application| application.name.to_string());
         Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service }
+    }
+
+    /// Whether a rule concerns screenshots at all: without one no picture is looked at.
+    pub fn watches_screen(&self) -> bool {
+        self.policies.get().iter().any(rules::for_screen)
+    }
+
+    /// Reads the text of a screenshot (OCR) and decides by the rules of the channel «screen»; reports the event
+    /// «screen.capture» when a rule is concerned. The event names the program, what was found and the rule — never
+    /// the picture or its text.
+    pub fn decide_screenshot(&self, shot: &Screenshot, stop: &StopToken) -> Answer {
+        let policies = self.policies.get();
+        let screen: Vec<&Value> = policies.iter().filter(|policy| rules::for_screen(policy)).collect();
+        if screen.is_empty() {
+            return Answer::passed("off", Vec::new());
+        }
+        let reference = new_reference();
+        let mut inspection = self.content.inspect(shot.file, false, stop).unwrap_or_else(|error| {
+            log::warn!("A screenshot was not inspected: the content module did not run ({})", error.kind());
+            Inspection::unread("parser_failed")
+        });
+        let inspected = inspection.inspected();
+        let mut counts = if inspected { inspection.counts.clone() } else { Counts::new() };
+        let content = if inspected { std::mem::take(&mut inspection.text) } else { String::new() };
+        if inspected {
+            self.content.add_set_matches(&content, &mut counts);
+            dlp_core::content::count_iins_by_shape(&mut counts, &content);
+        }
+        let name = if shot.program.is_empty() { shot.filename } else { shot.program };
+        let sending = Sending {
+            filename: name,
+            site: "",
+            counts: &counts,
+            content: inspected.then_some(content.as_str()),
+            recipients: None,
+            letter: false,
+            unread: None,
+        };
+        let matched: Vec<&Value> = screen.iter().copied().filter(|policy| rules::matches_screen(policy, &sending)).collect();
+        let blocking: Vec<&Value> = matched.iter().copied().filter(|policy| rules::blocks_screen(policy)).collect();
+        if !matched.is_empty() {
+            let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
+            let mut details = Map::new();
+            details.insert("filename".into(), shot.filename.into());
+            details.insert("how".into(), shot.how.into());
+            if !shot.program.is_empty() {
+                details.insert("program".into(), shot.program.into());
+            }
+            details.insert("size".into(), shot.size.into());
+            if let Some(hash) = dlp_core::fsx::sha256_hex(shot.file) {
+                details.insert("sha256".into(), hash.into());
+            }
+            details.insert("inspection_status".into(), (if inspected { "inspected" } else { "not_inspected" }).into());
+            details.insert("reason".into(), inspection.reason.as_str().into());
+            details.insert("classifications".into(), Inspection::classifications(&counts));
+            details.insert("local_rule_matches".into(), references(&local).into());
+            if !blocking.is_empty() {
+                details.insert("reference".into(), reference.clone().into());
+            }
+            details.insert("enforcement_status".into(), if blocking.is_empty() { "audit" } else { "blocked" }.into());
+            details.insert("enforcement_mechanism".into(), SCREEN_MECHANISM.into());
+            details.insert("blocked_by".into(), references(&blocking).into());
+            (self.emit)("screen.capture", Value::Object(details), Some(2));
+        }
+        let findings = self.findings(&counts);
+        let Some(first) = blocking.first() else {
+            return Answer::passed(if inspected { "clean" } else { "not_inspected" }, findings);
+        };
+        let what = if findings.is_empty() { String::new() } else { texts::say(" На нём: {0}.", &[&findings.join(", ")]) };
+        let policy = json::text(first, "name");
+        let message = match shot.how {
+            "file" => texts::say(
+                "Снимок экрана «{0}» удалён.{1} Сохранять такие снимки запрещено политикой «{2}». Обратитесь в службу информационной безопасности.",
+                &[shot.filename, &what, policy],
+            ),
+            _ => texts::say(
+                "Снимок экрана удалён из буфера обмена.{0} Делать такие снимки запрещено политикой «{1}». Обратитесь в службу информационной безопасности.",
+                &[&what, policy],
+            ),
+        };
+        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service: texts::say("снимок экрана", &[]) }
     }
 
     /// Decides a letter: its subject and text — as the person wrote it and as the HTML of the letter shows it —

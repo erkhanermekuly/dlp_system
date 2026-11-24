@@ -12,6 +12,10 @@
 //! * Something copied while a content is judged is never taken for that content: it is judged in its turn.
 //! * One content is judged once for one application under one set of rules: coming back to the application with
 //!   the same content raises no second event, and the person is reminded at most once in two minutes.
+//! * Whatever program is in front, a picture that reaches the clipboard — a screenshot taken with PrintScreen,
+//!   Win+Shift+S, the snipping tool or any other program — is judged by the rules of the channel «screen» before it
+//!   can be pasted: the clipboard is emptied while its text is read. A picture they refuse (personal data, a card,
+//!   a bank account on it) is taken away for good and the person is told why; nothing else on the clipboard is read.
 
 use std::time::{Duration, Instant};
 
@@ -51,6 +55,14 @@ pub trait Desk {
     fn put(&mut self, clip: &Clip, sequence: u32) -> Put;
     /// Takes what was refused out of the history of the clipboard, where Windows keeps one.
     fn forget(&mut self) {}
+    /// Whether a picture lies on the clipboard, asked without opening it.
+    fn picture(&mut self) -> bool {
+        false
+    }
+    /// The program that put the content on the clipboard, when Windows tells it.
+    fn owner(&mut self) -> String {
+        String::new()
+    }
 }
 
 /// Says whether a content may be pasted into an application.
@@ -61,6 +73,14 @@ pub trait Judge {
     fn generation(&self) -> u64;
     /// Judges and reports. Called once for one content, one application and one set of rules.
     fn judge(&self, clip: &Clip, application: &Application) -> Answer;
+    /// Whether a rule concerns screenshots.
+    fn screens(&self) -> bool {
+        false
+    }
+    /// Judges a picture on the clipboard as a screenshot and reports. Called once for one picture and one set of rules.
+    fn judge_shot(&self, _clip: &Clip, _program: &str) -> Answer {
+        Answer { allowed: true, status: "off".to_string(), ..Answer::default() }
+    }
 }
 
 /// Content taken off the clipboard.
@@ -98,17 +118,36 @@ pub struct Guard<D: Desk, J: Judge> {
     held: Option<Held>,
     passed: Option<Passed>,
     last: Option<Last>,
+    /// The number of the clipboard last looked at for a screenshot.
+    shot: Option<u32>,
+    /// The last screenshot judged, by what it was.
+    last_shot: Option<Last>,
 }
 
 impl<D: Desk, J: Judge> Guard<D, J> {
     /// `tell`: how the person is told that something was taken off the clipboard.
     pub fn new(desk: D, judge: J, tell: impl Fn(&str) + Send + 'static) -> Guard<D, J> {
-        Guard { desk, judge, tell: Box::new(tell), held: None, passed: None, last: None }
+        Guard { desk, judge, tell: Box::new(tell), held: None, passed: None, last: None, shot: None, last_shot: None }
     }
 
     /// Whether any rule concerns the clipboard: without one the watch need not look at the desktop at all.
     pub fn watching(&self) -> bool {
-        self.judge.watching() || self.held.is_some()
+        self.judge.watching() || self.judge.screens() || self.held.is_some()
+    }
+
+    /// Whether a rule concerns screenshots.
+    pub fn screens(&self) -> bool {
+        self.judge.screens()
+    }
+
+    /// The judge, for screenshots saved as files.
+    pub fn judge(&self) -> &J {
+        &self.judge
+    }
+
+    /// Tells the person something, as the watch does.
+    pub fn say(&self, message: &str) {
+        (self.tell)(message)
     }
 
     /// Whether content is kept off the clipboard right now.
@@ -121,6 +160,9 @@ impl<D: Desk, J: Judge> Guard<D, J> {
         // Content that may be pasted but could not be put back at once is owed before anything else.
         if self.held.as_ref().is_some_and(|held| !held.refused) {
             self.release();
+        }
+        if self.judge.screens() {
+            self.screenshot(now);
         }
         match self.desk.front() {
             Front::Passing => {}
@@ -140,6 +182,60 @@ impl<D: Desk, J: Judge> Guard<D, J> {
             Put::Written(_) | Put::Newer => {}
             Put::Busy => self.held = Some(held),
         }
+    }
+
+    /// A picture that reached the clipboard, whatever program is in front: judged as a screenshot before it can be
+    /// pasted anywhere; one the rules refuse is taken away for good.
+    fn screenshot(&mut self, now: Instant) {
+        let sequence = self.desk.sequence();
+        if self.shot == Some(sequence) || self.held.as_ref().is_some_and(|held| held.sequence == sequence) {
+            return;
+        }
+        if !self.desk.picture() {
+            self.shot = Some(sequence);
+            return;
+        }
+        let program = self.desk.owner();
+        let Some((sequence, mut clip)) = self.desk.read() else { return };
+        if clip.image.is_empty() {
+            // A picture beside a text or files is their rendering, not a screenshot: they are judged as what they are.
+            self.shot = Some(sequence);
+            return;
+        }
+        let generation = self.judge.generation();
+        let fingerprint = clip.fingerprint();
+        let known = self.last_shot.as_ref().filter(|last| last.fingerprint == fingerprint && last.generation == generation).map(|last| (last.answer.clone(), last.told));
+        if known.as_ref().is_some_and(|(answer, _)| answer.allowed) {
+            self.shot = Some(sequence);
+            return;
+        }
+        // Until the answer the picture cannot be pasted anywhere. Another program holding the clipboard: next look.
+        let Some(emptied) = self.desk.empty(&mut clip, sequence) else { return };
+        let (answer, told) = match known {
+            Some((answer, told)) => (answer, Some(told)),
+            None => (self.judge.judge_shot(&clip, &program), None),
+        };
+        if answer.allowed {
+            match self.desk.put(&clip, emptied) {
+                Put::Written(number) => self.shot = Some(number),
+                // Something was copied meanwhile: that is judged at the next look.
+                Put::Newer => self.shot = None,
+                // Owed: the next looks put it back.
+                Put::Busy => {
+                    self.held = Some(Held { clip, sequence: emptied, application: String::new(), generation, refused: false });
+                    self.shot = Some(emptied);
+                }
+            }
+            self.last_shot = Some(Last { fingerprint, application: String::new(), generation, answer, told: now });
+            return;
+        }
+        self.desk.forget();
+        self.shot = Some(emptied);
+        let remind = told.is_none_or(|told| now.saturating_duration_since(told) >= REMIND);
+        if remind && !answer.message.is_empty() {
+            (self.tell)(&answer.message);
+        }
+        self.last_shot = Some(Last { fingerprint, application: String::new(), generation, answer, told: if remind { now } else { told.unwrap_or(now) } });
     }
 
     fn watch(&mut self, application: &Application, now: Instant) {
@@ -302,6 +398,12 @@ pub(crate) mod tests {
         }
         fn forget(&mut self) {
             self.0.borrow_mut().forgotten += 1;
+        }
+        fn picture(&mut self) -> bool {
+            !self.0.borrow().clip.image.is_empty()
+        }
+        fn owner(&mut self) -> String {
+            "SnippingTool.exe".into()
         }
     }
 
@@ -650,5 +752,73 @@ pub(crate) mod tests {
         assert!(stage.borrow().clip.is_empty());
         refusing.release();
         assert_eq!(stage.borrow().clip.files, vec![PathBuf::from(r"C:\Docs\secret.txt")]);
+    }
+
+    /// Rules for screenshots only: a picture whose bytes say «IIN» is refused.
+    #[derive(Clone, Default)]
+    struct Shots {
+        asked: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Judge for Shots {
+        fn watching(&self) -> bool {
+            false
+        }
+        fn generation(&self) -> u64 {
+            1
+        }
+        fn judge(&self, _clip: &Clip, _application: &Application) -> Answer {
+            unreachable!("no rule for the browser")
+        }
+        fn screens(&self) -> bool {
+            true
+        }
+        fn judge_shot(&self, clip: &Clip, program: &str) -> Answer {
+            self.asked.borrow_mut().push(program.to_string());
+            let refused = clip.image.windows(3).any(|part| part == b"IIN");
+            Answer { allowed: !refused, status: if refused { "blocked" } else { "clean" }.into(), message: if refused { "снимок удалён".into() } else { String::new() }, ..Answer::default() }
+        }
+    }
+
+    #[test]
+    fn a_screenshot_with_protected_data_is_taken_off_the_clipboard_for_good_whatever_program_is_in_front() {
+        let stage = Rc::new(RefCell::new(Stage { front: Some(Front::Other), ..Stage::default() }));
+        let told = Arc::new(Mutex::new(Vec::<String>::new()));
+        let said = told.clone();
+        let judge = Shots::default();
+        let mut guard = Guard::new(FakeDesk(stage.clone()), judge.clone(), move |message: &str| said.lock().unwrap().push(message.to_string()));
+        let now = Instant::now();
+        assert!(guard.watching() && guard.screens());
+        // A text is none of the watch's business: not even read.
+        stage.borrow_mut().copy(text("Иванов, ИИН 900515300018"));
+        guard.step(now);
+        assert_eq!(stage.borrow().reads, 0);
+        // A screenshot with an IIN on it: judged, taken away, the person told.
+        let secret = Clip { image: b"BM...IIN 900515300018...".to_vec(), ..Clip::default() };
+        stage.borrow_mut().copy(secret.clone());
+        guard.step(now);
+        assert_eq!(judge.asked.borrow().as_slice(), ["SnippingTool.exe"]);
+        assert!(stage.borrow().clip.is_empty(), "the screenshot is still on the clipboard");
+        assert_eq!((told.lock().unwrap().len(), stage.borrow().forgotten), (1, 1));
+        // Never given back, whatever comes to the front.
+        stage.borrow_mut().front = Some(Front::Passing);
+        guard.step(now);
+        stage.borrow_mut().front = Some(Front::Other);
+        guard.step(now);
+        assert!(stage.borrow().clip.is_empty());
+        // Taken again: away again, without a second reading or a second notice within two minutes.
+        stage.borrow_mut().copy(secret);
+        guard.step(now + Duration::from_secs(5));
+        assert!(stage.borrow().clip.is_empty());
+        assert_eq!((judge.asked.borrow().len(), told.lock().unwrap().len()), (1, 1));
+        // A harmless screenshot: judged once and put back; looking again changes nothing.
+        let harmless = Clip { image: b"BM...a chart...".to_vec(), ..Clip::default() };
+        stage.borrow_mut().copy(harmless.clone());
+        guard.step(now);
+        assert_eq!(stage.borrow().clip.image, harmless.image);
+        let sequence = stage.borrow().sequence;
+        guard.step(now);
+        guard.step(now);
+        assert_eq!((stage.borrow().sequence, judge.asked.borrow().len()), (sequence, 2));
     }
 }

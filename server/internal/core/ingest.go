@@ -21,7 +21,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device)(\.[a-z_]+)+$`)
+var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device|screen)(\.[a-z_]+)+$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -319,6 +319,15 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			outcome = "unverified"
 			for _, policy := range matching {
 				if policy.Config.BlocksInBrowser() {
+					outcome = "blocked"
+				}
+			}
+		case requested == "blocked" && item.Details["enforcement_mechanism"] == ScreenMechanism:
+			// A screenshot taken off the clipboard or deleted from the screenshot folder: a block when a published rule
+			// of this device for screenshots asked for it.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.BlocksScreenshots() {
 					outcome = "blocked"
 				}
 			}
