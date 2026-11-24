@@ -49,6 +49,16 @@ func onMedia(key, name, classifier, why string) PolicyTemplate {
 	return item
 }
 
+// ibanInBrowser: a bank account does not go to a site, except to the university — an invoice carries its account
+// (decision of the owner of 24.11.2026). Revision 2: the exception of the university.
+func ibanInBrowser() PolicyTemplate {
+	item := browser("web_iban_block", "Банковские счета при отправке через браузер: блокировка", "iban_kz",
+		"Файл, письмо или текст с банковским счётом KZ IBAN не уходит на сайт, в мессенджер или ИИ-сервис; допускается только на адреса и сайты университета (счета-фактуры).")
+	item.Config.Exceptions = []string{University}
+	item.Revision = 2
+	return item
+}
+
 // browser makes a ready-made policy that refuses files with a classifier on their way to a site.
 func browser(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
@@ -75,6 +85,62 @@ func forMail(key, name, why string, change func(*PolicyConfig)) PolicyTemplate {
 	})
 	item.Optional = true
 	return item
+}
+
+// University is the domain of the university: memos and invoices may go only to it (exception «@kaztbu.edu.kz»:
+// letters only to its addresses, files only to its sites). Another university replaces it in these templates.
+const University = "@kaztbu.edu.kz"
+
+// Forbidden content and documents of the university (decision of the owner of 24.11.2026): pornography, gambling and
+// lotteries, advertising and promotions are refused everywhere; memos and invoices go only inside the university.
+// Words are matched as a person writes them in Russian, Kazakh and English; the expressions keep to whole words where
+// a short word is part of others («акция» in «транзакция»). They work in RE2 (server) and in the regex of the agent.
+type forbiddenContent struct {
+	key, name, why, condition, value, severity string
+	inside                                     bool // allowed to the university: «@kaztbu.edu.kz»
+}
+
+var forbiddenContents = []forbiddenContent{
+	{"adult", "Порнографические материалы", "Порнографические и эротические материалы: тексты, файлы, ссылки на такие сайты.", "keyword",
+		"порно,porn,эротик,erotic,nsfw,onlyfans,нюдсы,nudes,интим-фото,интим фото,секс-видео,sex video,xvideos,pornhub,xhamster,brazzers", "high", false},
+	{"gambling", "Казино, ставки и лотереи", "Казино, букмекеры, ставки, игровые автоматы, лотереи и розыгрыши «вы выиграли».", "keyword",
+		"казино,casino,ставки на спорт,спорттық бәс,букмекер,bookmaker,betting,1xbet,olimpbet,fonbet,джекпот,jackpot,фриспин,free spins,лотере,lottery,розыгрыш призов,вы выиграли,you have won,ұтыс ойын,құмар ойын,игровой автомат,игровые автоматы", "high", false},
+	{"ads", "Реклама и акции", "Реклама, промокоды, распродажи и акции. Слова можно изменить: условие — регулярное выражение по целым словам.", "regex",
+		`(?:^|[^\p{L}\p{N}])(?:реклам\p{L}*|промокод\p{L}*|промо-код\p{L}*|распродаж\p{L}*|акци(?:я|и|ю|ей|ях|ям|ями)|жарнам\p{L}*|advertis\p{L}*|promo\s?code\p{L}*)(?:[^\p{L}\p{N}]|$)`, "medium", false},
+	{"memo", "Служебные записки: только внутри университета", "Служебная записка уходит только на адреса и сайты университета (kaztbu.edu.kz); наружу, в ИИ-сервисы, мессенджеры и на носители — нет.", "regex",
+		`служебн\p{L}*\s+записк\p{L}*|қызметтік\s+(?:жазба|хат)\p{L}*|internal\s+memo\p{L}*|memorandum`, "medium", true},
+	{"invoice", "Счета-фактуры: только внутри университета", "Счёт-фактура (ЭСФ) уходит только на адреса и сайты университета (kaztbu.edu.kz); наружу, в ИИ-сервисы, мессенджеры и на носители — нет.", "regex",
+		`сч[её]т\p{L}*[\s-]*фактур\p{L}*|шот[\s-]*фактур\p{L}*|(?:^|[^\p{L}\p{N}])эсф(?:[^\p{L}\p{N}]|$)|invoice`, "medium", true},
+}
+
+// forbiddenTemplates makes the rules of the forbidden content for removable media and for sending through the
+// browser (web mail, messengers, AI services and their desktop applications, cloud drives); mail adds its own drafts.
+func forbiddenTemplates(mailToo bool) []PolicyTemplate {
+	var out []PolicyTemplate
+	for _, item := range forbiddenContents {
+		item := item
+		set := func(p *PolicyConfig) { p.Condition, p.Value, p.Severity = item.condition, item.value, item.severity }
+		if !mailToo {
+			out = append(out,
+				template("removable_"+item.key+"_block", item.name+" на съёмном носителе: блокировка", item.why+" Файл с ними на съёмном носителе убирается в карантин.", set),
+				template("web_"+item.key+"_block", item.name+" при отправке через браузер: блокировка", item.why+" Не уходят на сайты, в веб-почту, мессенджеры и ИИ-сервисы.",
+					func(p *PolicyConfig) {
+						set(p)
+						p.Channel, p.Location = "web", "any"
+						if item.inside {
+							p.Exceptions = []string{University}
+						}
+					}))
+			continue
+		}
+		out = append(out, forMail("mail_"+item.key+"_block", item.name+" в письмах: блокировка", item.why, func(p *PolicyConfig) {
+			set(p)
+			if item.inside {
+				p.Exceptions = []string{University}
+			}
+		}))
+	}
+	return out
 }
 
 // PolicyTemplates lists the ready-made policies. The classifiers are the ones the Windows agent recognises itself.
@@ -121,7 +187,7 @@ func PolicyTemplates() []PolicyTemplate {
 			p.Channel, p.Condition, p.Value, p.Location, p.InspectContent = "app", "application", strings.Join(banned, ","), "any", false
 		})
 	aiBan.Optional = true
-	return []PolicyTemplate{
+	list := []PolicyTemplate{
 		onMedia("removable_iin_block", "ИИН на съёмном носителе: блокировка", "kz_iin",
 			"Файл с ИИН, записанный на съёмный носитель, убирается с носителя в карантин на компьютере — и на носителе, к которому открыт доступ."),
 		onMedia("removable_iban_block", "Банковские счета на съёмном носителе: блокировка", "iban_kz",
@@ -152,8 +218,7 @@ func PolicyTemplates() []PolicyTemplate {
 			}),
 		browser("web_iin_block", "ИИН при отправке через браузер: блокировка", "kz_iin",
 			"Файл с ИИН не уходит на сайт: веб-мессенджер, почту, облачный диск. Его останавливает расширение браузера."),
-		browser("web_iban_block", "Банковские счета при отправке через браузер: блокировка", "iban_kz",
-			"Файл с банковским счётом KZ IBAN не уходит на сайт."),
+		ibanInBrowser(),
 		browser("web_card_block", "Номера платёжных карт при отправке через браузер: блокировка", "payment_card",
 			"Файл с номером платёжной карты не уходит на сайт."),
 		browser("web_credentials_block", "Пароли и ключи при отправке через браузер: блокировка", "credentials",
@@ -229,6 +294,17 @@ func PolicyTemplates() []PolicyTemplate {
 				p.Value = "казутб,kazutb,kaztbu,университет технологии и бизнеса,приказ ректора,служебная записка,учёный совет,ученый совет,штатное расписание,для служебного пользования"
 			}),
 	}
+	// The forbidden content: in force after the rules of the browser, drafts for mail after the other drafts for mail.
+	return insertAfter(insertAfter(list, "web_upload_audit", forbiddenTemplates(false)), "mail_encrypted_hold", forbiddenTemplates(true))
+}
+
+func insertAfter(list []PolicyTemplate, key string, more []PolicyTemplate) []PolicyTemplate {
+	for i := range list {
+		if list[i].Key == key {
+			return append(append(append([]PolicyTemplate{}, list[:i+1]...), more...), list[i+1:]...)
+		}
+	}
+	return append(list, more...)
 }
 
 // TemplateState says what became of a ready-made policy on this installation.

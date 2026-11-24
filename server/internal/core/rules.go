@@ -376,6 +376,21 @@ func recipientsExcepted(value any, exceptions []string) bool {
 	return true
 }
 
+// OnDomains tells whether a site is one of the «@domain» exceptions or a subdomain of one: «@kaztbu.edu.kz» covers
+// «mail.kaztbu.edu.kz», not «kaztbu.edu.kz.evil.com».
+func OnDomains(site string, exceptions []string) bool {
+	site = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(site)), ".")
+	if site == "" {
+		return false
+	}
+	for _, exception := range exceptions {
+		if domain, isDomain := strings.CutPrefix(exception, "@"); isDomain && domain != "" && (site == domain || strings.HasSuffix(site, "."+domain)) {
+			return true
+		}
+	}
+	return false
+}
+
 // matches decides whether an event satisfies the rule. localMatch: the agent already matched this
 // keyword or regex rule against content that never leaves the workstation.
 func matches(config *PolicyConfig, eventType string, details M, localMatch bool) (bool, error) {
@@ -410,14 +425,22 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 		if exception == "" {
 			continue
 		}
-		if strings.Contains(haystack, strings.ToLower(exception)) {
+		exception = strings.ToLower(exception)
+		// «@domain» names a domain of recipients or of sites, never a word of the content: a letter that only
+		// mentions «ivanov@kaztbu.edu.kz» in its signature is not written to the university.
+		if !strings.HasPrefix(exception, "@") && strings.Contains(haystack, exception) {
 			return false, nil
 		}
-		excepted = append(excepted, strings.ToLower(exception))
+		excepted = append(excepted, exception)
 	}
 	// A letter whose recipient list was cut (too many to send) is never spared by a recipient exception: a dropped
 	// address could be an outside one. The agent decided the same way.
 	if truncated, _ := details["recipients_truncated"].(bool); !truncated && recipientsExcepted(details["recipients"], excepted) {
+		return false, nil
+	}
+	// A file sent to a site is spared by «@domain» when the site is that domain (the university portal, its web mail);
+	// a letter or a message only by its recipients.
+	if eventType != LetterEvent && !strings.HasPrefix(eventType, "email.") && OnDomains(text(details["domain"]), excepted) {
 		return false, nil
 	}
 	switch config.Condition {

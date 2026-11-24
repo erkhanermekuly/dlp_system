@@ -838,3 +838,41 @@ fn an_iin_with_a_changed_control_digit_is_refused_in_a_letter_a_message_and_a_fi
     let (_, order) = stand.letter(json!({"subject": "Заказ", "text": "Номер заказа 123456789012", "recipients": ["someone@gmail.com"], "site": "mail.google.com"}));
     assert_eq!(order["allowed"], json!(true), "{order}");
 }
+
+/// The rules of the forbidden content as the server delivers them (server/internal/core/templates.go): the same
+/// expressions decide in the regex of the agent as in RE2 of the server.
+fn forbidden(id: &str, condition: &str, value: &str, inside: bool) -> Value {
+    let exceptions: Vec<&str> = if inside { vec!["@kaztbu.edu.kz"] } else { vec![] };
+    json!({"id": id, "name": id, "version": 1, "channel": "web", "mode": "block", "condition": condition, "value": value,
+        "inspect_content": true, "exceptions": exceptions})
+}
+
+const ADS: &str = r"(?:^|[^\p{L}\p{N}])(?:реклам\p{L}*|промокод\p{L}*|промо-код\p{L}*|распродаж\p{L}*|акци(?:я|и|ю|ей|ях|ям|ями)|жарнам\p{L}*|advertis\p{L}*|promo\s?code\p{L}*)(?:[^\p{L}\p{N}]|$)";
+const MEMO: &str = r"служебн\p{L}*\s+записк\p{L}*|қызметтік\s+(?:жазба|хат)\p{L}*|internal\s+memo\p{L}*|memorandum";
+const INVOICE: &str = r"сч[её]т\p{L}*[\s-]*фактур\p{L}*|шот[\s-]*фактур\p{L}*|(?:^|[^\p{L}\p{N}])эсф(?:[^\p{L}\p{N}]|$)|invoice";
+
+#[test]
+fn forbidden_content_is_refused_and_memos_go_only_inside_the_university() {
+    let stand = Stand::new(vec![
+        forbidden("ads", "regex", ADS, false),
+        forbidden("gambling", "keyword", "казино,casino,лотере,вы выиграли", false),
+        forbidden("memo", "regex", MEMO, true),
+        forbidden("invoice", "regex", INVOICE, true),
+    ]);
+    let send = |text: &str, recipients: Value, site: &str| stand.letter(json!({"subject": "", "text": text, "recipients": recipients, "site": site})).1["allowed"].clone();
+    assert_eq!(send("Акция! Скидки только сегодня", json!(["a@gmail.com"]), "mail.google.com"), json!(false));
+    assert_eq!(send("Транзакция подтверждена, редакция ответит", json!(["a@gmail.com"]), "mail.google.com"), json!(true));
+    assert_eq!(send("Вы выиграли в лотерее", json!([]), "web.telegram.org"), json!(false));
+    // A memo: to the university it goes, outside it does not, and an address of the university in the text spares nothing.
+    let memo = "Служебная записка о командировке. С уважением, ivanov@kaztbu.edu.kz";
+    assert_eq!(send(memo, json!(["dean@kaztbu.edu.kz"]), "mail.kaztbu.edu.kz"), json!(true));
+    assert_eq!(send(memo, json!(["partner@gmail.com"]), "mail.kaztbu.edu.kz"), json!(false));
+    assert_eq!(send(memo, json!(["dean@kaztbu.edu.kz", "partner@gmail.com"]), "mail.kaztbu.edu.kz"), json!(false));
+    assert_eq!(send("Счёт-фактура № 125", json!([]), "chatgpt.com"), json!(false));
+    // Files: to a site of the university they go, elsewhere not; a name with the domain in it is no site.
+    let file = "Служебная записка".as_bytes();
+    assert_eq!(stand.upload("записка.txt", "portal.kaztbu.edu.kz", file, &[])["allowed"], json!(true));
+    assert_eq!(stand.upload("записка.txt", "drive.google.com", file, &[])["allowed"], json!(false));
+    assert_eq!(stand.upload("записка@kaztbu.edu.kz.txt", "drive.google.com", file, &[])["allowed"], json!(false));
+    assert_eq!(stand.upload("записка.txt", "kaztbu.edu.kz.evil.com", file, &[])["allowed"], json!(false));
+}

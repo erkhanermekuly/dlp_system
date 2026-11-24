@@ -56,7 +56,14 @@ pub fn matches(policy: &Value, sending: &Sending) -> bool {
     }
     let haystack = rules::lower(&format!("{} {}", sending.filename, sending.site));
     let exceptions = rules::exceptions(policy);
-    if exceptions.iter().any(|exception| haystack.contains(exception.as_str())) {
+    // «@domain» names a domain of recipients or of sites, never a part of a name: a file called
+    // «счёт@kaztbu.edu.kz.pdf» is not sent to the university.
+    if exceptions.iter().any(|exception| !exception.starts_with('@') && haystack.contains(exception.as_str())) {
+        return false;
+    }
+    // A file sent to a site is spared by «@domain» when the site is that domain (the university portal, its web
+    // mail); a letter or a message only by its recipients.
+    if !sending.letter && on_domains(sending.site, &exceptions) {
         return false;
     }
     // A recipient is spared only when an exception matches the end of the address (its domain): «@kaztbu.edu.kz»
@@ -82,6 +89,14 @@ pub fn matches(policy: &Value, sending: &Sending) -> bool {
         "regex" => rules::expression_found(rule, &haystack, sending.content),
         _ => false,
     }
+}
+
+/// Whether a site is one of the «@domain» exceptions or a subdomain of one: «@kaztbu.edu.kz» covers
+/// «mail.kaztbu.edu.kz», not «kaztbu.edu.kz.evil.com».
+pub fn on_domains(site: &str, exceptions: &[String]) -> bool {
+    let site = rules::lower(site.trim().trim_end_matches('.'));
+    !site.is_empty()
+        && exceptions.iter().filter_map(|exception| exception.strip_prefix('@')).any(|domain| !domain.is_empty() && (site == domain || site.ends_with(&format!(".{domain}"))))
 }
 
 /// Whether the site is among the sites of the rule («site_domains»); a rule without them concerns every site.
