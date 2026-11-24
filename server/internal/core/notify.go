@@ -293,10 +293,11 @@ func mailWorker() {
 		mail.Lock()
 		mail.pending--
 		if err != nil {
-			// The mail server is external: record the failure, keep serving. The address and the text stay out of the log.
+			// The mail server is external: record the failure, keep serving. The console reads the reason; the address
+			// and the words of the server stay out of the log, which keeps the kind and the code of the answer.
 			mail.failed++
-			mail.lastError = fmt.Sprintf("%T", err)
-			slog.Warn("incident e-mail was not delivered", "kind", mail.lastError)
+			mail.lastError = MailProblem(err)
+			slog.Warn("incident e-mail was not delivered", "kind", fmt.Sprintf("%T", err), "code", smtpCode(err))
 		} else {
 			mail.sent++
 			mail.lastSentAt = Now()

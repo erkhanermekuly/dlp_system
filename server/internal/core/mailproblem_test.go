@@ -1,4 +1,4 @@
-package incidentdoc
+package core
 
 import (
 	"errors"
@@ -24,12 +24,12 @@ func TestMailProblemNamesTheAnswerOfTheServer(t *testing.T) {
 		{errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority"), "STARTTLS"},
 	}
 	for _, c := range cases {
-		got := mailProblem(c.err)
+		got := MailProblem(c.err)
 		if !strings.Contains(got, c.contains) {
-			t.Errorf("mailProblem(%q) = %q, want it to contain %q", c.err, got, c.contains)
+			t.Errorf("MailProblem(%q) = %q, want it to contain %q", c.err, got, c.contains)
 		}
 		if strings.Contains(got, "@") {
-			t.Errorf("mailProblem(%q) = %q repeats an address of the server's answer", c.err, got)
+			t.Errorf("MailProblem(%q) = %q repeats an address of the server's answer", c.err, got)
 		}
 	}
 }
