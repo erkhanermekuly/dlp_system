@@ -168,6 +168,136 @@
     setTimeout(() => host.remove(), 15000);
   }
 
+  // The window about a refusal as the security officer set it in the console (the agent sends it with the verdict):
+  // title, text and warning in Russian and Kazakh, what was found, where it was sent, when, and the number of the
+  // refusal the person can name to the security officer. Several refused files make one window. An agent that sends
+  // no such settings gets the plain notice.
+  function tellRefusal(verdicts, messages) {
+    const notice = verdicts.map((verdict) => verdict && verdict.notice).find((one) => one && typeof one === 'object');
+    if (!notice) return tell(messages);
+    const text = (value) => (typeof value === 'string' ? value : '');
+    const pair = (ru, kk, glue) => [text(ru).trim(), text(kk).trim()].filter(Boolean).join(glue);
+    const categories = [...new Set(verdicts.flatMap((verdict) => (verdict && verdict.notice && Array.isArray(verdict.notice.categories) ? verdict.notice.categories : [])))];
+    const references = verdicts.map((verdict) => verdict && verdict.notice && text(verdict.notice.reference)).filter(Boolean);
+    const seconds = Math.min(Math.max(Number(notice.seconds) || 15, 3), 120);
+
+    const host = document.createElement('div');
+    host.setAttribute('role', 'alert');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647';
+    // What a screen reader names first: the title and the number of the refusal.
+    host.setAttribute('aria-label', [pair(notice.title_ru, notice.title_kk, ' · '), ...references].filter(Boolean).join(' · '));
+    const root = host.attachShadow({ mode: 'closed' });
+    const style = document.createElement('style');
+    style.textContent = [
+      '.shade{position:fixed;inset:0;background:rgba(17,24,39,.45);display:flex;align-items:center;justify-content:center;font:14px/1.45 "Segoe UI",system-ui,sans-serif}',
+      '.card{width:min(480px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#111827;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.35)}',
+      '.head{display:flex;gap:12px;align-items:center;padding:16px 20px;background:linear-gradient(90deg,#b91c1c,#dc2626);color:#fff;border-radius:12px 12px 0 0}',
+      '.shield{flex:none;width:28px;height:28px}',
+      '.title{font-size:17px;font-weight:700}',
+      '.sub{font-size:12px;opacity:.9}',
+      '.body{padding:16px 20px}',
+      '.text{margin:0 0 2px}',
+      '.muted{color:#4b5563;margin:0 0 12px}',
+      '.detail{color:#374151;font-size:12.5px;margin:0 0 12px;white-space:pre-wrap}',
+      'table{width:100%;border-collapse:collapse;margin-bottom:14px}',
+      'td{padding:7px 0;border-bottom:1px solid #e5e7eb;vertical-align:top;font-size:13px}',
+      'td:first-child{color:#6b7280;width:45%;padding-right:10px}',
+      '.chip{display:inline-block;margin:0 4px 4px 0;padding:1px 9px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-weight:600;font-size:12px}',
+      '.warn{background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 12px;color:#92400e;font-size:12.5px}',
+      '.warn b{display:block;margin-bottom:4px}',
+      '.warn p{margin:0 0 6px}',
+      '.foot{display:flex;align-items:center;justify-content:space-between;padding:12px 20px 8px}',
+      '.brand{font-weight:700;font-size:12px;color:#374151}',
+      'button{all:initial;cursor:pointer;background:#111827;color:#fff;border-radius:8px;padding:9px 18px;font:600 13px "Segoe UI",system-ui,sans-serif}',
+      'button:focus-visible{outline:3px solid #93c5fd}',
+      '.left{font-size:11px;color:#9ca3af;text-align:right;padding:0 20px 12px}',
+    ].join('\n');
+    const make = (tag, className, content) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      if (content !== undefined) element.textContent = content;
+      return element;
+    };
+    const shade = make('div', 'shade');
+    const card = make('div', 'card');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    const head = make('div', 'head');
+    const svg = 'http://www.w3.org/2000/svg';
+    const shield = document.createElementNS(svg, 'svg');
+    shield.setAttribute('viewBox', '0 0 24 24');
+    shield.setAttribute('class', 'shield');
+    for (const [shape, value] of [['path', 'M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3z'], ['path', 'M12 8v5M12 16v.5']]) {
+      const line = document.createElementNS(svg, shape);
+      line.setAttribute('d', value);
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', '#fff');
+      line.setAttribute('stroke-width', '2');
+      shield.append(line);
+    }
+    const titles = make('div');
+    titles.append(make('div', 'title', pair(notice.title_ru, notice.title_kk, ' · ')), make('div', 'sub', 'University DLP — система предотвращения утечек данных'));
+    head.append(shield, titles);
+    const body = make('div', 'body');
+    if (text(notice.text_ru)) body.append(make('p', 'text', text(notice.text_ru)));
+    if (text(notice.text_kk)) body.append(make('p', 'muted', text(notice.text_kk)));
+    if (messages.length) body.append(make('p', 'detail', messages.join('\n')));
+    const table = make('table');
+    const row = (label, value) => {
+      const line = make('tr');
+      const name = make('td', '', label);
+      const cell = make('td');
+      if (value instanceof Node) cell.append(value);
+      else cell.textContent = value;
+      line.append(name, cell);
+      table.append(line);
+    };
+    if (categories.length) {
+      const chips = make('div');
+      for (const category of categories) chips.append(make('span', 'chip', category));
+      row('Категория данных / Дерек санаты', chips);
+    }
+    if (text(notice.service)) row('Сервис / Сервис', text(notice.service));
+    if (text(notice.time)) row('Время / Уақыт', text(notice.time));
+    if (references.length) row('Номер / Нөмір', references.join(', '));
+    if (table.childElementCount) body.append(table);
+    if (text(notice.warning_ru) || text(notice.warning_kk)) {
+      const warn = make('div', 'warn');
+      warn.append(make('b', '', 'Предупреждение / Ескерту'));
+      if (text(notice.warning_ru)) warn.append(make('p', '', text(notice.warning_ru)));
+      if (text(notice.warning_kk)) warn.append(make('p', '', text(notice.warning_kk)));
+      body.append(warn);
+    }
+    const foot = make('div', 'foot');
+    const button = make('button', '', 'Понятно / Түсінікті');
+    foot.append(make('span', 'brand', 'University DLP'), button);
+    const left = make('div', 'left');
+    card.append(head, body, foot, left);
+    shade.append(card);
+    root.append(style, shade);
+    (document.body || document.documentElement).append(host);
+    let remaining = seconds;
+    let timer = 0;
+    const close = () => {
+      clearInterval(timer);
+      host.remove();
+    };
+    const count = () => {
+      left.textContent = 'Закроется через ' + remaining + ' с / ' + remaining + ' с кейін жабылады';
+      if (remaining-- <= 0) close();
+    };
+    timer = setInterval(count, 1000);
+    count();
+    button.addEventListener('click', close);
+    shade.addEventListener('click', (event) => {
+      if (event.target === shade) close();
+    });
+    card.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+    });
+    button.focus({ preventScroll: true });
+  }
+
   window.addEventListener('message', async (event) => {
     const data = event.data;
     if (event.source !== window || !data || data.source !== TAG) return;
@@ -202,21 +332,25 @@
         // nothing here may keep the page from sending its letter
       }
       answer(verdict.allowed !== false);
-      if (verdict.allowed === false) tell([verdict.message || 'Письмо не отправлено: это запрещено политикой защиты данных.']);
+      if (verdict.allowed === false) tellRefusal([verdict], [verdict.message || 'Письмо не отправлено: это запрещено политикой защиты данных.']);
       return;
     }
 
     const refusals = [];
+    const refusedVerdicts = [];
     try {
       for (const file of files) {
         working();
         const verdict = await inspect(file, data.how, working);
-        if (verdict.allowed === false) refusals.push(verdict.message || `Файл «${file.name}» не отправлен: это запрещено политикой защиты данных.`);
+        if (verdict.allowed === false) {
+          refusals.push(verdict.message || `Файл «${file.name}» не отправлен: это запрещено политикой защиты данных.`);
+          refusedVerdicts.push(verdict);
+        }
       }
     } catch {
       // whatever went wrong here must not keep the page from its files
     }
     answer(refusals.length === 0);
-    if (refusals.length) tell(refusals);
+    if (refusals.length) tellRefusal(refusedVerdicts, refusals);
   });
 })();

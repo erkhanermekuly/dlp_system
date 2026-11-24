@@ -287,6 +287,10 @@ impl Agent {
         if let Err(error) = self.policies.save(&self.root.join("policy.bin")) {
             log::warn!("The policies were not cached ({})", error.kind());
         }
+        // The window about a refusal and the watermark, as the console sets them.
+        if let Err(error) = dlp_core::look::apply(&answer, &self.root) {
+            log::warn!("The settings of the notices and the watermark were not kept ({})", error.kind());
+        }
         // Access opened or run out, a rule published or withdrawn: the media connected now are looked at again.
         self.channels.enforce_media();
         // An order that is no longer in the answer stops being recorded; a server without special control sends none.
@@ -500,6 +504,8 @@ pub fn run(stop: StopToken) -> u32 {
         },
     };
 
+    // The texts of the window about a refusal and the watermark kept from the last exchange apply at once.
+    dlp_core::look::load(&root);
     let folders = settings::folders("DLP_WATCH_DIRECTORIES");
     let (channels, inspections) =
         Channels::new(&root, policies.clone(), emit.clone(), analysis.clone(), interception.clone(), who.clone(), hooks.clone(), folders.clone());
@@ -569,6 +575,17 @@ pub fn run(stop: StopToken) -> u32 {
     {
         let (channels, stop) = (channels.clone(), stop.clone());
         start("inspections", Box::new(move || channels.run_inspections(inspections, &stop)));
+    }
+    // The watermark over the screen, while the console asks for it: the service keeps a helper in the session of the
+    // person, an agent started by a person draws in its own session.
+    #[cfg(windows)]
+    {
+        let (root, stop) = (root.clone(), stop.clone());
+        if service {
+            start("watermark", Box::new(move || crate::watermark::supervise(root, &stop)));
+        } else {
+            start("watermark", Box::new(move || crate::watermark::run_here(&root, &stop)));
+        }
     }
     if attributed {
         let (emit, stop) = (emit.clone(), stop.clone());

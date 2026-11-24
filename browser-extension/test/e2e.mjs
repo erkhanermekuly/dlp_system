@@ -278,10 +278,17 @@ try {
   const got = () => page.evaluate(() => window.got.splice(0));
   const refusedNotice = async () => (await page.locator('[role=alert]').count()) > 0;
   const clearNotices = () => page.evaluate(() => document.querySelectorAll('[role=alert]').forEach((e) => e.remove()));
+  let windowChecked = false;
   const expectRefused = async (what) => {
     await sleep(3500);
     const received = await got();
     check(received.length === 0 && (await refusedNotice()), `${what}: refused, the page received nothing and the person was told`);
+    if (!windowChecked && (await refusedNotice())) {
+      // The window the console sets (here the texts of an installation that set none), with the number of the refusal.
+      windowChecked = true;
+      const label = (await page.locator('[role=alert]').first().getAttribute('aria-label')) ?? '';
+      check(label.startsWith('Действие заблокировано · Әрекет бұғатталды') && /DLP-[0-9A-F]{8}/.test(label), `the window about the refusal is in Russian and Kazakh and names its number (${label})`);
+    }
     await clearNotices();
   };
   const expectPassed = async (what, via, name) => {

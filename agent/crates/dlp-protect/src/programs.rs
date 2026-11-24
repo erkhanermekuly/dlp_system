@@ -41,8 +41,8 @@ pub struct Application {
     companies: &'static [&'static str],
     /// The package names of its Store editions (the folder under `WindowsApps` up to the first «_»), in lower case.
     packages: &'static [&'static str],
-    /// For the application of an AI service: the site of that service («chatgpt.com»). What is pasted into the
-    /// application is decided by the rules of the channel «web» for that site (`dlp-clip`). Empty for a messenger.
+    /// The site of the service («chatgpt.com», «web.telegram.org»): what is pasted into the desktop application is
+    /// decided by the rules of the channel «web» for that site (`dlp-clip`), as if it were pasted into the site.
     pub site: &'static str,
 }
 
@@ -56,7 +56,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["telegram desktop", "telegram"],
         companies: &["telegram"],
         packages: &["telegrammessengerllp.telegramdesktop", "38833ff26ba1d.unigrampreview"],
-        site: "",
+        site: "web.telegram.org",
     },
     Application {
         id: "whatsapp",
@@ -65,7 +65,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["whatsapp"],
         companies: &["whatsapp", "meta platforms", "facebook"],
         packages: &["5319275a.whatsappdesktop", "5319275a.whatsappbeta"],
-        site: "",
+        site: "web.whatsapp.com",
     },
     Application {
         id: "viber",
@@ -74,7 +74,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["viber"],
         companies: &["viber", "rakuten"],
         packages: &["2414fc7a.viber"],
-        site: "",
+        site: "viber.com",
     },
     Application {
         id: "signal",
@@ -83,7 +83,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["signal"],
         companies: &["signal messenger", "signal technology", "open whisper"],
         packages: &[],
-        site: "",
+        site: "signal.org",
     },
     Application {
         id: "discord",
@@ -92,7 +92,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["discord", "discord ptb", "discord canary"],
         companies: &["discord"],
         packages: &[],
-        site: "",
+        site: "discord.com",
     },
     Application {
         id: "skype",
@@ -101,7 +101,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["skype"],
         companies: &["skype", "microsoft"],
         packages: &["microsoft.skypeapp"],
-        site: "",
+        site: "web.skype.com",
     },
     Application {
         id: "wechat",
@@ -110,7 +110,7 @@ pub const CATALOGUE: &[Application] = &[
         products: &["wechat", "weixin", "微信"],
         companies: &["tencent"],
         packages: &["tencentwechatlimited.forwindows10", "tencentwechatlimited.wechatuwp"],
-        site: "",
+        site: "web.wechat.com",
     },
     // Applications of AI services. What their executables say about themselves was read from the applications
     // installed on a computer of the university (Codex 26.1111, Copilot) or is what their publishers name them.
@@ -794,10 +794,9 @@ mod tests {
         // Another product of the same company is not the assistant.
         let office = Process { product: "Microsoft Office".into(), company: "Microsoft Corporation".into(), original: "winword.exe".into(), ..process(1, "winword.exe") };
         assert_eq!(found(&office), None);
-        // A messenger has no site; every AI application has one.
-        assert_eq!(found(&process(1, "Telegram.exe")), Some(("telegram", "")));
-        let with_site: Vec<&str> = CATALOGUE.iter().filter(|application| !application.site.is_empty()).map(|application| application.id).collect();
-        assert_eq!(with_site, ["codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"]);
+        // Every application of the catalogue has the site of its service: what is pasted into it is judged by its rules.
+        assert_eq!(found(&process(1, "Telegram.exe")), Some(("telegram", "web.telegram.org")));
+        assert!(CATALOGUE.iter().all(|application| !application.site.is_empty()));
     }
 
     #[cfg(windows)]

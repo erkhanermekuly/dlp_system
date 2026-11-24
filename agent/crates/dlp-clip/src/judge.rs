@@ -69,7 +69,7 @@ impl ContentJudge {
 }
 
 fn allowed() -> Answer {
-    Answer { allowed: true, status: "clean".to_string(), findings: Vec::new(), policies: Vec::new(), message: String::new() }
+    Answer { allowed: true, status: "clean".to_string(), ..Answer::default() }
 }
 
 /// A file of a copy, as the watch can take it.

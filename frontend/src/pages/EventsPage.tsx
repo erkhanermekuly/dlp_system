@@ -159,7 +159,7 @@ export function EventsPage() {
         lead={<QuickFilters label={tr("Канал")} value={channel} onChange={setChannel} options={[{ value: '', label: tr("Все"), count: channel ? undefined : list.data?.total }, ...channelFilters]} />}
         actions={
           <Filters>
-            <Search placeholder={tr("Компьютер, пользователь или тип")} value={search} onChange={setSearch} />
+            <Search placeholder={tr("Компьютер, пользователь, тип или номер DLP-…")} value={search} onChange={setSearch} />
             <Search label={tr("Пользователь")} placeholder={tr("Пользователь (учётная запись)")} value={person} onChange={setPerson} />
             <Search label={tr("Хеш файла")} placeholder={tr("Хеш файла SHA-256")} value={hashText} onChange={setHashText} />
             <FilterSelect aria-label={tr("Политика")} value={policy} onChange={(_, data) => setPolicy(data.value)}>

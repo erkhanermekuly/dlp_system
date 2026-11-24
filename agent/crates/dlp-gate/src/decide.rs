@@ -88,7 +88,7 @@ const UNREAD_REASONS: [(&str, &str); 13] = [
 ];
 
 /// What the gate answers the extension about a file or a letter.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answer {
     /// False: the extension never hands the file to the page, the letter does not leave the browser.
     pub allowed: bool,
@@ -100,17 +100,44 @@ pub struct Answer {
     pub policies: Vec<String>,
     /// What the person is told when the answer is a refusal.
     pub message: String,
+    /// The number of the refusal, in its event too («reference»): the person names it to the security officer.
+    pub reference: String,
+    /// Where it was sent: the site, or the desktop application.
+    pub service: String,
 }
 
 impl Answer {
     fn passed(status: &str, findings: Vec<String>) -> Answer {
-        Answer { allowed: true, status: status.to_string(), findings, policies: Vec::new(), message: String::new() }
+        Answer { allowed: true, status: status.to_string(), findings, ..Answer::default() }
     }
 
-    /// The answer as the extension reads it.
+    /// The answer as the extension reads it. A refusal carries the window the console set (texts in Russian and
+    /// Kazakh, how long it stays) with what was found, where it was sent, when, and its number.
     pub fn to_json(&self) -> Value {
-        json!({"allowed": self.allowed, "status": self.status, "findings": self.findings, "policies": self.policies, "message": self.message})
+        let mut answer = json!({"allowed": self.allowed, "status": self.status, "findings": self.findings, "policies": self.policies, "message": self.message});
+        if !self.allowed {
+            let look = dlp_core::look::current().notice;
+            answer["notice"] = json!({
+                "title_ru": look.title_ru, "title_kk": look.title_kk, "text_ru": look.text_ru, "text_kk": look.text_kk,
+                "warning_ru": look.warning_ru, "warning_kk": look.warning_kk, "seconds": look.seconds,
+                "categories": self.findings, "service": self.service, "reference": self.reference, "time": local_moment(),
+            });
+        }
+        answer
     }
+}
+
+/// The number of a refusal: «DLP-» and eight letters and digits.
+pub fn new_reference() -> String {
+    format!("DLP-{}", uuid::Uuid::new_v4().simple().to_string()[..8].to_ascii_uppercase())
+}
+
+/// The moment of this computer as a person reads it: «24.11.2026, 15:58:33».
+fn local_moment() -> String {
+    let now = dlp_core::clock::now();
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    let local = now.to_offset(offset);
+    format!("{:02}.{:02}.{}, {:02}:{:02}:{:02}", local.day(), u8::from(local.month()), local.year(), local.hour(), local.minute(), local.second())
 }
 
 /// A file a page received and is about to send.
@@ -223,6 +250,7 @@ impl Decider {
 
     /// Decides a file by what its inspection found, under the rules of the channel «web» in force.
     fn decide_inspection(&self, upload: &Upload, web: &[&Value], mut inspection: Inspection) -> Answer {
+        let reference = new_reference();
         let mut inspected = inspection.inspected();
         let mut status = if inspection.status.is_empty() { "not_inspected".to_string() } else { inspection.status.clone() };
         let mut reason = inspection.reason.clone();
@@ -271,6 +299,9 @@ impl Decider {
             details.insert("classifications".into(), Inspection::classifications(&counts));
             details.insert("key_containers".into(), key_containers.into());
             details.insert("local_rule_matches".into(), references(&local).into());
+            if !blocking.is_empty() {
+                details.insert("reference".into(), reference.clone().into());
+            }
             details.insert("enforcement_status".into(), if blocking.is_empty() { "audit" } else { "blocked" }.into());
             details.insert("enforcement_mechanism".into(), mechanism(upload.application).into());
             details.insert("blocked_by".into(), references(&blocking).into());
@@ -306,7 +337,8 @@ impl Decider {
                 &[upload.filename, policy, &what],
             ),
         };
-        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message }
+        let service = upload.application.map_or_else(|| upload.site.to_string(), |application| application.name.to_string());
+        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service }
     }
 
     /// Decides a letter: its subject and text — as the person wrote it and as the HTML of the letter shows it —
@@ -318,6 +350,7 @@ impl Decider {
         if web.is_empty() {
             return Answer::passed("off", Vec::new());
         }
+        let reference = new_reference();
         // A letter longer than the detectors take is read by its beginning. The plain text and the HTML of one
         // letter say the same twice: a finding is counted once, by the larger count.
         let plain = format!("{}\n{}\n{}", letter.subject, letter.text, letter.quoted_text);
@@ -371,6 +404,9 @@ impl Decider {
                 "enforcement_mechanism": mechanism(letter.application),
                 "blocked_by": references(&blocking),
             });
+            if !blocking.is_empty() {
+                details["reference"] = reference.clone().into();
+            }
             if let Value::Object(fields) = &mut details {
                 name_application(fields, letter.application);
             }
@@ -386,7 +422,7 @@ impl Decider {
                 "Содержимое буфера обмена убрано: передавать его в «{0}» запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
                 &[application.name, json::text(first, "name"), &what],
             );
-            return Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message };
+            return Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service: application.name.to_string() };
         }
         let named = match letter.how {
             "paste" => texts::say("Вставленное содержимое", &[]),
@@ -403,6 +439,8 @@ impl Decider {
                 "{0} не отправлено: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
                 &[&named, json::text(first, "name"), &what],
             ),
+            reference,
+            service: letter.site.to_string(),
         }
     }
 }

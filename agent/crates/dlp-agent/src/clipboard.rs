@@ -31,8 +31,16 @@ pub fn enabled() -> bool {
 /// Tells the person that something was taken off the clipboard, and that it is there again elsewhere. Always
 /// told: a paste that silently does nothing would look like a fault of the computer.
 pub fn tell(message: &str) {
-    let text = format!("{message}{}", texts::say(" В других программах это содержимое снова будет в буфере обмена.", &[]));
-    notice::tell(NOTICE_TITLE, &text, 60);
+    // The title and the warning the security officer set in the console, in Russian and Kazakh.
+    let look = dlp_core::look::load(&fsx::data_root()).notice;
+    let warning = [look.warning_ru.as_str(), look.warning_kk.as_str()].iter().filter(|line| !line.trim().is_empty()).copied().collect::<Vec<_>>().join("\n");
+    let text = format!("{message}{}{}", texts::say(" В других программах это содержимое снова будет в буфере обмена.", &[]), if warning.is_empty() { String::new() } else { format!("\n\n{warning}") });
+    let title = match (look.title_ru.trim(), look.title_kk.trim()) {
+        ("", "") => NOTICE_TITLE.to_string(),
+        (ru, "") => format!("{NOTICE_TITLE}: {ru}"),
+        (ru, kk) => format!("{NOTICE_TITLE}: {ru} · {kk}"),
+    };
+    notice::tell(&title, &text, 60);
 }
 
 /// An agent started by a person: the clipboard of its own session, until the agent stops.

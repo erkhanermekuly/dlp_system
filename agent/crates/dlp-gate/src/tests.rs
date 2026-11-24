@@ -185,6 +185,15 @@ impl Stand {
     }
 }
 
+/// A refusal without its window, and the window: the window carries the number of the refusal and its moment.
+fn split_notice(mut answer: Value) -> (Value, Value) {
+    let notice = answer.as_object_mut().and_then(|answer| answer.remove("notice")).expect("a refusal carries its window");
+    let reference = notice["reference"].as_str().unwrap_or_default();
+    assert!(reference.starts_with("DLP-") && reference.len() == 12, "{reference}");
+    assert!(!notice["time"].as_str().unwrap_or_default().is_empty(), "{notice}");
+    (answer, notice)
+}
+
 impl Drop for Stand {
     fn drop(&mut self) {
         self.stop.stop();
@@ -239,7 +248,13 @@ fn without_a_policy_for_the_browser_nothing_is_inspected_and_nothing_is_held() {
 fn a_file_with_an_iin_is_refused_over_the_loopback_gate_and_a_clean_one_passes() {
     let stand = Stand::new(vec![iin_rule()]);
     let content = format!("Ведомость. Студент, ИИН {IIN}");
-    let refused = stand.upload("ведомость.txt", "Web.WhatsApp.com", content.as_bytes(), &[("X-DLP-How", "drop")]);
+    let (refused, notice) = split_notice(stand.upload("ведомость.txt", "Web.WhatsApp.com", content.as_bytes(), &[("X-DLP-How", "drop")]));
+    // The window the extension shows: the texts the console set (here those of an installation that set none),
+    // what was found and where it was going.
+    assert_eq!(
+        (notice["title_ru"].clone(), notice["title_kk"].clone(), notice["categories"].clone(), notice["service"].clone(), notice["seconds"].clone()),
+        (json!("Действие заблокировано"), json!("Әрекет бұғатталды"), json!(["ИИН"]), json!("web.whatsapp.com"), json!(15))
+    );
     assert_eq!(
         refused,
         json!({
@@ -261,6 +276,8 @@ fn a_file_with_an_iin_is_refused_over_the_loopback_gate_and_a_clean_one_passes()
     let mut details = details.clone();
     let hash = details.as_object_mut().unwrap().remove("sha256");
     assert_eq!(hash.as_ref().and_then(Value::as_str).map(str::len), Some(64), "the event names the file by its hash");
+    // The number the person was shown is the number of the event.
+    assert_eq!(details.as_object_mut().unwrap().remove("reference"), Some(notice["reference"].clone()));
     assert_eq!(
         details,
         json!({
@@ -362,6 +379,8 @@ fn a_letter_with_an_iin_is_refused_also_when_it_only_forwards_one_and_a_clean_le
         "recipients": ["Someone@Gmail.com", "someone@gmail.com", "", 7], "site": "Mail.Kaztbu.edu.kz",
     }));
     assert_eq!(status, 200);
+    let (refused, notice) = split_notice(refused);
+    assert_eq!((notice["categories"].clone(), notice["service"].clone()), (json!(["ИИН"]), json!("mail.kaztbu.edu.kz")));
     assert_eq!(
         refused,
         json!({
@@ -380,8 +399,10 @@ fn a_letter_with_an_iin_is_refused_also_when_it_only_forwards_one_and_a_clean_le
     assert_eq!(events.iter().map(|event| event.0.as_str()).collect::<Vec<_>>(), ["web.message"; 3]);
     let (_, details, priority) = &events[0];
     assert_eq!(*priority, Some(2));
+    let mut details = details.clone();
+    assert_eq!(details.as_object_mut().unwrap().remove("reference"), Some(notice["reference"].clone()));
     assert_eq!(
-        *details,
+        details,
         json!({
             "subject": "Список", "domain": "mail.kaztbu.edu.kz", "how": "send",
             "recipients": ["someone@gmail.com"], "recipients_count": 1, "recipients_truncated": false, "forwarded": false,

@@ -7,6 +7,7 @@
 |---|---|---|
 | Сайт в Chrome или Edge (chatgpt.com, claude.ai, gemini.google.com…) | Расширение University DLP вместе с агентом, см. [browser-extension.md](browser-extension.md) | Вставленный текст, набранное сообщение перед отправкой, файлы |
 | Настольное приложение (ChatGPT, Codex, Claude, Microsoft Copilot, Perplexity, DeepSeek) | Агент 0.9.3 и новее: контроль буфера обмена | Текст, скопированные файлы и снимки экрана, которые человек собирается вставить |
+| Настольный мессенджер (Telegram, WhatsApp, Viber, Signal, Discord, Skype, WeChat) | Агент 0.9.5 и новее: тот же контроль буфера обмена | То же; решают политики веб-версии мессенджера (`web.telegram.org`, `web.whatsapp.com`…) |
 
 Правило для сайта действует и на приложение этого сервиса: политика с сайтами «Категория: ИИ-сервисы» или с доменом
 `chatgpt.com` останавливает и вставку на сайте, и вставку в приложение ChatGPT. Политика без сайтов (все сайты)
@@ -61,6 +62,16 @@
 | `copilot` | Microsoft Copilot | copilot.microsoft.com |
 | `perplexity` | Perplexity | perplexity.ai |
 | `deepseek` | DeepSeek | chat.deepseek.com |
+| `telegram` | Telegram | web.telegram.org |
+| `whatsapp` | WhatsApp | web.whatsapp.com |
+| `viber` | Viber | viber.com |
+| `signal` | Signal | signal.org |
+| `discord` | Discord | discord.com |
+| `skype` | Skype | web.skype.com |
+| `wechat` | WeChat | web.wechat.com |
+
+Мессенджеры (агент 0.9.5) проверяются так же, как ИИ-приложения: что нельзя отправить в веб-версию мессенджера,
+нельзя и вставить в его настольное приложение.
 
 Приложение узнаётся не только по имени файла: по названию продукта и издателя в исполняемом файле и по пакету
 Microsoft Store, так что переименование не помогает. Другую программу добавляет настройка агента (реестр, групповая

@@ -34,6 +34,7 @@ mod settings;
 #[cfg(test)]
 mod testing;
 mod volumes;
+mod watermark;
 mod worker;
 
 use std::path::Path;
@@ -219,6 +220,11 @@ fn main() {
         },
         Some(dlp_clip::HELPER_ARGUMENT) => match second.and_then(|process| process.parse::<u32>().ok()) {
             Some(agent) => clipboard::helper(agent),
+            None => 2,
+        },
+        #[cfg(windows)]
+        Some(watermark::HELPER_ARGUMENT) => match second.and_then(|process| process.parse::<u32>().ok()) {
+            Some(agent) => watermark::helper(agent),
             None => 2,
         },
         Some("--ai-applications") => clipboard::show(),

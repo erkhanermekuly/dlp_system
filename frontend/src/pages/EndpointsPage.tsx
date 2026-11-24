@@ -14,6 +14,7 @@ import {
 } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { AgentSettings, AgentUpdates, EnforcementTests } from '../modules/agent';
+import { LookSettings } from '../modules/look';
 import { DirectoryTab } from '../modules/directory';
 import { LicenseTab } from '../modules/license';
 import {
@@ -465,12 +466,14 @@ export function EndpointsPage() {
         <Tab value="tests">{tr("Испытания запрета USB")}</Tab>
         <Tab value="directory">{tr("Каталог AD")}</Tab>
         {can('settings') && <Tab value="agent">{tr("Настройки агента")}</Tab>}
+        {can('settings') && <Tab value="look">{tr("Уведомления и водяной знак")}</Tab>}
         <Tab value="license">{tr("Лицензия")}</Tab>
       </TabList>
       {tab === 'updates' && <AgentUpdates />}
       {tab === 'tests' && <EnforcementTests />}
       {tab === 'directory' && <DirectoryTab />}
       {tab === 'agent' && <AgentSettings />}
+      {tab === 'look' && <LookSettings />}
       {tab === 'license' && <LicenseTab />}
       {tab === 'devices' && <ErrorBar message={list.error} onRetry={list.reload} />}
       {tab === 'devices' && (

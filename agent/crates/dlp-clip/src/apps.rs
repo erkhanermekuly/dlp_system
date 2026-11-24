@@ -1,5 +1,5 @@
-//! Which program stands in front of the person: the desktop application of an AI service, a passing window of
-//! Windows, or anything else.
+//! Which program stands in front of the person: the desktop application of an AI service or of a messenger, a
+//! passing window of Windows, or anything else.
 //!
 //! The applications are those of the catalogue of programs (`dlp_protect::programs::CATALOGUE`) that name the
 //! site of their service: one table for the control of programs and for this watch. An installation may name
@@ -11,7 +11,7 @@ use dlp_protect::programs::{self, Process};
 /// The setting that names further programs: «program.exe=site», split by semicolons.
 pub const PROGRAMS_SWITCH: &str = "DLP_AI_PROGRAMS";
 
-/// The desktop application of an AI service.
+/// The desktop application of an AI service or of a messenger (Telegram, WhatsApp, Viber…).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Application {
     /// The identifier of the catalogue («chatgpt»), or the executable an installation named («cursor.exe»).
@@ -25,7 +25,7 @@ pub struct Application {
 /// What stands in front of the person.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Front {
-    /// The application of an AI service: what lies on the clipboard is judged for it.
+    /// The application of an AI service or of a messenger: what lies on the clipboard is judged for it.
     Ai(Application),
     /// A window of Windows itself that comes and goes while the person stays where they were — the history of
     /// the clipboard, the panel of emoji, the screen clipping, a notice — or nothing that can be told. Nothing
@@ -118,7 +118,7 @@ pub fn classify(process: Option<&Process>, extras: &Extras) -> Front {
     Front::Other
 }
 
-/// The AI applications of the catalogue: identifier, name, site.
+/// The watched applications of the catalogue (AI services and messengers): identifier, name, site.
 pub fn catalogue() -> Vec<Application> {
     programs::CATALOGUE
         .iter()
@@ -142,15 +142,16 @@ mod tests {
         assert_eq!(classify(Some(&process("ChatGPT.exe")), &none), Front::Ai(chatgpt));
         let copilot = Process { product: "Copilot".into(), company: "Microsoft Corporation".into(), ..process("renamed.exe") };
         assert!(matches!(classify(Some(&copilot), &none), Front::Ai(application) if application.id == "copilot" && application.site == "copilot.microsoft.com"));
-        // A messenger of the catalogue has no site: it is not watched here.
-        assert_eq!(classify(Some(&process("Telegram.exe")), &none), Front::Other);
+        // A messenger is watched as the web version of its service: what may not reach web.telegram.org may not be
+        // pasted into Telegram either.
+        assert!(matches!(classify(Some(&process("Telegram.exe")), &none), Front::Ai(application) if application.id == "telegram" && application.site == "web.telegram.org"));
         assert_eq!(classify(Some(&process("WINWORD.EXE")), &none), Front::Other);
         assert_eq!(classify(Some(&process("explorer.exe")), &none), Front::Other);
         // The history of the clipboard, a notice of the agent, a process that cannot be looked at.
         assert_eq!(classify(Some(&process("TextInputHost.exe")), &none), Front::Passing);
         assert_eq!(classify(Some(&process("csrss.exe")), &none), Front::Passing);
         assert_eq!(classify(None, &none), Front::Passing);
-        assert_eq!(catalogue().iter().map(|application| application.id.as_str()).collect::<Vec<_>>(), ["codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"]);
+        assert_eq!(catalogue().iter().map(|application| application.id.as_str()).collect::<Vec<_>>(), ["telegram", "whatsapp", "viber", "signal", "discord", "skype", "wechat", "codex", "chatgpt", "claude", "copilot", "perplexity", "deepseek"]);
     }
 
     #[test]

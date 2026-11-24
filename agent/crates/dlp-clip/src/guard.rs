@@ -331,6 +331,7 @@ pub(crate) mod tests {
                 findings: Vec::new(),
                 policies: Vec::new(),
                 message: if refused { format!("убрано для {}", application.name) } else { String::new() },
+                ..Answer::default()
             }
         }
     }
@@ -628,7 +629,7 @@ pub(crate) mod tests {
             }
             fn judge(&self, _clip: &Clip, _application: &Application) -> Answer {
                 self.0.borrow_mut().busy = true;
-                Answer { allowed: true, status: "clean".into(), findings: Vec::new(), policies: Vec::new(), message: String::new() }
+                Answer { allowed: true, status: "clean".into(), ..Answer::default() }
             }
         }
         let stage = Rc::new(RefCell::new(Stage::default()));

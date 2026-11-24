@@ -1,9 +1,14 @@
 package core
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// refusalNumber is the number of a refusal the person at the computer was shown («DLP-3F9A21C4»); the agent puts it
+// into the details of the event as «reference».
+var refusalNumber = regexp.MustCompile(`^(?i)DLP-[0-9A-F]{8}$`)
 
 // SQLEvents is the event store in the database of the server (SQLite locally, PostgreSQL in the network
 // installation, where the table is partitioned by month: DT-01). This file is the only place that knows the table.
@@ -123,7 +128,10 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		list, values := In(q.Endpoints)
 		add("endpoint_id IN ("+list+")", values...)
 	}
-	if q.Text != "" {
+	if number := strings.TrimSpace(q.Text); refusalNumber.MatchString(number) {
+		// The person names the number of the window to the security officer: the event it stands in.
+		add("upper(CAST(details AS TEXT)) LIKE ? ESCAPE '!'", "%"+likeEscape(strings.ToUpper(number))+"%")
+	} else if q.Text != "" {
 		var values []any
 		parts := []string{Like("username", q.Text, &values), Like("event_type", q.Text, &values)}
 		if len(q.TextEndpoints) > 0 {
