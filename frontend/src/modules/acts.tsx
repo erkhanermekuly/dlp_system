@@ -319,8 +319,11 @@ function OfficerMail() {
     if (!saved.data) return;
     const own = String(saved.data.from || saved.data.username || '');
     const others = ((saved.data.recipients ?? []) as string[]).filter((address) => address.toLowerCase() !== own.toLowerCase());
+    // An address kept without a server (an earlier save, or the address only) gets the server of its domain at once.
+    const server = !String(saved.data.host ?? '').trim() && own ? serverOf(own) : null;
     setForm({
       ...saved.data,
+      ...(server ?? {}),
       address: own,
       login: saved.data.username && saved.data.username !== own ? saved.data.username : '',
       others: others.join('\n'),
@@ -338,8 +341,10 @@ function OfficerMail() {
     });
   const save = async () => {
     const address = String(form.address ?? '').trim();
+    // The address decides the server unless one was set by hand: a mailbox is never saved without its server.
+    const host = String(form.host ?? '').trim() || serverOf(address).host;
     const body = {
-      host: String(form.host ?? '').trim(),
+      host,
       port: Number(form.port) || 587,
       from: address,
       username: String(form.login ?? '').trim() || address,

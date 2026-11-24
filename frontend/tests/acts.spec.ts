@@ -15,9 +15,13 @@ test('acts: an incident gets its official act, the journal lists it and checks a
 
   // The security officer sets up their own mail: the server follows the address; here it is pointed at a port nobody
   // listens on, so that no letter of the check ever reaches a real mail server.
+  // An address kept without its server (as an earlier save could leave it) shows the server of its domain at once.
+  expect((await page.request.put('/api/v1/settings/mail-server', { data: { host: '', port: 587, from: 'ib.officer@kaztbu.edu.kz', starttls: true, recipients: [], minimum_severity: 'high' } })).ok()).toBe(true);
   await open(page, 'Акты об инцидентах');
   await page.getByRole('button', { name: 'Настроить почту' }).click();
   const mail = page.locator('section.dlp-panel').filter({ hasText: 'Почта специалиста ИБ' });
+  await expect(mail.getByLabel('Ваша почта')).toHaveValue('ib.officer@kaztbu.edu.kz');
+  await expect(mail.getByText('Почтовый сервер: mail.kaztbu.edu.kz, порт 587')).toBeVisible();
   await mail.getByLabel('Ваша почта').fill('ib.officer@kaztbu.edu.kz');
   await expect(mail.getByText('Почтовый сервер: mail.kaztbu.edu.kz, порт 587')).toBeVisible();
   await mail.getByLabel('Пароль от почты').fill('Officer-Mail-1');
