@@ -13,26 +13,42 @@
   if (window[KEY]) return;
   window[KEY] = true;
 
-  const waiting = new Map(); // request id -> resolve
+  // How long the bridge may stay silent before the letter goes without an answer: while the agent reads it (and
+  // while it waits its turn behind files being read) the bridge says so every few seconds.
+  const SILENCE = 20000;
+  const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
   let counter = 0;
 
   window.addEventListener('message', (event) => {
     const data = event.data;
-    if (event.source !== window || !data || data.source !== TAG || data.kind !== 'letter-verdict') return;
-    const resolve = waiting.get(data.id);
-    if (!resolve) return;
+    if (event.source !== window || !data || data.source !== TAG) return;
+    const entry = waiting.get(data.id);
+    if (!entry) return;
+    if (data.kind === 'progress') {
+      entry.heard = Date.now();
+      return;
+    }
+    if (data.kind !== 'letter-verdict') return;
     waiting.delete(data.id);
-    resolve(data.allowed !== false);
+    entry.resolve(data.allowed !== false);
   });
 
-  // Ask the agent (through bridge.js) about a letter. Returns true (send it) if nothing holds it — the agent takes at
-  // most a few seconds, and the page is never held for ever.
+  // Ask the agent (through bridge.js) about a letter. Returns true (send it) only when no extension answers at all —
+  // it was removed while the page stayed open; the page is never held for ever.
   function ask(letter) {
     return new Promise((resolve) => {
       const id = `${++counter}:${Math.random().toString(36).slice(2)}`;
-      waiting.set(id, resolve);
+      const entry = { resolve, heard: Date.now() };
+      waiting.set(id, entry);
       window.postMessage({ source: TAG, kind: 'inspect-letter', id, letter }, '*');
-      setTimeout(() => waiting.delete(id) && resolve(true), 20000);
+      const wait = () => {
+        if (!waiting.has(id)) return;
+        const quiet = Date.now() - entry.heard;
+        if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
+        waiting.delete(id);
+        resolve(true);
+      };
+      setTimeout(wait, SILENCE);
     });
   }
 

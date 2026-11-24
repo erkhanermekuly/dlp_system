@@ -72,18 +72,49 @@ fn allowed() -> Answer {
     Answer { allowed: true, status: "clean".to_string(), findings: Vec::new(), policies: Vec::new(), message: String::new() }
 }
 
+/// A file of a copy, as the watch can take it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Copied {
+    /// A file there is to read.
+    File(PathBuf),
+    /// A file or a folder the watch cannot open, and why («access_denied», «unreadable»): a drive mapped for the
+    /// person only, a share closed to the system the helper of the service runs as, a file gone since it was
+    /// copied. It is not read, so it is no clean file: the rules on content not inspected decide it.
+    Unread(PathBuf, &'static str),
+}
+
+/// The name of a copied file, as the person sees it in Explorer.
+fn name_of(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// Why a file cannot be opened, as the content module names it.
+fn unread_reason(error: &std::io::Error) -> &'static str {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        "access_denied"
+    } else {
+        "unreadable"
+    }
+}
+
 /// The files of a copy: those named, and those inside the folders named — bounded in number and in depth, and
-/// never through a link to somewhere else.
-pub fn files_of(copied: &[PathBuf]) -> Vec<PathBuf> {
-    fn walk(path: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+/// never through a link to somewhere else — with those that cannot even be opened.
+pub fn files_of(copied: &[PathBuf]) -> Vec<Copied> {
+    fn walk(path: &Path, depth: usize, found: &mut Vec<Copied>) {
         if found.len() >= MAX_FILES {
             return;
         }
-        let Ok(about) = std::fs::symlink_metadata(path) else { return };
+        let about = match std::fs::symlink_metadata(path) {
+            Ok(about) => about,
+            Err(error) => return found.push(Copied::Unread(path.to_path_buf(), unread_reason(&error))),
+        };
         if about.is_file() {
-            found.push(path.to_path_buf());
+            found.push(Copied::File(path.to_path_buf()));
         } else if about.is_dir() && depth < MAX_DEPTH {
-            let Ok(entries) = std::fs::read_dir(path) else { return };
+            let entries = match std::fs::read_dir(path) {
+                Ok(entries) => entries,
+                Err(error) => return found.push(Copied::Unread(path.to_path_buf(), unread_reason(&error))),
+            };
             let mut inside: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
             inside.sort();
             for entry in inside {
@@ -139,12 +170,18 @@ impl Judge for ContentJudge {
                 return answer;
             }
         }
-        for file in files_of(&clip.files) {
+        for copied in files_of(&clip.files) {
             if self.stop.stopped() {
                 break;
             }
-            let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            let answer = self.file(&file, &name, "clipboard", application);
+            let answer = match &copied {
+                Copied::File(file) => self.file(file, &name_of(file), "clipboard", application),
+                Copied::Unread(file, reason) => {
+                    let name = name_of(file);
+                    let upload = Upload { file, filename: &name, site: &application.site, how: "clipboard", size: 0, truncated: false, application: Some(desktop) };
+                    self.decider.decide_unread(&upload, reason)
+                }
+            };
             if !answer.allowed {
                 return answer;
             }
@@ -310,15 +347,54 @@ mod tests {
         assert_eq!(details["sha256"].as_str().map(str::len), Some(64));
 
         // The files of a copy: in order, folders followed, bounded.
-        let listed: Vec<String> = files_of(std::slice::from_ref(&folder)).iter().map(|file| file.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let listed: Vec<String> = files_of(std::slice::from_ref(&folder))
+            .iter()
+            .map(|copied| match copied {
+                Copied::File(file) => name_of(file),
+                Copied::Unread(file, reason) => panic!("{file:?} could not be opened ({reason})"),
+            })
+            .collect();
         assert_eq!(listed, ["список.txt", "меню.txt"]);
-        assert!(files_of(&[stand.root.join("нет такого")]).is_empty());
+        // What cannot be opened is no file to read, and is said to be so.
+        assert_eq!(files_of(&[stand.root.join("нет такого")]), [Copied::Unread(stand.root.join("нет такого"), "unreadable")]);
         let many = stand.root.join("много");
         std::fs::create_dir_all(&many).unwrap();
         for number in 0..MAX_FILES + 20 {
             std::fs::write(many.join(format!("{number:04}.txt")), "x").unwrap();
         }
         assert_eq!(files_of(&[many]).len(), MAX_FILES);
+    }
+
+    /// Under the service the helper runs as the system in the session of the person: a drive mapped for the person
+    /// (H:) or a share closed to the system cannot be opened there. Such a file was not read, so it is never let
+    /// through as a clean one: the rules on content not inspected decide it, and the server is told.
+    #[test]
+    fn a_copied_file_the_watch_cannot_open_is_judged_as_not_read() {
+        let stand = Stand::new("");
+        let unread = json!({"id": "w-unread", "name": "Непроверенное в ИИ", "version": 2, "channel": "web", "mode": "block", "condition": "uninspected", "value": "",
+            "inspect_content": true, "site_domains": ["chatgpt.com"]});
+        stand.policies.set(vec![ai_rule("block"), unread]);
+        let clean = stand.root.join("план.txt");
+        std::fs::write(&clean, "План занятия").unwrap();
+        let mapped = stand.root.join("диск H").join("ведомость.xlsx");
+        let answer = stand.judge.judge(&Clip { files: vec![clean.clone(), mapped.clone()], ..Clip::default() }, &chatgpt());
+        assert!(!answer.allowed, "a copied file that could not be opened was let through");
+        assert_eq!(
+            answer.message,
+            "Файл «ведомость.xlsx» убран из буфера обмена: передавать его в «ChatGPT» запрещено политикой «Непроверенное в ИИ». Содержимое не проверено: файл не удалось открыть. Обратитесь в службу информационной безопасности."
+        );
+        let events = stand.events();
+        assert_eq!(events.len(), 1, "the clean file concerns no rule");
+        let (kind, details) = &events[0];
+        assert_eq!(kind, "web.upload");
+        assert_eq!((details["filename"].as_str(), details["inspection_status"].as_str(), details["reason"].as_str()), (Some("ведомость.xlsx"), Some("not_inspected"), Some("unreadable")));
+        assert_eq!((details["how"].as_str(), details["application"].as_str(), details["enforcement_status"].as_str()), (Some("clipboard"), Some("chatgpt"), Some("blocked")));
+        assert_eq!(details["blocked_by"], json!([{"policy_id": "w-unread", "version": 2}]));
+        // Without a rule on content not inspected the copy may be pasted; the server still learns it was not read.
+        stand.policies.set(vec![ai_rule("block")]);
+        assert!(stand.judge.judge(&Clip { files: vec![mapped], ..Clip::default() }, &chatgpt()).allowed);
+        let events = stand.events();
+        assert_eq!((events.len(), events[1].1["inspection_status"].as_str(), events[1].1["enforcement_status"].as_str()), (2, Some("not_inspected"), Some("audit")));
     }
 
     #[test]

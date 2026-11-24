@@ -9,6 +9,7 @@
 //! * Content that may not be pasted is taken off the clipboard and kept in memory; the person is told why. When
 //!   another program comes to the front it is put back: only the AI application never saw it. Something copied in
 //!   between is what the person wants now, and stays.
+//! * Something copied while a content is judged is never taken for that content: it is judged in its turn.
 //! * One content is judged once for one application under one set of rules: coming back to the application with
 //!   the same content raises no second event, and the person is reminded at most once in two minutes.
 
@@ -22,6 +23,17 @@ use crate::clip::Clip;
 /// How often the person is told again about the same content.
 pub const REMIND: Duration = Duration::from_secs(120);
 
+/// What came of putting a content on the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    /// It is there; the clipboard has this number now, read at once after it was written.
+    Written(u32),
+    /// Something was copied since: nothing was written and nothing is owed. What is there now is judged in its turn.
+    Newer,
+    /// Another program holds the clipboard: try again.
+    Busy,
+}
+
 /// The desktop of the session of a person, as far as the watch needs it.
 pub trait Desk {
     /// What stands in front.
@@ -30,11 +42,13 @@ pub trait Desk {
     fn sequence(&mut self) -> u32;
     /// What lies on the clipboard, with its number; `None` when another program holds the clipboard right now.
     fn read(&mut self) -> Option<(u32, Clip)>;
-    /// Empties the clipboard when its content still has this number; true when it is empty now.
-    fn empty(&mut self, sequence: u32) -> bool;
-    /// Puts a content on the clipboard when nothing was copied since `sequence`. False: the clipboard is held by
-    /// another program, try again; true: done, or something newer is there and nothing is owed.
-    fn put(&mut self, clip: &Clip, sequence: u32) -> bool;
+    /// Empties the clipboard when its content still has this number. What the content needs to be put back whole
+    /// and that was not read for it (its formatting, the rest of a long text) is kept in `clip.forms` first. The
+    /// number of the empty clipboard, read at once after it was emptied; `None` when it was not emptied:
+    /// something was copied since, or another program holds the clipboard.
+    fn empty(&mut self, clip: &mut Clip, sequence: u32) -> Option<u32>;
+    /// Puts a content on the clipboard when nothing was copied since `sequence`.
+    fn put(&mut self, clip: &Clip, sequence: u32) -> Put;
     /// Takes what was refused out of the history of the clipboard, where Windows keeps one.
     fn forget(&mut self) {}
 }
@@ -117,10 +131,14 @@ impl<D: Desk, J: Judge> Guard<D, J> {
 
     /// Gives back what was taken away: another program is in front, the rules are gone, the agent stops.
     pub fn release(&mut self) {
-        if let Some(held) = self.held.take() {
-            if !self.desk.put(&held.clip, held.sequence) {
-                self.held = Some(held);
+        let Some(held) = self.held.take() else { return };
+        match self.desk.put(&held.clip, held.sequence) {
+            // A content that may be pasted, owed since its answer: it is there now under its new number.
+            Put::Written(sequence) if !held.refused => {
+                self.passed = Some(Passed { sequence, application: held.application, generation: held.generation });
             }
+            Put::Written(_) | Put::Newer => {}
+            Put::Busy => self.held = Some(held),
         }
     }
 
@@ -153,17 +171,20 @@ impl<D: Desk, J: Judge> Guard<D, J> {
         self.decide(clip, sequence, application, generation, false, now);
     }
 
-    fn decide(&mut self, clip: Clip, mut sequence: u32, application: &Application, generation: u64, mut emptied: bool, now: Instant) {
+    fn decide(&mut self, mut clip: Clip, mut sequence: u32, application: &Application, generation: u64, mut emptied: bool, now: Instant) {
         let fingerprint = clip.fingerprint();
         let known = self
             .last
             .as_ref()
             .filter(|last| last.fingerprint == fingerprint && last.application == application.id && last.generation == generation)
             .map(|last| (last.answer.clone(), last.told));
-        // Reading files and pictures takes time: until the answer, nothing of them can be pasted.
-        if known.is_none() && clip.slow() && !emptied && self.desk.empty(sequence) {
+        // Reading files and pictures takes time: until the answer, nothing of them can be pasted. A clipboard that
+        // cannot be emptied now — something was copied since it was read, another program holds it — is looked at
+        // again at the next look: what is judged is always what lies on the clipboard.
+        if known.is_none() && clip.slow() && !emptied {
+            let Some(number) = self.desk.empty(&mut clip, sequence) else { return };
             emptied = true;
-            sequence = self.desk.sequence();
+            sequence = number;
         }
         let (answer, told) = match known {
             Some((answer, told)) => (answer, Some(told)),
@@ -171,20 +192,27 @@ impl<D: Desk, J: Judge> Guard<D, J> {
         };
         if answer.allowed {
             if emptied {
-                if self.desk.put(&clip, sequence) {
-                    sequence = self.desk.sequence();
-                } else {
+                match self.desk.put(&clip, sequence) {
+                    Put::Written(number) => sequence = number,
+                    // Something was copied while this was judged: that is not what was judged, nothing of it is
+                    // passed, and the next look judges it.
+                    Put::Newer => {
+                        self.last = Some(Last { fingerprint, application: application.id.clone(), generation, answer, told: now });
+                        return;
+                    }
                     // Owed: the next looks put it back.
-                    self.held = Some(Held { clip, sequence, application: application.id.clone(), generation, refused: false });
+                    Put::Busy => self.held = Some(Held { clip, sequence, application: application.id.clone(), generation, refused: false }),
                 }
             }
             self.passed = Some(Passed { sequence, application: application.id.clone(), generation });
             self.last = Some(Last { fingerprint, application: application.id.clone(), generation, answer, told: now });
             return;
         }
-        if !emptied && self.desk.empty(sequence) {
-            emptied = true;
-            sequence = self.desk.sequence();
+        if !emptied {
+            if let Some(number) = self.desk.empty(&mut clip, sequence) {
+                emptied = true;
+                sequence = number;
+            }
         }
         if emptied {
             self.desk.forget();
@@ -218,6 +246,8 @@ pub(crate) mod tests {
         pub busy: bool,
         pub forgotten: u32,
         pub reads: u32,
+        /// Copied by the person right after the next reading, before the watch can do anything with what it read.
+        pub after_read: Option<Clip>,
     }
 
     impl Stage {
@@ -240,25 +270,35 @@ pub(crate) mod tests {
         fn read(&mut self) -> Option<(u32, Clip)> {
             let mut stage = self.0.borrow_mut();
             stage.reads += 1;
-            (!stage.busy).then(|| (stage.sequence, stage.clip.clone()))
+            if stage.busy {
+                return None;
+            }
+            // As the desk of Windows: the forms kept to be put back are not read.
+            let read = (stage.sequence, Clip { forms: Vec::new(), ..stage.clip.clone() });
+            if let Some(newer) = stage.after_read.take() {
+                stage.copy(newer);
+            }
+            Some(read)
         }
-        fn empty(&mut self, sequence: u32) -> bool {
+        fn empty(&mut self, clip: &mut Clip, sequence: u32) -> Option<u32> {
             let mut stage = self.0.borrow_mut();
             if stage.busy || stage.sequence != sequence {
-                return false;
+                return None;
             }
+            clip.forms = stage.clip.forms.clone();
             stage.copy(Clip::default());
-            true
+            Some(stage.sequence)
         }
-        fn put(&mut self, clip: &Clip, sequence: u32) -> bool {
+        fn put(&mut self, clip: &Clip, sequence: u32) -> Put {
             let mut stage = self.0.borrow_mut();
             if stage.busy {
-                return false;
+                return Put::Busy;
             }
-            if stage.sequence == sequence {
-                stage.copy(clip.clone());
+            if stage.sequence != sequence {
+                return Put::Newer;
             }
-            true
+            stage.copy(clip.clone());
+            Put::Written(stage.sequence)
         }
         fn forget(&mut self) {
             self.0.borrow_mut().forgotten += 1;
@@ -419,6 +459,72 @@ pub(crate) mod tests {
         assert!(!bench.guard.holds());
         bench.front(Front::Other);
         assert_eq!(bench.clipboard(), text("обычный ответ"), "an older content was put over a newer one");
+    }
+
+    /// A file is read for seconds; meanwhile the person copies a text with personal data in another program. The
+    /// file may be pasted, but what lies on the clipboard now is the text: it is never passed for the file.
+    #[test]
+    fn what_is_copied_while_a_file_is_judged_is_judged_in_its_turn() {
+        /// Copies a text with an IIN, as the person does in another program, while the file is being read.
+        struct Copying(Rc<RefCell<Stage>>, Words);
+        impl Judge for Copying {
+            fn watching(&self) -> bool {
+                true
+            }
+            fn generation(&self) -> u64 {
+                0
+            }
+            fn judge(&self, clip: &Clip, application: &Application) -> Answer {
+                if !clip.files.is_empty() {
+                    self.0.borrow_mut().copy(text("Иванов, ИИН 900515300018"));
+                }
+                self.1.judge(clip, application)
+            }
+        }
+        let stage = Rc::new(RefCell::new(Stage::default()));
+        let words = Words::default();
+        let mut guard = Guard::new(FakeDesk(stage.clone()), Copying(stage.clone(), words.clone()), |_: &str| {});
+        let now = Instant::now();
+        stage.borrow_mut().front = Some(Front::Ai(chatgpt()));
+        stage.borrow_mut().copy(Clip { files: vec![PathBuf::from(r"C:\Docs\menu.txt")], ..Clip::default() });
+        guard.step(now);
+        assert_eq!(stage.borrow().clip, text("Иванов, ИИН 900515300018"), "the file was put over what was copied meanwhile");
+        // To the text editor and back to the application: the text is judged and taken away.
+        stage.borrow_mut().front = Some(Front::Other);
+        guard.step(now);
+        stage.borrow_mut().front = Some(Front::Ai(chatgpt()));
+        guard.step(now);
+        assert!(stage.borrow().clip.is_empty() && guard.holds(), "the text copied while the file was read was passed unjudged");
+        assert_eq!(words.asked.borrow().last().map(|asked| asked.1.clone()).as_deref(), Some("Иванов, ИИН 900515300018"));
+        stage.borrow_mut().front = Some(Front::Other);
+        guard.step(now);
+        assert_eq!(stage.borrow().clip, text("Иванов, ИИН 900515300018"));
+    }
+
+    /// The person copies a file and at once a text: the file was read, but it is no longer what lies there.
+    #[test]
+    fn a_file_that_is_no_longer_on_the_clipboard_is_not_judged() {
+        let mut bench = Bench::new(Words::default());
+        bench.front(Front::Ai(chatgpt()));
+        bench.stage.borrow_mut().after_read = Some(text("ИИН 900515300018"));
+        bench.copy(Clip { files: vec![PathBuf::from(r"C:\Docs\secret.xlsx")], ..Clip::default() });
+        bench.guard.step(bench.now);
+        assert!(bench.clipboard().is_empty() && bench.guard.holds());
+        assert_eq!(*bench.judge.asked.borrow(), [("chatgpt".to_string(), "ИИН 900515300018".to_string())], "a file no longer on the clipboard was judged");
+        assert_eq!(bench.told(), 1);
+        bench.front(Front::Other);
+        assert_eq!(bench.clipboard(), text("ИИН 900515300018"));
+    }
+
+    #[test]
+    fn what_is_put_back_keeps_the_forms_it_came_with() {
+        let mut bench = Bench::new(Words::default());
+        let formatted = Clip { text: "Иванов, ИИН 900515300018".into(), forms: vec![(49_161, "{\\rtf1 \\b ИИН\\b0}".as_bytes().to_vec()), (49_420, vec![2, 0, 0, 0])], ..Clip::default() };
+        bench.copy(formatted.clone());
+        bench.front(Front::Ai(chatgpt()));
+        assert!(bench.clipboard().is_empty() && bench.guard.holds());
+        bench.front(Front::Other);
+        assert_eq!(bench.clipboard(), formatted, "the formatting of the text was lost");
     }
 
     #[test]

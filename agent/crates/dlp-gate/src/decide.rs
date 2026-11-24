@@ -71,7 +71,7 @@ const CLASSIFIER_NAMES: [(&str, &str); 12] = [
 ];
 
 /// Why a file could not be read, in words for the person who sends it.
-const UNREAD_REASONS: [(&str, &str); 11] = [
+const UNREAD_REASONS: [(&str, &str); 13] = [
     ("encrypted", "файл или архив защищён паролем"),
     ("damaged", "файл повреждён"),
     ("unsupported_format", "формат файла не поддерживается"),
@@ -83,6 +83,8 @@ const UNREAD_REASONS: [(&str, &str); 11] = [
     ("no_extractable_text", "в файле нет текста"),
     ("ocr_unavailable", "на компьютере не установлено распознавание текста"),
     ("parser_failed", "файл не удалось прочитать"),
+    ("access_denied", "нет доступа к файлу"),
+    ("unreadable", "файл не удалось открыть"),
 ];
 
 /// What the gate answers the extension about a file or a letter.
@@ -199,11 +201,28 @@ impl Decider {
         if web.is_empty() {
             return Answer::passed("off", Vec::new());
         }
-        let mut inspection = self.content.inspect(upload.file, false, stop).unwrap_or_else(|error| {
+        let inspection = self.content.inspect(upload.file, false, stop).unwrap_or_else(|error| {
             // The content module itself could not be run: the file was not read, and the event says so.
             log::warn!("A file from a browser was not inspected: the content module did not run ({})", error.kind());
             Inspection::unread("parser_failed")
         });
+        self.decide_inspection(upload, &web, inspection)
+    }
+
+    /// Decides a file that could not even be opened — `reason` says why («access_denied», «unreadable») — as a
+    /// file whose content was not read: the rules on content not inspected and on its name apply, and the event
+    /// says it was not read. Nothing is asked of the content module.
+    pub fn decide_unread(&self, upload: &Upload, reason: &str) -> Answer {
+        let policies = self.policies.get();
+        let web: Vec<&Value> = policies.iter().filter(|policy| rules::for_web(policy)).collect();
+        if web.is_empty() {
+            return Answer::passed("off", Vec::new());
+        }
+        self.decide_inspection(upload, &web, Inspection::unread(reason))
+    }
+
+    /// Decides a file by what its inspection found, under the rules of the channel «web» in force.
+    fn decide_inspection(&self, upload: &Upload, web: &[&Value], mut inspection: Inspection) -> Answer {
         let mut inspected = inspection.inspected();
         let mut status = if inspection.status.is_empty() { "not_inspected".to_string() } else { inspection.status.clone() };
         let mut reason = inspection.reason.clone();

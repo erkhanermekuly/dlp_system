@@ -1,5 +1,6 @@
 //! What lies on the clipboard, as far as it is judged: text, files, a picture. The other forms a program puts
-//! there beside them (the same text as HTML or RTF) say the same thing again and are not read.
+//! there beside them (the same text as HTML or RTF) say the same thing again and are not read; those a person
+//! would miss are kept when the content is taken off the clipboard, and put back with it.
 //!
 //! The clipboard keeps each form as a block of bytes; the forms read and written here are those of Windows:
 //! text as UTF-16 closed by a zero, a list of files as `DROPFILES`, a picture as a device-independent bitmap.
@@ -18,22 +19,29 @@ pub const PICTURE: u32 = 8;
 /// The content of the clipboard that is judged, and that is put back when it was taken away.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clip {
-    /// "" when there is no text.
+    /// "" when there is no text. A text longer than is read is its beginning, and `cut` says so.
     pub text: String,
+    /// The text on the clipboard goes on beyond `text`: it is judged by its beginning, as a long letter is, and
+    /// it is never taken for an empty clipboard. Put back whole, from `forms`.
+    pub cut: bool,
     pub files: Vec<PathBuf>,
     /// A device-independent bitmap as the clipboard holds it; empty when there is no picture.
     pub image: Vec<u8>,
+    /// Forms of the content that are not judged but would be missed if they were lost: the formatting of a text
+    /// (RTF, HTML), whether files were cut or copied (Explorer moves cut files), the whole of a text longer than
+    /// is read. By the number of the form; taken when the content is taken off the clipboard, put back with it.
+    pub forms: Vec<(u32, Vec<u8>)>,
 }
 
 impl Clip {
     pub fn is_empty(&self) -> bool {
-        self.text.trim().is_empty() && self.files.is_empty() && self.image.is_empty()
+        self.text.trim().is_empty() && !self.cut && self.files.is_empty() && self.image.is_empty()
     }
 
     /// What is judged of the picture: a picture beside a text or beside files is a rendering of them (a range of
     /// cells copied in a spreadsheet), so it is read only when it stands alone.
     pub fn picture(&self) -> Option<&[u8]> {
-        (self.text.trim().is_empty() && self.files.is_empty() && !self.image.is_empty()).then_some(self.image.as_slice())
+        (self.text.trim().is_empty() && !self.cut && self.files.is_empty() && !self.image.is_empty()).then_some(self.image.as_slice())
     }
 
     /// Files and pictures are read by the content module, which takes time; a text is judged at once.
@@ -46,6 +54,7 @@ impl Clip {
     pub fn fingerprint(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
         self.text.hash(&mut hasher);
+        self.cut.hash(&mut hasher);
         self.image.hash(&mut hasher);
         for file in &self.files {
             file.hash(&mut hasher);
@@ -63,6 +72,12 @@ pub fn parse_text(bytes: &[u8]) -> String {
     let (pairs, _) = bytes.as_chunks::<2>();
     let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).take_while(|unit| *unit != 0).collect();
     String::from_utf16_lossy(&units)
+}
+
+/// Whether the beginning of a block of `CF_UNICODETEXT` holds the zero that closes the text: when it does, the text
+/// is whole however large the block is.
+pub fn text_closed(bytes: &[u8]) -> bool {
+    bytes.as_chunks::<2>().0.contains(&[0, 0])
 }
 
 /// A text as a block of `CF_UNICODETEXT`.
@@ -178,6 +193,22 @@ pub(crate) mod tests {
         assert_eq!(parse_text(&longer), "ИИН 900515300018 😀");
         assert_eq!(parse_text(&block[..5]), "ИИ");
         assert_eq!(parse_text(&[]), "");
+    }
+
+    #[test]
+    fn a_text_read_by_its_beginning_is_never_taken_for_an_empty_clipboard() {
+        let block = text_block("ИИН 900515300018");
+        assert!(text_closed(&block));
+        // The beginning of a block whose text goes on: no zero in it.
+        assert!(!text_closed(&block[..block.len() - 2]));
+        assert!(!text_closed(&[]));
+        // A text whose first megabytes are blanks still holds what follows them.
+        let beginning = Clip { text: " ".repeat(10), cut: true, ..Clip::default() };
+        assert!(!beginning.is_empty() && beginning.picture().is_none());
+        assert_ne!(beginning.fingerprint(), Clip { text: " ".repeat(10), ..Clip::default() }.fingerprint());
+        // The forms kept to be put back are not the content: they do not make it another one.
+        let formatted = Clip { text: "а".into(), forms: vec![(49_000, b"{\\rtf1 a}".to_vec())], ..Clip::default() };
+        assert_eq!(formatted.fingerprint(), Clip { text: "а".into(), ..Clip::default() }.fingerprint());
     }
 
     #[test]

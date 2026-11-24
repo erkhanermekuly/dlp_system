@@ -2,8 +2,27 @@
 // the agent on the loopback address of this computer answers extensions only. Files arrive from bridge.js in
 // pieces, go to the agent in one request, and the agent's verdict goes back.
 const AGENT = 'http://127.0.0.1:47600';
+// How often the page is told that the agent is still at work: it waits as long as it hears so.
+const PROGRESS = 2000;
 
 let known = { at: 0, agent: null };
+
+// Asks the agent, telling the page meanwhile that the agent is at work: a document read with OCR takes seconds, and
+// files wait for their turn behind others.
+async function asking(port, request) {
+  const beat = setInterval(() => {
+    try {
+      port.postMessage({ kind: 'progress' });
+    } catch {
+      // the page is gone
+    }
+  }, PROGRESS);
+  try {
+    return await request();
+  } finally {
+    clearInterval(beat);
+  }
+}
 
 function show(agent) {
   chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
@@ -43,11 +62,12 @@ async function protectOpenTabs() {
     return;
   }
   for (const tab of tabs) {
+    // The bridge first, as in the manifest: it notes the actions of the person before page.js holds their events.
     for (const [file, world] of [
+      ['bridge.js', 'ISOLATED'],
       ['page.js', 'MAIN'],
       ['mail.js', 'MAIN'],
       ['text.js', 'MAIN'],
-      ['bridge.js', 'ISOLATED'],
     ]) {
       try {
         await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: [file], world, injectImmediately: true });
@@ -87,12 +107,15 @@ chrome.runtime.onConnect.addListener((port) => {
       if (!state.inspect) return answer({ allowed: true, status: 'off' });
       if (!state.letters) return answer({ allowed: true, status: 'no_letters' });
       try {
-        const response = await fetch(AGENT + '/v1/message', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(message.letter),
+        const verdict = await asking(port, async () => {
+          const response = await fetch(AGENT + '/v1/message', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(message.letter),
+          });
+          return response.ok ? await response.json() : { allowed: true, status: 'agent_error' };
         });
-        answer(response.ok ? await response.json() : { allowed: true, status: 'agent_error' });
+        answer(verdict);
       } catch {
         known = { at: 0, agent: null };
         show(null);
@@ -123,19 +146,22 @@ chrome.runtime.onConnect.addListener((port) => {
       pieces.push(Uint8Array.from(atob(message.data), (character) => character.charCodeAt(0)));
     } else if (message.kind === 'end' && file) {
       try {
-        const response = await fetch(AGENT + '/v1/inspect', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-DLP-Name': encodeURIComponent(file.name),
-            'X-DLP-Site': file.site,
-            'X-DLP-How': file.how,
-            'X-DLP-Size': String(file.size),
-            'X-DLP-Truncated': message.truncated ? '1' : '0',
-          },
-          body: new Blob(pieces),
+        const verdict = await asking(port, async () => {
+          const response = await fetch(AGENT + '/v1/inspect', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/octet-stream',
+              'X-DLP-Name': encodeURIComponent(file.name),
+              'X-DLP-Site': file.site,
+              'X-DLP-How': file.how,
+              'X-DLP-Size': String(file.size),
+              'X-DLP-Truncated': message.truncated ? '1' : '0',
+            },
+            body: new Blob(pieces),
+          });
+          return response.ok ? await response.json() : { allowed: true, status: 'agent_error' };
         });
-        answer(response.ok ? await response.json() : { allowed: true, status: 'agent_error' });
+        answer(verdict);
       } catch {
         known = { at: 0, agent: null };
         show(null);

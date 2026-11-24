@@ -658,10 +658,84 @@ fn several_files_at_once_are_each_answered() {
 fn a_port_that_is_taken_is_reported_to_the_caller() {
     let stand = Stand::new(vec![]);
     let emit: Emit = Arc::new(|_: &str, _: Value, _: Option<i32>| {});
+    // A file the running gate is inspecting right now: a second gate that cannot have the port leaves it alone.
+    fs::create_dir_all(stand.folder.join("browser")).unwrap();
+    fs::write(stand.folder.join("browser").join("in-progress.txt"), "being read").unwrap();
     let second = BrowserGate::bind(stand.gate.port(), &stand.folder, Policies::new(), emit, Arc::new(Detectors));
     assert!(second.is_err(), "two gates share one port");
+    assert_eq!(stand.kept(), 1, "a gate that did not open removed the files of the gate that runs");
     assert_ne!(stand.gate.port(), 0);
     assert_ne!(stand.gate.port(), DEFAULT_PORT);
+}
+
+/// The agent was killed, or the power went, while a file from a browser was inspected: the file it kept was never
+/// removed. Nothing a browser sent may stay on the disk, so the next gate removes it when it opens.
+#[test]
+fn what_an_agent_ended_in_the_middle_of_an_inspection_left_behind_is_removed_when_the_gate_opens() {
+    let folder = std::env::temp_dir().join(format!("dlp-gate-{}", uuid::Uuid::new_v4()));
+    let browser = folder.join("browser");
+    fs::create_dir_all(&browser).unwrap();
+    fs::write(browser.join("0f3c9d2e5a8b4c1d9e7f6a5b4c3d2e1f.xlsx"), format!("Ведомость, ИИН {IIN}")).unwrap();
+    fs::write(browser.join("stale.bin"), b"x").unwrap();
+    let emit: Emit = Arc::new(|_: &str, _: Value, _: Option<i32>| {});
+    let gate = BrowserGate::bind(0, &folder, Policies::new(), emit, Arc::new(Detectors)).unwrap();
+    assert_eq!(fs::read_dir(&browser).unwrap().count(), 0, "a file a browser sent stayed on the disk after a restart");
+    drop(gate);
+    // A data folder without files being inspected is no trouble.
+    let fresh = std::env::temp_dir().join(format!("dlp-gate-{}", uuid::Uuid::new_v4()));
+    let emit: Emit = Arc::new(|_: &str, _: Value, _: Option<i32>| {});
+    assert!(BrowserGate::bind(0, &fresh, Policies::new(), emit, Arc::new(Detectors)).is_ok());
+    let _ = fs::remove_dir_all(&folder);
+    let _ = fs::remove_dir_all(&fresh);
+}
+
+#[test]
+fn an_installation_that_names_the_extension_of_the_university_answers_it_alone() {
+    assert_eq!(parse_extensions(" ABCDEFGHIJKLMNOPABCDEFGHIJKLMNOP,ponmlkjihgfedcbaponmlkjihgfedcba; abcdefghijklmnopabcdefghijklmnop "), [
+        "abcdefghijklmnopabcdefghijklmnop",
+        "ponmlkjihgfedcbaponmlkjihgfedcba"
+    ]);
+    // Not set: every extension is answered, as the unpacked copy of a pilot needs (its identifier is its own).
+    assert!(parse_extensions("").is_empty() && parse_extensions(" ; ,").is_empty());
+    assert!(parse_extensions("chrome-extension://abc/ x").iter().all(|id| !id.contains('/')));
+
+    let ours = "abcdefghijklmnopabcdefghijklmnop".to_string();
+    let stand = Stand::with(vec![iin_rule()], Arc::new(Detectors), move |gate| gate.answer_only(vec![ours]));
+    // Another extension of the browser is refused like a page, by the head alone, and is not the extension of DLP.
+    let other = "chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba";
+    let file = format!("ИИН {IIN}");
+    assert_eq!(stand.post("/v1/inspect", Some(other), &[("X-DLP-Name", "a.txt")], file.as_bytes()), Some((403, json!({"error": "extension_only"}))));
+    assert_eq!(stand.post("/v1/message", Some(other), &[], br#"{"text": "x"}"#), Some((403, json!({"error": "extension_only"}))));
+    assert!(!stand.gate.extension_present(), "another extension counted as the extension of DLP");
+    assert!(stand.events().is_empty());
+    assert_eq!(stand.post("/v1/hello", Some(EXTENSION), &[], b"").map(|answer| answer.0), Some(200));
+    assert_eq!(stand.upload("ведомость.txt", "web.whatsapp.com", file.as_bytes(), &[])["allowed"], json!(false));
+    assert!(stand.gate.extension_present());
+}
+
+/// A copied file the watch over the clipboard could not open (a drive mapped for the person only, a share closed
+/// to the system the helper runs as) is no clean file: it was not read, and the rules on unread content decide.
+#[test]
+fn a_file_that_could_not_be_opened_is_decided_as_not_read_without_the_content_module() {
+    let unread = json!({"id": "w7", "name": "Непроверенное", "version": 1, "channel": "web", "mode": "block", "condition": "uninspected", "value": "access_denied"});
+    let stand = Stand::with(vec![unread], Arc::new(NoModule), |_| {});
+    let missing = stand.folder.join("H-ведомость.xlsx");
+    let upload = |filename: &'static str| Upload { file: &missing, filename, site: "chatgpt.com", how: "clipboard", size: 0, truncated: false, application: None };
+    let denied = stand.gate.decider.decide_unread(&upload("ведомость.xlsx"), "access_denied");
+    assert!(!denied.allowed);
+    assert_eq!(
+        denied.message,
+        "Файл «ведомость.xlsx» не отправлен: это запрещено политикой «Непроверенное». Содержимое не проверено: нет доступа к файлу. Обратитесь в службу информационной безопасности."
+    );
+    // A reason the rule does not name lets the file through; the server is told all the same that it was not read.
+    let gone = stand.gate.decider.decide_unread(&upload("список.docx"), "unreadable");
+    assert_eq!((gone.allowed, gone.status.as_str()), (true, "not_inspected"));
+    let events = stand.events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events.iter().map(|event| event.1["reason"].as_str().unwrap()).collect::<Vec<_>>(), ["access_denied", "unreadable"]);
+    assert!(events.iter().all(|event| event.0 == "web.upload" && event.1["inspection_status"] == "not_inspected" && event.1.get("sha256").is_none()));
+    assert_eq!((events[0].2, events[1].2), (Some(2), Some(1)));
+    assert_eq!(texts::say_in("en", "файл не удалось открыть", &[]), "the file could not be opened");
 }
 
 #[test]

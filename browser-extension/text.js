@@ -24,18 +24,26 @@
   if (!watched) return;
 
   const LIMIT = 120_000;
-  const waiting = new Map(); // request id -> resolve
+  // How long the bridge may stay silent before the text goes without an answer: while the agent reads it the bridge
+  // says so every few seconds.
+  const SILENCE = 20000;
+  const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
   const allowedTexts = new Set(); // texts the agent has let through in this page
   const replayed = new WeakSet(); // events this script sends again after a verdict
   let counter = 0;
 
   window.addEventListener('message', (event) => {
     const data = event.data;
-    if (event.source !== window || !data || data.source !== TAG || data.kind !== 'letter-verdict') return;
-    const resolve = waiting.get(data.id);
-    if (!resolve) return;
+    if (event.source !== window || !data || data.source !== TAG) return;
+    const entry = waiting.get(data.id);
+    if (!entry) return;
+    if (data.kind === 'progress') {
+      entry.heard = Date.now();
+      return;
+    }
+    if (data.kind !== 'letter-verdict') return;
     waiting.delete(data.id);
-    resolve(data.allowed !== false);
+    entry.resolve(data.allowed !== false);
   });
 
   function ask(text, how) {
@@ -43,14 +51,25 @@
     if (allowedTexts.has(clean)) return Promise.resolve(true);
     return new Promise((resolve) => {
       const id = `t${++counter}:${Math.random().toString(36).slice(2)}`;
-      waiting.set(id, (allowed) => {
-        if (allowed) allowedTexts.add(clean);
-        resolve(allowed);
-      });
+      const entry = {
+        resolve: (allowed) => {
+          if (allowed) allowedTexts.add(clean);
+          resolve(allowed);
+        },
+        heard: Date.now(),
+      };
+      waiting.set(id, entry);
       const letter = { subject: '', text: clean, html_text: '', quoted_text: '', recipients: [], recipients_truncated: false, kind: how };
       window.postMessage({ source: TAG, kind: 'inspect-letter', id, letter }, '*');
       // The extension was removed while the page stayed open: the page is not held for ever.
-      setTimeout(() => waiting.delete(id) && resolve(true), 20000);
+      const wait = () => {
+        if (!waiting.has(id)) return;
+        const quiet = Date.now() - entry.heard;
+        if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
+        waiting.delete(id);
+        resolve(true);
+      };
+      setTimeout(wait, SILENCE);
     });
   }
 

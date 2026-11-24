@@ -10,6 +10,11 @@
  * document (listener and onchange property), a drop, a paste. A file with personal data, a card number or a key of
  * an electronic signature must never reach the page; an ordinary file must.
  *
+ * The content module of the agent is the real one, behind a wrapper that reads a file for about eight seconds when
+ * it holds the mark DLP-E2E-SLOW: a page must wait for the answer however long the agent reads. The extension takes
+ * a request only shortly after an action of the person in the page, so the test clicks, types or chooses files
+ * before every sending, as a person does; requests a page makes by itself are refused.
+ *
  * Run from the frontend folder's dependencies: node resolves @playwright/test from frontend/node_modules.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,6 +44,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
 <input type="file" id="attached" multiple>
 <button id="detached">detached</button><button id="property">property</button>
 <div id="zone" style="width:300px;height:80px;border:1px dashed gray">drop here</div><textarea id="box"></textarea>
+<button id="send">send</button>
 <script>
   window.got = [];
   const names = (files) => Array.from(files).map((f) => f.name);
@@ -65,6 +71,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
       window.sent.push({ status: r.status, ok: r.ok });
     } catch (e) { window.sent.push({ status: 0, error: String(e) }); }
   };
+  // The «send» button of the compose window sends the letter written in it.
+  document.getElementById('send').addEventListener('click', () => window.dlpSend(window.letter));
 </script>`;
 
 // A messenger or an AI service (MS-01, WB-05): text is pasted into the box and sent with Enter or the send button.
@@ -81,16 +89,37 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat test</title>
 </script>`;
 
 const IIN = 'Ведомость. Студент Сейткали Алия, ИИН 900515300018\n';
+const SLOW = 'DLP-E2E-SLOW\n'; // the wrapper of the content module reads such a file for about eight seconds
 const files = {
   'ведомость.txt': Buffer.from(IIN, 'utf8'),
   'заметка.txt': Buffer.from('Обычная заметка без данных.\n', 'utf8'),
   'карта.txt': Buffer.from('Карта для зачисления: 4111 1111 1111 1111\n', 'utf8'),
   // The header BouncyCastle writes for a PKCS#12 container (the keys of НУЦ РК), named as a picture.
   'отпуск.jpg': Buffer.from([0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0, 0x80, 0x24, 0x80, 0x04, 0x82, 0x03, 0xe8, 0, 0, 0, 0]),
+  // Scans read with OCR take seconds each: four ordinary ones and, last, one with an IIN.
+  'скан-1.txt': Buffer.from(SLOW + 'Расписание занятий.\n', 'utf8'),
+  'скан-2.txt': Buffer.from(SLOW + 'План кафедры.\n', 'utf8'),
+  'скан-3.txt': Buffer.from(SLOW + 'Протокол заседания.\n', 'utf8'),
+  'скан-4.txt': Buffer.from(SLOW + 'Список литературы.\n', 'utf8'),
+  'скан-5.txt': Buffer.from(SLOW + IIN, 'utf8'),
+  'долгий.txt': Buffer.from(SLOW + 'Обычный долгий документ.\n', 'utf8'),
 };
 mkdirSync(join(work, 'files'));
 const path = (name) => join(work, 'files', name);
 for (const [name, data] of Object.entries(files)) writeFileSync(path(name), data);
+// The content module of the agent, slow on the marked files. The agent runs it with an environment of a few
+// variables only: everything it needs is named here in full.
+const slowModule = join(work, 'slow-inspect.cmd');
+writeFileSync(
+  slowModule,
+  [
+    '@echo off',
+    `findstr /m /c:"DLP-E2E-SLOW" "%~1" >nul 2>nul && "%SystemRoot%\\System32\\ping.exe" -n 9 127.0.0.1 >nul`,
+    `"${join(dirname(agentExe), 'dlp-inspect.exe')}" %*`,
+    'exit /b %ERRORLEVEL%',
+    '',
+  ].join('\r\n'),
+);
 
 const freePort = () =>
   new Promise((done) => {
@@ -146,7 +175,16 @@ try {
   const { token } = await api('POST', '/enrollment-tokens', { department: 'Браузер', group: 'Стенд' });
 
   // The agent, with its browser gate on the port the extension knows.
-  const agentEnv = { ...process.env, DLP_SERVER_URL: base, DLP_AGENT_DATA: join(work, 'agent'), DLP_WATCH_DIRECTORIES: '', DLP_POLL_SECONDS: '5', DLP_ENROLLMENT_TOKEN: token, DLP_CLIPBOARD_GUARD: 'off' };
+  const agentEnv = {
+    ...process.env,
+    DLP_SERVER_URL: base,
+    DLP_AGENT_DATA: join(work, 'agent'),
+    DLP_WATCH_DIRECTORIES: '',
+    DLP_POLL_SECONDS: '5',
+    DLP_ENROLLMENT_TOKEN: token,
+    DLP_CLIPBOARD_GUARD: 'off',
+    DLP_INSPECT_EXE: slowModule,
+  };
   delete agentEnv.DLP_USER_NOTICES_ENABLED;
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;
@@ -236,8 +274,11 @@ try {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(button)]);
     await chooser.setFiles(path(name));
   };
-  const synthetic = (kind, name, text) =>
-    page.evaluate(
+  // A test cannot drag a file from Explorer or paste one from the clipboard of Windows: the page makes the drop or the
+  // paste itself, right after the person clicked where it lands — the action the extension waits for.
+  const synthetic = async (kind, name, text) => {
+    await page.click(kind === 'drop' ? '#zone' : '#box');
+    await page.evaluate(
       ([kind, name, text]) => {
         const data = new DataTransfer();
         data.items.add(new File([text], name, { type: 'text/plain' }));
@@ -246,6 +287,12 @@ try {
       },
       [kind, name, text],
     );
+  };
+  // A letter written in the compose window and sent with its button.
+  const sendLetter = async (letter) => {
+    await page.evaluate((letter) => (window.letter = letter), letter);
+    await page.click('#send');
+  };
 
   console.log('An input in the document:');
   await page.setInputFiles('#attached', path('ведомость.txt'));
@@ -259,6 +306,39 @@ try {
   await expectRefused('key of an electronic signature named as a picture');
   await page.setInputFiles('#attached', [path('заметка.txt'), path('ведомость.txt')]);
   await expectRefused('two files, one of them with an IIN');
+
+  console.log('Files the agent reads for a long time:');
+  {
+    // Five files read for about eight seconds each, longer together than any fixed time a page could be held; the
+    // last one holds an IIN. The page waits for the answer as long as the agent reads.
+    const started = Date.now();
+    await page.setInputFiles('#attached', [1, 2, 3, 4, 5].map((number) => path(`скан-${number}.txt`)));
+    const received = [];
+    for (let attempt = 0; attempt < 150 && !(await refusedNotice()); attempt++) {
+      await sleep(500);
+      received.push(...(await got()));
+    }
+    await sleep(1000);
+    received.push(...(await got()));
+    const seconds = Math.round((Date.now() - started) / 1000);
+    check(received.length === 0 && (await refusedNotice()) && seconds > 30, `five slowly read files, one with an IIN: the page waited ${seconds} s for the answer and received nothing (${JSON.stringify(received)})`);
+    await clearNotices();
+  }
+
+  console.log('A second choice of files while the first is read:');
+  {
+    await page.setInputFiles('#attached', path('долгий.txt'));
+    await sleep(1000);
+    // While the agent reads the first file, nothing of the page finds it in the input (an «upload» button, a form).
+    const during = await page.evaluate(() => document.getElementById('attached').files.length);
+    await page.setInputFiles('#attached', path('ведомость.txt'));
+    await sleep(12000); // both answers are in
+    const received = await got();
+    check(during === 0, `while a file is read the page finds no file in the input (${during})`);
+    check(received.length === 0 && (await refusedNotice()), `a file with an IIN chosen while another was read never reached the page (${JSON.stringify(received)})`);
+    check((await page.evaluate(() => document.getElementById('attached').files.length)) === 0, 'neither choice is left in the input');
+    await clearNotices();
+  }
 
   console.log('Pictures, read by the OCR of Windows:');
   await page.setInputFiles('#attached', path('удостоверение.jpg'));
@@ -289,7 +369,7 @@ try {
   console.log('A letter sent from web mail:');
   {
     const before = lettersReceived.length;
-    await page.evaluate(() => window.dlpSend({ to: ['someone@gmail.com'], subject: 'Список группы', text: 'Студент Сейткали Алия, ИИН 900515300018' }));
+    await sendLetter({ to: ['someone@gmail.com'], subject: 'Список группы', text: 'Студент Сейткали Алия, ИИН 900515300018' });
     await sleep(3500);
     const sent = await page.evaluate(() => window.sent.splice(0));
     check(lettersReceived.length === before && (await refusedNotice()), 'letter with an IIN: held back, the mail server received nothing and the person was told');
@@ -298,7 +378,7 @@ try {
   }
   {
     const before = lettersReceived.length;
-    await page.evaluate(() => window.dlpSend({ to: ['someone@gmail.com'], subject: 'Встреча', text: 'Встречаемся в 15:00 в аудитории 305.' }));
+    await sendLetter({ to: ['someone@gmail.com'], subject: 'Встреча', text: 'Встречаемся в 15:00 в аудитории 305.' });
     for (let attempt = 0; attempt < 40 && lettersReceived.length === before; attempt++) await sleep(250);
     const sent = await page.evaluate(() => window.sent.splice(0));
     check(lettersReceived.length === before + 1 && sent.length === 1 && sent[0].ok && !(await refusedNotice()), `ordinary letter: reached the mail server (${JSON.stringify(sent)})`);
@@ -306,7 +386,7 @@ try {
   {
     // The data in the real fields a mailer uses (cc/bcc/html), with an IIN only in the HTML body of the letter.
     const before = lettersReceived.length;
-    await page.evaluate(() => window.dlpSend({ to: ['a@gmail.com'], cc: ['b@gmail.com'], bcc: ['c@gmail.com'], subject: 'Отчёт', html: '<p>ИИН 900515300018</p>' }));
+    await sendLetter({ to: ['a@gmail.com'], cc: ['b@gmail.com'], bcc: ['c@gmail.com'], subject: 'Отчёт', html: '<p>ИИН 900515300018</p>' });
     await sleep(3500);
     const sent = await page.evaluate(() => window.sent.splice(0));
     check(lettersReceived.length === before && sent.length === 1 && sent[0].status === 422, `letter with an IIN only in the HTML body: held back (${JSON.stringify(sent)})`);
@@ -320,14 +400,17 @@ try {
     await sleep(1500);
     const told = async () => (await chat.locator('[role=alert]').count()) > 0;
     const untold = () => chat.evaluate(() => document.querySelectorAll('[role=alert]').forEach((n) => n.remove()));
-    const paste = (text) =>
-      chat.evaluate((value) => {
+    // The person clicks into the box; the paste itself is made by the page, as above.
+    const paste = async (text) => {
+      await chat.click('#chat');
+      await chat.evaluate((value) => {
         const box = document.getElementById('chat');
         box.focus();
         const data = new DataTransfer();
         data.setData('text/plain', value);
         box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
       }, text);
+    };
     const state = () => chat.evaluate(() => ({ pasted: window.pasted.splice(0), messages: window.messages.splice(0), value: document.getElementById('chat').value }));
     await paste('Студент Сейткали Алия, ИИН 900515300018');
     await sleep(3000);

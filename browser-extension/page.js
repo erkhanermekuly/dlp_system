@@ -9,29 +9,45 @@
   if (window[Symbol.for(TAG)]) return;
   window[Symbol.for(TAG)] = true;
 
+  // How long the bridge may stay silent before the page stops waiting for it. While the agent reads the files the
+  // bridge says so every few seconds, however many files there are and however long each takes; silence means there
+  // is no extension any more (it was removed while the page stayed open), and the page is not held for ever.
+  const SILENCE = 20000;
   const allowedFiles = new WeakSet(); // files the agent has let through
   const replayed = new WeakSet(); // events this script sends again after a verdict
-  const waiting = new Map(); // request id -> resolve
-  const checking = new WeakMap(); // file input -> the verdict being awaited for its selection
+  const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
+  const holding = new WeakMap(); // file input -> the selection taken out of it while the agent reads it
   let counter = 0;
 
   window.addEventListener('message', (event) => {
     const data = event.data;
-    if (event.source !== window || !data || data.source !== TAG || data.kind !== 'verdict') return;
-    const resolve = waiting.get(data.id);
-    if (!resolve) return;
+    if (event.source !== window || !data || data.source !== TAG) return;
+    const entry = waiting.get(data.id);
+    if (!entry) return;
+    if (data.kind === 'progress') {
+      entry.heard = Date.now();
+      return;
+    }
+    if (data.kind !== 'verdict') return;
     waiting.delete(data.id);
-    resolve(data.allowed !== false);
+    entry.resolve(data.allowed !== false);
   });
 
   function ask(files, how) {
     return new Promise((resolve) => {
       const id = `${++counter}:${Math.random().toString(36).slice(2)}`;
-      waiting.set(id, resolve);
+      const entry = { resolve, heard: Date.now() };
+      waiting.set(id, entry);
       window.postMessage({ source: TAG, kind: 'inspect', id, how, files }, '*');
-      // The extension was removed while the page stayed open: the page is not held for ever. The agent takes at
-      // most about ten seconds for a file.
-      setTimeout(() => waiting.delete(id) && resolve(true), 30000);
+      // The clock is asked, not the number of timers that ran: a page in the background has its timers slowed.
+      const wait = () => {
+        if (!waiting.has(id)) return;
+        const quiet = Date.now() - entry.heard;
+        if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
+        waiting.delete(id);
+        resolve(true);
+      };
+      setTimeout(wait, SILENCE);
     });
   }
 
@@ -43,32 +59,52 @@
     return allowed;
   }
 
-  const holdsFiles = (element) => element instanceof HTMLInputElement && element.type === 'file' && element.files && element.files.length > 0;
+  const fileInput = (element) => element instanceof HTMLInputElement && element.type === 'file';
+  const holdsFiles = (element) => fileInput(element) && element.files && element.files.length > 0;
   const allAllowed = (files) => Array.from(files).every((file) => allowedFiles.has(file));
 
-  // One inspection for one selection, however many events and listeners ask about it.
+  // One inspection for one selection, however many events and listeners ask about it; `null` when there is nothing
+  // to wait for. The files of a new selection are taken out of the input until the agent has answered: nothing of
+  // the page can read them meanwhile (a form sent at once, an «upload» button), and the files the agent read are
+  // exactly those the input holds again. A selection made while another is being read replaces it: only the newer
+  // one ever reaches the page.
   function verdictFor(input) {
-    let verdict = checking.get(input);
-    if (!verdict) {
-      verdict = gate(Array.from(input.files), 'picker').then((allowed) => {
-        checking.delete(input);
-        if (!allowed) input.value = '';
-        return allowed;
-      });
-      checking.set(input, verdict);
+    const held = holding.get(input);
+    // The input is empty while its files are out: every event and every listener of that selection waits.
+    if (held && !holdsFiles(input)) return held.verdict;
+    if (!holdsFiles(input) || allAllowed(input.files)) return null;
+    const files = Array.from(input.files); // copied: emptying the input empties the list it gave
+    const selection = { verdict: null };
+    holding.set(input, selection);
+    try {
+      input.value = '';
+    } catch {
+      // an input the page took away meanwhile
     }
-    return verdict;
+    selection.verdict = gate(files, 'picker').then((allowed) => {
+      if (holding.get(input) !== selection) return false;
+      holding.delete(input);
+      if (!allowed) return false;
+      try {
+        input.files = carry(files, []).files;
+      } catch {
+        return false;
+      }
+      return allAllowed(input.files);
+    });
+    return selection.verdict;
   }
 
   // 1. A file input in the document: its event is stopped before any listener of the page and sent again when the
-  //    files are let through.
+  //    files are let through — once for the selection, by the event that took its files out of the input.
   function onSelection(event) {
     const input = event.target;
-    if (replayed.has(event) || !holdsFiles(input) || allAllowed(input.files)) return;
-    event.stopImmediatePropagation();
-    const first = !checking.has(input);
+    if (replayed.has(event) || !fileInput(input)) return;
+    const before = holding.get(input);
     const verdict = verdictFor(input);
-    if (!first) return;
+    if (!verdict) return;
+    event.stopImmediatePropagation();
+    if (holding.get(input) === before) return;
     verdict.then((allowed) => {
       if (!allowed) return;
       for (const type of ['input', 'change']) {
@@ -92,8 +128,10 @@
       wrapped = function (event) {
         const call = () => (callable ? listener.call(this, event) : listener.handleEvent(event));
         const input = event.target;
-        if (replayed.has(event) || !holdsFiles(input) || allAllowed(input.files)) return call();
-        verdictFor(input).then((allowed) => allowed && call());
+        if (replayed.has(event) || !fileInput(input)) return call();
+        const verdict = verdictFor(input);
+        if (!verdict) return call();
+        verdict.then((allowed) => allowed && call());
         return undefined;
       };
       wrappers.set(listener, wrapped);

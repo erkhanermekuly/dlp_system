@@ -11,8 +11,9 @@
 //! content.
 //!
 //! Only the extension is answered: the request must carry the Origin of a browser extension, which a web page
-//! cannot forge. Nothing is kept: the bytes live in a temporary file for the time of the inspection, a letter
-//! only in memory.
+//! cannot forge; an installation that names the extension of the university (`DLP_EXTENSION_IDS`) answers it
+//! alone. Nothing is kept: the bytes live in a temporary file for the time of the inspection, a letter only in
+//! memory, and what an agent ended in the middle of an inspection left behind is removed when the gate opens.
 //!
 //! * [`rules`] — whether a file or a letter matches a policy of the channel «web», decided as the server decides;
 //! * [`Decider::decide_file`], [`Decider::decide_letter`] — the inspection, the event, the answer; the watch over
@@ -46,6 +47,9 @@ pub use decide::{Answer, Desktop, Letter, Upload, CLIPBOARD_MECHANISM};
 pub const DEFAULT_PORT: u16 = 47600;
 /// Another port is chosen at installation with this variable (the extension must then ask it too).
 pub const PORT_SWITCH: &str = "DLP_BROWSER_PORT";
+/// The identifiers of the extensions the gate answers, split by commas («extension.json» of the packed extension
+/// names it). Not set: every extension of the browser is answered, as an unpacked pilot copy needs.
+pub const EXTENSIONS_SWITCH: &str = "DLP_EXTENSION_IDS";
 /// The largest body of a file that is taken; the extension is told to send a megabyte less.
 pub const MAX_BODY: u64 = 26 * 1024 * 1024;
 /// The longest text of a letter that is read, in characters as the browser counts them; a longer one is read by
@@ -66,6 +70,28 @@ type Visit = Box<dyn Fn(&str, &str) + Send + Sync>;
 /// The port of the gate on this computer: `DLP_BROWSER_PORT`, otherwise 47600.
 pub fn configured_port() -> u16 {
     std::env::var(PORT_SWITCH).ok().and_then(|port| port.trim().parse().ok()).unwrap_or(DEFAULT_PORT)
+}
+
+/// The extensions the gate answers, by identifier in lower case: what `DLP_EXTENSION_IDS` names; empty: all.
+pub fn parse_extensions(setting: &str) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for id in setting.split([',', ';', ' ', '\n']).map(|id| id.trim().to_ascii_lowercase()) {
+        let plain = (1..=64).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+        if plain && !named.contains(&id) {
+            named.push(id);
+        }
+    }
+    named
+}
+
+/// Removes what an agent ended in the middle of an inspection left in a folder of files being inspected.
+fn tidy(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        if let Err(error) = dlp_core::fsx::remove(&entry.path()) {
+            log::warn!("A file a browser sent before the agent was ended was not removed ({})", error.kind());
+        }
+    }
 }
 
 /// What decides a file or a text by the policies of the channel «web»: the policies, the analysis of content and
@@ -102,6 +128,8 @@ pub struct BrowserGate {
     decider: Decider,
     slots: server::Slots,
     last_seen: Mutex<Option<Instant>>,
+    /// The extensions answered, by identifier; empty: every extension.
+    extensions: Vec<String>,
     shadow: Option<Shadow>,
     visit: Option<Visit>,
     active: Option<Visit>,
@@ -115,6 +143,9 @@ impl BrowserGate {
     pub fn bind(port: u16, data_root: &Path, policies: Policies, emit: Emit, content: Arc<dyn ContentAnalysis>) -> io::Result<BrowserGate> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         let port = listener.local_addr()?.port();
+        // An agent ended in the middle of an inspection (killed, the power gone) never removed the file it kept:
+        // nothing a browser sent may stay on the disk. The port is this gate's now, so no other gate reads there.
+        tidy(&data_root.join("browser"));
         Ok(BrowserGate {
             listener,
             port,
@@ -122,6 +153,7 @@ impl BrowserGate {
             decider: Decider::new(policies, emit, content),
             slots: server::Slots::new(INSPECTIONS),
             last_seen: Mutex::new(None),
+            extensions: parse_extensions(&std::env::var(EXTENSIONS_SWITCH).unwrap_or_default()),
             shadow: None,
             visit: None,
             active: None,
@@ -131,6 +163,11 @@ impl BrowserGate {
     /// The port the gate listens on.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Answers only the extensions named here (see [`parse_extensions`]); an empty list answers every extension.
+    pub fn answer_only(&mut self, extensions: Vec<String>) {
+        self.extensions = extensions;
     }
 
     /// Special control (WT-04): called with a copy of every file on its way to a site — the kept file, its name,

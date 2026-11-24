@@ -40,6 +40,8 @@ const TABLE: &[(&str, &str, &str)] = &[
         "text recognition is not installed on this computer",
     ),
     ("файл не удалось прочитать", "файлды оқу мүмкін болмады", "the file could not be read"),
+    ("нет доступа к файлу", "файлға қатынау жоқ", "there is no access to the file"),
+    ("файл не удалось открыть", "файлды ашу мүмкін болмады", "the file could not be opened"),
     // Refusals in the browser
     (" Найдено: {0}.", " Табылды: {0}.", " Found: {0}."),
     (" Содержимое не проверено: {0}.", " Мазмұны тексерілмеді: {0}.", " Content not inspected: {0}."),

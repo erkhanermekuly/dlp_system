@@ -43,7 +43,7 @@ use dlp_gate::Decider;
 
 pub use apps::{Application, Extras, Front};
 pub use clip::Clip;
-pub use guard::{Desk, Guard, Judge};
+pub use guard::{Desk, Guard, Judge, Put};
 pub use judge::ContentJudge;
 
 /// What the agent tells the server it can do: the clipboard is watched for the desktop applications of AI services.

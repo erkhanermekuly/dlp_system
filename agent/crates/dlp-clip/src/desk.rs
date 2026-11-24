@@ -4,6 +4,10 @@
 //! dozen times a second, which costs next to nothing, and the clipboard is opened only when an AI application is
 //! in front and its content is new. What is put back is marked so that Windows keeps it neither in the history
 //! of the clipboard nor for other devices: it was there once already.
+//!
+//! Emptying the clipboard destroys every form of its content. So before it is emptied, the forms a person would
+//! miss and that were not read are kept beside what was: the formatting of a text (RTF, HTML), the mark of files
+//! cut in Explorer, the whole of a text longer than is read. They are put back with it.
 
 use std::time::Duration;
 
@@ -20,14 +24,19 @@ use dlp_protect::programs;
 
 use crate::apps::{self, Extras, Front};
 use crate::clip::{self, Clip, FILES, PICTURE, TEXT};
-use crate::guard::Desk;
+use crate::guard::{Desk, Put};
 
-/// The longest text that is read off the clipboard, in bytes; the rules read its beginning.
+/// The longest beginning of a text that is read off the clipboard, in bytes; a longer text is judged by it, as
+/// a long letter is (the detectors read the first hundred thousand characters of any text).
 const MAX_TEXT: usize = 8 << 20;
+/// The longest text kept whole to be put back when it was taken away.
+const MAX_KEPT_TEXT: usize = 256 << 20;
 /// The largest list of files.
 const MAX_FILES: usize = 4 << 20;
 /// The largest picture: a screenshot of several large screens is a few dozen megabytes.
 const MAX_PICTURE: usize = 256 << 20;
+/// The largest of the other forms kept to be put back (the HTML of a large table is a few megabytes).
+const MAX_FORM: usize = 64 << 20;
 /// How often, and how long apart, a clipboard held by another program is asked for again within one look.
 const ATTEMPTS: usize = 4;
 const PAUSE: Duration = Duration::from_millis(4);
@@ -61,24 +70,34 @@ impl Drop for Open {
     }
 }
 
-/// One form of the open clipboard as bytes; `None` when it is not there or larger than `most`.
-fn block(_open: &Open, format: u32, most: usize) -> Option<Vec<u8>> {
+/// One form of the open clipboard, handed to `take` while its memory is locked; `None` when it is not there.
+fn locked<T>(_open: &Open, format: u32, take: impl FnOnce(&[u8]) -> T) -> Option<T> {
     // SAFETY: the clipboard is open; the handle belongs to the clipboard and is only read while locked.
     unsafe {
         IsClipboardFormatAvailable(format).ok()?;
         let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
         let size = GlobalSize(memory);
-        if size == 0 || size > most {
+        if size == 0 {
             return None;
         }
         let bytes = GlobalLock(memory);
         if bytes.is_null() {
             return None;
         }
-        let copy = std::slice::from_raw_parts(bytes.cast::<u8>(), size).to_vec();
+        let taken = take(std::slice::from_raw_parts(bytes.cast::<u8>(), size));
         let _ = GlobalUnlock(memory);
-        Some(copy)
+        Some(taken)
     }
+}
+
+/// One form of the open clipboard as bytes; `None` when it is not there or larger than `most`.
+fn block(open: &Open, format: u32, most: usize) -> Option<Vec<u8>> {
+    locked(open, format, |bytes| (bytes.len() <= most).then(|| bytes.to_vec())).flatten()
+}
+
+/// The first `most` bytes of one form of the open clipboard, and whether it goes on beyond them.
+fn beginning(open: &Open, format: u32, most: usize) -> Option<(Vec<u8>, bool)> {
+    locked(open, format, |bytes| (bytes[..bytes.len().min(most)].to_vec(), bytes.len() > most))
 }
 
 /// Puts one form on the open clipboard; the clipboard owns the memory from then on.
@@ -135,14 +154,40 @@ pub struct WindowsDesk {
     seen: Option<(isize, u32, Front)>,
     /// The mark that keeps a content out of the history of the clipboard and off other devices.
     private_mark: u32,
+    /// The forms kept to be put back beside what is read: «Rich Text Format» and «HTML Format» (the formatting of
+    /// a text), «Preferred DropEffect» (files cut in Explorer are moved where they are pasted, copied ones copied).
+    kept_forms: Vec<u32>,
 }
 
 impl WindowsDesk {
     /// `history`: clear the history of the clipboard when a content is refused (it would hold a copy of it).
     pub fn new(extras: Extras, history: bool) -> WindowsDesk {
-        // SAFETY: a constant name; the number is the same for every program of the session.
-        let private_mark = unsafe { RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")) };
-        WindowsDesk { extras, history, seen: None, private_mark }
+        // SAFETY: constant names; the numbers are the same for every program of the session.
+        let (private_mark, kept_forms) = unsafe {
+            let kept = [RegisterClipboardFormatW(w!("Rich Text Format")), RegisterClipboardFormatW(w!("HTML Format")), RegisterClipboardFormatW(w!("Preferred DropEffect"))];
+            (RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), kept.into_iter().filter(|form| *form != 0).collect())
+        };
+        WindowsDesk { extras, history, seen: None, private_mark, kept_forms }
+    }
+
+    /// What of the content of the open clipboard is kept to be put back and was not read: the other forms a person
+    /// would miss, and the whole of a text that was read by its beginning.
+    fn kept(&self, open: &Open, cut: bool) -> Vec<(u32, Vec<u8>)> {
+        let mut forms = Vec::new();
+        if cut {
+            match block(open, TEXT, MAX_KEPT_TEXT) {
+                Some(whole) => forms.push((TEXT, whole)),
+                None => log::warn!("A text too long to be kept whole was taken off the clipboard: only its beginning can be put back"),
+            }
+        }
+        for &form in &self.kept_forms {
+            match locked(open, form, |bytes| (bytes.len() <= MAX_FORM).then(|| bytes.to_vec())) {
+                Some(Some(bytes)) => forms.push((form, bytes)),
+                Some(None) => log::warn!("A form of a content taken off the clipboard was too large to be kept and will not be put back"),
+                None => {}
+            }
+        }
+        forms
     }
 }
 
@@ -189,49 +234,64 @@ impl Desk for WindowsDesk {
         let open = Open::new()?;
         // The number is read with the clipboard open: nobody changes it meanwhile.
         let sequence = self.sequence();
-        let text = block(&open, TEXT, MAX_TEXT).map(|bytes| clip::parse_text(&bytes)).unwrap_or_default();
+        // A text longer than is read is judged by its beginning, never taken for no text at all.
+        let (text, cut) = beginning(&open, TEXT, MAX_TEXT).map(|(bytes, more)| (clip::parse_text(&bytes), more && !clip::text_closed(&bytes))).unwrap_or_default();
         let files = block(&open, FILES, MAX_FILES).map(|bytes| clip::parse_files(&bytes)).unwrap_or_default();
         // A picture beside a text or files is their rendering; asking for it would make the program that copied
         // them draw it for nothing.
-        let image = if text.trim().is_empty() && files.is_empty() { block(&open, PICTURE, MAX_PICTURE).unwrap_or_default() } else { Vec::new() };
-        Some((sequence, Clip { text, files, image }))
+        let image = if text.trim().is_empty() && !cut && files.is_empty() { block(&open, PICTURE, MAX_PICTURE).unwrap_or_default() } else { Vec::new() };
+        Some((sequence, Clip { text, cut, files, image, forms: Vec::new() }))
     }
 
-    fn empty(&mut self, sequence: u32) -> bool {
-        let Some(_open) = Open::new() else { return false };
-        if self.sequence() != sequence {
-            return false;
+    fn empty(&mut self, clip: &mut Clip, sequence: u32) -> Option<u32> {
+        {
+            let open = Open::new()?;
+            if self.sequence() != sequence {
+                return None;
+            }
+            // Once emptied, the forms that were not read are gone: what is put back with the content is kept first.
+            clip.forms = self.kept(&open, clip.cut);
+            // SAFETY: the clipboard is open.
+            unsafe { EmptyClipboard() }.ok()?;
         }
-        // SAFETY: the clipboard is open.
-        unsafe { EmptyClipboard() }.is_ok()
+        // Windows numbers a change when the clipboard is closed: the number is read at once after.
+        Some(self.sequence())
     }
 
-    fn put(&mut self, clip: &Clip, sequence: u32) -> bool {
-        let Some(open) = Open::new() else { return false };
-        if self.sequence() != sequence {
-            return true;
+    fn put(&mut self, clip: &Clip, sequence: u32) -> Put {
+        {
+            let Some(open) = Open::new() else { return Put::Busy };
+            if self.sequence() != sequence {
+                return Put::Newer;
+            }
+            // SAFETY: the clipboard is open.
+            if unsafe { EmptyClipboard() }.is_err() {
+                return Put::Busy;
+            }
+            if self.private_mark != 0 {
+                place(&open, self.private_mark, &[0u8; 4]);
+            }
+            let kept = |form: u32| clip.forms.iter().any(|(kept, _)| *kept == form);
+            let mut whole = !clip.cut || kept(TEXT);
+            if !clip.text.is_empty() && !kept(TEXT) {
+                whole &= place(&open, TEXT, &clip::text_block(&clip.text));
+            }
+            if !clip.files.is_empty() {
+                whole &= place(&open, FILES, &clip::files_block(&clip.files));
+            }
+            if !clip.image.is_empty() {
+                whole &= place(&open, PICTURE, &clip.image);
+            }
+            for (form, bytes) in &clip.forms {
+                whole &= place(&open, *form, bytes);
+            }
+            if !whole {
+                log::warn!("A content taken off the clipboard was not put back whole");
+            }
         }
-        // SAFETY: the clipboard is open.
-        if unsafe { EmptyClipboard() }.is_err() {
-            return false;
-        }
-        if self.private_mark != 0 {
-            place(&open, self.private_mark, &[0u8; 4]);
-        }
-        let mut whole = true;
-        if !clip.text.is_empty() {
-            whole &= place(&open, TEXT, &clip::text_block(&clip.text));
-        }
-        if !clip.files.is_empty() {
-            whole &= place(&open, FILES, &clip::files_block(&clip.files));
-        }
-        if !clip.image.is_empty() {
-            whole &= place(&open, PICTURE, &clip.image);
-        }
-        if !whole {
-            log::warn!("A content taken off the clipboard was not put back whole");
-        }
-        true
+        // Windows numbers the content when the clipboard is closed, after it adds the forms it makes of those
+        // written (the text in the older code pages): the number is read at once after.
+        Put::Written(self.sequence())
     }
 
     fn forget(&mut self) {
@@ -336,34 +396,55 @@ mod tests {
             assert!(!name.is_empty() && !name.eq_ignore_ascii_case("WinSta0"), "the check would touch the clipboard of the person");
         }
         let mut desk = WindowsDesk::new(Extras::default(), false);
+        assert_eq!(desk.kept_forms.len(), 3, "the forms kept to be put back are known to this window station");
+        let (rtf, html, drop_effect) = (desk.kept_forms[0], desk.kept_forms[1], desk.kept_forms[2]);
+        let raw = |form: u32| block(&Open::new().expect("the clipboard is free"), form, MAX_KEPT_TEXT);
 
-        // The forms of the clipboard, written and read back.
+        // The forms of the clipboard, written and read back. The number a writing tells is the one the clipboard
+        // has: it was read before anybody else could copy anything.
         let start = desk.sequence();
         let folder = std::env::temp_dir().join(format!("dlp-clip-apart-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("список.txt");
         std::fs::write(&file, format!("Иванов, ИИН {IIN}")).unwrap();
         let text = Clip { text: format!("Студент Иванов, ИИН {IIN} 😀"), ..Clip::default() };
-        assert!(desk.put(&text, start));
-        let (written, read) = desk.read().expect("the clipboard is free");
+        let Put::Written(written) = desk.put(&text, start) else { panic!("the clipboard is free") };
+        assert_eq!(written, desk.sequence(), "the number told is not the one of what was written");
+        let (number, read) = desk.read().expect("the clipboard is free");
+        assert_eq!(number, written);
         assert_ne!(written, start, "writing to the clipboard changes its number");
         assert_eq!(read, text);
         let files = Clip { files: vec![file.clone(), PathBuf::from(r"C:\нет\такого.pdf")], ..Clip::default() };
-        assert!(desk.put(&files, written));
-        let (written, read) = desk.read().unwrap();
+        let Put::Written(written) = desk.put(&files, written) else { panic!("the clipboard is free") };
+        let (_, read) = desk.read().unwrap();
         assert_eq!(read, files);
         let picture = Clip { image: crate::clip::tests::bitmap(16, 8), ..Clip::default() };
-        assert!(desk.put(&picture, written));
-        let (written, read) = desk.read().unwrap();
+        let Put::Written(written) = desk.put(&picture, written) else { panic!("the clipboard is free") };
+        let (_, read) = desk.read().unwrap();
         assert_eq!(read.image, picture.image, "a picture came back otherwise than it was put");
         assert!(read.text.is_empty() && read.files.is_empty());
-        // A content is put, or the clipboard emptied, only while nothing was copied since.
-        assert!(desk.put(&text, written.wrapping_sub(1)));
+        // A content is put, or the clipboard emptied, only while nothing was copied since; a writing that did not
+        // happen says so.
+        assert_eq!(desk.put(&text, written.wrapping_sub(1)), Put::Newer);
         assert_eq!(desk.read().unwrap().1.image, picture.image, "an older content was put over a newer one");
-        assert!(!desk.empty(written.wrapping_sub(1)));
-        assert!(desk.empty(written));
-        let (emptied, read) = desk.read().unwrap();
-        assert!(read.is_empty() && emptied != written);
+        assert_eq!(desk.empty(&mut Clip::default(), written.wrapping_sub(1)), None);
+        let emptied = desk.empty(&mut Clip::default(), written).expect("the clipboard is emptied");
+        assert_eq!(emptied, desk.sequence(), "the number told is not the one of the empty clipboard");
+        let (number, read) = desk.read().unwrap();
+        assert!(read.is_empty() && number == emptied && emptied != written);
+
+        // A text longer than is read: its beginning is read, and it is not taken for an empty clipboard.
+        let long = format!("Студент Иванов, ИИН {IIN}\n{}", "а".repeat(MAX_TEXT / 2 + 512 * 1024));
+        let Put::Written(_) = desk.put(&Clip { text: long.clone(), ..Clip::default() }, emptied) else { panic!("the clipboard is free") };
+        let (_, read) = desk.read().unwrap();
+        assert!(read.cut && !read.is_empty(), "a text longer than is read was taken for no text");
+        assert!(read.text.len() > 1 << 20 && long.starts_with(&read.text));
+        // Its whole is kept when the clipboard is emptied for it.
+        let mut taken = read.clone();
+        let sequence = desk.sequence();
+        assert!(desk.empty(&mut taken, sequence).is_some());
+        let whole = clip::text_block(&long);
+        assert!(taken.forms.len() == 1 && taken.forms[0].0 == TEXT && taken.forms[0].1 == whole, "the whole of a long text was not kept ({} forms)", taken.forms.len());
 
         // No window can be brought to the front in a window station without a keyboard: the program in front is
         // staged, the clipboard is the real one.
@@ -378,10 +459,10 @@ mod tests {
             fn read(&mut self) -> Option<(u32, Clip)> {
                 self.0.read()
             }
-            fn empty(&mut self, sequence: u32) -> bool {
-                self.0.empty(sequence)
+            fn empty(&mut self, clip: &mut Clip, sequence: u32) -> Option<u32> {
+                self.0.empty(clip, sequence)
             }
-            fn put(&mut self, clip: &Clip, sequence: u32) -> bool {
+            fn put(&mut self, clip: &Clip, sequence: u32) -> Put {
                 self.0.put(clip, sequence)
             }
         }
@@ -404,7 +485,7 @@ mod tests {
         let told = Arc::new(Mutex::new(Vec::new()));
         let said = told.clone();
         let sequence = staged.sequence();
-        assert!(staged.put(&text, sequence));
+        assert!(matches!(staged.put(&text, sequence), Put::Written(_)));
         let mut guard = Guard::new(staged, judge, move |message: &str| said.lock().unwrap().push(message.to_string()));
         let now = Instant::now();
         guard.step(now);
@@ -418,21 +499,53 @@ mod tests {
         // The agent stops, or another program comes to the front: the text is on the clipboard again.
         guard.release();
         assert_eq!(desk.read().unwrap().1, text);
-        // A copied file with personal data, then a clean text.
+        // A file with personal data cut in Explorer: taken away, and given back still cut — pasted in a folder, it
+        // is moved, not copied.
         let sequence = desk.sequence();
-        assert!(desk.put(&Clip { files: vec![file.clone()], ..Clip::default() }, sequence));
+        let moved = Clip { files: vec![file.clone()], forms: vec![(drop_effect, vec![2, 0, 0, 0])], ..Clip::default() };
+        assert!(matches!(desk.put(&moved, sequence), Put::Written(_)));
         guard.step(now);
         assert!(guard.holds() && desk.read().unwrap().1.is_empty(), "a forbidden file stayed on the clipboard");
         assert_eq!(events.lock().unwrap()[1].0, "web.upload");
+        guard.release();
+        assert_eq!(desk.read().unwrap().1.files, moved.files);
+        assert_eq!(raw(drop_effect), Some(vec![2, 0, 0, 0]), "files cut in Explorer came back as copied ones");
+        // A clean text.
         let sequence = desk.sequence();
         let clean = Clip { text: "Подготовь план занятия".into(), ..Clip::default() };
-        assert!(desk.put(&clean, sequence));
+        assert!(matches!(desk.put(&clean, sequence), Put::Written(_)));
         let before = desk.sequence();
         guard.step(now);
         assert!(!guard.holds());
         assert_eq!(desk.read().unwrap().1, clean);
         assert_eq!(desk.sequence(), before, "a clean text was written to the clipboard anew");
         assert_eq!(events.lock().unwrap().len(), 2);
+
+        // A table copied from a document: its text refused, and everything of it given back with its formatting.
+        let table = format!("Ведомость группы: Иванов, ИИН {IIN}");
+        let rtf_bytes = "{\\rtf1\\ansi {\\b Ведомость}\\par Иванов}".as_bytes().to_vec();
+        let html_bytes = "Version:0.9\r\nStartHTML:0\r\n<table><tr><td>Иванов</td></tr></table>".as_bytes().to_vec();
+        let formatted = Clip { text: table.clone(), forms: vec![(rtf, rtf_bytes.clone()), (html, html_bytes.clone())], ..Clip::default() };
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&formatted, sequence), Put::Written(_)));
+        guard.step(now);
+        assert!(guard.holds() && desk.read().unwrap().1.is_empty(), "a forbidden table stayed on the clipboard");
+        assert_eq!((raw(rtf), raw(html)), (None, None));
+        guard.release();
+        assert_eq!(raw(TEXT), Some(clip::text_block(&table)));
+        assert_eq!(raw(rtf), Some(rtf_bytes), "the RTF of the text was lost");
+        assert_eq!(raw(html), Some(html_bytes), "the HTML of the text was lost");
+        assert_eq!(events.lock().unwrap().len(), 3);
+
+        // A text longer than is read, with personal data at its beginning: refused, and given back whole.
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&Clip { text: long.clone(), ..Clip::default() }, sequence), Put::Written(_)));
+        guard.step(now);
+        assert!(guard.holds() && desk.read().unwrap().1.is_empty(), "a long text with personal data stayed on the clipboard");
+        assert_eq!(events.lock().unwrap().len(), 4);
+        assert_eq!(events.lock().unwrap()[3].0, "web.message");
+        guard.release();
+        assert!(raw(TEXT) == Some(whole), "a long text came back cut");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

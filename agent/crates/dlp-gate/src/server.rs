@@ -303,9 +303,14 @@ impl BrowserGate {
 
     fn exchange(&self, connection: &mut Connection, kept: &mut Kept) -> io::Result<()> {
         let Some(head) = connection.read_head()? else { return Ok(()) };
-        // A web page cannot give itself the Origin of an extension; anybody else is refused by the head alone.
+        // A web page cannot give itself the Origin of an extension; anybody else is refused by the head alone. An
+        // installation that names the extension of the university refuses the other extensions of the browser too.
         let origin = head.header("origin");
-        if !origin.starts_with("chrome-extension://") && !origin.starts_with("moz-extension://") {
+        let Some(extension) = origin.strip_prefix("chrome-extension://").or_else(|| origin.strip_prefix("moz-extension://")) else {
+            return connection.reply(403, &json!({"error": "extension_only"}));
+        };
+        let extension = extension.split('/').next().unwrap_or_default().to_ascii_lowercase();
+        if !self.extensions.is_empty() && !self.extensions.contains(&extension) {
             return connection.reply(403, &json!({"error": "extension_only"}));
         }
         *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
