@@ -253,7 +253,7 @@ def test_role_catalog_has_one_role(client):
     assert [r["id"] for r in roles] == ["admin"]
     granted = {p["id"] for p in roles[0]["permissions"]}
     assert {"read", "users", "audit", "policies", "publish", "settings"} <= granted
-    assert not {"watch", "watch_approve", "recordings", "watch_audit"} & granted  # screen recording is not part of the system
+    assert {"watch", "watch_approve", "recordings", "watch_audit"} <= granted  # screen recording, returned on 24 Nov 2026
     name = "one-" + uuid4().hex[:8]
     body = {"username": name, "name": "One role", "password": "One-Role-Password-123!", "role": "admin"}
     assert client.post("/api/v1/users", json=body | {"extra_roles": ["auditor"]}).status_code == 422

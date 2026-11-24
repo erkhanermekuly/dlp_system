@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:684074a1-101e-422b-b8d8-b7b6e8270383",
+  "serialNumber": "urn:uuid:23c869f1-ef48-4c11-827f-6f660b106368",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-18T10:35:14+05:00",
+    "timestamp": "2026-11-24T13:17:01+05:00",
     "tools": [
       {
         "vendor": "CycloneDX",
@@ -46,11 +46,11 @@
       }
     ],
     "component": {
-      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261117122103-577e89447283?type=module",
+      "bom-ref": "pkg:golang/universitydlp@v0.0.0-20261124065346-fb3de68da585?type=module",
       "type": "application",
       "name": "universitydlp",
-      "version": "v0.0.0-20261117122103-577e89447283",
-      "purl": "pkg:golang/universitydlp@v0.0.0-20261117122103-577e89447283?goarch=amd64\u0026goos=windows\u0026type=module"
+      "version": "v0.0.0-20261124065346-fb3de68da585",
+      "purl": "pkg:golang/universitydlp@v0.0.0-20261124065346-fb3de68da585?goarch=amd64\u0026goos=windows\u0026type=module"
     }
   },
   "components": [
@@ -403,18 +403,18 @@
       }
     },
     {
-      "bom-ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?type=module",
+      "bom-ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?type=module",
       "type": "library",
       "name": "github.com/hashicorp/golang-lru/v2",
-      "version": "v0.0.0-20261117122103-577e89447283",
+      "version": "v0.0.0-20261124065346-fb3de68da585",
       "scope": "required",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "b349ad51a8f9fab8f0de6b8639b0227e50cde407568815132d26412479344e9a"
+          "content": "671003c4b1ea04aecbebfd532de28681742fa6a3f143027959b62c871344b792"
         }
       ],
-      "purl": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?goarch=amd64\u0026goos=windows\u0026type=module",
+      "purl": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?goarch=amd64\u0026goos=windows\u0026type=module",
       "externalReferences": [
         {
           "url": "https://github.com/hashicorp/golang-lru",
@@ -1084,13 +1084,13 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:golang/universitydlp@v0.0.0-20261117122103-577e89447283?type=module",
+      "ref": "pkg:golang/universitydlp@v0.0.0-20261124065346-fb3de68da585?type=module",
       "dependsOn": [
         "pkg:golang/github.com/bodgit/sevenzip@v1.6.5?type=module",
         "pkg:golang/github.com/coreos/go-oidc/v3@v3.21.0?type=module",
         "pkg:golang/github.com/go-ldap/ldap/v3@v3.4.15?type=module",
         "pkg:golang/github.com/go-pdf/fpdf@v0.9.0?type=module",
-        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?type=module",
         "pkg:golang/github.com/jackc/pgx/v5@v5.12.0?type=module",
         "pkg:golang/github.com/ledongthuc/pdf@v0.0.0-20261020125853-5e46805f718e?type=module",
         "pkg:golang/github.com/nwaples/rardecode/v2@v2.4.6?type=module",
@@ -1118,7 +1118,7 @@
         "pkg:golang/github.com/andybalholm/brotli@v1.2.7?type=module",
         "pkg:golang/github.com/bodgit/plumbing@v1.3.0?type=module",
         "pkg:golang/github.com/bodgit/windows@v1.0.1?type=module",
-        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?type=module",
         "pkg:golang/github.com/klauspost/compress@v1.20.2?type=module",
         "pkg:golang/github.com/pierrec/lz4/v4@v4.1.27?type=module",
         "pkg:golang/github.com/spf13/afero@v1.15.0?type=module",
@@ -1164,7 +1164,7 @@
       "ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
     },
     {
-      "ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?type=module"
+      "ref": "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?type=module"
     },
     {
       "ref": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module"
@@ -1270,7 +1270,7 @@
       "dependsOn": [
         "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
         "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
-        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261117122103-577e89447283?type=module",
+        "pkg:golang/github.com/hashicorp/golang-lru/v2@v0.0.0-20261124065346-fb3de68da585?type=module",
         "pkg:golang/github.com/mattn/go-isatty@v0.0.24?type=module",
         "pkg:golang/github.com/ncruces/go-strftime@v1.1.0?type=module",
         "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",

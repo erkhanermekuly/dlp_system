@@ -88,6 +88,8 @@ func field(incident M, key string) string {
 	return value
 }
 
+var protocolLabel = map[string]string{"rdp": "удалённый рабочий стол (RDP)", "console": "консоль сервера", "ssh": "SSH"}
+
 func compose(config mailConfig, incident M) []byte {
 	severity := field(incident, "severity")
 	label, known := severityLabel[severity]
@@ -109,6 +111,31 @@ func compose(config mailConfig, incident M) []byte {
 		// A notice for named people (the head of information security about an emergency account, PV-06).
 		subject = Truncate(field(incident, "subject"), 200)
 		lines, _ = incident["lines"].([]string)
+	}
+	if field(incident, "kind") == "session" {
+		// A logon to a protected server, or a recording that stopped answering. Who and where only: no content.
+		protocol, known := protocolLabel[field(incident, "protocol")]
+		if !known {
+			protocol = field(incident, "protocol")
+		}
+		from := field(incident, "client_address")
+		if name := field(incident, "client_name"); name != "" {
+			from = strings.TrimSpace(name + " " + from)
+		}
+		if from == "" {
+			from = "—"
+		}
+		subject = Truncate(fmt.Sprintf("[DLP] %s: %s — %s", field(incident, "title"), field(incident, "hostname"), field(incident, "username")), 200)
+		lines = []string{
+			field(incident, "title") + " (сеанс " + field(incident, "number") + ")",
+			"Сервер: " + field(incident, "hostname"),
+			"Учётная запись: " + field(incident, "username"),
+			"Способ входа: " + protocol,
+			"Откуда: " + from,
+			"Начало сеанса (UTC): " + field(incident, "started_at"),
+			"",
+			field(incident, "note"),
+		}
 	}
 	if config.consoleURL != "" {
 		lines = append(lines, "Откройте консоль DLP: "+config.consoleURL)
@@ -192,6 +219,14 @@ func mailWorker() {
 		}
 		mail.Unlock()
 	}
+}
+
+// MailSessionNotice queues a letter about a logon to a protected server (or a recording that was interrupted).
+// It goes to the same recipients as incident warnings and does not depend on their severity threshold: the
+// recording rules decide whether such letters are sent.
+func MailSessionNotice(notice M) bool {
+	notice["kind"] = "session"
+	return queueMail(notice)
 }
 
 func queueMail(message M) bool {

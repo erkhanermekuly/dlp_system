@@ -1,11 +1,14 @@
 import { tr } from '../services/i18n';
 import type { ComponentType } from 'react';
+import { watchPermissions } from '../services/labels';
 import {
   AlertOutlined,
   BellOutlined,
+  CloudServerOutlined,
   DashboardOutlined,
   DatabaseOutlined,
   DesktopOutlined,
+  EyeOutlined,
   FileProtectOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
@@ -17,6 +20,7 @@ import {
   ThunderboltOutlined,
   UsbOutlined,
   UserOutlined,
+  VideoCameraOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 
@@ -46,6 +50,27 @@ export const navigation: NavGroup[] = [
       { id: 'incidents', label: tr("Инциденты"), icon: AlertOutlined, permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: ThunderboltOutlined, permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
       { id: 'notifications', label: tr("Уведомления"), icon: BellOutlined, permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
+      {
+        id: 'watch',
+        label: tr("Особый контроль"),
+        icon: EyeOutlined,
+        permission: watchPermissions,
+        description: tr("Запись экрана пользователя или компьютера на срок до 30 дней: постановки, записи, настройки."),
+      },
+      {
+        id: 'control',
+        label: tr("Контроль"),
+        icon: VideoCameraOutlined,
+        permission: 'watch',
+        description: tr("Экран компьютера сотрудника в реальном времени: включите контроль — откроется трансляция."),
+      },
+      {
+        id: 'servers',
+        label: tr("Сеансы на серверах"),
+        icon: CloudServerOutlined,
+        permission: watchPermissions,
+        description: tr("Входы администраторов на защищаемые серверы по RDP и SSH, их записи и настройки записи."),
+      },
     ],
   },
   {

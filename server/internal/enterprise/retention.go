@@ -16,9 +16,11 @@ type expired struct {
 
 // retentionDefaults are the periods of the pilot by ТЗ 2.1, section 8.2: events 12 months in the working database,
 // shadow copies and evidence 90 days (evidence of confirmed incidents stays with the incident). The university
-// approves its own periods and sets them on «Хранение данных».
+// approves its own periods and sets them on «Хранение данных». The screen recordings of live control and of special
+// control have their own periods, kept and applied by their modules.
 func retentionDefaults() core.M {
-	return core.M{"events_days": 365, "evidence_days": 90, "notifications_days": 90}
+	return core.M{"events_days": 365, "evidence_days": 90, "notifications_days": 90,
+		core.LiveRecordingsDays: core.RetentionDefault(core.LiveRecordingsDays), core.WatchRecordingsDays: core.RetentionDefault(core.WatchRecordingsDays)}
 }
 
 // retentionRules returns the periods in force (setting "retention" over the defaults) and the conditions built from them.
@@ -28,7 +30,7 @@ func retentionRules(t *core.Tx) (core.M, []expired, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	// Only the known periods: a setting saved by an earlier version may hold others (of the screen recordings).
+	// Only the known periods: a setting saved by an earlier version may hold others.
 	for key, value := range stored.Map() {
 		if _, known := config[key]; known {
 			config[key] = value
@@ -123,6 +125,12 @@ func retention(c *core.Ctx) (any, error) {
 	}
 	config["eligible"] = plan
 	config["protected"] = "Связанные с инцидентами события и доказательства на legal hold не удаляются. Аудит не удаляется."
+	// Screen recordings are kept and deleted by their modules; here they are shown with their periods.
+	recordings, err := core.RecordingSummaries(c.Tx, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	config["recordings"] = recordings
 	return config, nil
 }
 
@@ -142,10 +150,12 @@ func setRetention(c *core.Ctx) (any, error) {
 	}
 	// A field left out keeps its period.
 	body := struct {
-		EventsDays        int `json:"events_days"`
-		EvidenceDays      int `json:"evidence_days"`
-		NotificationsDays int `json:"notifications_days"`
-	}{days("events_days"), days("evidence_days"), days("notifications_days")}
+		EventsDays          int `json:"events_days"`
+		EvidenceDays        int `json:"evidence_days"`
+		NotificationsDays   int `json:"notifications_days"`
+		LiveRecordingsDays  int `json:"live_recordings_days"`
+		WatchRecordingsDays int `json:"watch_recordings_days"`
+	}{days("events_days"), days("evidence_days"), days("notifications_days"), days(core.LiveRecordingsDays), days(core.WatchRecordingsDays)}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
@@ -153,11 +163,18 @@ func setRetention(c *core.Ctx) (any, error) {
 	v.Range("events_days", body.EventsDays, 1, 3650)
 	v.Range("evidence_days", body.EvidenceDays, 1, 3650)
 	v.Range("notifications_days", body.NotificationsDays, 1, 3650)
+	v.Range(core.LiveRecordingsDays, body.LiveRecordingsDays, 1, 3650)
+	v.Range(core.WatchRecordingsDays, body.WatchRecordingsDays, 1, 3650)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	value := core.M{"events_days": body.EventsDays, "evidence_days": body.EvidenceDays, "notifications_days": body.NotificationsDays}
+	value := core.M{"events_days": body.EventsDays, "evidence_days": body.EvidenceDays, "notifications_days": body.NotificationsDays,
+		core.LiveRecordingsDays: body.LiveRecordingsDays, core.WatchRecordingsDays: body.WatchRecordingsDays}
 	if err := core.PutSetting(c.Tx, "retention", value); err != nil {
+		return nil, err
+	}
+	// The new periods apply to the recordings already kept too.
+	if err := core.RetentionChanged(c.Tx); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "retention.updated", "", value); err != nil {

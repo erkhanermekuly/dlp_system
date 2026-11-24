@@ -142,6 +142,19 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Special control: for a watched user every rule counts from the first match, and any match is an
+	// incident of at least high severity that is reported at once.
+	watched := map[string]*WatchOrder{}
+	watchOf := func(username string) (*WatchOrder, error) {
+		if order, known := watched[username]; known {
+			return order, nil
+		}
+		order, err := WatchFor(t, endpoint, username)
+		if err == nil {
+			watched[username] = order
+		}
+		return order, err
+	}
 	open := map[string]*Incident{}  // policy -> incident opened or found for this batch
 	grown := map[string][]string{}  // incident -> the events this batch added to it after it was found or opened
 	var growing []*Incident         // those incidents, in the order they grew
@@ -219,11 +232,21 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 				}
 			}
 		}
+		order, err := watchOf(item.Username)
+		if err != nil {
+			return nil, err
+		}
+		if order != nil {
+			details["special_control"] = order.Number
+		}
 		var matching []*ActivePolicy
 		timedOut := false
 		for i := range active {
 			policy := &active[i]
 			config := policy.Config
+			if order != nil {
+				config.MinimumMatches = 1
+			}
 			// Content matched locally on the agent still passes the channel and exception checks of the rule.
 			localMatch, err := matchedLocally(t, policy, local, sameRule)
 			if err != nil {
@@ -250,9 +273,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		privilegedUser := privileged[AccountName(item.Username)]
 		if privilegedUser {
 			details["privileged_account"] = true
-			if len(matching) > 0 && severityRank[severity] < severityRank["high"] {
-				severity = "high"
-			}
+		}
+		if (privilegedUser || order != nil) && len(matching) > 0 && severityRank[severity] < severityRank["high"] {
+			severity = "high"
 		}
 		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it. A file moved
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
@@ -346,12 +369,18 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 		}
 		for _, policy := range matching {
-			if !policy.Config.CreateIncident {
+			if !policy.Config.CreateIncident && order == nil {
 				continue
 			}
 			incidentSeverity, comment := policy.Config.Severity, "Совпадение с правилом; требует проверки"
 			if privilegedUser {
 				comment = "Совпадение с правилом у привилегированной учётной записи; требует проверки"
+				if severityRank[incidentSeverity] < severityRank["high"] {
+					incidentSeverity = "high"
+				}
+			}
+			if order != nil {
+				comment = "Совпадение с правилом у пользователя под особым контролем (" + order.Number + "); требует проверки"
 				if severityRank[incidentSeverity] < severityRank["high"] {
 					incidentSeverity = "high"
 				}
@@ -398,7 +427,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					return nil, err
 				}
 				// Audit only registers; a warning for analysts is produced from Alert upward.
-				if policy.Config.Mode != "audit" {
+				if policy.Config.Mode != "audit" || order != nil {
 					if err := NotifyIncident(t, incident); err != nil {
 						return nil, err
 					}

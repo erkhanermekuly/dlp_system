@@ -382,6 +382,12 @@ func auditLog(c *core.Ctx) (any, error) {
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("a.actor", q, &args) + " OR " + core.Like("a.action", q, &args) + ")"
 	}
+	// Records about special control are shown to those who may read its register.
+	if sees, err := core.SeesWatch(c.Tx, c.User); err != nil {
+		return nil, err
+	} else if !sees {
+		where += " AND a.action NOT LIKE 'watch.%'"
+	}
 	type record struct {
 		core.Audit
 		Sealed bool `db:"sealed"`

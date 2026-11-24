@@ -53,3 +53,4 @@ else
 fi
 report_result succeeded
 echo 'Back up the encryption keys and the backup key separately; test restore in isolation.'
+echo 'Screen recordings of special control (volume "recordings") are not in this archive: they are kept 30 days by design.'

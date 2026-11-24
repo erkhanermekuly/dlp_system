@@ -434,6 +434,58 @@ export const auditActionLabel: Record<string, string> = {
   'watch.session_recording_purged': tr("Запись сеанса удалена по сроку"),
 };
 
+/* Special control (specification 7.18). */
+export const watchPermissions = 'watch|watch_approve|recordings|watch_audit';
+export const watchStatusLabel: Record<string, string> = {
+  pending: tr("Ждёт утверждения"),
+  active: tr("Действует"),
+  rejected: tr("Отклонена"),
+  cancelled: tr("Отозвана"),
+  ended: tr("Снята досрочно"),
+  expired: tr("Срок истёк"),
+};
+export const watchStatusTone: Record<string, Tone> = { pending: 'warning', active: 'brand', rejected: 'subtle', cancelled: 'subtle', ended: 'success', expired: 'success' };
+export const watchBasisLabel: Record<string, string> = { internal_review: tr("Служебная проверка"), open_incident: tr("Открытый инцидент"), dismissal: tr("Предстоящее увольнение") };
+export const watchTriggerLabel: Record<string, string> = {
+  interval: tr("по интервалу"),
+  window: tr("смена окна"),
+  policy: tr("срабатывание политики"),
+  media: tr("подключение носителя"),
+  print: tr("печать"),
+};
+export const watchActivityLabel: Record<string, string> = {
+  started: tr("Запись начата"),
+  stopped: tr("Запись остановлена"),
+  app: tr("Программа"),
+  window: tr("Окно"),
+  paused: tr("Пауза: программа из списка исключений"),
+  resumed: tr("Запись продолжена"),
+  throttled: tr("Интервал увеличен из-за нагрузки"),
+  url: tr("Открыт сайт"),
+};
+/* Sessions on protected servers (specification 7.17). */
+export const sessionStatusLabel: Record<string, string> = { open: tr("Идёт сейчас"), closed: tr("Завершён"), lost: tr("Запись прервана") };
+export const sessionStatusTone: Record<string, Tone> = { open: 'brand', closed: 'success', lost: 'danger' };
+export const sessionProtocolLabel: Record<string, string> = { rdp: 'RDP', console: tr("Консоль"), ssh: 'SSH' };
+export const sessionEndLabel: Record<string, string> = {
+  logoff: tr("выход из системы"),
+  disconnect: tr("отключение"),
+  agent_stop: tr("остановка агента"),
+  policy_off: tr("запись выключена"),
+  no_contact: tr("нет связи с сервером"),
+};
+
+export const watchHistoryLabel: Record<string, string> = {
+  requested: tr("Постановка подана"),
+  approved: tr("Утверждена"),
+  rejected: tr("Отклонена"),
+  cancelled: tr("Отозвана"),
+  ended: tr("Снята досрочно"),
+  expired: tr("Срок истёк"),
+  incident_attached: tr("Привязан инцидент"),
+  recordings_purged: tr("Записи удалены"),
+};
+
 export const alertKindLabel: Record<string, string> = {
   agent_offline: tr("Нет связи с агентом"),
   agent_error: tr("Ошибка агента"),

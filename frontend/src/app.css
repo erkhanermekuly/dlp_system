@@ -1170,6 +1170,12 @@ body {
   gap: 16px;
 }
 
+.dlp-grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+  gap: 16px;
+}
+
 .dlp-rows {
   display: flex;
   flex-direction: column;
@@ -1400,6 +1406,12 @@ body {
   min-width: 0;
 }
 
+.dlp-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
 /* ---------- sign-in ---------- */
 .dlp-login {
   display: grid;
@@ -1549,6 +1561,221 @@ body {
   font-weight: 600;
 }
 
+/* ---------- special control: the viewer of recordings ---------- */
+.dlp-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  outline: none;
+}
+
+.dlp-viewer:fullscreen {
+  padding: 16px 20px;
+  overflow: auto;
+  background: var(--dlp-bg);
+}
+
+/* Lists drop down outside the full-screen element and would not be seen. */
+.dlp-viewer:fullscreen .dlp-viewer-days {
+  visibility: hidden;
+}
+
+.dlp-viewer-bar,
+.dlp-viewer-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dlp-viewer-bar {
+  justify-content: space-between;
+}
+
+.dlp-viewer-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  padding: 6px;
+  border: 1px solid var(--dlp-border-soft);
+  border-radius: var(--dlp-radius);
+  background: #05070b;
+}
+
+.dlp-viewer-stage img {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 56vh;
+  object-fit: contain;
+}
+
+.dlp-live-stage {
+  min-height: 360px;
+}
+
+.dlp-live-stage img {
+  max-height: 70vh;
+}
+
+.dlp-viewer:fullscreen .dlp-viewer-stage.dlp-live-stage img {
+  max-height: calc(100vh - 120px);
+}
+
+/* A recorded viewing: the picture, the scale and the buttons fit on one screen. */
+.dlp-record-stage {
+  min-height: 300px;
+}
+
+.dlp-viewer:fullscreen .dlp-viewer-stage.dlp-record-stage img {
+  max-height: calc(100vh - 200px);
+}
+
+/* The viewing is being recorded: the dot of the badge blinks, as a recording lamp does. */
+.dlp-recording .dlp-tone {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-recording .dlp-tone-dot {
+  animation: dlp-recording-lamp 1.2s ease-in-out infinite;
+}
+
+@keyframes dlp-recording-lamp {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlp-recording .dlp-tone-dot {
+    animation: none;
+  }
+}
+
+.dlp-viewer:fullscreen .dlp-viewer-stage img {
+  max-height: calc(100vh - 330px);
+}
+
+.dlp-viewer-caption {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.dlp-viewer-caption b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-viewer-scale {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dlp-viewer-marks {
+  position: relative;
+  height: 14px;
+  margin: 0 8px;
+}
+
+.dlp-viewer-marks button {
+  position: absolute;
+  top: 0;
+  width: 8px;
+  height: 14px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--dlp-warning);
+  cursor: pointer;
+}
+
+.dlp-viewer-marks button.is-event {
+  background: var(--dlp-text-3);
+}
+
+.dlp-viewer-marks button.is-incident {
+  z-index: 1;
+  background: var(--dlp-danger);
+}
+
+.dlp-viewer-marks button:hover,
+.dlp-viewer-marks button:focus-visible {
+  outline: 2px solid var(--dlp-text);
+  outline-offset: 1px;
+}
+
+.dlp-scrubber {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--dlp-primary);
+}
+
+.dlp-viewer-ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--dlp-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-viewer-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.dlp-viewer-list {
+  max-height: 232px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--dlp-border-soft);
+  border-radius: var(--dlp-radius);
+  list-style: none;
+}
+
+.dlp-viewer-list button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--dlp-border-soft);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dlp-viewer-list li:last-child button {
+  border-bottom: 0;
+}
+
+.dlp-viewer-list button:hover,
+.dlp-viewer-list button.is-current {
+  background: var(--dlp-surface-2);
+}
+
+.dlp-viewer-list button span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .dlp-viewer-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1250px) {
   .dlp-grid-thirds {
     grid-template-columns: minmax(0, 1fr);
@@ -1696,4 +1923,20 @@ body {
   gap: 8px;
   font-size: 12px;
   color: var(--dlp-text-2);
+}
+
+/* ---------- sessions on servers: the terminal player ---------- */
+.dlp-player {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dlp-player-screen {
+  max-width: 100%;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--dlp-border-soft);
+  border-radius: var(--dlp-radius);
+  background: #05070b;
 }

@@ -350,6 +350,23 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 				severity: "high", details: core.M{"license": license.ID, "max_agents": license.MaxAgents, "agents": agents, "action": "Расширьте лицензию или отключите неиспользуемые компьютеры"}})
 		}
 	}
+	// Special control: the agent reports when screen recording is ordered but does not run (the capture helper
+	// could not start or ended) or when unsent pictures were dropped. Other capability reports are not alerts.
+	capability, err := core.Events().Find(t, core.EventQuery{Types: []string{"agent.capability_error"}, ReceivedFrom: format(clock.Add(-time.Hour)),
+		Order: core.LatestReceived, Limit: 2000})
+	if err != nil {
+		return nil, err
+	}
+	for i := range capability {
+		event := &capability[i]
+		e, report := known[event.EndpointID], event.Details.Map()
+		key := "telemetry:" + event.EndpointID + ":watch"
+		if _, reported := found.index[key]; e == nil || reported || report["channel"] != "watch" {
+			continue
+		}
+		found.add(finding{key: key, kind: "agent_error", title: "Запись экрана не ведётся: " + e.Hostname, severity: "high", endpointID: &e.ID,
+			details: core.M{"event_type": event.EventType, "reason": report["reason"], "event_id": event.ID, "received_at": event.ReceivedAt}})
+	}
 	// A rollout of an agent release the server stopped by itself (AG-07): too many computers reported a failed or
 	// rolled back update. It stays an alert until the officer starts the rollout again or ends it.
 	paused, err := core.Select[core.AgentRelease](t, "SELECT id, version, failure_threshold, paused_at FROM agent_releases WHERE paused_at<>'' ORDER BY paused_at")
@@ -418,7 +435,7 @@ func serviceConditions(t *core.Tx, clock time.Time, config map[string]int, found
 		found.add(finding{key: "disk:" + space.Paths[0], kind: "disk_low", title: "Мало места на диске: " + strings.Join(space.Paths, ", "), severity: "high",
 			details: core.M{"paths": space.Paths, "free_bytes": space.Free, "total_bytes": space.Total, "free_percent": float64(int(space.FreePercent()*10)) / 10,
 				"threshold_percent": config["disk_free_percent"],
-				"action":            "Освободите место или расширьте диск: когда он заполнится, перестанут сохраняться события, доказательства и резервные копии"}})
+				"action":            "Освободите место или расширьте диск: когда он заполнится, перестанут сохраняться события, записи экрана, доказательства и резервные копии"}})
 	}
 	limit := time.Duration(config["event_delay_seconds"]) * time.Second
 	delay, err := core.MeasureEventDelay(t, clock, limit)

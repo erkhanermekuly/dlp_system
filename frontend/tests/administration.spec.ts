@@ -164,11 +164,13 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByRole('heading', { name: 'Кому сообщать' })).toBeVisible();
   await capture(page, 'audit-integrity');
 
-  // Retention: the periods of the pilot by ТЗ 8.2, nothing about screen recordings
+  // Retention: the periods of the pilot by ТЗ 8.2 and the periods of the screen recordings
   await open(page, 'Хранение данных');
   await expect(page.getByRole('heading', { name: 'Кандидаты на удаление' })).toBeVisible();
   await expect(page.getByLabel('События, дней')).toHaveValue('365');
   await expect(page.getByLabel('Доказательства закрытых инцидентов, дней')).toHaveValue('90');
+  await expect(page.getByLabel('Записи трансляций («Контроль»), дней')).toHaveValue('180');
+  await expect(page.getByLabel('Записи особого контроля, дней')).toHaveValue('30');
   // DT-05: the processing of a person's data is restricted at their request, then the restriction is lifted
   await page.getByRole('button', { name: 'Ограничить обработку…' }).click();
   const restrict = page.getByRole('dialog');
@@ -181,17 +183,18 @@ test('administration: users with the one role, privileged accounts, external sys
   await page.getByRole('dialog').getByLabel('Основание').fill('Заявление отозвано');
   await page.getByRole('dialog').getByRole('button', { name: 'Снять' }).click();
   await expect(restricted).toContainText('снято');
-  await expect(page.getByRole('main')).not.toContainText(/экран|видео|трансляц/i);
   await page.getByRole('button', { name: 'Удалить просроченные записи…' }).click();
   await expect(page.getByRole('dialog').getByLabel('Подтверждение')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
   await capture(page, 'retention');
 
-  // The sections the owner removed are gone from the menu, and their addresses lead to the overview
+  // The screen recording sections are back (24.11.2026); the other sections the owner removed are gone from the menu,
+  // and their addresses lead to the overview
   const menu = page.getByRole('navigation', { name: 'Разделы консоли' });
-  for (const removed of ['Контроль', 'Сеансы на серверах', 'Особый контроль', 'Подразделения и группы', 'Агент', 'Каталог (AD/LDAP)', 'Единый вход (Keycloak)', 'Интеграции', 'Диагностика', 'Надзор за администраторами'])
+  for (const back of ['Контроль', 'Сеансы на серверах', 'Особый контроль']) await expect(menu.getByText(back, { exact: true })).toHaveCount(1);
+  for (const removed of ['Подразделения и группы', 'Агент', 'Каталог (AD/LDAP)', 'Единый вход (Keycloak)', 'Интеграции', 'Диагностика', 'Надзор за администраторами'])
     await expect(menu.getByText(removed, { exact: true })).toHaveCount(0);
-  for (const address of ['control', 'watch', 'servers', 'directories', 'agent', 'directory', 'sso', 'integrations', 'diagnostics', 'oversight']) {
+  for (const address of ['directories', 'agent', 'directory', 'sso', 'integrations', 'diagnostics', 'oversight']) {
     await page.goto('/#/' + address);
     await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
   }

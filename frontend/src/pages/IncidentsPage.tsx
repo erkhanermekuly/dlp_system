@@ -17,6 +17,7 @@ import {
   severityOrder,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
+import { PlaceWatchDialog } from '../modules/watch-place';
 import { BreachNotice } from '../modules/breach';
 import {
   Actions,
@@ -212,6 +213,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   const { can, me, navigate, notify, refreshCounters } = useApp();
   const incident = useLoader<Row>(() => api('/incidents/' + incidentId), [incidentId]);
   const [busy, setBusy] = useState(false);
+  const [watch, setWatch] = useState(false);
   const [breach, setBreach] = useState(false);
   // IN-06: a false positive offers an exception in the rule that opened the incident.
   const [exception, setException] = useState(false);
@@ -247,6 +249,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
             </Actions>
             <Actions>
               {can('investigate') && <Button onClick={() => setBreach(true)}>{tr("Сведения для уполномоченного органа…")}</Button>}
+              {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
               {can('investigate') && isActive(data) && data.assignee !== me.name && (
                 <Button
                   appearance="primary"
@@ -381,6 +384,16 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
         </Stack>
       )}
       {data && breach && <BreachNotice incidentId={data.id} onClose={() => setBreach(false)} />}
+      {data && watch && (
+        <PlaceWatchDialog
+          preset={{
+            incidentId: data.id,
+            endpointId: data.endpoint_id,
+            username: String((data.events as Row[]).find((event) => event.username)?.username ?? '').replace(/^.*\\/, ''),
+          }}
+          onClose={() => setWatch(false)}
+        />
+      )}
       {data && exception && (
         <Modal
           title={tr("Исключение в правило «{0}»", data.title)}

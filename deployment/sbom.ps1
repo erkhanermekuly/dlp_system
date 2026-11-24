@@ -1,5 +1,5 @@
 # Software bill of materials (ТЗ 2.1, LC-02): CycloneDX 1.6 JSON for each part of a release, written to docs/sbom.
-#   server  — the Go module (dlp-server, dlp-collector, dlp-backup-report), with licences
+#   server  — the Go module (dlp-server, dlp-collector, dlp-backup-report, dlp-session-recorder), with licences
 #   console — the npm packages that reach the browser (development tools left out)
 #   agent   — the Rust crates of the Windows agent
 # Tools: cyclonedx-gomod is installed into data\ (see docs/security.md); the npm one runs with npx; the agent needs only cargo.

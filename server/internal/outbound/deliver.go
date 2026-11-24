@@ -33,9 +33,15 @@ type Item struct {
 }
 
 // alarmActions are the audit records sent on the stream "alarms".
-var alarmActions = []string{"rbac.single_role", "audit.integrity_failed", "db.direct_access", "db.audit_disabled", "auth.break_glass", "user.emergency_changed"}
+var alarmActions = []string{"watch.session_unrecorded", "watch.session_lost", "watch.session_started", "watch.approved", "watch.ended",
+	"rbac.single_role", "audit.integrity_failed", "db.direct_access", "db.audit_disabled", "auth.break_glass", "user.emergency_changed"}
 
 var alarmTitle = map[string]string{
+	"watch.session_unrecorded": "Вход на сервер мимо записи",
+	"watch.session_lost":       "Запись сеанса прервана",
+	"watch.session_started":    "Вход на защищаемый сервер",
+	"watch.approved":           "Особый контроль введён в действие",
+	"watch.ended":              "Особый контроль снят",
 	"rbac.single_role":       "Роли сведены к одной",
 	"audit.integrity_failed": "Нарушена целостность журнала аудита",
 	"db.direct_access":       "Прямое обращение к базе данных в обход системы",
@@ -45,7 +51,7 @@ var alarmTitle = map[string]string{
 	emergencyAlarm:           "Действие аварийной учётной записи",
 }
 
-var alarmSeverity = map[string]string{"audit.integrity_failed": "critical",
+var alarmSeverity = map[string]string{"watch.session_unrecorded": "high", "watch.session_lost": "high", "audit.integrity_failed": "critical",
 	"db.direct_access": "high", "db.audit_disabled": "critical", "auth.break_glass": "critical", "user.emergency_changed": "high", emergencyAlarm: "critical"}
 
 // emergencyAlarm names the alarm about any record written on behalf of an emergency account (PV-06).

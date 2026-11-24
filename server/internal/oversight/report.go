@@ -55,7 +55,7 @@ func (q quarter) title() string {
 // accountActions are the records about accounts and rights the report lists.
 var accountActions = []string{"user.created", "user.enabled", "user.disabled", "user.access_changed", "user.password_reset", "user.emergency_changed",
 	"user.emergency_assigned", "rbac.single_role", "auth.break_glass", "auth.mfa_enabled", "auth.password_changed", "auth.recovery_codes_regenerated",
-	"auth.directory_user_created", "auth.sso_user_created", "auth.session_revoked", "oversight.security_head_changed",
+	"auth.directory_user_created", "auth.sso_user_created", "auth.session_revoked", "oversight.security_head_changed", "watch.account_added", "watch.account_removed",
 	"privileged.account_added", "privileged.account_removed", "directory.settings_updated", "sso.settings_updated"}
 
 var actionTitle = map[string]string{
@@ -66,6 +66,7 @@ var actionTitle = map[string]string{
 	"auth.directory_user_created": "Создана из каталога AD", "auth.sso_user_created": "Создана при входе через Keycloak",
 	"auth.session_revoked": "Отозван сеанс", "oversight.security_head_changed": "Изменены получатели оповещений ИБ",
 	"privileged.account_added": "Добавлена в перечень привилегированных", "privileged.account_removed": "Исключена из перечня привилегированных",
+	"watch.account_added": "Добавлена в перечень привилегированных (серверы)", "watch.account_removed": "Исключена из перечня привилегированных (серверы)",
 	"directory.settings_updated": "Изменены настройки каталога AD", "sso.settings_updated": "Изменены настройки Keycloak",
 }
 
