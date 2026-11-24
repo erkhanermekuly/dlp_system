@@ -76,6 +76,28 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
 </script>`;
 
 // A messenger or an AI service (MS-01, WB-05): text is pasted into the box and sent with Enter or the send button.
+// The compose window of Gmail as its page is built: address chips that hold their address, the field «subjectbox», an
+// editable body, a Send button that acts on a mousedown followed by a mouseup (not on click), Ctrl+Enter in the window.
+// Gmail sends the letter in its own binary protocol: only what the window shows can be read.
+const GMAIL = `<!doctype html><meta charset="utf-8"><title>gmail test</title>
+<div role="dialog" id="compose">
+  <div id="to"><span class="chip" email="someone@gmail.com">Someone</span></div>
+  <input name="subjectbox" id="subject" aria-label="Тема">
+  <div id="body" g_editable="true" contenteditable="true" role="textbox" aria-label="Текст письма"></div>
+  <div role="button" id="send" tabindex="0" aria-label="Отправить ‪(Ctrl + Enter)‬" data-tooltip="Отправить ‪(Ctrl + Enter)‬">Отправить</div>
+  <div role="button" id="more" tabindex="0" aria-label="Другие параметры отправки">▾</div>
+</div>
+<script>
+  window.sent = [];
+  const subject = document.getElementById('subject'), body = document.getElementById('body'), send = document.getElementById('send');
+  const record = (via) => window.sent.push({ via, subject: subject.value, body: body.innerText.trim() });
+  let down = false;
+  send.addEventListener('mousedown', () => { down = true; });
+  send.addEventListener('mouseup', () => { if (down) { down = false; record('button'); } });
+  send.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') record('button-key'); });
+  document.getElementById('compose').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) record('keys'); });
+</script>`;
+
 const CHAT = `<!doctype html><meta charset="utf-8"><title>chat test</title>
 <textarea id="chat"></textarea><button id="send" aria-label="Send message">&gt;</button>
 <script>
@@ -217,7 +239,7 @@ try {
       });
       return;
     }
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(request.url.startsWith('/chat') ? CHAT : PAGE);
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(request.url.startsWith('/chat') ? CHAT : request.url.startsWith('/gmail') ? GMAIL : PAGE);
   });
   await new Promise((done) => site.listen(0, '127.0.0.1', done));
   const pageUrl = `http://localhost:${site.address().port}/`;
@@ -393,6 +415,57 @@ try {
     await clearNotices();
   }
 
+  console.log('A letter written in Gmail (its own protocol: read from the compose window):');
+  {
+    const gmail = await context.newPage();
+    await gmail.goto(pageUrl + 'gmail?dlp-gmail-test');
+    await sleep(1500);
+    const told = async () => (await gmail.locator('[role=alert]').count()) > 0;
+    const untold = () => gmail.evaluate(() => document.querySelectorAll('[role=alert]').forEach((n) => n.remove()));
+    const sent = () => gmail.evaluate(() => window.sent.splice(0));
+    const write = async (subject, text) => {
+      await gmail.fill('#subject', subject);
+      await gmail.click('#body');
+      await gmail.evaluate(() => (document.getElementById('body').innerText = ''));
+      await gmail.keyboard.type(text);
+    };
+    await write('Ведомость группы (Gmail)', 'Студент Сейткали Алия, ИИН 900515300018');
+    await gmail.click('#send');
+    await sleep(3500);
+    let now = await sent();
+    check(now.length === 0 && (await told()), `a letter with an IIN, Send pressed: not sent, the person was told (${JSON.stringify(now)})`);
+    await untold();
+    await write('Встреча (Gmail)', 'Встречаемся в 15:00 в аудитории 305.');
+    await gmail.click('#send');
+    for (let attempt = 0; attempt < 20 && !(await gmail.evaluate(() => window.sent.length)); attempt++) await sleep(250);
+    await sleep(1200); // a second sending would come now
+    now = await sent();
+    check(now.length === 1 && now[0].via === 'button' && now[0].subject === 'Встреча (Gmail)' && !(await told()), `an ordinary letter is sent, once (${JSON.stringify(now)})`);
+    await write('Список (Gmail)', 'ИИН 900515300018');
+    await gmail.keyboard.press('Control+Enter');
+    await sleep(3500);
+    now = await sent();
+    check(now.length === 0 && (await told()), `a letter with an IIN sent with Ctrl+Enter: not sent (${JSON.stringify(now)})`);
+    await untold();
+    await write('Повестка (Gmail)', 'Повестка заседания кафедры.');
+    await gmail.keyboard.press('Control+Enter');
+    for (let attempt = 0; attempt < 20 && !(await gmail.evaluate(() => window.sent.length)); attempt++) await sleep(250);
+    await sleep(1200);
+    now = await sent();
+    check(now.length === 1 && now[0].via === 'keys' && now[0].subject === 'Повестка (Gmail)', `an ordinary letter sent with Ctrl+Enter is sent, once (${JSON.stringify(now)})`);
+    await write('Паспорт (Gmail)', 'удостоверение личности № 012345678, ИИН 900515300018');
+    await gmail.focus('#send');
+    await gmail.keyboard.press('Enter');
+    await sleep(3500);
+    now = await sent();
+    check(now.length === 0 && (await told()), `a letter with an IIN sent with Enter on the button: not sent (${JSON.stringify(now)})`);
+    await untold();
+    await gmail.click('#more');
+    await sleep(500);
+    check(!(await told()), 'the other buttons of the window are not held');
+    await gmail.close();
+  }
+
   console.log('Text in a messenger or an AI service:');
   {
     const chat = await context.newPage();
@@ -511,6 +584,10 @@ try {
   check(
     messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Отчёт'),
     'the letter with an IIN only in its HTML body is blocked',
+  );
+  check(
+    messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Ведомость группы (Gmail)' && (e.details.recipients ?? []).includes('someone@gmail.com')),
+    'the letter refused in Gmail is recorded as blocked, by its subject and recipient',
   );
   check(
     messages.some((e) => e.outcome === 'blocked' && e.details.how === 'paste' && e.details.domain === 'localhost') &&

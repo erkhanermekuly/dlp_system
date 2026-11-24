@@ -226,4 +226,129 @@
       }
     });
   };
+
+  // Gmail (EM-04). It sends a letter in its own binary protocol, which the reader of requests above cannot read. So
+  // the letter is read where it is written: when the Send button of a compose window is pressed (by the mouse, by Enter
+  // or Space on the button, or by Ctrl+Enter in the window), the subject, the text and the recipients are read out of
+  // that window and the agent is asked; the press reaches Gmail only once the letter is let through, and a refused
+  // letter stays in its window, unsent. Attachments are files: page.js checks them when they are chosen or dropped.
+  const gmail = location.hostname === 'mail.google.com' || new URLSearchParams(location.search).has('dlp-gmail-test');
+  if (gmail) watchCompose();
+
+  function watchCompose() {
+    const BODY = '[g_editable="true"], div[contenteditable="true"][role="textbox"]';
+    const replayed = new WeakSet(); // the presses given again after a verdict
+    // The Send buttons whose letter is being read, and until when the rest of a held press is still swallowed after the
+    // verdict (Infinity while the agent reads): a mouseup or click of the same press must not reach Gmail on its own.
+    const pending = new WeakMap();
+    const passed = new WeakMap(); // compose window -> the letter let through, as text
+
+    // The Send button of Gmail: «Send (Ctrl-Enter)», «Отправить (Ctrl + Enter)», «Жіберу …» — not «More send
+    // options», not «Отправить позже».
+    const sendButton = (element) => {
+      const button = element instanceof Element ? element.closest('[role="button"], button') : null;
+      if (!button) return null;
+      const label = (button.getAttribute('aria-label') || button.getAttribute('data-tooltip') || button.textContent || '').replace(/[‎‪-‮]/g, '').trim();
+      return /^(send|отправить|жіберу|надіслати)(\s|\(|$)/i.test(label) ? button : null;
+    };
+    // The compose window a button or a field belongs to: the nearest element around it that holds the editable text of
+    // a letter.
+    const composeOf = (element) => {
+      for (let node = element instanceof Element ? element : null, depth = 0; node && depth < 30; node = node.parentElement, depth++) {
+        if (node.querySelector && node.querySelector(BODY) && (node.querySelector('input[name="subjectbox"]') || node.querySelector('[email], input[name="to"], textarea[name="to"]'))) return node;
+      }
+      return null;
+    };
+    const letterOfCompose = (root) => {
+      const body = root.querySelector(BODY);
+      const subject = (root.querySelector('input[name="subjectbox"]') || {}).value || '';
+      const quoted = body ? [...body.querySelectorAll('.gmail_quote')].map((part) => part.innerText || '').join('\n') : '';
+      const raw = [];
+      // The recipients are the chips of the address fields (each holds its address) and, in the older window, the
+      // hidden fields of the addresses.
+      for (const chip of root.querySelectorAll('[email]')) raw.push(chip.getAttribute('email'));
+      for (const chip of root.querySelectorAll('[data-hovercard-id]')) raw.push(chip.getAttribute('data-hovercard-id'));
+      for (const field of root.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"], textarea[name="to"], textarea[name="cc"], textarea[name="bcc"]')) raw.push(...addressesOf(field.value));
+      const seen = new Set();
+      const recipients = [];
+      for (const one of raw.map((value) => address(value || '')).filter((value) => value.includes('@'))) {
+        const key = one.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          recipients.push(one);
+        }
+      }
+      return {
+        subject: bound(subject),
+        text: bound(body ? body.innerText || '' : ''),
+        html_text: bound(body ? body.innerHTML : ''),
+        quoted_text: bound(quoted),
+        recipients: recipients.slice(0, RECIPIENTS),
+        recipients_truncated: recipients.length > RECIPIENTS,
+      };
+    };
+    const fingerprint = (letter) => JSON.stringify([letter.subject, letter.text, letter.html_text, letter.recipients]);
+
+    // Holds a press of Send until the agent has read the letter; true when the press is held.
+    function hold(event, button, again) {
+      if (replayed.has(event)) return false;
+      if (pending.has(button) && Date.now() < pending.get(button)) {
+        // The rest of a held press (mouseup, click) waits with it.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return true;
+      }
+      const root = composeOf(button);
+      if (!root) return false;
+      const letter = letterOfCompose(root);
+      if (!letter.subject.trim() && !letter.text.trim() && !letter.html_text.trim()) return false;
+      if (passed.get(root) === fingerprint(letter)) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pending.set(button, Infinity);
+      ask(letter).then((allowed) => {
+        // The rest of the press may still be on its way (a button held down a moment): it is swallowed a little longer.
+        pending.set(button, Date.now() + 800);
+        if (!allowed || !button.isConnected) return;
+        passed.set(root, fingerprint(letter));
+        again();
+      });
+      return true;
+    }
+    const press = (button) => () => {
+      const options = { bubbles: true, cancelable: true, composed: true, view: window, button: 0 };
+      for (const [Kind, type] of [[PointerEvent, 'pointerdown'], [MouseEvent, 'mousedown'], [PointerEvent, 'pointerup'], [MouseEvent, 'mouseup'], [MouseEvent, 'click']]) {
+        const event = new Kind(type, options);
+        replayed.add(event);
+        button.dispatchEvent(event);
+      }
+    };
+    const onPointer = (event) => {
+      if (event.button !== 0) return;
+      const button = sendButton(event.target);
+      if (button) hold(event, button, press(button));
+    };
+    const onKey = (event) => {
+      if (replayed.has(event) || event.isComposing) return;
+      // Enter or Space on the Send button itself.
+      const button = sendButton(event.target);
+      if (button && (event.key === 'Enter' || event.key === ' ')) {
+        hold(event, button, press(button));
+        return;
+      }
+      // Ctrl+Enter (Cmd+Enter) in a compose window.
+      if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+      const root = composeOf(event.target);
+      const send = root && [...root.querySelectorAll('[role="button"], button')].map(sendButton).find(Boolean);
+      const target = event.target;
+      if (!send) return;
+      hold(event, send, () => {
+        const again = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, ctrlKey: event.ctrlKey, metaKey: event.metaKey, bubbles: true, cancelable: true, composed: true });
+        replayed.add(again);
+        (target.isConnected ? target : send).dispatchEvent(again);
+      });
+    };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) window.addEventListener(type, onPointer, true);
+    window.addEventListener('keydown', onKey, true);
+  }
 })();
