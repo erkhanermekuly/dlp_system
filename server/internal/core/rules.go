@@ -161,8 +161,8 @@ func (p *PolicyConfig) Validate() error {
 		return Invalid("minimum_matches", "Доля документа — от 1 до 100 %")
 	case p.Condition == "uninspected" && !p.InspectContent:
 		return Invalid("", "Включите разрешённую проверку содержимого: без неё файл не проверяется вовсе")
-	case p.Condition == "uninspected" && p.Channel != "file" && p.Channel != "web":
-		return Invalid("", "Условие «Содержимое не проверено» применимо к файлам и отправке через браузер")
+	case p.Condition == "uninspected" && p.Channel != "file" && p.Channel != "web" && p.Channel != "email":
+		return Invalid("", "Условие «Содержимое не проверено» применимо к файлам, отправке через браузер и вложениям писем")
 	case p.Condition == "uninspected":
 		reasons := []string{}
 		for _, reason := range strings.Split(p.Value, ",") {
@@ -294,7 +294,7 @@ func (e *ruleError) Error() string { return e.reason }
 const LetterEvent = "web.message"
 
 // uninspectedEvents are the events of an attempted inspection of a file: only they can say «content not inspected».
-var uninspectedEvents = map[string]bool{"file.inspected": true, "file.inspection_failed": true, "web.upload": true}
+var uninspectedEvents = map[string]bool{"file.inspected": true, "file.inspection_failed": true, "web.upload": true, "email.attachment": true}
 
 // UnreadReasons names why the content of a file could not be read, as the agent and the parser of the server report it.
 var UnreadReasons = []Classifier{

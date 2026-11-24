@@ -201,7 +201,7 @@ func listTasks(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	endpoints, err := core.LoadEndpoints(c.Tx, "")
+	endpoints, err := core.LoadEndpoints(c.Tx, "WHERE "+core.Computers)
 	if err != nil {
 		return nil, err
 	}

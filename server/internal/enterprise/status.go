@@ -125,6 +125,9 @@ func serviceMetrics(c *core.Ctx) (any, error) {
 		}
 		expected = strings.TrimSpace(string(content))
 	}
+	if expected == "" {
+		expected = core.SecretValue("metrics_token")
+	}
 	actual := strings.TrimPrefix(c.R.Header.Get("Authorization"), "Bearer ")
 	if expected == "" || !core.SameText(expected, actual) {
 		return nil, core.Fail(http.StatusUnauthorized, "")

@@ -1,34 +1,49 @@
 --[[
-  University DLP — outbound content check for the Xatbox mail server (Stalwart → rspamd).
+  University DLP — the check of outbound letters on the mail server (Stalwart → rspamd).
 
-  Every message authenticated by one of our own users (i.e. sent FROM the university, submission
-  path) passes through rspamd during the SMTP DATA stage. This module reads the subject and the
-  text of the letter and looks for Kazakhstan personal data and other protected content with the
-  SAME detectors the DLP agent and server use (the checksums match byte for byte), so the mail
-  server refuses a letter that carries it outside — the same rules as the browser extension, but
-  for every client (web mail, Outlook, Thunderbird, phone), not only the browser.
+  Every letter one of the university's users sends (authenticated, the submission path) passes through rspamd. This
+  module sends the letter to the DLP server of the university (POST /api/v1/mail-gateway/check) and does what the DLP
+  server answers: the letter goes, it is refused (the sender gets the reason), or it is held until the security
+  officer lets it go or refuses it (the DLP server keeps it and sends it on itself when it is let go). What is
+  protected is set in the DLP console: the policies of the channel «Электронная почта»; the subject, the text and
+  every attachment (documents, archives, scans with OCR, key containers) are read on the DLP server, the letters and
+  their attachments are events and incidents there, and held letters are in «Почта → Задержанные письма».
 
-  It adds the symbol KZ_DLP_OUTBOUND with an option per finding. The score lives in dlp.conf:
-  0 while the check is observed (audit), a reject-level score once it is trusted. Nothing of the
-  letter text is logged — only which detectors fired.
+  When the DLP server does not answer (DLP.unreachable): "local" — the detectors below decide on the subject and the
+  text, the same set the ready-made policies refuse (ИИН, удостоверение, IBAN, карта, пароли и ключи, гриф); "open" —
+  the letter goes; "tempfail" — the mail program of the sender is told to try again later.
 
-  Attachments (document content, ЭЦП key files) are NOT read here yet: ClamAV already scans
-  attachments for malware, and the browser extension checks files on the web path. Server-side
-  attachment extraction is a later step.
+  It adds the symbol KZ_DLP_OUTBOUND to a refused or held letter (the send-time check of Xatbox looks for it), and
+  KZ_DLP_MARKERS to a letter that goes with findings. Nothing of the letter is logged here — only which detectors
+  fired and the answer.
 
-  Self-test (safe, no mail touched), run inside the rspamd container:
-      rspamadm lua /etc/rspamd/local.d/dlp.lua
-  or on the host against a copy. It prints PASS/FAIL for the detector vectors and exits.
+  Self-test of the local detectors (safe, no mail touched), inside the rspamd container:
+      DLP_LUA=/tmp/dlp.lua rspamadm lua /tmp/dlp_selftest.lua
 ]]
 
 local rspamd_regexp = require "rspamd_regexp"
 
 local M = {}
 
--- false = audit (detect and log, deliver the letter). true = block (refuse at SMTP, the sender sees an error).
--- Owner decision 2026-11-16: block ALL outbound letters with protected data, inside the university too.
-local ENFORCE = true
+-- ---- the DLP server ----
+local DLP = {
+  -- The check of the DLP server.
+  url = os.getenv("DLP_MAIL_CHECK_URL") or "https://dlp.kaztbu.edu.kz/api/v1/mail-gateway/check",
+  -- The token of this mail server: «Почта → Почтовые серверы → Добавить» in the DLP console shows it once. Keep it
+  -- in a file only rspamd reads (chmod 600).
+  token_file = os.getenv("DLP_MAIL_TOKEN_FILE") or "/etc/rspamd/local.d/university-dlp.token",
+  -- Seconds to wait for the answer: archives and scans are read on the DLP server.
+  timeout = 60,
+  -- When the DLP server does not answer: "local", "open" or "tempfail" (see above).
+  unreachable = "local",
+  -- false: the DLP server records what it would do and every letter goes (a pilot); true: its answers are done.
+  enforce = true,
+  version = "rspamd-dlp 2.0",
+}
+
+-- When the DLP server does not answer and the local detectors refuse a letter.
 local REJECT_MESSAGE = "Pismo ne otpravleno: soderzhit zashchishchennye dannye (IIN, udostoverenie, schet, karta, klyuchi). Obratites v sluzhbu informacionnoy bezopasnosti. / Письмо отклонено: защищённые данные (University DLP)."
+local TEMPFAIL_MESSAGE = "University DLP: proverka pisma vremenno nedostupna, povtorite pozzhe. / Проверка письма временно недоступна, повторите позже."
 
 -- ---- numbers with a checksum: ИИН, БИН, платёжная карта (byte scan, ASCII-safe) ----
 
@@ -309,10 +324,9 @@ end
 -- Skipped when the file is loaded only for its detectors (self-test sets DLP_NO_REGISTER), because under
 -- `rspamadm lua` rspamd_config also exists.
 
--- What refuses a letter: the data itself, the same set the ready-made browser and agent policies block.
--- Company БИН (public, on every invoice) and the WORDS «персональные данные», «диагноз», «ведомость» are
--- only recorded (symbol KZ_DLP_MARKERS): blocking on them would refuse ordinary letters such as a consent
--- to the processing of personal data.
+-- What the local detectors refuse when the DLP server does not answer: the data itself, the set the ready-made
+-- policies block. Company БИН (public, on every invoice) and the WORDS «персональные данные», «диагноз», «ведомость»
+-- are only recorded: blocking on them would refuse ordinary letters such as a consent to the processing of data.
 local BLOCKING = {
   kz_iin = true,
   kz_id_document = true,
@@ -322,46 +336,119 @@ local BLOCKING = {
   confidential_marker = true,
 }
 
+-- The token of this mail server, read once when rspamd loads the module.
+local function read_token()
+  local file = io.open(DLP.token_file, "r")
+  if not file then return nil end
+  local token = file:read("*l")
+  file:close()
+  if token then token = token:gsub("%s+", "") end
+  if token == "" then return nil end
+  return token
+end
+
+-- What the local detectors find in the subject and the text: refused options and recorded ones.
+local function local_findings(task)
+  local parts = { task:get_subject() or "" }
+  for _, p in ipairs(task:get_text_parts() or {}) do
+    local c = p:get_content()
+    if c then parts[#parts + 1] = tostring(c) end
+  end
+  local counts = M.detect(table.concat(parts, "\n"))
+  local blocked, recorded = {}, {}
+  for found, n in pairs(counts) do
+    local option = found .. ":" .. n
+    if BLOCKING[found] then blocked[#blocked + 1] = option else recorded[#recorded + 1] = option end
+  end
+  table.sort(blocked)
+  table.sort(recorded)
+  return blocked, recorded
+end
+
 if rspamd_config and not rawget(_G, "DLP_NO_REGISTER") then
   local SYMBOL = "KZ_DLP_OUTBOUND"
   local MARKERS = "KZ_DLP_MARKERS"
+  local UNREACHABLE = "KZ_DLP_UNREACHABLE"
   local rspamd_logger = require "rspamd_logger"
-  rspamd_logger.infox(rspamd_config, "university-dlp: dlp.lua loaded, registering %s", SYMBOL)
+  local rspamd_http = require "rspamd_http"
+  local ucl = require "ucl"
+  local token = read_token()
+  if token then
+    rspamd_logger.infox(rspamd_config, "university-dlp: asking %s about outbound letters", DLP.url)
+  else
+    rspamd_logger.errx(rspamd_config, "university-dlp: no token in %s: letters are decided by the local detectors (%s)", DLP.token_file, DLP.unreachable)
+  end
+
+  -- The DLP server did not answer, or answered nothing usable.
+  local function without_server(task, why)
+    rspamd_logger.warnx(task, "university-dlp: the DLP server did not answer (%s); deciding %s", why, DLP.unreachable)
+    task:insert_result(UNREACHABLE, 1.0, { why })
+    if DLP.unreachable == "tempfail" then
+      if DLP.enforce then task:set_pre_result("soft reject", TEMPFAIL_MESSAGE, "university_dlp") end
+      return
+    end
+    if DLP.unreachable ~= "local" then return end
+    local blocked, recorded = local_findings(task)
+    if #recorded > 0 then task:insert_result(MARKERS, 1.0, recorded) end
+    if #blocked > 0 then
+      task:insert_result(SYMBOL, 1.0, blocked)
+      if DLP.enforce then task:set_pre_result("reject", REJECT_MESSAGE, "university_dlp") end
+    end
+  end
+
   local id = rspamd_config:register_symbol({
     name = SYMBOL,
     type = "callback",
     score = 0.0,
     group = "policy",
-    description = "Outbound letter carries protected data (University DLP)",
+    description = "Outbound letter refused or held by University DLP",
     callback = function(task)
-      -- Only outbound: a message authenticated by one of our users. Inbound mail is not our leak concern here.
-      if not task:get_user() then return end
-      local parts = { task:get_subject() or "" }
-      for _, p in ipairs(task:get_text_parts() or {}) do
-        local c = p:get_content()
-        if c then parts[#parts + 1] = tostring(c) end
+      -- Only outbound: a letter authenticated by one of the university's users.
+      local user = task:get_user()
+      if not user then return end
+      if not token then return without_server(task, "no token") end
+      rspamd_logger.debugm("university_dlp", task, "university-dlp: asking about a letter of %s", user)
+      local headers = {
+        ["Authorization"] = "Bearer " .. token,
+        ["Content-Type"] = "message/rfc822",
+        ["X-DLP-Gateway-Version"] = DLP.version,
+        ["X-DLP-Mail-User"] = user,
+        ["X-DLP-Mail-Enforce"] = DLP.enforce and "1" or "0",
+      }
+      local from = task:get_from("smtp")
+      if from and from[1] and from[1].addr then headers["X-DLP-Mail-From"] = from[1].addr end
+      local recipients = {}
+      for _, rcpt in ipairs(task:get_recipients("smtp") or {}) do
+        if rcpt.addr and rcpt.addr ~= "" then recipients[#recipients + 1] = rcpt.addr end
       end
-      local counts = M.detect(table.concat(parts, "\n"))
-      local blocked, recorded = {}, {}
-      for found, n in pairs(counts) do
-        local option = found .. ":" .. n
-        if BLOCKING[found] then blocked[#blocked + 1] = option else recorded[#recorded + 1] = option end
-      end
-      -- Every hit (findings, authenticated user, recipients) is in rspamd's own per-message log line at
-      -- notice level: grep the rspamd log for KZ_DLP_.
-      if #recorded > 0 then
-        table.sort(recorded)
-        task:insert_result(MARKERS, 1.0, recorded)
-      end
-      if #blocked > 0 then
-        table.sort(blocked)
-        task:insert_result(SYMBOL, 1.0, blocked)
-        -- Block: refuse the letter. Only reached for outbound (authenticated) mail that carries protected
-        -- data; clean outbound mail, mail with markers only, and all inbound mail never get here.
-        if ENFORCE then
-          task:set_pre_result("reject", REJECT_MESSAGE, "university_dlp")
-        end
-      end
+      if #recipients > 0 then headers["X-DLP-Mail-Rcpt"] = table.concat(recipients, ",") end
+      rspamd_http.request({
+        task = task,
+        url = DLP.url,
+        method = "POST",
+        body = task:get_content(),
+        headers = headers,
+        timeout = DLP.timeout,
+        callback = function(err, code, body)
+          if err then return without_server(task, tostring(err)) end
+          if code ~= 200 then return without_server(task, "HTTP " .. tostring(code)) end
+          local parser = ucl.parser()
+          local ok = parser:parse_string(tostring(body))
+          local answer = ok and parser:get_object() or nil
+          if type(answer) ~= "table" or type(answer.action) ~= "string" then return without_server(task, "no answer") end
+          local findings = {}
+          for _, option in ipairs(answer.findings or {}) do findings[#findings + 1] = tostring(option) end
+          if answer.action == "reject" or answer.action == "hold" then
+            if #findings == 0 then findings = { answer.action } end
+            task:insert_result(SYMBOL, 1.0, findings)
+            -- A held letter is refused here too: the DLP server keeps it and sends it on itself if it is let go.
+            task:set_pre_result("reject", answer.message or REJECT_MESSAGE, "university_dlp")
+            rspamd_logger.infox(task, "university-dlp: %s %s", answer.action, answer.held or "")
+          elseif #findings > 0 then
+            task:insert_result(MARKERS, 1.0, findings)
+          end
+        end,
+      })
     end,
   })
   rspamd_config:register_symbol({
@@ -370,10 +457,19 @@ if rspamd_config and not rawget(_G, "DLP_NO_REGISTER") then
     parent = id,
     score = 0.0,
     group = "policy",
-    description = "Outbound letter mentions protected categories; recorded only (University DLP)",
+    description = "Outbound letter with findings that goes (University DLP)",
   })
-  rspamd_config:set_metric_symbol({ name = SYMBOL, score = 0.0, description = "Outbound letter carries protected data (University DLP)" })
-  rspamd_config:set_metric_symbol({ name = MARKERS, score = 0.0, description = "Outbound letter mentions protected categories; recorded only (University DLP)" })
+  rspamd_config:register_symbol({
+    name = UNREACHABLE,
+    type = "virtual",
+    parent = id,
+    score = 0.0,
+    group = "policy",
+    description = "The DLP server did not answer about an outbound letter (University DLP)",
+  })
+  for _, name in ipairs({ SYMBOL, MARKERS, UNREACHABLE }) do
+    rspamd_config:set_metric_symbol({ name = name, score = 0.0, description = "University DLP" })
+  end
 end
 
 return M

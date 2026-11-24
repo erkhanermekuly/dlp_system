@@ -10,6 +10,7 @@ import {
   FolderOpenOutlined,
   HistoryOutlined,
   LineChartOutlined,
+  MailOutlined,
   RadarChartOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
@@ -60,6 +61,13 @@ export const navigation: NavGroup[] = [
       },
       { id: 'endpoints', label: tr("Устройства"), icon: DesktopOutlined, permission: 'read', description: tr("Защищаемые компьютеры и состояние агентов.") },
       { id: 'media', label: tr("Съёмные носители"), icon: UsbOutlined, permission: 'read', description: tr("Доверенные носители, обнаруженные подключения и согласования.") },
+      {
+        id: 'mail',
+        label: tr("Почта"),
+        icon: MailOutlined,
+        permission: 'read',
+        description: tr("Письма, которые почтовый сервер университета проверяет у DLP-сервера: задержанные до решения, проверенные, почтовые серверы и правила."),
+      },
       {
         id: 'discovery',
         label: tr("Данные в покое"),

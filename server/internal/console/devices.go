@@ -193,7 +193,7 @@ func enroll(c *core.Ctx) (any, error) {
 }
 
 func listEndpoints(c *core.Ctx) (any, error) {
-	where, args := "WHERE 1=1", []any{}
+	where, args := "WHERE "+core.Computers, []any{}
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND " + core.Like("hostname", q, &args)
 	}

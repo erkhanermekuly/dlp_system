@@ -34,6 +34,9 @@ func mailConfiguration() mailConfig {
 			password = strings.TrimSpace(string(content))
 		}
 	}
+	if password == "" {
+		password = SecretValue("smtp_password")
+	}
 	minimum := strings.ToLower(os.Getenv("DLP_SMTP_MIN_SEVERITY"))
 	if _, known := severityRank[minimum]; !known {
 		minimum = "high"

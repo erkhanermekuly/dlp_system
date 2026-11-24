@@ -49,7 +49,7 @@ func counts(t *core.Tx, query string, args ...any) (map[string]int, error) {
 }
 
 func departments(c *core.Ctx) (any, error) {
-	devices, err := counts(c.Tx, "SELECT department, count(*) FROM endpoints GROUP BY department")
+	devices, err := counts(c.Tx, "SELECT department, count(*) FROM endpoints WHERE "+core.Computers+" GROUP BY department")
 	if err != nil {
 		return nil, err
 	}

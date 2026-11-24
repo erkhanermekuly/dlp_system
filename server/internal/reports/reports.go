@@ -32,9 +32,9 @@ func scopedEndpoints(c *core.Ctx) (endpoints []core.Endpoint, department string,
 		return nil, "", false, err
 	}
 	if limited {
-		endpoints, err = core.LoadEndpoints(c.Tx, "WHERE department=?", department)
+		endpoints, err = core.LoadEndpoints(c.Tx, "WHERE "+core.Computers+" AND department=?", department)
 	} else {
-		endpoints, err = core.LoadEndpoints(c.Tx, "")
+		endpoints, err = core.LoadEndpoints(c.Tx, "WHERE "+core.Computers)
 	}
 	return endpoints, department, limited, err
 }

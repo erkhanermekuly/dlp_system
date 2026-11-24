@@ -125,6 +125,9 @@ func backupReport(c *core.Ctx) (any, error) {
 		}
 		expected = strings.TrimSpace(string(content))
 	}
+	if expected == "" {
+		expected = core.SecretValue("backup_report_token")
+	}
 	received := strings.TrimPrefix(c.R.Header.Get("Authorization"), "Bearer ")
 	if expected == "" || !core.SameText(expected, received) {
 		return nil, core.Fail(http.StatusUnauthorized, "")

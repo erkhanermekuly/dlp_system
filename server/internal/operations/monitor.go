@@ -142,6 +142,12 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 			}
 		}
 	}
+	// A mail server that asks the DLP server about every letter covers the mail of every computer (EM-01): a rule for
+	// mail is carried out there, not on the computers it names.
+	mailGateways, err := core.Scalar[int](t, "SELECT count(*) FROM mail_gateways WHERE enabled=?", true)
+	if err != nil {
+		return nil, err
+	}
 	type tested struct{ endpoint, mechanism string }
 	latestTests := map[tested]*core.EnforcementTest{}
 	if blocking {
@@ -247,7 +253,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 						details: core.M{"channel": channel, "note": "Получение политики не означает, что соответствующий наблюдатель работает"}})
 				}
 			}
-			if ids, watched := covered[channel]; watched && !ids[e.ID] && due {
+			if ids, watched := covered[channel]; watched && !ids[e.ID] && due && !(channel == "email" && mailGateways > 0) {
 				found.add(finding{key: "integration:" + e.ID + ":" + channel, kind: "integration_missing", title: "Нет источника " + channel + " для " + e.Hostname, severity: "high", endpointID: &e.ID,
 					details: core.M{"channel": channel, "policy_id": p.ID}})
 			}

@@ -16,13 +16,16 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -84,6 +87,34 @@ func main() {
 			fatal(err)
 		}
 		return
+	case "vault-import":
+		// SC-05: the keys of an installation move from their files into the vault, so that what they encrypted stays
+		// readable. Values the vault has already are kept. Then the files and their variables are removed.
+		files := map[string]string{}
+		for name, variable := range map[string]string{"mfa_key": "DLP_KEY_FILE", "evidence_key": "DLP_EVIDENCE_KEY_FILE", "audit_key": "DLP_AUDIT_KEY_FILE"} {
+			path := os.Getenv(variable)
+			if path == "" {
+				path = filepath.Join("data", map[string]string{"mfa_key": "mfa.key", "evidence_key": "evidence.key", "audit_key": "audit.key"}[name])
+			}
+			files[name] = path
+		}
+		written, err := core.VaultImport(files)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Println("Записано в хранилище секретов:", strings.Join(written, ", "))
+		fmt.Println("Проверьте: dlp-server vault-check. Затем удалите файлы ключей и переменные DLP_*_KEY_FILE.")
+		return
+	case "vault-check":
+		description, err := json.MarshalIndent(core.SecretsDescription(), "", "  ")
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Println(string(description))
+		if err := core.CheckVault(); err != nil {
+			fatal(err)
+		}
+		return
 	case "healthcheck":
 		client, scheme := http.Client{Timeout: 5 * time.Second}, "http"
 		if certificate, _ := tlsFiles(); certificate != "" && os.Getenv("DLP_TLS_LISTEN") == "" {
@@ -135,6 +166,10 @@ func main() {
 	}
 	// SC-07: the cryptographic module (DLP_CRYPTO_PROVIDER, by default the one built into the server).
 	if err := core.SelectCryptoProvider(); err != nil {
+		fatal(err)
+	}
+	// SC-05: a vault that cannot be reached stops the start, not the first request that needs a key.
+	if err := core.CheckVault(); err != nil {
 		fatal(err)
 	}
 	app := core.NewApp(db, cfg, mfaMode)

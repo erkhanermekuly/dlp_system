@@ -290,6 +290,18 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case (requested == "blocked" || requested == "held") && item.Details["enforcement_mechanism"] == MailMechanism && c.MailGateway != "":
+			// A letter the mail server refused or holds (EM-03): a block when a published rule for mail asked for it.
+			// Only a mail gateway, with its own token, speaks for a mail server: an agent naming it is not believed.
+			outcome = "unverified"
+			for _, policy := range matching {
+				switch {
+				case requested == "blocked" && policy.Config.BlocksInMail():
+					outcome = "blocked"
+				case requested == "held" && policy.Config.HoldsInMail() && outcome != "blocked":
+					outcome = "held"
+				}
+			}
 		case requested == "blocked":
 			outcome = "unverified"
 		case requested == "failed" || timedOut:

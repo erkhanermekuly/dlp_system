@@ -120,6 +120,14 @@ func readiness(c *core.Ctx) (*report, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A mail server that asks the DLP server about every letter is the source of the channel «email» (EM-01).
+	gateways, err := core.Scalar[int](t, "SELECT count(*) FROM mail_gateways WHERE enabled=?", true)
+	if err != nil {
+		return nil, err
+	}
+	for range gateways {
+		sources = append(sources, "email")
+	}
 	for _, channel := range []string{"usb", "file", "email", "web", "print", "app"} {
 		row := channelCoverage{Channel: channel, TargetedEndpoints: targeted(channel),
 			Enforcement: "Требует отдельного подтверждения; показатели назначения/наблюдения не доказывают предотвращение"}

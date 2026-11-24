@@ -54,6 +54,10 @@ type endpointRow struct {
 const endpointRows = "SELECT endpoints.*, EXISTS (SELECT 1 FROM incidents i WHERE i.endpoint_id = endpoints.id AND i.policy_id = '" + SelfProtectionPolicyID +
 	"' AND i.status IN ('new','assigned','investigating','waiting')) AS protection_incident FROM endpoints "
 
+// Computers is the condition of the endpoint records of computers: a mail server that asks about letters speaks for an
+// endpoint record of its own (internal/mailgate), which is no computer and is not listed with them.
+const Computers = "id NOT IN (SELECT endpoint_id FROM mail_gateways)"
+
 // LoadEndpoints returns devices with their group memberships. tail is what follows "FROM endpoints":
 // "", "WHERE department=?", "ORDER BY last_seen DESC LIMIT 1000" and so on.
 func LoadEndpoints(t *Tx, tail string, args ...any) ([]Endpoint, error) {
@@ -135,6 +139,9 @@ func EnforcementStatus(event *Event) string {
 	switch {
 	case event.Outcome == "blocked":
 		return "blocked"
+	case event.Outcome == "held":
+		// A letter the mail server holds until the officer decides (PL-04): an approval that waits.
+		return "approval_pending"
 	case event.Outcome == "failed":
 		return "failed"
 	case event.EventType == "usb.access_requested" || details["enforcement_status"] == "approval_pending":
@@ -439,6 +446,18 @@ const ProgramMechanism = "agent.process.terminate"
 // BlocksPrograms tells whether the rule asks the agent to close the programs it lists.
 func (p *PolicyConfig) BlocksPrograms() bool { return p.Channel == "app" && p.Mode == "block" }
 
+// MailMechanism is the decision of the mail server about a letter one of the university's people sends (EM-01 …
+// EM-03): the mail server asks the DLP server about every letter before it takes it, and refuses or holds it on the
+// answer. The event carries what the mail server was told to do and whether it enforces answers.
+const MailMechanism = "mail.gateway"
+
+// BlocksInMail tells whether the rule asks the mail server to refuse matching letters.
+func (p *PolicyConfig) BlocksInMail() bool { return p.Channel == "email" && p.Mode == "block" }
+
+// HoldsInMail tells whether the rule asks the mail server to hold matching letters until the officer lets them go or
+// refuses them (the mode «approval» of the channel «email», PL-04).
+func (p *PolicyConfig) HoldsInMail() bool { return p.Channel == "email" && p.Mode == "approval" }
+
 // AgentReceipt is the status with which an agent confirms a blocking rule it carries out itself: the quarantine of
 // files on removable media, the refusal of files in the browser, the ejection of media that are not allowed, the
 // closing of forbidden programs. It is "" for every other rule: one that only registers, and the Windows prohibition
@@ -453,6 +472,8 @@ func AgentReceipt(config *PolicyConfig) string {
 		return "eject"
 	case config.BlocksPrograms():
 		return "program"
+	case config.BlocksInMail() || config.HoldsInMail():
+		return "mail"
 	}
 	return ""
 }
@@ -470,6 +491,9 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksPrograms() {
 		return ProgramMechanism
 	}
+	if config.BlocksInMail() || config.HoldsInMail() {
+		return MailMechanism
+	}
 	if config.DeniesUntrustedMedia() {
 		return EjectMechanism
 	}
@@ -482,8 +506,19 @@ func EnforcementMechanism(config *PolicyConfig) string {
 // BlockPublishError explains why a policy may not be published as blocking, or returns "".
 // Block is admitted only where the actual prohibition was tested on that very device, OS and agent version.
 func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
+	if config.Channel == "email" && (config.Mode == "block" || config.Mode == "approval") {
+		// Carried out by the mail server, which asks the DLP server about every letter and refuses or holds it on the
+		// answer (Почта → Почтовые серверы). Content rules read the letter on the server.
+		if (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent {
+			return "Чтобы блокировать или задерживать письма по содержимому, разрешите проверку содержимого этой политикой.", nil
+		}
+		if config.Condition == "untrusted" {
+			return "Условие «носитель не в списке доверенных» не относится к почте.", nil
+		}
+		return "", nil
+	}
 	if config.Mode == "approval" {
-		return "Approval управляет запросами доверия USB, но не перехватывает операцию. Этот режим нельзя публиковать как блокировку.", nil
+		return "Approval задерживает письма на почтовом сервере (канал «Электронная почта»); носители согласуются по запросу с компьютера. Для других каналов этот режим нельзя публиковать как блокировку.", nil
 	}
 	if config.Mode != "block" {
 		return "", nil

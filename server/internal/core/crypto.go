@@ -182,9 +182,23 @@ func SecretKey(env, filename string, fernet bool) ([]byte, error) {
 	}
 	path := os.Getenv(env + "_FILE")
 	if path == "" {
+		// SC-05: with a vault, the key is in the vault and never in a file of the server.
+		if name := vaultName(env); name != "" && VaultConfigured() {
+			return vaultKey(name, fernet)
+		}
 		path = filepath.Join("data", filename)
 	}
 	return keyFile(path, fernet)
+}
+
+// vaultName is the name in the vault of the secret an environment variable gives.
+func vaultName(env string) string {
+	for name, variable := range SecretNames {
+		if variable == env {
+			return name
+		}
+	}
+	return ""
 }
 
 func keyFile(path string, fernet bool) ([]byte, error) {
@@ -218,6 +232,9 @@ func MFAKey() ([]byte, error) {
 	}
 	path := os.Getenv("DLP_KEY_FILE")
 	if path == "" {
+		if VaultConfigured() {
+			return vaultKey("mfa_key", true)
+		}
 		path = filepath.Join("data", "mfa.key")
 	}
 	return keyFile(path, true)

@@ -55,6 +55,9 @@ func LoadConfig() (*Config, string, error) {
 	}
 	address := os.Getenv("DATABASE_URL")
 	if address == "" {
+		address = SecretValue("database_url") // SC-05: the address with its password may be in the vault
+	}
+	if address == "" {
 		address = "sqlite:///./dlp.db"
 	}
 	// The built console; by default the one next to the working directory, when it is there.
@@ -66,13 +69,23 @@ func LoadConfig() (*Config, string, error) {
 	}
 	return &Config{
 		DatabaseURL:    address,
-		AdminPassword:  os.Getenv("DLP_ADMIN_PASSWORD"),
+		AdminPassword:  firstOf(os.Getenv("DLP_ADMIN_PASSWORD"), SecretValue("admin_password")),
 		CookieSecure:   flag("COOKIE_SECURE", false),
 		MonitorEnabled: flag("DLP_MONITOR_ENABLED", true),
 		StaticDir:      static,
 		TestHooks:      flag("DLP_TEST_HOOKS", false),
 		TrustProxy:     flag("DLP_TRUST_PROXY", false),
 	}, mode, nil
+}
+
+// firstOf is the first value that is not empty.
+func firstOf(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // App is the running server: storage, configuration and the route table.
@@ -214,6 +227,8 @@ type Ctx struct {
 	Endpoint *Endpoint // set for Agent routes
 	Body     []byte    // request body of POST, PUT and PATCH, already read and bounded
 	ID       string    // correlation identifier, also sent as X-Request-ID
+	// MailGateway: the request comes from this mail gateway (its token was checked); its letters may be refused or held.
+	MailGateway string
 
 	afterCommit []func()
 }
@@ -402,7 +417,7 @@ var limited = map[string]bool{
 }
 
 // largeUploads are the routes that accept up to 100 MiB instead of 2 MiB.
-var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true, "/api/v1/policies/corpus-test": true}
+var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true, "/api/v1/policies/corpus-test": true, "/api/v1/mail-gateway/check": true}
 
 func (a *App) tooMany(key string) bool {
 	a.mu.Lock()

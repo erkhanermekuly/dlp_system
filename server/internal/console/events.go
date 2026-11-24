@@ -419,11 +419,11 @@ func summary(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	scope, scopeArgs, deviceTail := "", []any{}, ""
+	scope, scopeArgs, deviceTail := "", []any{}, "WHERE "+core.Computers
 	var deviceArgs []any
 	if limited {
 		scope, scopeArgs = " AND x.department=?", []any{department}
-		deviceTail, deviceArgs = "WHERE department=?", []any{department}
+		deviceTail, deviceArgs = deviceTail+" AND department=?", []any{department}
 	}
 	endpoints, err := core.LoadEndpoints(t, deviceTail, deviceArgs...)
 	if err != nil {

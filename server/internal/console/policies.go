@@ -148,7 +148,7 @@ func policyStatus(c *core.Ctx) (any, error) {
 		if reason != "" {
 			return nil, core.Fail(http.StatusUnprocessableEntity, reason)
 		}
-		if config.Severity == "critical" || config.Mode == "block" {
+		if config.Severity == "critical" || config.Mode == "block" || config.Mode == "approval" {
 			// An explicit confirmation of this very version before it can block or raise critical incidents. Any
 			// administrator, its author included, may give it: duties are not separated (decision of the owner).
 			reviewed, err := core.Scalar[string](t, "SELECT id FROM policy_reviews WHERE policy_id=? AND version=?", policy.ID, policy.Version)
@@ -253,7 +253,7 @@ func testPolicy(c *core.Ctx) (any, error) {
 		body.Details = core.M{}
 	}
 	result := core.Evaluate(&config, *body.EventType, body.Details, false)
-	endpoints, err := core.LoadEndpoints(c.Tx, "")
+	endpoints, err := core.LoadEndpoints(c.Tx, "WHERE "+core.Computers)
 	if err != nil {
 		return nil, err
 	}

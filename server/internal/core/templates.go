@@ -66,6 +66,17 @@ func aiServices(key, name, why string, change func(*PolicyConfig)) PolicyTemplat
 	return item
 }
 
+// forMail makes an optional ready-made policy for the letters the mail server asks about (EM-01 … EM-03): it acts only
+// once a mail server is connected (Почта → Почтовые серверы), so it is offered as a draft.
+func forMail(key, name, why string, change func(*PolicyConfig)) PolicyTemplate {
+	item := template(key, name, why, func(p *PolicyConfig) {
+		p.Channel, p.Location, p.NotifyUser = "email", "any", false
+		change(p)
+	})
+	item.Optional = true
+	return item
+}
+
 // PolicyTemplates lists the ready-made policies. The classifiers are the ones the Windows agent recognises itself.
 func PolicyTemplates() []PolicyTemplate {
 	closed := template("usb_untrusted_alert", "Съёмные носители без разрешения: блокировка",
@@ -169,6 +180,33 @@ func PolicyTemplates() []PolicyTemplate {
 		ban,
 		browsers,
 		aiBan,
+		forMail("mail_iin_block", "ИИН в письмах: блокировка",
+			"Письмо, в тексте или во вложении которого ИИН, почтовый сервер не отправляет: отправитель получает отказ с объяснением. Действует, когда подключён почтовый сервер (Почта → Почтовые серверы).",
+			func(p *PolicyConfig) { p.Value = "kz_iin" }),
+		forMail("mail_id_document_block", "Удостоверения личности и паспорта в письмах: блокировка",
+			"Письмо с удостоверением личности или паспортом — в тексте, документе, на фото или скане — не отправляется.",
+			func(p *PolicyConfig) { p.Value = "kz_id_document" }),
+		forMail("mail_iban_block", "Банковские счета в письмах: блокировка", "Письмо с банковским счётом KZ IBAN не отправляется.",
+			func(p *PolicyConfig) { p.Value = "iban_kz" }),
+		forMail("mail_card_block", "Номера платёжных карт в письмах: блокировка", "Письмо с номером платёжной карты не отправляется.",
+			func(p *PolicyConfig) { p.Value = "payment_card" }),
+		forMail("mail_credentials_block", "Пароли и ключи в письмах: блокировка", "Письмо с паролями, ключами API или приватными ключами не отправляется.",
+			func(p *PolicyConfig) { p.Value = "credentials" }),
+		forMail("mail_eds_key_block", "Ключи ЭЦП в письмах: блокировка",
+			"Письмо, к которому приложен ключ ЭЦП (.p12, .pfx НУЦ РК), хранилище ключей или закрытый ключ, не отправляется: файл узнаётся по содержимому.",
+			func(p *PolicyConfig) { p.Value = EDSKeyClassifier }),
+		forMail("mail_confidential_block", "Документы с грифом в письмах: блокировка", "Письмо с грифом конфиденциальности в тексте или во вложении не отправляется.",
+			func(p *PolicyConfig) { p.Value = "confidential_marker" }),
+		forMail("mail_student_records_hold", "Учебные ведомости во внешних письмах: задержка до решения ИБ",
+			"Письмо с ведомостями или списками студентов за пределы университета задерживается: специалист ИБ видит его в «Почта → Задержанные письма» и выпускает или отклоняет. Письма внутри университета (исключение «@kaztbu.edu.kz») уходят сразу — замените домен на свой.",
+			func(p *PolicyConfig) {
+				p.Value, p.Mode, p.Severity, p.Exceptions = "student_records", "approval", "medium", []string{"@kaztbu.edu.kz"}
+			}),
+		forMail("mail_encrypted_hold", "Зашифрованные вложения: задержка до решения ИБ",
+			"Архив или документ с паролем во вложении нельзя проверить: письмо задерживается до решения специалиста ИБ.",
+			func(p *PolicyConfig) {
+				p.Condition, p.Value, p.Mode, p.Severity = "uninspected", "encrypted", "approval", "medium"
+			}),
 		aiServices("ai_personal_data_block", "Персональные данные в ИИ-сервисах: блокировка",
 			"Текст, файл или снимок экрана, где упомянуты персональные данные («персональные данные», «дербес деректер», personal data), не уходит в ИИ-сервис — ни на сайт, ни в настольное приложение. ИИН, удостоверения, счета и карты останавливают политики для всех сайтов.",
 			func(p *PolicyConfig) { p.Value = "personal_data_marker" }),

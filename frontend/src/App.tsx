@@ -66,6 +66,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   discovery: section(async () => ({ DiscoveryPage: (await import('./modules/discovery')).DiscoveryPage }), 'DiscoveryPage'),
   endpoints: section(async () => ({ EndpointsPage: (await import('./pages/EndpointsPage')).EndpointsPage }), 'EndpointsPage'),
   media: section(async () => ({ MediaPage: (await import('./modules/media')).MediaPage }), 'MediaPage'),
+  mail: section(async () => ({ MailPage: (await import('./modules/mail')).MailPage }), 'MailPage'),
   alerts: section(async () => ({ AlertsPage: (await import('./modules/alerts')).AlertsPage }), 'AlertsPage'),
   coverage: section(async () => ({ CoveragePage: (await import('./modules/coverage')).CoveragePage }), 'CoveragePage'),
   reports: section(async () => ({ ReportsPage: (await import('./pages/ReportsPage')).ReportsPage }), 'ReportsPage'),
@@ -90,7 +91,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, media: 0 });
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, media: 0, mail: 0 });
   // The server serves a newer build of the console than the one this page runs (restarted after an update).
   const [newerConsole, setNewerConsole] = useState(false);
   // Requests for access to a medium this console has already told the officer about.
@@ -163,6 +164,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
             media: requests.length,
           }));
         })
+        .catch(() => undefined);
+    if (holds('read'))
+      // Letters the mail server holds until the officer decides.
+      api<Row>('/mail/status', 'GET', undefined, background)
+        .then((status) => setCounters((now) => ({ ...now, mail: Number(status.waiting ?? 0) })))
         .catch(() => undefined);
   }, [me, locked, notification]);
 

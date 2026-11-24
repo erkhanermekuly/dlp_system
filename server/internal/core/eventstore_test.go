@@ -259,10 +259,13 @@ func TestEventAccountsOfEarlierEvents(t *testing.T) {
 	if err := db.InTx(func(tx *Tx) error {
 		addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
 		// The database as release 0.9 left it: events, no accounts of their names.
-		if _, err := tx.Exec("DROP TABLE event_accounts"); err != nil {
-			return err
+		// The migrations after 0024 go too: the migrator applies what is above the newest version it has.
+		for _, table := range []string{"event_accounts", "mail_gateways", "mail_held", "mail_checks"} {
+			if _, err := tx.Exec("DROP TABLE " + table); err != nil {
+				return err
+			}
 		}
-		if _, err := tx.Exec("DELETE FROM schema_version WHERE version=24"); err != nil {
+		if _, err := tx.Exec("DELETE FROM schema_version WHERE version>=24"); err != nil {
 			return err
 		}
 		for n, name := range []string{`PC01\Айгерим`, "Айгерим@kaztbu.edu.kz", "Администратор", "petrov", ""} {

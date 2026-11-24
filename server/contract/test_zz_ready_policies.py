@@ -26,7 +26,11 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
         "web_confidential_block", "web_encrypted_block", "web_upload_audit",
         "usb_untrusted_alert", "app_ai_audit"]
 # Offered, but not part of the set an installation starts with: made only on request, and as a draft.
-OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block", "app_ai_block", "ai_personal_data_block", "ai_student_records_block",
+OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block", "app_ai_block",
+            # The rules for the mail server (EM-01 … EM-03): they act once a mail server is connected.
+            "mail_iin_block", "mail_id_document_block", "mail_iban_block", "mail_card_block", "mail_credentials_block", "mail_eds_key_block",
+            "mail_confidential_block", "mail_student_records_hold", "mail_encrypted_hold",
+            "ai_personal_data_block", "ai_student_records_block",
             "ai_phones_block", "ai_invoices_block", "ai_university_block"]
 
 

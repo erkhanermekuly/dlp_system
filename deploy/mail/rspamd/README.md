@@ -1,139 +1,114 @@
 # University DLP on the mail server (Stalwart → rspamd)
 
-> **State: turned off on 2026-11-16** at the owner's request, until the IB specialist has a control panel for
-> mail DLP (mail events in the DLP console, policies from the console). Nothing of it runs on the server now:
-> rspamd is back to its original configuration and the Xatbox API to its original binary. Everything needed to
-> turn it on again — this plugin, the Xatbox send-time check (`dlp.go`, a patch) and the steps — is kept on the
-> server in `~/university-dlp/` (`README.txt`). The quick-reply fix in the Xatbox web (shows the server's reason
-> for a failed send) is not DLP and stays.
+> **State (24.11.2026).** The module asks the DLP server about every outbound letter; the IB specialist decides in the
+> DLP console (**Почта**: held letters, checked letters, mail servers, rules). Verified against a real rspamd 3.8.1 and
+> a Linux build of `dlp-server` on a test stand; **not deployed on `mail.kaztbu.edu.kz`**: the filter there stays
+> turned off (owner's decision of 16.11.2026) until the owner says to turn it on. The DLP server must first be
+> reachable from the mail server over HTTPS.
 
-The university mail server (`mail.kaztbu.edu.kz`) is **Stalwart Mail Server** with **rspamd** on the
-SMTP DATA stage (milter). Every message a university user sends passes through rspamd. This check
-reads the subject and text of outbound letters and refuses the ones that carry Kazakhstan personal
-data or other protected content — the same detectors as the DLP agent and browser extension, but
-for **every** client (web mail, Outlook/Thunderbird, phone), not only the browser.
+The university mail server (`mail.kaztbu.edu.kz`) is **Stalwart Mail Server** with **rspamd** on the SMTP DATA stage
+(milter). Every letter a university user sends passes through rspamd. `dlp.lua` sends the letter to the DLP server and
+does what it answers:
 
-It covers the message **text**. Attachment content is not read here (ClamAV already scans
-attachments; the browser extension checks files on the web path).
+| Answer of the DLP server | What the mail server does | Who decided |
+|---|---|---|
+| `accept` | the letter goes | no rule, or rules in Audit/Alert |
+| `reject` | SMTP 5xx with the reason (the sender sees it) | a rule of the channel «Электронная почта» in **Block** |
+| `hold` | SMTP 5xx «задержано … номер MAIL-…»; the DLP server keeps the letter | a rule in **Approval** |
+
+A held letter waits in **Почта → Задержанные письма**. The officer opens it (with a reason, audited), then lets it go or
+refuses it. A letter let go is sent by the DLP server itself through the relay (below) with the header
+`X-University-DLP-Release`, which the check recognises: it is not held again. A letter nobody decided about within the
+hold time of the mail server (72 h by default) is refused for good. The sender is told of each decision when the DLP
+server can send mail (`DLP_SMTP_*`).
+
+The DLP server reads the subject, the text of every part (plain, HTML, any charset) and **every attachment** with its
+own reader of documents: archives, PDF, Office, scans with OCR, containers of EDS keys, forwarded letters. Each letter
+and each attachment is an event (channel «Электронная почта»), matches open incidents. The text of letters is never
+stored; a held letter is kept encrypted with the key of the evidence until 30 days after the decision
+(`DLP_MAIL_HELD_KEEP_DAYS`).
+
+An ИИН counts **by its shape** in letters (owner's decision of 16.11.2026): twelve digits with a date of birth and the
+century/sex digit, whatever the control digit — the control digit is computed from the other eleven, so a changed last
+digit hides nothing (`060613555222`, `060613 555221`, `0606-1355-5221`). A БИН never has that shape.
 
 ## Files
 
-- `dlp.lua` — the rspamd plugin. Detectors (ИИН, БИН, KZ IBAN, payment card, удостоверение/паспорт,
-  credentials, confidential/student/personal/medical markers) ported byte-for-byte from the Go
-  server (`server/internal/core/rules.go`) and the agent. Registers the symbol `KZ_DLP_OUTBOUND`,
-  scored 0 (audit). Fires only on authenticated (outbound) mail (`task:get_user()`).
-- `dlp_selftest.lua` — runs the detector vectors without touching mail.
+- `dlp.lua` — the rspamd module. Settings at the top (`DLP`): the address of the check, the token file, the timeout,
+  what to do when the DLP server does not answer (`unreachable`: `local` — the built-in detectors refuse the letters
+  with ИИН, удостоверение, IBAN, карта, пароли/ключи, гриф; `open` — the letter goes; `tempfail` — the sender's mail
+  program retries later), and `enforce` (false = the DLP server only records what it would do).
+- `dlp_selftest.lua` — runs the vectors of the built-in detectors without touching mail.
 
-## How it is loaded
+Symbols: `KZ_DLP_OUTBOUND` (refused or held, with the findings), `KZ_DLP_MARKERS` (findings, the letter goes),
+`KZ_DLP_UNREACHABLE` (the DLP server did not answer). The send-time check of Xatbox (`~/university-dlp/` on the
+mail server) refuses a letter when rspamd says `reject` with `KZ_DLP_OUTBOUND`: it works with this module unchanged.
+Note: that check sends a probe of the subject and the text only; the attachments are checked when the delivery scans
+the whole letter. To hold letters with attachments at send time, the probe must carry the whole letter.
 
-rspamd runs `$LOCAL_CONFDIR/rspamd.local.lua` automatically (`dofile`, from
-`/usr/share/rspamd/rules/rspamd.lua`). So `dlp.lua` is bind-mounted onto that path. (The `lua = …`
-directive inside `rspamd.conf.local` does **not** work in this image — the path is accepted into the
-config but the script is never executed; only `rspamd.local.lua` is `dofile`d. That is why this uses
-the `rspamd.local.lua` mount.)
+## Connecting a mail server
 
-## Where it goes on the server
-
-Repo: `/home/admxat/email-server`, rspamd configs under `deploy/rspamd/`.
-
-- `dlp.lua` → `deploy/rspamd/local.d/dlp.lua` on the host, bind-mounted to the auto-loaded path by one
-  line added to the rspamd service's `volumes:` in `docker-compose.yml`:
-
-  ```yaml
-      - ./deploy/rspamd/local.d/dlp.lua:/etc/rspamd/rspamd.local.lua:ro
-  ```
-
-  (`deploy/rspamd/local.d` is already mounted at `/etc/rspamd/local.d`, where the file also appears but
-  is inert — rspamd does not auto-parse `*.lua` in `local.d`.)
-
-## Deploy (audit mode — blocks nothing)
-
-1. Copy `dlp.lua` into `deploy/rspamd/local.d/`.
-2. Add the mount line above to the rspamd service in `docker-compose.yml` (keep a backup first:
-   `cp docker-compose.yml docker-compose.yml.bak-dlp`), then `docker compose config -q` to validate.
-3. **Validate the config before recreating** (does not touch the running rspamd):
+1. **DLP console → Почта → Почтовые серверы → Подключить почтовый сервер.** Name it (e.g. `mail.kaztbu.edu.kz`). Leave
+   «Блокировать и задерживать письма сразу» off for a pilot: every letter goes, the events show what would have
+   happened. The console shows the token **once**.
+2. On the mail server, write the token to the token file, readable by the rspamd user of the container only
+   (`deploy/rspamd/local.d` is mounted at `/etc/rspamd/local.d`):
    ```sh
-   docker cp deploy/rspamd/local.d/dlp.lua mailplatform-rspamd:/etc/rspamd/rspamd.local.lua
-   docker exec mailplatform-rspamd rspamadm configtest   # must print: syntax OK
+   printf '%s\n' 'dlpmail_…' > deploy/rspamd/local.d/university-dlp.token
+   uid=$(docker exec mailplatform-rspamd id -u _rspamd)
+   sudo chown "$uid" deploy/rspamd/local.d/university-dlp.token && chmod 600 deploy/rspamd/local.d/university-dlp.token
    ```
-4. Recreate only rspamd (≈5 s; while it is down Stalwart defers submissions and clients retry — no mail
-   is lost, the same fail-closed behaviour as when ClamAV is briefly unavailable):
-   ```sh
-   docker compose up -d rspamd
+3. Set the address of the check in `dlp.lua` (`DLP.url`, or the variable `DLP_MAIL_CHECK_URL` of the rspamd
+   container): `https://<dlp-server>/api/v1/mail-gateway/check`. A DLP server with the certificate of its own authority
+   (`data/tls/ca.pem`) must be trusted by rspamd (`ssl_ca_path` in `options.inc`, or the system store of the container).
+4. Load the module: rspamd runs `$LOCAL_CONFDIR/rspamd.local.lua` by itself. Mount `dlp.lua` there (rspamd service,
+   `volumes:` of `docker-compose.yml`; keep a backup of the file first):
+   ```yaml
+       - ./deploy/rspamd/local.d/dlp.lua:/etc/rspamd/rspamd.local.lua:ro
    ```
-5. Verify the symbol fires on an authenticated (outbound) message. **Test against the normal worker on
-   `127.0.0.1:11333`**, not the default, because `rspamc` otherwise talks to the controller, which needs
-   a password and returns `401` (a 401 is an auth error, not "symbol missing"):
+   Check before restarting: `docker exec mailplatform-rspamd rspamadm configtest` → `syntax OK`;
+   detectors: `docker exec -e DLP_LUA=/etc/rspamd/rspamd.local.lua mailplatform-rspamd rspamadm lua /tmp/dlp_selftest.lua`
+   → `RESULT: 19/19`. Then `docker compose up -d rspamd` (a changed file only: `docker compose restart rspamd`).
+5. Verify on the normal worker (`rspamc` of the controller needs a password and answers 401):
    ```sh
    printf 'From: t@kaztbu.edu.kz\r\nTo: x@gmail.com\r\nSubject: s\r\n\r\nИИН 900515300018\r\n' \
      | docker exec -i mailplatform-rspamd rspamc -h 127.0.0.1:11333 --user=t@kaztbu.edu.kz symbols
-   # expect:  Symbol: KZ_DLP_OUTBOUND (0.00)[kz_iin:1]
    ```
+   The letter appears in **Почта → Проверенные письма**; with a Block rule for ИИН (Почта → Правила почты → Добавить
+   черновиками, then publish it in Политики) and blocking on, `Action: reject`.
+6. When the pilot looks right: **Почтовые серверы → Блокировать**. Back to observation: **Только наблюдать** (asks for
+   the password).
 
-## What refuses a letter, what is only recorded
+## Sending letters let go (relay)
 
-- **`KZ_DLP_OUTBOUND` — refuses** (with `ENFORCE = true`): ИИН, удостоверение личности/паспорт (ru + kk),
-  KZ IBAN, payment card (prefix + Luhn), passwords and private keys, the «КОНФИДЕНЦИАЛЬНО» /
-  «для служебного пользования» classification. The same set the ready-made browser and agent policies block.
-- **`KZ_DLP_MARKERS` — recorded only**: company БИН (public, on every invoice) and the words
-  «персональные данные», «диагноз», «ведомость/транскрипт». Blocking on words would refuse ordinary letters
-  such as a consent to the processing of personal data.
+The DLP server sends a letter let go through a mail server, in the name of its sender, to its recipients:
 
-**ИИН by its shape.** Twelve digits with a valid date of birth (YYMMDD) and a century/sex digit 0–6 count as an
-ИИН even when the control digit is wrong: the control digit is computed from the other eleven, so a changed
-last digit hides nothing (found on 2026-11-16: a test sender was refused 22 times, then `060613555222` — the
-real number with its last digit changed — went through). Also caught when split by single spaces or dashes
-(`060613 555221`, `0606-1355-5221`); only a whole grouped number counts, never the first twelve digits of a
-longer one (a card number is a card, not an ИИН). A БИН never has the ИИН shape (its day field is 40–63).
-
-## Verified on the server (2026-11-16, blocking)
-
-Refused: `060613555222`, `060613 555221`, `0606-1355-5221`, a valid ИИН, card `4111 1111 1111 1111` (as a card
-only), «КОНФИДЕНЦИАЛЬНО». Let through: order number `123456789012` (month 34), postal codes, a clean letter.
-Recorded only: БИН, «согласие на обработку персональных данных», «диагноз», «экзаменационная ведомость».
-Detector vectors: 19/19 (`dlp_selftest.lua`).
-
-Note: the browser extension, the Windows agent and the DLP server still count an ИИН only with a correct
-control digit; the mail rule is stricter.
-
-## Audit vs blocking
-
-`dlp.lua` has a top-level flag:
-
-```lua
-local ENFORCE = true   -- false = audit (detect + log, deliver); true = block (refuse at SMTP)
+```
+DLP_MAIL_RELAY_HOST=mail.kaztbu.edu.kz
+DLP_MAIL_RELAY_PORT=587            # 465 with DLP_MAIL_RELAY_TLS=tls, 25 with none
+DLP_MAIL_RELAY_TLS=starttls        # starttls | tls | none
+DLP_MAIL_RELAY_USERNAME=dlp-relay@kaztbu.edu.kz
+DLP_MAIL_RELAY_PASSWORD_FILE=/etc/university-dlp/mail-relay.password   # or mail_relay_password in the vault
 ```
 
-When `ENFORCE = true`, the callback calls `task:set_pre_result("reject", REJECT_MESSAGE, "university_dlp")`
-for an outbound letter that carries protected data, so the sender gets an SMTP 5xx and the letter is never
-delivered. Clean outbound and all inbound mail are never rejected by this.
+The account must be allowed to send in the name of the university's people (Stalwart: a relay account exempt from the
+«sender must match the login» rule; Postfix: SASL with `smtpd_sender_login_maps` allowing it). Until the relay is set,
+letters let go wait, and the console says so on **Почтовые серверы**.
 
-Change the flag, then **restart** rspamd so the mounted Lua reloads:
+## Turning it off
 
-```sh
-docker compose restart rspamd      # NOT `up -d` — that does not recreate on a file-content-only change
-```
+Remove the mount line from `docker-compose.yml` and `docker compose up -d rspamd`: rspamd works as before. In the console,
+switch the mail server off (**Отключить**): the DLP server then answers nothing to its token, and the module decides by
+`unreachable`.
 
-Verify (normal worker, authenticated = outbound):
+## Verified (24.11.2026, test stand)
 
-```sh
-printf 'From: t@kaztbu.edu.kz\r\nTo: x@gmail.com\r\nSubject: s\r\n\r\nИИН 900515300018\r\n' \
-  | docker exec -i mailplatform-rspamd rspamc -h 127.0.0.1:11333 --user=t@kaztbu.edu.kz symbols | grep '^Action:'
-# ENFORCE=true -> Action: reject ; ENFORCE=false -> Action: no action (KZ_DLP_OUTBOUND still listed)
-```
-
-Owner decision 2026-11-16: block **all** outbound letters with protected data (internal too). `ENFORCE = true`
-is live on the server.
-
-## Roll back
-
-Remove the mount line from `docker-compose.yml` and `docker compose up -d rspamd` (or
-`docker exec mailplatform-rspamd rm /etc/rspamd/rspamd.conf.local && docker compose up -d rspamd`).
-Delete `deploy/rspamd/local.d/dlp.lua`. rspamd returns to its previous behaviour.
-
-## Not covered yet
-
-- Attachment content (documents, ЭЦП key files) server-side — needs text extraction (Tika/Tesseract);
-  ClamAV scans attachments for malware only.
-- Reporting the event to the central DLP server (`web.message`-style). The hit is in rspamd logs and
-  message headers now; forwarding it to the DLP console is a later step.
+Real rspamd 3.8.1 (Ubuntu 24.04, WSL stand `dlp-ubuntu`, the rspamd service of the package stopped) with this module and
+a Linux build of `dlp-server` — `rspamd_e2e.py` here, run as root inside the stand:
+`python3 rspamd_e2e.py <linux dlp-server> dlp.lua dlp_selftest.lua`: configtest OK; built-in detectors 19/19; a clean letter goes; an ИИН inside a
+CSV attachment is refused with the name of the rule (read on the DLP server); a letter of an Approval rule is held with
+its number; an inbound letter (no authenticated user) is not checked; the events and the held letter are in the console;
+with the DLP server stopped an ИИН is refused by the built-in detectors and a clean letter goes. Contract tests
+`server/contract/test_mail_gateway.py` (refusal, audit mode, hold → open → release through a relay → the released letter
+passes the check, refusal and expiry of held letters, tokens, forged agent claims), browser scenario
+`frontend/tests/mail.spec.ts`.
