@@ -846,12 +846,15 @@ export function Modal({
   children,
   actions,
   onSubmit,
+  closeLabel = tr("Отмена"),
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   actions?: ReactNode;
   onSubmit?: (form: HTMLFormElement) => void;
+  /** The caption of the button that closes the dialog: «Отмена» of a form, «Понятно» of a dialog that only tells. */
+  closeLabel?: string;
 }) {
   return (
     <AntModal
@@ -877,7 +880,7 @@ export function Modal({
       footer={
         <>
           {actions}
-          <AntButton onClick={onClose}>{tr("Отмена")}</AntButton>
+          <AntButton onClick={onClose}>{closeLabel}</AntButton>
         </>
       }
     >

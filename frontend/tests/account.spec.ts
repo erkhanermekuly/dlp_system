@@ -46,7 +46,7 @@ test('account: a locked account is told what to do, then password change and MFA
   await page.getByLabel('Текущий пароль').fill(temporary);
   await page.getByLabel('Новый пароль').fill(chosen);
   await page.getByRole('button', { name: 'Сменить пароль и завершить сессии' }).click();
-  await expect(page.getByRole('button', { name: 'Войти в систему' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
   await signIn(page, username, chosen);
   await open(page, 'Инциденты');
 
@@ -71,11 +71,11 @@ test('account: a locked account is told what to do, then password change and MFA
   // Sign-in is two steps for this account only: the code field appears after the password is accepted
   await page.getByRole('button', { name: /^Учётная запись/ }).click();
   await page.getByRole('menuitem', { name: 'Выйти' }).click();
-  await expect(page.getByRole('button', { name: 'Войти в систему' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
   await expect(page.getByLabel('Код подтверждения')).toHaveCount(0);
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(chosen);
-  await page.getByRole('button', { name: 'Войти в систему' }).click();
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
   await expect(page.getByLabel('Код подтверждения')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await capture(page, 'sign-in-code');
@@ -97,9 +97,26 @@ test('account: with MFA switched off the console does not mention it', async ({ 
     });
   }
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Войти в систему' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
   await expect(page.getByText(/MFA|двухфакторн/i)).toHaveCount(0);
   await capture(page, 'sign-in');
+  // The eye shows what is typed and hides it again
+  const password = page.locator('input[name=password]');
+  await password.fill('typed');
+  await page.getByRole('button', { name: 'Показать пароль' }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Скрыть пароль' }).click();
+  await expect(password).toHaveAttribute('type', 'password');
+  // A forgotten password: the page says who resets it, there is no reset by oneself
+  await page.getByRole('button', { name: 'Забыли пароль?' }).click();
+  await expect(page.getByRole('dialog', { name: 'Восстановление доступа' })).toContainText('Пользователи и роли');
+  await page.getByRole('dialog').getByRole('button', { name: 'Понятно' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The switch of the language reloads the page in the chosen language, and back
+  await page.getByRole('group', { name: 'Язык' }).getByRole('button', { name: 'ENG' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the console' })).toBeVisible();
+  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: 'РУС' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Вход в консоль' })).toBeVisible();
   await signIn(page);
 
   await page.getByRole('button', { name: /^Учётная запись/ }).click();

@@ -26,6 +26,8 @@ const outlined = [
   // actions
   'add', 'download', 'upload', 'search', 'close', 'check', 'refresh', 'content_copy', 'attach_file', 'archive', 'key', 'lock',
   'logout', 'person_add', 'assignment_ind', 'verified_user', 'find_in_page', 'language', 'light_mode', 'dark_mode',
+  // the sign-in page: the mark in the middle and the channels around it
+  'shield_lock', 'print', 'cloud',
   // the player
   'play_arrow', 'pause', 'play_circle', 'stop_circle', 'skip_previous', 'skip_next', 'first_page', 'last_page', 'fullscreen',
   // directions

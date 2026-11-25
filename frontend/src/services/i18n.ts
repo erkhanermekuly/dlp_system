@@ -7,10 +7,11 @@ import en from '../locales/en.json';
 
 export type Language = 'ru' | 'kk' | 'en';
 
-export const languages: { value: Language; label: string }[] = [
-  { value: 'ru', label: 'Русский' },
-  { value: 'kk', label: 'Қазақша' },
-  { value: 'en', label: 'English' },
+/** `short` is the language on a narrow switch: the three letters by which it is known in Kazakhstan. */
+export const languages: { value: Language; label: string; short: string }[] = [
+  { value: 'ru', label: 'Русский', short: 'РУС' },
+  { value: 'kk', label: 'Қазақша', short: 'ҚАЗ' },
+  { value: 'en', label: 'English', short: 'ENG' },
 ];
 
 const KEY = 'dlp-language';

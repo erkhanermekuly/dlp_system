@@ -269,11 +269,16 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-font': token.fontFamily,
     '--dlp-mono': "'Roboto Mono', 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace",
     '--dlp-shadow': dark ? '0 1px 3px rgba(0, 0, 0, 0.5), 0 4px 8px 3px rgba(0, 0, 0, 0.3)' : '0 1px 2px rgba(0, 0, 0, 0.18), 0 2px 6px 2px rgba(0, 0, 0, 0.1)',
-    // The sign-in page: the pastel shapes of the first screen of m3.material.io.
-    '--dlp-hero': c.primaryContainer,
-    '--dlp-on-hero': c.onPrimaryContainer,
-    '--dlp-hero-2': c.tertiaryContainer,
-    '--dlp-hero-3': c.secondaryContainer,
+    // The sign-in page: a panel of the darkest blue of the palette, the same in both schemes, with the mark of the
+    // system in primary and the channels as chips in the two light containers.
+    '--dlp-hero': schemes.light.onPrimaryContainer,
+    '--dlp-on-hero': schemes.light.onPrimary,
+    '--dlp-on-hero-2': schemes.dark.primary,
+    '--dlp-hero-mark': schemes.light.primary,
+    '--dlp-hero-chip': schemes.light.secondaryContainer,
+    '--dlp-hero-chip-2': schemes.light.primaryContainer,
+    '--dlp-on-hero-chip': schemes.light.onPrimaryContainer,
+    '--dlp-hero-line': over(schemes.light.onPrimary, 16),
   };
   const root = document.documentElement;
   for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);

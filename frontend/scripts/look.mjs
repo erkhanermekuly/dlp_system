@@ -2,15 +2,15 @@
 // sticks out of the cells of its tables.
 //
 //   node tests/fixture-server.mjs            (in another terminal; DLP_FIXTURE_PORT picks the port)
-//   node scripts/look.mjs <folder> [width] [height] [scale] [light|dark]
+//   node scripts/look.mjs <folder> [width] [height] [scale] [light|dark] [sign-in]
 //
-// It signs in to the fixture server as its administrator and opens every section of the navigation with every tab,
-// the navigation folded to a rail, a card, a form and the palette of commands. Never point it at a working
-// installation.
+// It takes the sign-in page, signs in to the fixture server as its administrator and opens every section of the
+// navigation with every tab, the navigation folded to a rail, a card, a form and the palette of commands. With
+// «sign-in» as the last word it stops at the sign-in page. Never point it at a working installation.
 import { chromium } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
-const [folder, width = '1510', height = '830', scale = '1.25', scheme = 'light'] = process.argv.slice(2);
+const [folder, width = '1510', height = '830', scale = '1.25', scheme = 'light', only = ''] = process.argv.slice(2);
 if (!folder) throw new Error('Where to put the pictures?');
 const address = process.env.DLP_UI_URL ?? `http://127.0.0.1:${process.env.DLP_FIXTURE_PORT ?? '8001'}`;
 const password = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
@@ -52,9 +52,19 @@ await page.evaluate((name) => localStorage.setItem('dlp-theme', name), scheme);
 await page.reload();
 await page.locator('input[name=username]').waitFor();
 await shot('00-sign-in');
+await page.getByRole('button', { name: 'Забыли пароль?' }).click();
+await page.getByRole('dialog').waitFor();
+await page.waitForTimeout(400);
+await shot('00-sign-in--forgot');
+await page.getByRole('dialog').getByRole('button', { name: 'Понятно' }).click();
+if (only === 'sign-in') {
+  await browser.close();
+  console.log(`${pictures} pictures in ${folder}`);
+  process.exit(0);
+}
 await page.locator('input[name=username]').fill('admin');
 await page.locator('input[name=password]').fill(password);
-await page.getByRole('button', { name: 'Войти в систему' }).click();
+await page.getByRole('button', { name: 'Войти', exact: true }).click();
 const navigation = page.getByRole('navigation', { name: 'Разделы консоли' });
 await navigation.waitFor();
 

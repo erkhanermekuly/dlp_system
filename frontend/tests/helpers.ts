@@ -72,7 +72,7 @@ export async function signIn(page: Page, username = 'admin', password = adminPas
   await page.goto('/');
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(password);
-  await page.getByRole('button', { name: 'Войти в систему' }).click();
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
   // The navigation exists only after the session is established.
   await expect(page.getByRole('navigation', { name: 'Разделы консоли' })).toBeVisible();
 }
