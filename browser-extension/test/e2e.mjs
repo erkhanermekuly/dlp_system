@@ -206,8 +206,11 @@ try {
     DLP_ENROLLMENT_TOKEN: token,
     DLP_CLIPBOARD_GUARD: 'off',
     DLP_INSPECT_EXE: slowModule,
+    // What a group policy of this computer sets for the agent installed on it is not this stand's: the agent
+    // reads a setting from the registry only when its environment does not name it.
+    DLP_USB_ENFORCEMENT_ENABLED: 'false',
+    DLP_USER_NOTICES_ENABLED: 'false',
   };
-  delete agentEnv.DLP_USER_NOTICES_ENABLED;
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;
   const gatePort = process.env.DLP_E2E_GATE_PORT;
@@ -576,7 +579,16 @@ try {
   const card = await api('GET', '/endpoints/' + endpoint.id);
   check(card.capabilities.includes('web.upload'), 'the device reports the extension');
   const receipts = Object.values(card.policy_state).map((r) => r.status);
-  check(receipts.includes('browser') && !receipts.includes('no_browser_extension') && card.status === 'active', `browser policies are in force on the device (${[...new Set(receipts)].join(', ')})`);
+  // The stand keeps the watch over the clipboard off (the clipboard belongs to whoever runs the checks), so the
+  // rules for screenshots are not carried out here: the device may ask for attention on their account alone.
+  const channels = new Map((await api('GET', '/policies')).map((p) => [p.id, p.channel]));
+  const wanting = Object.entries(card.policy_state).filter(([, r]) => ['failed', 'unsupported', 'no_browser_extension'].includes(r.status));
+  check(
+    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && channels.get(id) === 'screen'),
+    `browser policies are in force on the device (${[...new Set(receipts)].join(', ')}; not carried out: ${
+      [...new Set(wanting.map(([id, r]) => `${channels.get(id)} ${r.status}`))].join(', ') || 'none'
+    })`,
+  );
   const messages = (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.message');
   check(
     messages.some((e) => e.outcome === 'blocked' && e.details.subject === 'Список группы' && (e.details.recipients ?? []).includes('someone@gmail.com')),

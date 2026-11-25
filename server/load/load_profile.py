@@ -65,7 +65,7 @@ MAX_BATCHES_PER_CYCLE = 10
 QUEUE_LIMIT = 10000  # the queue of the agent keeps at most this many events
 CAPABILITIES = ["usb.audit", "file.audit", "usb.policy", "file.classification", "user.notice", "removable.write.audit",
                 "file.quarantine", "web.upload", "media.eject", "device.audit", "command.audit", "selfprotect",
-                "selfprotect.service", "selfprotect.guard", "app.control", "app.transfers", "intercept.standard", "clipboard.ai"]
+                "selfprotect.service", "selfprotect.guard", "app.control", "app.file_transfer", "intercept.standard", "clipboard.ai"]
 DEPARTMENTS = [("REK", "Ректорат"), ("BUH", "Бухгалтерия"), ("HR", "Отдел кадров"), ("FIT", "Деканат ФИТ"),
                ("ECO", "Деканат экономики"), ("ADM", "Приёмная комиссия"), ("LIB", "Библиотека"),
                ("LAB1", "Компьютерный класс 1"), ("LAB2", "Компьютерный класс 2"), ("SCI", "Научный отдел")]
@@ -822,10 +822,6 @@ class Run:
     def slices(self, items: list) -> list[list]:
         n = max(1, self.args.processes)
         return [items[i::n] for i in range(n) if items[i::n]]
-
-    def in_workers(self, kind: str, configs: list[dict]) -> list[dict]:
-        pending = [self.pool.apply_async(worker_entry, (kind, config)) for config in configs]
-        return [item.get() for item in pending]
 
     async def in_workers_async(self, kind: str, configs: list[dict]) -> list[dict]:
         loop = asyncio.get_running_loop()

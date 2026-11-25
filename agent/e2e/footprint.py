@@ -600,7 +600,9 @@ class Agent:
             "DLP_SERVER_URL": server_url, "DLP_AGENT_DATA": str(self.data), "DLP_POLL_SECONDS": "5",
             "DLP_WATCH_DIRECTORIES": str(self.documents), "DLP_LAB_REMOVABLE_ROOTS": f"{self.stick}={self.serial}",
             "DLP_MEDIA_REQUEST": "auto", "DLP_BROWSER_PORT": str(self.gate_port), "DLP_AGENT_KEY_STORAGE": "software",
-            "DLP_NOTICE_LANGUAGE": "ru", "DLP_REMOVABLE_SCAN_SECONDS": "2", "DLP_CLIPBOARD_GUARD": "off", "COMPUTERNAME": self.hostname}
+            "DLP_NOTICE_LANGUAGE": "ru", "DLP_REMOVABLE_SCAN_SECONDS": "2", "DLP_CLIPBOARD_GUARD": "off", "COMPUTERNAME": self.hostname,
+            # not the group policy of this computer: the agent reads the registry only for what its environment does not name
+            "DLP_USB_ENFORCEMENT_ENABLED": "false", "DLP_USER_NOTICES_ENABLED": "false"}
         if token:
             settings["DLP_ENROLLMENT_TOKEN"] = token
         return clean_environment() | settings | (extra or {})
@@ -1307,6 +1309,9 @@ class Run:
 
     def execute(self):
         phases = [p.strip() for p in self.args.phases.split(",") if p.strip()]
+        unknown = [p for p in phases if p not in ALL_PHASES + EXTRA_PHASES]
+        if unknown:
+            raise SystemExit("unknown phases: " + ", ".join(unknown) + "; known: " + ", ".join(ALL_PHASES + EXTRA_PHASES))
         try:
             self.prepare()
             self.phase_startup()  # every other phase needs the registered agent

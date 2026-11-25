@@ -6,7 +6,6 @@ from sqlalchemy import (
     String,
     Text,
     Integer,
-    BigInteger,
     Boolean,
     JSON,
     ForeignKey,
@@ -63,14 +62,6 @@ class User(Base):
     last_totp: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class LoginSession(Base):
-    __tablename__ = "sessions"
-    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
-    created: Mapped[int] = mapped_column(Integer)
-    last_seen: Mapped[int] = mapped_column(Integer)
-
-
 class Enrollment(Base):
     __tablename__ = "enrollment_tokens"
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -115,12 +106,6 @@ class Endpoint(Base):
         "EndpointGroup", secondary="endpoint_group_members", lazy="selectin", order_by="EndpointGroup.name"
     )
 
-    @property
-    def group_names(self):
-        """All groups of the device. `group` stays the primary label; memberships allow several."""
-        names = {g.name for g in self.groups}
-        return names or ({self.group} if self.group else set())
-
 
 class Policy(Base):
     __tablename__ = "policies"
@@ -130,17 +115,6 @@ class Policy(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     config: Mapped[dict] = mapped_column(JSON)
     updated_at: Mapped[str] = mapped_column(String(40), default=now)
-
-
-class PolicyVersion(Base):
-    __tablename__ = "policy_versions"
-    __table_args__ = (UniqueConstraint("policy_id", "version"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"))
-    version: Mapped[int] = mapped_column(Integer)
-    config: Mapped[dict] = mapped_column(JSON)
-    author: Mapped[str] = mapped_column(String(100))
-    created_at: Mapped[str] = mapped_column(String(40), default=now)
 
 
 class Event(Base):
@@ -208,19 +182,6 @@ class TrustedDevice(Base):
     group: Mapped[str] = mapped_column(String(200), default="")
 
 
-class Approval(Base):
-    __tablename__ = "approval_requests"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    serial: Mapped[str] = mapped_column(String(200))
-    department: Mapped[str] = mapped_column(String(200), default="")
-    reason: Mapped[str] = mapped_column(Text)
-    requester: Mapped[str] = mapped_column(String(100))
-    status: Mapped[str] = mapped_column(String(30), default="pending")
-    created_at: Mapped[str] = mapped_column(String(40), default=now)
-    expires_at: Mapped[str] = mapped_column(String(40))
-    decision: Mapped[dict] = mapped_column(JSON, default=dict)
-
-
 class Evidence(Base):
     __tablename__ = "evidence"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -243,86 +204,6 @@ class Notification(Base):
     created_at: Mapped[str] = mapped_column(String(40), default=now)
 
 
-class NotificationRead(Base):
-    __tablename__ = "notification_reads"
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    notification_id: Mapped[str] = mapped_column(ForeignKey("notifications.id"), primary_key=True)
-
-
-class Integration(Base):
-    __tablename__ = "integrations"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    name: Mapped[str] = mapped_column(String(200))
-    channel: Mapped[str] = mapped_column(String(20))
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    endpoint_ids: Mapped[list] = mapped_column(JSON)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[str] = mapped_column(String(40), default=now)
-
-
-class Setting(Base):
-    __tablename__ = "settings"
-    key: Mapped[str] = mapped_column(String(100), primary_key=True)
-    value: Mapped[dict] = mapped_column(JSON)
-
-
-class UserSecurity(Base):
-    __tablename__ = "user_security"
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    recovery_hashes: Mapped[list] = mapped_column(JSON, default=list)
-    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
-
-
-class AuditSeal(Base):
-    __tablename__ = "audit_seals"
-    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    audit_id: Mapped[str] = mapped_column(String(36), unique=True)
-    previous: Mapped[str] = mapped_column(String(64))
-    signature: Mapped[str] = mapped_column(String(64))
-
-
-class AgentRelease(Base):
-    __tablename__ = "agent_releases"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    version: Mapped[str] = mapped_column(String(50), unique=True)
-    sha256: Mapped[str] = mapped_column(String(64))
-    manifest: Mapped[dict] = mapped_column(JSON)
-    signature: Mapped[str] = mapped_column(Text)
-    package: Mapped[bytes] = mapped_column(LargeBinary)
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
-
-
-class EnforcementTest(Base):
-    __tablename__ = "enforcement_tests"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    endpoint_id: Mapped[str] = mapped_column(ForeignKey("endpoints.id"), index=True)
-    mechanism: Mapped[str] = mapped_column(String(100))
-    os: Mapped[str] = mapped_column(String(200))
-    agent_version: Mapped[str] = mapped_column(String(50))
-    tested_at: Mapped[str] = mapped_column(String(40), default=now)
-    expires_at: Mapped[str] = mapped_column(String(40))
-    tester: Mapped[str] = mapped_column(String(100))
-    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"))
-    notes: Mapped[str] = mapped_column(Text)
-
-
-class PolicyReview(Base):
-    __tablename__ = "policy_reviews"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    policy_id: Mapped[str] = mapped_column(ForeignKey("policies.id"), index=True)
-    version: Mapped[int] = mapped_column(Integer)
-    reviewer: Mapped[str] = mapped_column(String(100))
-    comment: Mapped[str] = mapped_column(Text)
-    reviewed_at: Mapped[str] = mapped_column(String(40), default=now)
-
-
-class EnrollmentReceipt(Base):
-    __tablename__ = "enrollment_receipts"
-    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
-    endpoint_id: Mapped[str] = mapped_column(ForeignKey("endpoints.id"))
-    expires: Mapped[int] = mapped_column(Integer)
-
-
 class OperationalAlert(Base):
     __tablename__ = "operational_alerts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -341,33 +222,7 @@ class OperationalAlert(Base):
     history: Mapped[list] = mapped_column(JSON, default=list)
 
 
-class BackupRun(Base):
-    __tablename__ = "backup_runs"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(20))
-    status: Mapped[str] = mapped_column(String(20))
-    occurred_at: Mapped[str] = mapped_column(String(40), index=True)
-    received_at: Mapped[str] = mapped_column(String(40), default=now)
-    archive_name: Mapped[str] = mapped_column(String(200))
-    sha256: Mapped[str] = mapped_column(String(64))
-    size: Mapped[int] = mapped_column(BigInteger)
-    verification: Mapped[str] = mapped_column(String(1000), default="")
-
-
-class UserAccessState(Base):
-    __tablename__ = "user_access_state"
-    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    revision: Mapped[int] = mapped_column(Integer, default=0)
-
-
 # ---- Relational entities of specification section 10 (migration 0007) ----
-
-
-class Department(Base):
-    __tablename__ = "departments"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    name: Mapped[str] = mapped_column(String(200), unique=True)
-    created_at: Mapped[str] = mapped_column(String(40), default=now)
 
 
 class Role(Base):

@@ -105,7 +105,7 @@ def test_agents_learn_whose_commands_to_register_and_send_commands_and_devices(c
             {"event_id": str(uuid4()), "event_type": "command.executed", "occurred_at": now(), "username": "KAZTBU\\" + account,
              "details": {"shell": "powershell", "command": "Get-ADUser -Filter *", "account": "KAZTBU\\" + account}},
             {"event_id": str(uuid4()), "event_type": "device.connected", "occurred_at": now(), "username": "",
-             "details": {"device_kind": "phone", "device_name": "Galaxy S26", "device_id": "SWD\WPDBUSENUM\X"}},
+             "details": {"device_kind": "phone", "device_name": "Galaxy S26", "device_id": "SWD\\WPDBUSENUM\\X"}},
         ]
         r = client.post("/api/v1/agents/events:batch", headers=headers, json={"events": events})
         assert r.status_code == 200 and len(r.json()["accepted"]) == 2, r.text

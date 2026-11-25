@@ -156,6 +156,10 @@ class Agent:
             "DLP_REMOVABLE_SCAN_SECONDS": "2",
             # The clipboard of the person who runs the checks is theirs: the watch over it stays off here.
             "DLP_CLIPBOARD_GUARD": "off",
+            # What a group policy of this computer sets for the agent installed on it is not this stand's: the
+            # agent reads a setting from the registry only when its environment does not name it.
+            "DLP_USB_ENFORCEMENT_ENABLED": "false",
+            "DLP_USER_NOTICES_ENABLED": "false",
             "COMPUTERNAME": self.hostname,
         } | environment
         self.process = None

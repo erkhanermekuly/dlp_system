@@ -162,7 +162,7 @@ def test_a_medium_windows_did_not_install_is_a_block_of_the_rule(client):
     closed_media(client, department)
     stick = "HELD-" + uuid4().hex[:10]
     refused = medium("usb.media_blocked", stick, path="", enforcement_status="blocked", enforcement_mechanism="windows.device_install",
-                     pnp_device_id="USBSTOR\DISK&VEN_GENERAL&PROD_UDISK\\" + stick + "&0")
+                     pnp_device_id="USBSTOR\\DISK&VEN_GENERAL&PROD_UDISK\\" + stick + "&0")
     # Without a rule that keeps media away the same claim is not believed.
     elsewhere, other_headers, _ = make_agent(client, department="Без правила " + uuid4().hex[:6])
     claimed = medium("usb.media_blocked", stick, path="", enforcement_status="blocked", enforcement_mechanism="windows.device_install")
