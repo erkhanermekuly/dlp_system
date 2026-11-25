@@ -18,6 +18,7 @@
 | `dlp-discovery` | Поиск защищаемых данных в покое | DS-01 … DS-03 |
 | `dlp-protect` | Самозащита: пароль удаления, наблюдатель, целостность, вмешательство; запрет программ | SP-01 … SP-05, AG-08, MS-02, MS-03 |
 | `dlp-agent` | Программа `dlp-agent.exe`: служба, цикл обмена с сервером, режимы командной строки | AG-01, AR-02 |
+| `dlp-setup` | Библиотека окна установщика (`dlp_setup.dll` внутри пакета MSI, на компьютер не ставится): до запроса прав администратора приводит в порядок токен регистрации, проверяет адрес сервера и связь с ним, находит папки пользователя, за которыми наблюдает агент | AG-08 |
 
 Модуль анализа содержимого — `dlp-inspect.exe`, собранный из того же кода, что читает документы на сервере
 (`server/internal/inspect`, `server/cmd/dlp-inspect`): один разбор форматов на сервере и на компьютере. Агент
@@ -39,10 +40,14 @@ Rust ставится один раз вне OneDrive (см. начало `cargo
     agent\cargo.cmd build --release          # программа: %LOCALAPPDATA%\UniversityDlp\rust\target\release\dlp-agent.exe
     agent\cargo.cmd test                     # все проверки
     agent\cargo.cmd clippy --all-targets     # замечания компилятора
-    agent\package.ps1                        # комплект в agent\dist: агент, модуль анализа, OCR, лицензии
-    agent\installer\build-msi.ps1            # пакет MSI в output\agent (WiX из data\tools\wix)
+    agent\package.ps1                        # комплект в agent\dist: агент, модуль анализа, OCR, лицензии; рядом — библиотека окна установщика
+    agent\installer\build-msi.ps1            # пакет MSI в output\agent (WiX из data\tools\wix), с проверкой пакета правилами Windows Installer
     agent\sbom.ps1                           # перечень зависимостей (CycloneDX) и проверка лицензий
     agent\audit.ps1                          # зависимости по базе уязвимостей RustSec (нужен интернет)
+
+Библиотека времени выполнения C встроена в программы агента (`agent\.cargo\config.toml`): на компьютере не нужен
+пакет Visual C++. Без этого `dlp-agent.exe` требовал `VCRUNTIME140.dll`, которой в самой Windows нет, — на компьютере
+без других программ служба не запускалась, и установка откатывалась.
 
 Из PowerShell вывод cargo удобно читать так (поток ошибок cargo — это ход сборки, не сбой):
 

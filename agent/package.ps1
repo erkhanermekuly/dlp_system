@@ -6,6 +6,9 @@
 #   apply-update.ps1     puts a verified update in place
 #   LICENSES\            licences of everything inside
 #
+# Beside it, in the build folder, lies dlp_setup.dll: the checks of the window of the installer (crate dlp-setup), which
+# agent\installer\build-msi.ps1 puts inside the package; it is not installed on the computer.
+#
 # agent\package.ps1 [-SkipBuild] [-Dist <folder>]
 param([switch]$SkipBuild, [string]$Dist = (Join-Path $PSScriptRoot 'dist'))
 $ErrorActionPreference = 'Stop'
@@ -14,7 +17,7 @@ $rustHome = if ($env:DLP_RUST_HOME) { $env:DLP_RUST_HOME } else { Join-Path $env
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $rustHome 'target' }
 
 if (-not $SkipBuild) {
-    & (Join-Path $PSScriptRoot 'cargo.ps1') build --release -p dlp-agent
+    & (Join-Path $PSScriptRoot 'cargo.ps1') build --release -p dlp-agent -p dlp-setup
     if ($LASTEXITCODE -ne 0) { throw 'The agent was not built' }
 }
 $agent = Join-Path $target 'release\dlp-agent.exe'

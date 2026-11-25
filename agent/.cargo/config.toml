@@ -1,0 +1,5 @@
+# The C runtime is linked into every program of the agent. Without this, dlp-agent.exe asks Windows for
+# VCRUNTIME140.dll, which is not part of Windows: it comes with other programs, and on a computer that has none of
+# them the service does not start and the installation is rolled back.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

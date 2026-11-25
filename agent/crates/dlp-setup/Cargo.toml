@@ -1,0 +1,18 @@
+[package]
+name = "dlp-setup"
+description = "What the window of the installer of the University DLP agent checks before it asks for administrator rights: the enrolment token, the address of the server and whether it answers, the folders of the user who installs (AG-08)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# A library the installer (MSI) carries inside and calls; it is not installed on the computer.
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }

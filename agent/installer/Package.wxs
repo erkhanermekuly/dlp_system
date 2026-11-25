@@ -8,19 +8,28 @@
     msiexec /i UniversityDlpAgent.msi /qn SERVERURL=https://dlp.example:8443 ENROLLMENTTOKEN=…
     msiexec /x UniversityDlpAgent.msi /qn UNINSTALLPASSWORD=…
 
+  Opened by hand (a double click), the package shows a window of its own instead (the UI at the end of this file): it
+  asks for the enrolment token, checks that the server answers and installs the same service. Nothing else is needed
+  on the computer: no script, no PowerShell.
+
   Settings are written to HKLM\SOFTWARE\UniversityDlp\Agent (readable by the system and administrators only) under
   the names the agent knows as environment variables; a group policy may set the same names under
   HKLM\SOFTWARE\Policies\UniversityDlp\Agent (see UniversityDlp.admx), which the agent reads first.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="University DLP Agent" Manufacturer="KazUTB" Version="$(var.Version)" UpgradeCode="FCEF760E-AC91-4D0F-8067-F5AD72B40691"
-           Scope="perMachine" InstallerVersion="500" Compressed="yes" Language="1033">
+           Scope="perMachine" InstallerVersion="500" Compressed="yes" Language="1033" Codepage="1251">
+    <!-- The window of the package is in Russian (code page 1251), but the language of the package stays 1033, as in
+         every package issued before: a package replaces only installed ones of its own language, and an agent
+         installed from an earlier package must be seen and replaced, not joined by a second one. -->
     <SummaryInformation Description="University DLP agent $(var.Version)" Manufacturer="KazUTB" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <!-- A newer package replaces an older one; an older one is refused. The old version is removed first, so
-         the services must be allowed to stop before that (AuthorizeUpgrade below). -->
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of the University DLP agent is already installed." />
+         the services must be allowed to stop before that (AuthorizeUpgrade below). A package of the same version
+         built again (for another address of the server) replaces the installed one too, instead of standing beside it. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" MigrateFeatures="no"
+                  DowngradeErrorMessage="На этом компьютере уже установлен агент University DLP более новой версии." />
 
     <!-- The agent is an ordinary, visible program (AG-10); it is changed through the console, not through «Modify». -->
     <Property Id="ARPNOMODIFY" Value="1" />
@@ -90,6 +99,11 @@
       <ComponentRef Id="Settings" />
       <ComponentRef Id="Data" />
       <ComponentRef Id="RetiredFiles" />
+      <!-- The enrolment token is a part of its own: it alone is written again when a computer that has not
+           registered (its token ran out) is given a new one. Nothing else is touched, the services keep running. -->
+      <Feature Id="Enrollment" Title="Enrolment token" Level="1" AllowAbsent="no">
+        <ComponentRef Id="Enrollment" />
+      </Feature>
     </Feature>
 
     <ComponentGroup Id="Program" Directory="INSTALLFOLDER">
@@ -127,13 +141,12 @@
     </ComponentGroup>
 
     <!-- Settings of the installation, under the names the agent knows; closed to ordinary users (the enrolment
-         token is among them until the agent has registered and removed it). -->
+         token is among them until the agent has registered and removed it: the component Enrollment below). -->
     <Component Id="Settings" Directory="INSTALLFOLDER" Guid="*">
       <RegistryKey Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent" ForceCreateOnInstall="yes" ForceDeleteOnUninstall="yes">
         <PermissionEx Sddl="D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)" />
         <RegistryValue Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="DLP_SERVER_URL" Type="string" Value="[SERVERURL]" />
-        <RegistryValue Name="DLP_ENROLLMENT_TOKEN" Type="string" Value="[ENROLLMENTTOKEN]" />
         <!-- The certificate authority of the installation, when it was built into the package, lies beside the agent. -->
         <?if $(var.EmbedServerCa) = "1" ?>
         <RegistryValue Name="DLP_SERVER_CA_FILE" Type="string" Value="[INSTALLFOLDER]server-ca.pem" />
@@ -150,6 +163,15 @@
         <RegistryValue Name="DLP_UPDATE_PUBLIC_KEY_FILE" Type="string" Value="[UPDATEPUBLICKEYFILE]" />
         <?endif?>
         <RegistryValue Name="DLP_UPDATE_SIGNER_THUMBPRINT" Type="string" Value="[UPDATESIGNERTHUMBPRINT]" />
+      </RegistryKey>
+    </Component>
+
+    <!-- The enrolment token. The agent reads it again at every attempt to register and removes it once registered,
+         so the component is known by a value of its own. -->
+    <Component Id="Enrollment" Directory="INSTALLFOLDER" Guid="*">
+      <RegistryKey Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent">
+        <RegistryValue Name="Enrollment" Type="string" Value="installer" KeyPath="yes" />
+        <RegistryValue Name="DLP_ENROLLMENT_TOKEN" Type="string" Value="[ENROLLMENTTOKEN]" />
       </RegistryKey>
     </Component>
 
@@ -184,5 +206,163 @@
       <Custom Action="AuthorizeRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="AuthorizeUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE" />
     </InstallExecuteSequence>
+
+    <!-- ================= The window of the package opened by hand =================
+         A silent installation (/qn, /passive, group policy) shows none of this and runs none of it.
+
+         PrepareInstall (crate dlp-setup, carried inside the package) runs when a button is pressed, as the user who
+         installs and before Windows asks for administrator rights: it puts the token in order, checks that the server
+         answers and finds the folders of this user the agent watches. Its verdict is the property DlpCheck. -->
+    <Binary Id="SetupLibrary" SourceFile="$(var.SetupLibrary)" />
+    <CustomAction Id="PrepareInstall" BinaryRef="SetupLibrary" DllEntry="PrepareInstall" Execute="immediate" Return="ignore" />
+
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerPicture)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogPicture)" />
+
+    <UI Id="DlpWindow">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <!-- The ordinary windows of an installer: progress, an error, a cancelled installation. The last page is
+           DlpDoneDlg below: it says what was done. -->
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="CancelDlg" />
+
+      <!-- The agent refused to stop for a removal or a replacement (AuthorizeRemoval, AuthorizeUpgrade: the only
+           programs this package runs): say why instead of «a program run as part of the setup did not finish». -->
+      <Error Id="1722" Message="Агент University DLP не разрешил это действие: чтобы удалить или заменить установленный агент, нужен пароль удаления агента — он не введён или неверен. Пароль задаёт администратор в консоли DLP («Устройства» — «Настройки агента»). Установленный агент продолжает работать." />
+
+      <!-- A computer without an agent, or with an older one. -->
+      <Dialog Id="DlpInstallDlg" Width="370" Height="270" Title="Агент University DLP — установка">
+        <Control Id="Token" Type="Edit" X="20" Y="97" Width="330" Height="17" Property="ENROLLMENTTOKEN" Text="{200}" />
+        <Control Id="Server" Type="Edit" X="20" Y="163" Width="330" Height="17" Property="SERVERURL" Text="{200}" />
+        <Control Id="Password" Type="Edit" X="205" Y="209" Width="145" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" Hidden="yes"
+                 ShowCondition="WIX_UPGRADE_DETECTED" />
+        <Control Id="Install" Type="PushButton" X="212" Y="243" Width="80" Height="17" Default="yes" ElevationShield="yes" Text="&amp;Установить">
+          <Publish Event="DoAction" Value="PrepareInstall" Order="1" />
+          <Publish Event="SpawnDialog" Value="DlpCheckDlg" Order="2" Condition="DlpCheck &lt;&gt; &quot;ok&quot;" />
+          <Publish Property="DlpDone" Value="installed" Order="3" Condition="DlpCheck = &quot;ok&quot;" />
+          <Publish Event="EndDialog" Value="Return" Order="4" Condition="DlpCheck = &quot;ok&quot;" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Отмена">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Установка агента University DLP" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="290" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Версия [ProductVersion]. Нужны права администратора этого компьютера." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Intro" Type="Text" X="20" Y="52" Width="330" Height="30" NoPrefix="yes"
+                 Text="Агент применяет на этом компьютере политики защиты данных университета. Он работает службой Windows и запускается сам при включении компьютера; наблюдение не скрывается." />
+        <Control Id="TokenLabel" Type="Text" X="20" Y="86" Width="330" Height="10" Text="&amp;Токен регистрации:" />
+        <Control Id="TokenHint" Type="Text" X="20" Y="117" Width="330" Height="30" NoPrefix="yes"
+                 Text="Токен создаёт администратор в консоли DLP: «Устройства» — «Подключить устройство» — «Создать токен регистрации». Одноразовый токен подходит для одного компьютера и действует 1 час." />
+        <Control Id="ServerLabel" Type="Text" X="20" Y="152" Width="330" Height="10" Text="&amp;Адрес сервера DLP (если уже указан — менять не нужно):" />
+        <Control Id="UpgradeNote" Type="Text" X="20" Y="186" Width="330" Height="20" NoPrefix="yes" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
+                 Text="На этом компьютере уже установлен агент: он будет заменён этой версией. Если компьютер уже есть в консоли DLP, токен можно не вводить." />
+        <Control Id="PasswordLabel" Type="Text" X="20" Y="212" Width="182" Height="10" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
+                 Text="&amp;Пароль удаления агента (если задан):" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <!-- The same package opened again on a computer where it is installed. -->
+      <Dialog Id="DlpInstalledDlg" Width="370" Height="270" Title="Агент University DLP">
+        <Control Id="Token" Type="Edit" X="20" Y="91" Width="240" Height="17" Property="ENROLLMENTTOKEN" Text="{200}" />
+        <Control Id="Enroll" Type="PushButton" X="266" Y="91" Width="84" Height="17" ElevationShield="yes" Text="&amp;Зарегистрировать">
+          <Publish Event="DoAction" Value="PrepareInstall" Order="1" />
+          <Publish Event="SpawnDialog" Value="DlpCheckDlg" Order="2" Condition="DlpCheck &lt;&gt; &quot;ok&quot;" />
+          <Publish Property="DlpDone" Value="enrolled" Order="3" Condition="DlpCheck = &quot;ok&quot;" />
+          <Publish Event="ReinstallMode" Value="m" Order="4" Condition="DlpCheck = &quot;ok&quot;" />
+          <Publish Event="Reinstall" Value="Enrollment" Order="5" Condition="DlpCheck = &quot;ok&quot;" />
+          <Publish Event="EndDialog" Value="Return" Order="6" Condition="DlpCheck = &quot;ok&quot;" />
+        </Control>
+        <Control Id="Password" Type="Edit" X="20" Y="169" Width="240" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" />
+        <Control Id="Remove" Type="PushButton" X="266" Y="169" Width="84" Height="17" ElevationShield="yes" Text="&amp;Удалить агент">
+          <Publish Property="ENROLLMENTTOKEN" Value="{}" Order="1" />
+          <Publish Property="DlpDone" Value="removed" Order="2" />
+          <Publish Event="Remove" Value="All" Order="3" />
+          <Publish Event="EndDialog" Value="Return" Order="4" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Закрыть">
+          <Publish Property="DlpClosed" Value="1" Order="1" />
+          <Publish Event="EndDialog" Value="Exit" Order="2" />
+        </Control>
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="290" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Агент University DLP установлен" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="290" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Версия [ProductVersion]. Агент работает службой Windows." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="EnrollText" Type="Text" X="20" Y="54" Width="330" Height="32" NoPrefix="yes"
+                 Text="Если этот компьютер не появился в консоли DLP в разделе «Устройства», значит, токен регистрации истёк или уже был использован. Попросите у администратора DLP новый токен и вставьте его сюда:" />
+        <Control Id="Divider" Type="Line" X="20" Y="124" Width="330" Height="0" />
+        <Control Id="RemoveText" Type="Text" X="20" Y="134" Width="330" Height="30" NoPrefix="yes"
+                 Text="Чтобы удалить агент с этого компьютера, введите пароль удаления агента, если он задан в консоли DLP. Регистрация компьютера на сервере и карантин при удалении остаются." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <!-- Why the window stays open. -->
+      <Dialog Id="DlpCheckDlg" Width="290" Height="128" Title="Агент University DLP">
+        <Control Id="Back" Type="PushButton" X="117" Y="102" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Icon" Type="Icon" X="15" Y="15" Width="24" Height="24" FixedSize="yes" IconSize="32" Text="WixUI_Ico_Exclam" />
+        <Control Id="NoToken" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;token&quot;"
+                 Text="Введите токен регистрации.&#13;&#10;&#13;&#10;Его создаёт администратор в консоли DLP: «Устройства» — «Подключить устройство» — «Создать токен регистрации»." />
+        <Control Id="NotToken" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;shape&quot;"
+                 Text="Это не похоже на токен регистрации.&#13;&#10;&#13;&#10;Скопируйте токен из консоли DLP целиком, без пробелов и лишних знаков: это одна строка из латинских букв, цифр и знаков «-» и «_»." />
+        <Control Id="NotAddress" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;address&quot;"
+                 Text="Укажите адрес сервера DLP.&#13;&#10;&#13;&#10;Он имеет вид https://адрес:порт, например https://192.168.1.10:8443. Адрес сообщает администратор DLP." />
+        <Control Id="NoServer" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;server&quot;"
+                 Text="Сервер DLP [SERVERURL] не отвечает с этого компьютера. Агент не установлен.&#13;&#10;&#13;&#10;— Компьютер должен быть в той же сети (тот же Wi-Fi или роутер), что и сервер DLP.&#13;&#10;— Сервер DLP должен быть запущен.&#13;&#10;— Адрес сервера мог измениться: спросите его у администратора DLP и исправьте в окне установки." />
+      </Dialog>
+
+      <!-- The last page of a finished installation, re-enrolment or removal: DlpDone tells which it was. -->
+      <Dialog Id="DlpDoneDlg" Width="370" Height="270" Title="Агент University DLP">
+        <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Готово">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Bitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="WixUI_Bmp_Dialog" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="InstalledTitle" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;installed&quot;"
+                 Text="{\WixUI_Font_Bigger}Агент установлен" />
+        <Control Id="InstalledText" Type="Text" X="135" Y="62" Width="220" Height="160" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;installed&quot;"
+                 Text="Агент University DLP $(var.Version) работает службой Windows и запускается сам при включении компьютера.&#13;&#10;&#13;&#10;Через минуту этот компьютер появится в консоли DLP в разделе «Устройства». Если не появился — токен истёк или уже был использован: откройте этот пакет ещё раз и вставьте новый токен.&#13;&#10;&#13;&#10;Чтобы проверялось и то, что отправляют на сайты, установите расширение браузера (см. памятку)." />
+        <Control Id="EnrolledTitle" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;enrolled&quot;"
+                 Text="{\WixUI_Font_Bigger}Новый токен записан" />
+        <Control Id="EnrolledText" Type="Text" X="135" Y="62" Width="220" Height="160" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;enrolled&quot;"
+                 Text="Агент зарегистрирует этот компьютер в течение минуты: он появится в консоли DLP в разделе «Устройства».&#13;&#10;&#13;&#10;Если не появился — проверьте, что компьютер в одной сети с сервером DLP и что токен скопирован целиком." />
+        <Control Id="RemovedTitle" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;removed&quot;"
+                 Text="{\WixUI_Font_Bigger}Агент удалён" />
+        <Control Id="RemovedText" Type="Text" X="135" Y="62" Width="220" Height="160" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="DlpDone = &quot;removed&quot;"
+                 Text="Службы агента University DLP сняты с этого компьютера.&#13;&#10;&#13;&#10;Регистрация компьютера, очередь событий и карантин остались в папке C:\ProgramData\UniversityDlp. Регистрацию на сервере отзывает администратор DLP в консоли." />
+        <!-- An installation that went on without the pages above (resumed after a restart). -->
+        <Control Id="OtherTitle" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="NOT DlpDone"
+                 Text="{\WixUI_Font_Bigger}Готово" />
+        <Control Id="OtherText" Type="Text" X="135" Y="62" Width="220" Height="160" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="NOT DlpDone"
+                 Text="Действие с агентом University DLP выполнено." />
+      </Dialog>
+
+      <InstallUISequence>
+        <Show Dialog="DlpDoneDlg" OnExit="success" />
+        <Show Dialog="DlpInstallDlg" Before="ProgressDlg" Condition="NOT Installed" />
+        <Show Dialog="DlpInstalledDlg" Before="ProgressDlg" Condition="Installed AND NOT RESUME AND NOT Preselected AND NOT PATCH" />
+        <!-- «Закрыть» in the window of an installed agent changes nothing: no «the installation was interrupted». -->
+        <Show Dialog="override UserExit" OnExit="cancel" Condition="NOT DlpClosed" />
+      </InstallUISequence>
+      <!-- An administrative installation (msiexec /a: the files are only unpacked) ends with the same page. -->
+      <AdminUISequence>
+        <Show Dialog="DlpDoneDlg" OnExit="success" />
+      </AdminUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
   </Package>
 </Wix>
