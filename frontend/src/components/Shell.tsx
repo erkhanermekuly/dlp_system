@@ -1,4 +1,4 @@
-/** Application frame: a dark navigation column, a thin top bar with search and commands, the page. */
+/** Application frame: a navy navigation column with the emblem of the university, a thin top bar with search and commands, the page. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { DownOutlined, GlobalOutlined, LockOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, MoonOutlined, RightOutlined, SearchOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
@@ -204,7 +204,7 @@ export function Shell({
                 onClick: ({ key }) => key !== language && setLanguage(key as typeof language),
               }}
             >
-              <Button type="text" aria-label={tr("Язык")} icon={<GlobalOutlined />}>
+              <Button type="text" className="dlp-lang" aria-label={tr("Язык")} icon={<GlobalOutlined />}>
                 <span className="dlp-hide-phone">{language.toUpperCase()}</span>
               </Button>
             </Dropdown>
@@ -234,7 +234,7 @@ export function Shell({
               }}
             >
               <Button type="text" shape="circle" aria-label={tr("Учётная запись: {0}", me.name)} style={{ padding: 0 }}>
-                <Avatar size={28} style={{ background: 'var(--dlp-primary)' }}>
+                <Avatar size={28} style={{ background: 'var(--dlp-accent)', color: 'var(--dlp-on-accent)', fontWeight: 700 }}>
                   {String(me.name ?? '?').slice(0, 1).toUpperCase()}
                 </Avatar>
               </Button>

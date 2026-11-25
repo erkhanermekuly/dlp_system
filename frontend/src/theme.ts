@@ -1,16 +1,50 @@
 import { theme as antd, type ThemeConfig } from 'antd';
 
 /**
- * Look of the console: Ant Design with a dark, dense, "control room" theme by default and a light one for
- * bright rooms and printing. Colours live here and nowhere else; pages use components and the CSS
- * variables that publishVariables() derives from the active theme.
+ * Look of the console: the identity of the university's site (kaztbu.edu.kz) on Ant Design — deep navy, one gold
+ * accent, headings in a serif face, square corners, labels in spaced capitals (decision of the owner of 25.11.2026:
+ * «редизайн по сайту»). Dark by default, as the site opens; a light theme, like the inner pages of the site, for
+ * bright rooms and printing. Colours live here and nowhere else; pages use components and the CSS variables that
+ * publishVariables() derives from the active theme.
+ *
+ * The colours are the CSS variables of the site: --navy, --navy-dark, --blue, --gold, --gold-dark, --text, --bg.
+ * Its faces are Literata for headings and Manrope for text; Manrope has no Kazakh letters (ә, ғ, қ, ң, ұ), so the
+ * text is set in Onest, a face of the same build that has them. Both are served by the console itself
+ * (public/brand/fonts, SIL Open Font License): the console works without the internet.
  */
+const site = {
+  navy: '#16355a',
+  navyDark: '#0f243f',
+  night: '#0b1830',
+  blue: '#1e3f6e',
+  gold: '#e8a020',
+  goldLight: '#f0b445',
+  goldDark: '#d08c12',
+  text: '#172033',
+  paper: '#f6f8fb',
+};
+
+const text = "'Onest', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Roboto', sans-serif";
+const heading = "'Literata', Georgia, Cambria, 'Times New Roman', serif";
+
 const shared: ThemeConfig['token'] = {
-  borderRadius: 8,
-  fontFamily: "'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Roboto', sans-serif",
+  borderRadius: 0,
+  fontFamily: text,
   fontSize: 14,
   controlHeight: 34,
   wireframe: false,
+};
+
+/** A button that calls to action is the gold of the site with navy lettering in both themes; none casts a shadow. */
+const flat = {
+  primaryShadow: 'none',
+  defaultShadow: 'none',
+  dangerShadow: 'none',
+  primaryColor: site.navyDark,
+  fontWeight: 600,
+  colorPrimary: site.gold,
+  colorPrimaryHover: site.goldLight,
+  colorPrimaryActive: site.goldDark,
 };
 
 export const themes: Record<string, ThemeConfig> = {
@@ -18,54 +52,68 @@ export const themes: Record<string, ThemeConfig> = {
     algorithm: antd.darkAlgorithm,
     token: {
       ...shared,
-      colorPrimary: '#4f8cff',
-      colorInfo: '#4f8cff',
+      // The dark palette mixes a colour with the background: this seed comes out as the gold of the site.
+      colorPrimary: '#ffb81d',
+      colorLink: site.goldLight,
+      colorInfo: '#6aa9e9',
       colorSuccess: '#3ecf8e',
-      colorWarning: '#f5b83d',
-      colorError: '#ff5c5c',
-      colorBgBase: '#0a0d14',
-      colorBgLayout: '#0a0d14',
-      colorBgContainer: '#10151f',
-      colorBgElevated: '#161c29',
-      colorBorder: '#283248',
-      colorBorderSecondary: '#1b2333',
-      colorTextBase: '#e8edf7',
+      colorWarning: '#ffd166',
+      colorError: '#ff6b6b',
+      colorBgBase: site.night,
+      colorBgLayout: site.night,
+      colorBgContainer: '#0f2744',
+      colorBgElevated: '#143258',
+      colorBorder: '#2b4a72',
+      colorBorderSecondary: '#1c3557',
+      colorTextBase: '#f4f7fa',
     },
     components: {
-      Drawer: { colorBgElevated: '#0e131c' },
-      Modal: { contentBg: '#141a26', headerBg: '#141a26' },
-      Tooltip: { colorBgSpotlight: '#232c3f' },
+      Button: flat,
+      Tabs: { inkBarColor: site.gold },
+      Drawer: { colorBgElevated: '#0d213f' },
+      Modal: { contentBg: '#0f2744', headerBg: '#0f2744' },
+      Tooltip: { colorBgSpotlight: site.blue },
     },
   },
   light: {
     algorithm: antd.defaultAlgorithm,
     token: {
       ...shared,
-      colorPrimary: '#2563eb',
-      colorInfo: '#2563eb',
-      colorSuccess: '#16a34a',
-      colorWarning: '#d97706',
-      colorError: '#dc2626',
-      colorBgLayout: '#f3f5f9',
+      // Navy carries what is read (links, the open tab, a field in focus): gold on white is too pale to read.
+      colorPrimary: site.navy,
+      colorLink: site.navy,
+      colorInfo: site.blue,
+      colorSuccess: '#1a7f4e',
+      colorWarning: '#b7791f',
+      colorError: '#c53030',
+      colorBgLayout: site.paper,
       colorBgContainer: '#ffffff',
-      colorBorder: '#d5dbe6',
-      colorBorderSecondary: '#e6eaf1',
-      colorTextBase: '#0f172a',
+      colorBorder: '#cdd6e2',
+      colorBorderSecondary: '#e2e8f0',
+      colorTextBase: site.text,
+    },
+    components: {
+      Button: flat,
+      Tabs: { inkBarColor: site.gold },
     },
   },
 };
 
-/** The fixed colours of meaning. A hue here stands for a state and is not used for decoration. */
+/**
+ * The fixed colours of meaning and of the frame. A hue of meaning stands for a state and is not used for
+ * decoration. The navigation column and its accents are those of the site's header in both themes.
+ */
 const semantic = {
-  dark: { severe: '#ff8a3d', info: '#a78bfa', sidebar: '#080b11', sidebarText: '#aab4c8', sidebarActive: '#16203a', glow: 'rgba(79, 140, 255, 0.35)' },
-  light: { severe: '#ea580c', info: '#7c3aed', sidebar: '#0b1220', sidebarText: '#aab4c8', sidebarActive: '#1b2a4d', glow: 'rgba(37, 99, 235, 0.25)' },
+  dark: { severe: '#ff7a45', info: '#a78bfa', sidebar: '#081428', sidebarText: '#b9c5d6', sidebarMuted: '#8494ab', grid: 'rgba(255, 255, 255, 0.028)', glow: 'rgba(232, 160, 32, 0.35)' },
+  light: { severe: '#c2410c', info: '#6d28d9', sidebar: site.navyDark, sidebarText: '#c3cddb', sidebarMuted: '#8fa0b8', grid: 'rgba(22, 53, 90, 0.035)', glow: 'rgba(22, 53, 90, 0.25)' },
 };
 
 type Tokens = ReturnType<typeof antd.useToken>['token'];
 
 /** Publishes the active theme as CSS variables on <html>, so plain CSS (and everything in a portal) can use it. */
 export function publishVariables(name: string, token: Tokens): void {
-  const extra = semantic[name === 'light' ? 'light' : 'dark'];
+  const light = name === 'light';
+  const extra = semantic[light ? 'light' : 'dark'];
   const values: Record<string, string> = {
     '--dlp-bg': token.colorBgLayout,
     '--dlp-surface': token.colorBgContainer,
@@ -77,8 +125,8 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-text': token.colorText,
     '--dlp-text-2': token.colorTextSecondary,
     '--dlp-text-3': token.colorTextTertiary,
-    '--dlp-primary': token.colorPrimary,
-    '--dlp-primary-text': token.colorPrimaryText,
+    '--dlp-primary': light ? token.colorPrimary : site.gold,
+    '--dlp-primary-text': light ? token.colorPrimaryText : site.goldLight,
     '--dlp-primary-soft': token.colorPrimaryBg,
     '--dlp-primary-soft-hover': token.colorPrimaryBgHover,
     '--dlp-danger': token.colorError,
@@ -88,19 +136,29 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-success-soft': token.colorSuccessBg,
     '--dlp-severe': extra.severe,
     '--dlp-info': extra.info,
+    // The accent of the site: gold, and the navy that is written on it.
+    '--dlp-accent': site.gold,
+    '--dlp-accent-strong': site.goldDark,
+    '--dlp-on-accent': site.navyDark,
     '--dlp-sidebar': extra.sidebar,
     '--dlp-sidebar-text': extra.sidebarText,
-    '--dlp-sidebar-active': extra.sidebarActive,
+    '--dlp-sidebar-muted': extra.sidebarMuted,
+    '--dlp-sidebar-active': 'rgba(232, 160, 32, 0.13)',
+    // The first screen of the site, for the sign-in page: the same in both themes.
+    '--dlp-hero': site.night,
+    '--dlp-hero-light': site.blue,
+    '--dlp-grid': extra.grid,
     '--dlp-glow': extra.glow,
     '--dlp-radius': token.borderRadius + 'px',
-    '--dlp-radius-lg': token.borderRadiusLG + 4 + 'px',
+    '--dlp-radius-lg': token.borderRadiusLG + 'px',
     '--dlp-font': token.fontFamily,
+    '--dlp-heading': heading,
     '--dlp-mono': "'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace",
     '--dlp-shadow': token.boxShadowSecondary,
   };
   const root = document.documentElement;
   for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);
-  root.dataset.theme = name === 'light' ? 'light' : 'dark';
+  root.dataset.theme = light ? 'light' : 'dark';
   root.style.colorScheme = root.dataset.theme;
 }
 
