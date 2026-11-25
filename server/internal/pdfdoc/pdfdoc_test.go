@@ -66,7 +66,7 @@ func TestTallCellIsCutToOnePage(t *testing.T) {
 	if pages := doc.pdf.PageCount(); pages != 3 {
 		t.Fatalf("pages: %d, want 3", pages)
 	}
-	if y := doc.pdf.GetY(); y > pageBottom(doc.pdf) {
+	if y := doc.pdf.GetY(); y > doc.pageBottom() {
 		t.Fatalf("the table ends below the page: %.1f mm", y)
 	}
 	if _, err := doc.Bytes(); err != nil {
@@ -83,5 +83,68 @@ func TestTallCellIsCutToOnePage(t *testing.T) {
 	}
 	if whole := check.cut(lines[:3], 30, 5); len(whole) != 3 || strings.HasSuffix(whole[2], "…") {
 		t.Fatalf("a cell that fits is cut: %q", whole)
+	}
+}
+
+// form is a document as the acts about incidents are: the head, a table of questions and answers of which some are
+// left to be written by hand, the lines for signing.
+func form(font face) *Doc {
+	doc := official(Official{Form: "Форма ДЦРИТ-Ф-16", Organization: "Казахский университет технологии и бизнеса", Unit: "Служба информационной безопасности",
+		City: "г. Астана", Title: "АКТ № DLP-А-2026/000017 от «24» ноября 2026 г.", Subject: "рассмотрения события DLP-системы", Footer: "Акт № DLP-А-2026/000017",
+		Size: 17}, font)
+	rows := [][2]string{}
+	for i := 0; i < 19; i++ {
+		answer := ""
+		if i%2 == 0 {
+			answer = "Қазақ технология және бизнес университеті\nПодразделение: Бухгалтерия; рабочее место BUH-PC-07 (10.20.30.47)"
+		}
+		rows = append(rows, [2]string{"Категория информации: персональные данные (в том числе биометрические), служебная, конфиденциальная, общедоступная", answer})
+	}
+	doc.Form([3]string{"№", "Сведения", "Значение"}, rows)
+	doc.Text("Приложения: выгрузка из DLP-системы на 1 л.; объяснение работника на ___ л.", "L", false)
+	doc.Sign("Специалист по ИБ", "Ахметова Д. К.")
+	doc.Sign("Работник", "")
+	return doc
+}
+
+// An official document is set in Tinos where the server has no Times New Roman: the embedded faces write Russian and
+// Kazakh, a row of the form is never torn between pages, and the document ends inside its page.
+func TestOfficialFormInTheEmbeddedFace(t *testing.T) {
+	tinos := face{family: "Tinos", name: "Tinos", regular: tinosRegular, bold: tinosBold}
+	if !usable(tinos.regular, tinos.bold) {
+		t.Fatal("the embedded faces cannot write a document")
+	}
+	if usable([]byte("not a font at all"), tinos.bold) {
+		t.Fatal("a damaged font file passed for a usable one")
+	}
+	doc := form(tinos)
+	if pages := doc.pdf.PageCount(); pages < 3 {
+		t.Fatalf("pages: %d; nineteen rows of this size take several", pages)
+	}
+	if y := doc.pdf.GetY(); y > doc.pageBottom() {
+		t.Fatalf("the document ends below the page: %.1f mm", y)
+	}
+	data, err := doc.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lower := bytes.ToLower(data); !bytes.HasPrefix(data, []byte("%PDF-")) || !bytes.Contains(lower, []byte("tinos")) || bytes.Contains(lower, []byte("roboto")) {
+		t.Fatalf("not a PDF set in Tinos: %d bytes", len(data))
+	}
+}
+
+// Tinos has the letter widths of Times New Roman, so a document takes the same pages in both; checked where the
+// computer has Times New Roman.
+func TestTheEmbeddedFaceLaysOutLikeTimesNewRoman(t *testing.T) {
+	times := serif()
+	if times.name != "Times New Roman" {
+		t.Skip("no Times New Roman on this computer")
+	}
+	inTimes, inTinos := form(times), form(face{family: "Tinos", name: "Tinos", regular: tinosRegular, bold: tinosBold})
+	if a, b := inTimes.pdf.PageCount(), inTinos.pdf.PageCount(); a != b {
+		t.Fatalf("pages: %d in Times New Roman, %d in Tinos", a, b)
+	}
+	if a, b := inTimes.pdf.GetY(), inTinos.pdf.GetY(); a-b > 1 || b-a > 1 {
+		t.Fatalf("the documents end at %.1f mm and %.1f mm", a, b)
 	}
 }

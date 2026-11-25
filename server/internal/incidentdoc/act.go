@@ -2,14 +2,26 @@ package incidentdoc
 
 import (
 	"fmt"
+	"net/url"
+	"os"
 	"path"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"universitydlp/internal/core"
 	"universitydlp/internal/pdfdoc"
+)
+
+// The act follows the form of the university «ДЦРИТ-Ф-16 Акт рассмотрения события DLP-системы»: nineteen numbered
+// lines «Сведения — Значение», the appendices and four signatures. The system writes into it what its records show;
+// what only people know (the explanation of the worker, the conclusion, the measures, the notifications) is left empty
+// to be written by hand.
+const (
+	formCode    = "Форма ДЦРИТ-Ф-16"
+	formSubject = "рассмотрения события DLP-системы"
+	// The size of the text of the act, points: set by the owner of the form.
+	textSize = 17
 )
 
 // facts are what the records of the system say about an incident.
@@ -22,8 +34,14 @@ type facts struct {
 	events    []core.Event
 	devices   map[string]core.Device
 	sets      map[string]string // reference documents and exports by id
-	watched   string            // the order of special control in force, if any
+	evidence  []proof           // files the officers attached to the incident
 	privilege bool
+}
+
+// proof is a file of evidence: its name and its checksum, never its content.
+type proof struct {
+	Filename string `db:"filename"`
+	SHA256   string `db:"sha256"`
 }
 
 func gather(t *core.Tx, incidentID string) (*facts, error) {
@@ -54,6 +72,9 @@ func gather(t *core.Tx, incidentID string) (*facts, error) {
 	if f.devices, err = core.EventDevices(t, f.events); err != nil {
 		return nil, err
 	}
+	if f.evidence, err = core.Select[proof](t, "SELECT filename, sha256 FROM evidence WHERE incident_id=? ORDER BY created_at", incident.ID); err != nil {
+		return nil, err
+	}
 	sets, err := core.Select[struct {
 		ID   string `db:"id"`
 		Name string `db:"name"`
@@ -65,11 +86,7 @@ func gather(t *core.Tx, incidentID string) (*facts, error) {
 		f.sets[set.ID] = set.Name
 	}
 	for i := range f.events {
-		details := f.events[i].Details.Map()
-		if number, _ := details["special_control"].(string); number != "" {
-			f.watched = number
-		}
-		if privileged, _ := details["privileged_account"].(bool); privileged {
+		if privileged, _ := f.events[i].Details.Map()["privileged_account"].(bool); privileged {
 			f.privilege = true
 		}
 	}
@@ -78,17 +95,8 @@ func gather(t *core.Tx, incidentID string) (*facts, error) {
 
 var severityLabel = map[string]string{"low": "Низкий", "medium": "Средний", "high": "Высокий", "critical": "Критический"}
 
-var modeLabel = map[string]string{
-	"block":    "Блокировка: передача запрещается",
-	"alert":    "Оповещение: передача регистрируется, служба ИБ оповещается",
-	"audit":    "Аудит: передача только регистрируется",
-	"approval": "Согласование: передача задерживается до решения специалиста ИБ",
-	"system":   "Системное событие: попытка вмешательства в работу агента DLP",
-}
-
-var channelLabel = map[string]string{"usb": "съёмные носители", "file": "файлы на компьютере", "web": "веб-сайты, облака и мессенджеры в браузере",
-	"email": "электронная почта", "print": "печать", "app": "программы и мессенджеры", "discovery": "данные в покое", "agent": "агент",
-	"screen": "снимки экрана"}
+var modeLabel = map[string]string{"block": "блокировка", "alert": "оповещение", "audit": "аудит (регистрация)", "approval": "согласование",
+	"system": "защита агента DLP-системы"}
 
 var statusLabel = map[string]string{"new": "Новый", "assigned": "Назначен", "investigating": "Расследуется", "waiting": "Ожидает", "confirmed": "Подтверждён",
 	"false_positive": "Ложное срабатывание", "closed": "Закрыт"}
@@ -106,6 +114,13 @@ var actionLabel = map[string]string{
 
 var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "заблокировано агентом",
 	"failed": "блокировка не удалась", "allowed": "разрешено", "approval_pending": "задержано до решения", "held": "задержано до решения"}
+
+var months = [...]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
+
+// dated writes a date as documents do: «25» ноября 2026 г.
+func dated(at time.Time) string {
+	return fmt.Sprintf("«%02d» %s %d г.", at.Day(), months[at.Month()-1], at.Year())
+}
 
 func zoneOf(settings Settings) *time.Location {
 	return time.FixedZone(fmt.Sprintf("UTC%+d", settings.UTCOffset), settings.UTCOffset*3600)
@@ -130,12 +145,21 @@ func text(details core.M, keys ...string) string {
 	return ""
 }
 
+// fileName is the name of the file of an event, without its folders; "" when the event is not about a file.
+func fileName(details core.M) string {
+	name := text(details, "filename", "file", "name", "path")
+	if name == "" {
+		return ""
+	}
+	return core.Truncate(path.Base(strings.ReplaceAll(name, `\`, "/")), 120)
+}
+
 // object names what was sent or touched: the name of the file (never its folders), the site, the medium, the program.
 func object(event *core.Event) string {
 	details := event.Details.Map()
 	parts := []string{}
-	if name := text(details, "filename", "file", "name", "path"); name != "" {
-		parts = append(parts, "файл «"+core.Truncate(path.Base(strings.ReplaceAll(name, `\`, "/")), 120)+"»")
+	if name := fileName(details); name != "" {
+		parts = append(parts, "файл «"+name+"»")
 	}
 	if subject := text(details, "subject"); subject != "" {
 		parts = append(parts, "тема «"+core.Truncate(subject, 120)+"»")
@@ -163,11 +187,16 @@ func object(event *core.Event) string {
 	return strings.Join(parts, "; ")
 }
 
-// found names the kinds of protected data the checks found, with their counts; never the values.
-func (f *facts) found(event *core.Event) string {
-	details := event.Details.Map()
-	list, _ := details["classifications"].([]any)
-	names := []string{}
+// finding is a kind of protected data the checks found in an event, with its count; never the values.
+type finding struct {
+	id    string
+	name  string
+	count int
+}
+
+func (f *facts) findings(event *core.Event) []finding {
+	list, _ := event.Details.Map()["classifications"].([]any)
+	out := []finding{}
 	for _, entry := range list {
 		item, _ := entry.(core.M)
 		id, _ := item["id"].(string)
@@ -180,9 +209,9 @@ func (f *facts) found(event *core.Event) string {
 		}
 		switch {
 		case strings.HasPrefix(id, core.FingerprintPrefix):
-			names = append(names, fmt.Sprintf("фрагмент документа «%s» (%d %%)", f.sets[strings.TrimPrefix(id, core.FingerprintPrefix)], count))
+			out = append(out, finding{id, fmt.Sprintf("фрагмент документа «%s»", f.sets[strings.TrimPrefix(id, core.FingerprintPrefix)]), count})
 		case strings.HasPrefix(id, core.EDMPrefix):
-			names = append(names, fmt.Sprintf("строки выгрузки «%s»: %d", f.sets[strings.TrimPrefix(id, core.EDMPrefix)], count))
+			out = append(out, finding{id, fmt.Sprintf("строки выгрузки «%s»", f.sets[strings.TrimPrefix(id, core.EDMPrefix)]), count})
 		default:
 			name := id
 			for _, known := range core.Catalog {
@@ -190,7 +219,20 @@ func (f *facts) found(event *core.Event) string {
 					name = known.Name
 				}
 			}
-			names = append(names, fmt.Sprintf("%s: %d", name, count))
+			out = append(out, finding{id, name, count})
+		}
+	}
+	return out
+}
+
+// found names the kinds of protected data of an event with their counts, for the export of events.
+func (f *facts) found(event *core.Event) string {
+	names := []string{}
+	for _, item := range f.findings(event) {
+		if strings.HasPrefix(item.id, core.FingerprintPrefix) {
+			names = append(names, fmt.Sprintf("%s (%d %%)", item.name, item.count))
+		} else {
+			names = append(names, fmt.Sprintf("%s: %d", item.name, item.count))
 		}
 	}
 	if len(names) == 0 {
@@ -222,10 +264,7 @@ func (f *facts) account() string {
 			return f.events[i].Username
 		}
 	}
-	if f.incident.Username != "" {
-		return f.incident.Username
-	}
-	return "не указана в событиях"
+	return f.incident.Username
 }
 
 func plural(n int, one, few, many string) string {
@@ -238,146 +277,414 @@ func plural(n int, one, few, many string) string {
 	return many
 }
 
-// render writes the act.
-func render(f *facts, document *Document, settings Settings, now time.Time, mailed bool) ([]byte, error) {
-	zone := zoneOf(settings)
-	offset := fmt.Sprintf("UTC%+d", settings.UTCOffset)
-	incident := f.incident
-	doc := pdfdoc.NewOfficial(pdfdoc.Official{Organization: settings.Organization, Unit: settings.Unit, Title: "АКТ", Number: document.Number,
-		Subject: "о выявлении инцидента информационной безопасности", SubjectKK: "Ақпараттық қауіпсіздік инцидентін анықтау туралы акт",
-		Date: now.Format("02.01.2006"), City: settings.City, Footer: "Акт № " + document.Number + " · инцидент " + incident.Number + " · University DLP"})
-	detected := moment(incident.CreatedAt, zone)
-	doc.Paragraph(fmt.Sprintf("%s (%s) системой предотвращения утечек данных University DLP (организация: %s) зарегистрирован "+
-		"инцидент информационной безопасности. Акт составлен автоматически на основании записей системы и передан на рассмотрение "+
-		"подразделения: %s.", detected, offset, settings.Organization, settings.Unit))
+// listed joins the first items of a list and says how many more there are.
+func listed(items []string, most int) string {
+	if len(items) <= most {
+		return strings.Join(items, ", ")
+	}
+	return strings.Join(items[:most], ", ") + fmt.Sprintf(" и ещё %d", len(items)-most)
+}
 
-	doc.Heading("1. Сведения об инциденте")
+// unique keeps the first of every value, in order.
+func unique(items []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, item := range items {
+		if item != "" && !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// serverName is how the server of the system is known: the address of the console, else the name of the computer.
+func serverName() string {
+	if address := strings.TrimSpace(os.Getenv("DLP_PUBLIC_URL")); address != "" {
+		if parsed, err := url.Parse(address); err == nil && parsed.Host != "" {
+			return parsed.Host
+		}
+	}
+	if name, err := os.Hostname(); err == nil && name != "" {
+		return name
+	}
+	return "—"
+}
+
+// siteKind is the category of a site among those the system knows («cloud», «messengers», «webmail»…), or "".
+func siteKind(domain string) string {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	for _, category := range core.SiteCategories {
+		for _, known := range category.Domains {
+			if domain == known || strings.HasSuffix(domain, "."+known) {
+				return category.Key
+			}
+		}
+	}
+	return ""
+}
+
+// transfer is line 5 of the form: the channel in the words of the form, with what the events add to it.
+func (f *facts) transfer() string {
+	domains, programs, removable := []string{}, []string{}, false
+	for i := range f.events {
+		details := f.events[i].Details.Map()
+		domains = append(domains, strings.ToLower(text(details, "domain", "site")))
+		programs = append(programs, text(details, "application_name", "program"))
+		if f.events[i].EventType == "file.removable_write" || strings.HasPrefix(f.events[i].EventType, "usb.") {
+			removable = true
+		}
+	}
+	domains, programs = unique(domains), unique(programs)
+	switch f.channel {
+	case "usb":
+		return "Съёмный носитель"
+	case "file":
+		if removable {
+			return "Съёмный носитель"
+		}
+		return "Иное: файлы на рабочем месте"
+	case "email":
+		return "Корпоративная почта"
+	case "print":
+		return "Печать"
+	case "web":
+		kind, site := "Веб-ресурс", ""
+		if len(domains) > 0 {
+			site = " (" + listed(domains, 3) + ")"
+			switch siteKind(domains[0]) {
+			case "cloud":
+				kind = "Облачное хранилище"
+			case "messengers":
+				kind = "Мессенджер"
+			case "webmail":
+				kind = "Веб-ресурс: веб-почта"
+			case "ai":
+				kind = "Веб-ресурс: ИИ-сервис"
+			case "filesharing":
+				kind = "Веб-ресурс: файлообменник"
+			}
+		}
+		return kind + site
+	case "app":
+		if len(programs) > 0 {
+			return "Мессенджер или программа (" + listed(programs, 3) + ")"
+		}
+		return "Мессенджер или программа"
+	case "screen":
+		return "Иное: снимок экрана"
+	case "discovery":
+		return "Иное: хранение на рабочем месте (данные в покое)"
+	}
+	if removable {
+		return "Съёмный носитель"
+	}
+	return "Иное: вмешательство в работу агента DLP-системы"
+}
+
+// destination is line 7 of the form: where the data were going — addresses, sites, media, printers, programs.
+func (f *facts) destination() string {
+	addresses, sites, media, printers, programs := []string{}, []string{}, []string{}, []string{}, []string{}
+	for i := range f.events {
+		details := f.events[i].Details.Map()
+		if list, ok := details["recipients"].([]any); ok {
+			for _, entry := range list {
+				if address, ok := entry.(string); ok {
+					addresses = append(addresses, core.Truncate(strings.TrimSpace(address), 100))
+				}
+			}
+		}
+		sites = append(sites, core.Truncate(strings.ToLower(text(details, "domain", "site")), 100))
+		if serial := text(details, "serial"); serial != "" {
+			medium := strings.TrimSpace(text(details, "vendor") + " " + text(details, "model"))
+			if medium != "" {
+				medium += ", "
+			}
+			media = append(media, core.Truncate(medium+"серийный номер "+serial, 120))
+		}
+		printers = append(printers, core.Truncate(text(details, "printer"), 80))
+		programs = append(programs, core.Truncate(text(details, "application_name", "program"), 80))
+	}
+	lines := []string{}
+	for _, part := range []struct {
+		label string
+		items []string
+	}{{"Адреса: ", addresses}, {"Домен: ", sites}, {"Съёмный носитель: ", media}, {"Принтер: ", printers}, {"Программа: ", programs}} {
+		if items := unique(part.items); len(items) > 0 {
+			lines = append(lines, part.label+listed(items, 5))
+		}
+	}
+	if len(lines) == 0 {
+		return "Не установлено по записям системы"
+	}
+	return strings.Join(lines, "\n")
+}
+
+// confidential are the detectors whose findings are confidential information rather than personal data.
+var confidential = map[string]bool{"confidential_marker": true, "credentials": true, core.EDSKeyClassifier: true}
+
+// category is line 8 of the form: the categories of information by what the checks found.
+func (f *facts) category() string {
+	personal, secret, other := []string{}, []string{}, []string{}
+	for i := range f.events {
+		for _, item := range f.findings(&f.events[i]) {
+			switch {
+			case core.PersonalData[item.id] || strings.HasPrefix(item.id, core.EDMPrefix):
+				personal = append(personal, item.name)
+			case confidential[item.id] || strings.HasPrefix(item.id, core.FingerprintPrefix):
+				secret = append(secret, item.name)
+			default:
+				other = append(other, item.name)
+			}
+		}
+	}
+	lines := []string{}
+	if items := unique(personal); len(items) > 0 {
+		lines = append(lines, "Персональные данные: "+listed(items, 6))
+	}
+	if items := unique(secret); len(items) > 0 {
+		lines = append(lines, "Конфиденциальная: "+listed(items, 6))
+	}
+	if items := unique(other); len(items) > 0 {
+		lines = append(lines, "Иные признаки: "+listed(items, 6))
+	}
+	if len(lines) == 0 {
+		return "Системой не определена: защищаемые данные в содержимом не найдены либо содержимое не проверялось"
+	}
+	return strings.Join(lines, "\n")
+}
+
+// volume is line 9 of the form. How many people the data are about is not known to the system.
+func (f *facts) volume() string {
+	files, values := []string{}, 0
+	for i := range f.events {
+		files = append(files, fileName(f.events[i].Details.Map()))
+		for _, item := range f.findings(&f.events[i]) {
+			// The count of a fragment of a reference document is a share in per cent, not a number of values.
+			if !strings.HasPrefix(item.id, core.FingerprintPrefix) {
+				values += item.count
+			}
+		}
+	}
+	return fmt.Sprintf("Событий: %d\nФайлов: %d\nНайденных значений защищаемых данных: %d\nСубъектов персональных данных: __________",
+		len(f.events), len(unique(files)), values)
+}
+
+// reaction is line 10 of the form: what the system did, in the words of the form.
+func (f *facts) reaction() string {
+	order := []string{}
+	counts := map[string]int{}
+	for i := range f.events {
+		event := &f.events[i]
+		done := "только зарегистрировано"
+		switch {
+		case text(event.Details.Map(), "enforcement_status") == "quarantined":
+			done = "помещено в карантин"
+		case event.Outcome == "blocked" || event.Outcome == "unverified":
+			done = "заблокировано"
+		case event.Outcome == "approval_pending" || event.Outcome == "held":
+			done = "задержано до решения специалиста по ИБ"
+		case event.Outcome == "failed":
+			done = "блокировка не удалась"
+		case event.Outcome == "allowed" || f.mode == "alert":
+			done = "разрешено с уведомлением"
+		}
+		if counts[done] == 0 {
+			order = append(order, done)
+		}
+		counts[done]++
+	}
+	if len(order) == 0 {
+		return "Только зарегистрировано"
+	}
+	parts := []string{}
+	for _, done := range order {
+		if len(f.events) > 1 {
+			done += fmt.Sprintf(" — %d", counts[done])
+		}
+		parts = append(parts, done)
+	}
+	return capital(strings.Join(parts, "; "))
+}
+
+// capital starts a text with a capital letter.
+func capital(text string) string {
+	letters := []rune(text)
+	if len(letters) == 0 {
+		return text
+	}
+	return strings.ToUpper(string(letters[:1])) + string(letters[1:])
+}
+
+// proofs is line 11 of the form: the files of evidence with their checksums and where they are kept.
+func (f *facts) proofs() string {
+	lines := []string{}
+	for i, file := range f.evidence {
+		if i == 5 {
+			lines = append(lines, fmt.Sprintf("и ещё %d", len(f.evidence)-i))
+			break
+		}
+		lines = append(lines, "«"+core.Truncate(file.Filename, 120)+"», SHA-256: "+file.SHA256)
+	}
+	if len(lines) > 0 {
+		return strings.Join(lines, "\n") + "\nМесто хранения: хранилище доказательств сервера DLP-системы, карточка инцидента " + f.incident.Number
+	}
+	seen := map[string]bool{}
+	for i := range f.events {
+		details := f.events[i].Details.Map()
+		sum, name := text(details, "sha256"), fileName(details)
+		if sum == "" || seen[sum] || len(lines) == 3 {
+			continue
+		}
+		seen[sum] = true
+		lines = append(lines, "«"+name+"», SHA-256: "+sum)
+	}
+	if len(lines) > 0 {
+		return strings.Join(lines, "\n") + "\nФайл в DLP-систему не выгружался; запись события хранится в журнале DLP-системы"
+	}
+	return "Файлы не выгружались. Записи событий хранятся в журнале DLP-системы (приложение 1)"
+}
+
+// rows are the nineteen lines of the form.
+func (f *facts) rows(zone *time.Location, offset string, notified []string, now time.Time) [][2]string {
+	incident := f.incident
+	known := "По журналу ДЦРИТ-Ж-12: № __________\nИнцидент в DLP-системе: " + incident.Number
+	happened := ""
+	if len(f.events) == 1 {
+		known += "\nСобытие: " + f.events[0].ID
+	} else if len(f.events) > 1 {
+		known += fmt.Sprintf("\nСобытие (первое из %d): %s", len(f.events), f.events[0].ID)
+	}
+	if len(f.events) > 0 {
+		happened = "Событие: " + moment(f.events[0].OccurredAt, zone) + " (" + offset + ")\n"
+	}
 	mode := modeLabel[f.mode]
 	if mode == "" {
 		mode = f.mode
 	}
-	channel := channelLabel[f.channel]
-	if channel == "" {
-		channel = "—"
-	}
-	doc.Fields([][2]string{
-		{"Номер инцидента", incident.Number},
-		{"Регистрационный номер акта", document.Number},
-		{"Дата и время выявления", detected + " (" + offset + ")"},
-		{"Правило (политика)", f.policy},
-		{"Режим правила", mode},
-		{"Канал передачи", channel},
-		{"Критичность", severityLabel[incident.Severity]},
-		{"Состояние на момент акта", statusLabel[incident.Status]},
-	})
-
-	doc.Heading("2. Сведения о работнике и рабочем месте")
-	marks := []string{}
-	if f.privilege {
-		marks = append(marks, "учётная запись входит в перечень привилегированных")
-	}
-	if f.watched != "" {
-		marks = append(marks, "работник находится под особым контролем (постановка "+f.watched+")")
-	}
-	if len(marks) == 0 {
-		marks = append(marks, "нет")
-	}
-	hostname, department, address := "—", "—", "—"
+	hostname, department, address := "__________", "__________", ""
 	if f.endpoint != nil {
-		hostname, department, address = f.endpoint.Hostname, f.endpoint.Department, f.endpoint.IP
+		hostname, department = f.endpoint.Hostname, f.endpoint.Department
+		if f.endpoint.IP != "" {
+			address = " (" + f.endpoint.IP + ")"
+		}
 	}
-	doc.Fields([][2]string{{"Учётная запись", f.account()}, {"Подразделение", department}, {"Компьютер", hostname}, {"IP-адрес", address},
-		{"Особые отметки", strings.Join(marks, "; ")}})
+	account := f.account()
+	if account == "" {
+		account = "в событиях не указана"
+	} else if f.privilege {
+		account += " (привилегированная)"
+	}
+	conclusion := ""
+	if incident.Status == "false_positive" || incident.Status == "confirmed" || incident.Status == "closed" {
+		conclusion = "По карточке инцидента " + incident.Number + ": " + strings.ToLower(statusLabel[incident.Status])
+		if resolution := strings.TrimSpace(incident.Resolution); resolution != "" {
+			conclusion += ". " + core.Truncate(resolution, 600)
+		}
+	}
+	notices := ""
+	if len(notified) > 0 {
+		notices = "Специалист по ИБ: " + listed(notified, 5) + " — " + now.Format("02.01.2006 15:04") + " (" + offset + "), электронной почтой"
+	}
+	return [][2]string{
+		{"Номер события по журналу ДЦРИТ-Ж-12, идентификатор события в DLP-системе", known},
+		{"DLP-система: наименование, версия, сервер", "University DLP, версия " + core.Version + "\nСервер: " + serverName()},
+		{"Дата и время события; дата и время обнаружения", happened + "Обнаружение: " + moment(incident.CreatedAt, zone) + " (" + offset + ")"},
+		{"Сработавшее правило (политика) DLP-системы, уровень", "«" + f.policy + "»\nУровень: " + strings.ToLower(severityLabel[incident.Severity]) + "\nРежим: " + mode},
+		{"Канал передачи: корпоративная почта, веб-ресурс, облачное хранилище, мессенджер, съёмный носитель, печать, иное", f.transfer()},
+		{"Работник: Ф.И.О., должность, подразделение, учётная запись, рабочее место", "Ф.И.О.: ____________\nДолжность: ____________\n" +
+			"Подразделение: " + department + "\nУчётная запись: " + account + "\nРабочее место: " + hostname + address},
+		{"Получатель или место назначения (адрес, домен, устройство)", f.destination()},
+		{"Категория информации: персональные данные (в том числе биометрические), служебная, конфиденциальная, общедоступная", f.category()},
+		{"Объём: число файлов, записей, субъектов персональных данных", f.volume()},
+		{"Действие DLP-системы: заблокировано, помещено в карантин, разрешено с уведомлением, только зарегистрировано", f.reaction()},
+		{"Выгрузка доказательств: имя файла, контрольная сумма SHA-256, место хранения", f.proofs()},
+		{"Ознакомлен ли работник под подпись с актом работодателя ДЦРИТ-ПК-06 (в том числе с пунктом 4.1 о контроле) и подписал ли обязательство ДЦРИТ-Ф-01 (даты)", ""},
+		{"Подтверждение руководителя подразделения о наличии или отсутствии служебной необходимости передачи", ""},
+		{"Объяснение работника (кратко; полный текст — приложение)", ""},
+		{"Заключение: ложное срабатывание / нарушение правил без передачи данных / передача данных (инцидент)", conclusion},
+		{"Принятые меры: отзыв письма, блокировка доступа, смена пароля, уведомление получателя, корректировка правила DLP-системы", ""},
+		{"Номер инцидента по журналу ДЦРИТ-Ж-09 (если установлен)", ""},
+		{"Уведомления: ответственный за организацию обработки персональных данных, руководство, внешние органы по ДЦРИТ-Р-11 и ДЦРИТ-Р-14 (кому, дата, время)", notices},
+		{"Предложения: обучение работника, изменение доступа, изменение правила DLP-системы, служебное расследование", ""},
+	}
+}
 
-	doc.Heading("3. Обстоятельства")
+// The events of an incident the export of the appendix lists; the rest are in the card of the incident.
+const exportRows = 30
+
+// write sets the act with the number of sheets of its first appendix written in (0: left to be written by hand) and
+// tells how many pages that appendix took.
+func write(f *facts, document *Document, settings Settings, now time.Time, notified []string, sheets int) ([]byte, int, error) {
+	zone := zoneOf(settings)
+	offset := fmt.Sprintf("UTC%+d", settings.UTCOffset)
+	incident := f.incident
+	title := "АКТ № " + document.Number + " от " + dated(now)
+	doc := pdfdoc.NewOfficial(pdfdoc.Official{Form: formCode, Organization: settings.Organization, Unit: settings.Unit, City: settings.City,
+		Title: title, Subject: formSubject, Footer: "Акт № " + document.Number, Size: textSize})
+	doc.Form([3]string{"№", "Сведения", "Значение"}, f.rows(zone, offset, notified, now))
+
+	attached := "___"
+	if sheets > 0 {
+		attached = strconv.Itoa(sheets)
+	}
+	doc.Text("Приложения: выгрузка из DLP-системы на "+attached+" л.; объяснение работника на ___ л.", "L", false)
+	doc.Space(0.6)
+	doc.Sign("Специалист по ИБ", settings.Specialist)
+	doc.Sign("Директор ЦИТ", settings.Head)
+	doc.Sign("Руководитель подразделения", "")
+	doc.Text("С актом ознакомлен(а), экземпляр получил(а):", "L", false)
+	doc.Sign("Работник", "")
+
+	doc.NewPage()
+	first := doc.Page()
+	doc.Text("Приложение 1\nк акту № "+document.Number+"\nот "+dated(now), "R", false)
+	doc.Space(0.6)
+	doc.Text("ВЫГРУЗКА ИЗ DLP-СИСТЕМЫ", "C", true)
+	doc.Space(0.4)
 	total := len(f.events)
-	doc.Paragraph(fmt.Sprintf("К инциденту относится %d %s. Последовательность действий по записям системы:", total, plural(total, "событие", "события", "событий")))
+	doc.Text(fmt.Sprintf("Инцидент %s: %d %s. Последовательность действий по записям системы:", incident.Number, total,
+		plural(total, "событие", "события", "событий")), "L", false)
+	doc.Space(0.3)
 	rows := [][]string{}
-	references := []string{}
-	outcomes := map[string]int{}
 	for i := range f.events {
+		if i == exportRows {
+			break
+		}
 		event := &f.events[i]
 		label := actionLabel[event.EventType]
 		if label == "" {
 			label = event.EventType
 		}
-		outcomes[result(event)]++
-		if reference := text(event.Details.Map(), "reference"); reference != "" {
-			references = append(references, reference)
-		}
-		if len(rows) < 30 {
-			rows = append(rows, []string{strconv.Itoa(i + 1), moment(event.OccurredAt, zone), label, object(event), f.found(event), result(event)})
-		}
+		rows = append(rows, []string{strconv.Itoa(i + 1), moment(event.OccurredAt, zone), label, object(event), f.found(event), result(event)})
 	}
-	doc.Table([]string{"№", "Дата и время", "Действие", "Объект", "Найдено", "Результат"}, []float64{0.35, 1.05, 1.9, 2.3, 1.8, 1.5}, rows)
+	doc.Table([]string{"№", "Дата и время", "Действие", "Объект", "Найдено", "Результат"}, []float64{9, 28, 32, 36, 36, 29}, rows)
 	if total > len(rows) {
-		doc.Note(fmt.Sprintf("Показаны первые %d событий из %d; остальные — в карточке инцидента %s в консоли.", len(rows), total, incident.Number))
+		doc.Note(fmt.Sprintf("Показаны первые %d событий из %d; остальные — в карточке инцидента %s в консоли DLP-системы.", len(rows), total, incident.Number))
 	}
-	doc.Note("Содержимое файлов, писем и сообщений в акте не приводится; найденные значения персональных и иных защищаемых данных не раскрываются — " +
+	doc.Note("Содержимое файлов, писем и сообщений не приводится; найденные значения персональных и иных защищаемых данных не раскрываются — " +
 		"указаны только их категории и количество. Время указано по " + offset + ".")
-
-	doc.Heading("4. Меры, принятые системой")
-	measures := []string{}
-	keys := make([]string, 0, len(outcomes))
-	for key := range outcomes {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		measures = append(measures, fmt.Sprintf("Действие %s: %d %s.", key, outcomes[key], plural(outcomes[key], "событие", "события", "событий")))
-	}
-	if len(references) > 0 {
-		measures = append(measures, "Работнику показано окно о запрете; номера: "+strings.Join(references, ", ")+".")
-	}
-	measures = append(measures, "Сведения сохранены в журнале событий системы; события инцидента не удаляются по сроку хранения, пока инцидент не закрыт.")
-	if mailed {
-		measures = append(measures, "Настоящий акт направлен специалисту по информационной безопасности электронной почтой.")
-	} else {
-		measures = append(measures, "Инцидент и настоящий акт доступны специалисту по информационной безопасности в консоли системы.")
-	}
-	doc.Numbered(measures)
-
-	doc.Heading("5. Порядок дальнейших действий")
-	doc.Numbered([]string{
-		"В течение одного рабочего дня рассмотреть инцидент " + incident.Number + " в консоли University DLP (раздел «Инциденты») и установить, " +
-			"является ли срабатывание нарушением или ложным срабатыванием.",
-		"При подтверждении нарушения уведомить руководителя подразделения работника, получить от работника письменное объяснение, " +
-			"сохранить доказательства в карточке инцидента.",
-		"Если затронуты персональные данные, подготовить в карточке инцидента «Сведения для уполномоченного органа» и решить вопрос " +
-			"об уведомлении в порядке, установленном законодательством Республики Казахстан о персональных данных и их защите.",
-		"Внести итог проверки в карточку инцидента и в заключение настоящего акта. Меры ответственности применяются только по итогам " +
-			"проверки, в соответствии с трудовым законодательством и внутренними документами университета.",
-	})
-	doc.Note("Срабатывание правила само по себе не подтверждает утечку и не является основанием для мер ответственности без проверки.")
-
-	doc.Heading("6. Правовые основания")
-	doc.Paragraph("Закон Республики Казахстан от 21 мая 2013 года № 94-V «О персональных данных и их защите»; Закон Республики Казахстан " +
-		"от 24 ноября 2015 года № 418-V «Об информатизации»; внутренние документы университета по защите информации, " +
-		"персональных данных и служебной тайны.")
-
-	doc.Heading("7. Заключение по итогам проверки")
-	doc.Paragraph("[   ] нарушение подтверждено        [   ] ложное срабатывание        [   ] требуется дополнительная проверка")
-	doc.Blank("Выводы и принятые меры:", 4)
-
-	doc.Heading("Подписи")
-	worker := f.account()
-	if worker == "не указана в событиях" {
-		worker = ""
-	}
-	doc.Signatures([][2]string{
-		{"Специалист по информационной безопасности", ""},
-		{"Руководитель подразделения информационной безопасности", settings.Head},
-		{"Руководитель структурного подразделения работника", ""},
-		{"С актом ознакомлен(а) работник", worker},
-	})
 	how := "при регистрации инцидента"
 	if document.CreatedBy != "system" {
 		how = "по запросу " + document.CreatedBy
 	}
-	doc.Note(fmt.Sprintf("Акт сформирован автоматически системой University DLP %s в %s (%s) %s. Подлинность электронного экземпляра "+
+	doc.Note(fmt.Sprintf("Акт и выгрузка сформированы DLP-системой University DLP %s в %s (%s) %s. Подлинность электронного экземпляра "+
 		"проверяется по контрольной сумме SHA-256 в журнале актов системы (раздел «Акты об инцидентах», кнопка «Проверить подлинность»).",
 		now.Format("02.01.2006"), now.Format("15:04"), offset, how))
-	return doc.Bytes()
+	pages := doc.Page() - first + 1
+	data, err := doc.Bytes()
+	return data, pages, err
+}
+
+// render writes the act. It is set once to learn how many sheets its appendix takes and again with that number in
+// the line «Приложения».
+func render(f *facts, document *Document, settings Settings, now time.Time, notified []string) ([]byte, error) {
+	data, pages, err := write(f, document, settings, now, notified, 0)
+	for sheets := 0; err == nil && pages != sheets; {
+		sheets = pages
+		data, pages, err = write(f, document, settings, now, notified, sheets)
+	}
+	return data, err
 }
 
 // letter is the covering letter of an act.
@@ -387,7 +694,7 @@ func letter(document *Document, settings Settings) (string, []string) {
 	lines := []string{
 		"Уважаемый специалист по информационной безопасности!",
 		"",
-		"Система University DLP зарегистрировала инцидент информационной безопасности и составила акт о его выявлении.",
+		"Система University DLP зарегистрировала инцидент информационной безопасности и составила акт рассмотрения события DLP-системы (форма ДЦРИТ-Ф-16).",
 		"",
 		"Акт: № " + document.Number,
 		"Инцидент: " + document.IncidentNumber + " — " + document.IncidentTitle,
@@ -395,7 +702,7 @@ func letter(document *Document, settings Settings) (string, []string) {
 		"Компьютер: " + document.Hostname,
 		"Подразделение: " + document.Department,
 		"",
-		"Акт приложен к письму (PDF). Рассмотрите инцидент в течение одного рабочего дня, заполните заключение и подпишите акт.",
+		"Акт приложен к письму (PDF). Строки 1–11 заполнены по записям системы; рассмотрите инцидент в течение одного рабочего дня, заполните остальные строки и подпишите акт.",
 		"Срабатывание правила требует проверки и не подтверждает утечку.",
 		"",
 		"Контрольная сумма акта (SHA-256): " + document.SHA256,

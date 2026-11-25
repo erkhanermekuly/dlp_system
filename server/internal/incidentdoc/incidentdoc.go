@@ -1,10 +1,11 @@
 // Package incidentdoc makes the official act about every incident and mails it to the information security officer at
-// once: «Акт № ИБ-2026/000001 о выявлении инцидента информационной безопасности» with the requisites of the university,
-// what happened (who, where, when, by which rule, what was found and what the system did — never the content), what the
-// officer has to do next, and lines for the conclusion and the signatures. Every act is registered in the journal of
-// documents with its number within the year and its SHA-256 and kept exactly as issued (encrypted with the key of the
-// evidence), so a printed or mailed copy can be checked against the journal. The mail server can be set in the console
-// when the deployment names none.
+// once: «Акт № DLP-А-2026/000001 рассмотрения события DLP-системы» on the form ДЦРИТ-Ф-16 of the university — nineteen
+// lines, of which the system fills those its records answer (who, where, when, by which rule, what was found and what
+// the system did — never the content) and leaves the rest to be written by hand, the export of the events as an
+// appendix, and the lines for the signatures. Every act is registered in the journal of documents with its number
+// within the year and its SHA-256 and kept exactly as issued (encrypted with the key of the evidence), so a printed or
+// mailed copy can be checked against the journal. The mail server can be set in the console when the deployment names
+// none.
 package incidentdoc
 
 import (
@@ -42,7 +43,9 @@ type Settings struct {
 	Unit         string   `json:"unit"`
 	City         string   `json:"city"`
 	UTCOffset    int      `json:"utc_offset_hours"`
-	Head         string   `json:"head"`
+	// The names written into the lines for the signatures: the director of the IT centre and the specialist.
+	Head       string `json:"head"`
+	Specialist string `json:"specialist"`
 }
 
 // DefaultSettings: every incident gets its act and the act is mailed, as soon as a mail server is known.
@@ -101,10 +104,12 @@ func (s *Settings) validate() error {
 	_, known := severities[s.Minimum]
 	v.That(known, "minimum_severity", "Критичность: low, medium, high или critical")
 	s.Organization, s.Unit, s.City, s.Head = strings.TrimSpace(s.Organization), strings.TrimSpace(s.Unit), strings.TrimSpace(s.City), strings.TrimSpace(s.Head)
+	s.Specialist = strings.TrimSpace(s.Specialist)
 	v.Len("organization", s.Organization, 2, 300)
 	v.Len("unit", s.Unit, 0, 300)
 	v.Len("city", s.City, 0, 100)
 	v.Len("head", s.Head, 0, 200)
+	v.Len("specialist", s.Specialist, 0, 200)
 	v.Range("utc_offset_hours", s.UTCOffset, -12, 14)
 	return v.Err()
 }
@@ -269,8 +274,13 @@ func issue(t *core.Tx, incidentID, by string, settings Settings, mailed bool) (*
 		if facts.endpoint != nil {
 			candidate.Hostname, candidate.Department = facts.endpoint.Hostname, facts.endpoint.Department
 		}
-		candidate.Number = fmt.Sprintf("ИБ-%d/%06d", candidate.Year, candidate.Sequence)
-		data, err := render(facts, candidate, settings, now, mailed)
+		// «DLP-А-» is the index of the form (the letter is Cyrillic: «акт»); acts made before it keep «ИБ-».
+		candidate.Number = fmt.Sprintf("DLP-А-%d/%06d", candidate.Year, candidate.Sequence)
+		notified := []string{}
+		if mailed {
+			notified = recipients(settings)
+		}
+		data, err := render(facts, candidate, settings, now, notified)
 		if err != nil {
 			return nil, nil, err
 		}

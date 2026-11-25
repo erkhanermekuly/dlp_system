@@ -226,7 +226,7 @@ function ActSettings() {
   return (
     <Panel
       title={tr("Акт: реквизиты")}
-      description={tr("Что печатается в акте. Акт формируется сразу при регистрации инцидента, получает регистрационный номер и уходит на почту специалиста ИБ вложением (PDF).")}
+      description={tr("Что печатается в акте. Акт рассмотрения события DLP-системы (форма ДЦРИТ-Ф-16) формируется сразу при регистрации инцидента, получает регистрационный номер и уходит на почту специалиста ИБ вложением (PDF). Строки, которые система знает сама, заполнены; остальные заполняются от руки.")}
       actions={
         can('settings') && (
           <Button
@@ -275,7 +275,10 @@ function ActSettings() {
           <Field label={tr("Город")}>
             <Input value={form.city} maxLength={100} onChange={set('city')} />
           </Field>
-          <Field label={tr("Руководитель подразделения ИБ")} hint={tr("Фамилия и инициалы под строкой подписи")}>
+          <Field label={tr("Специалист по ИБ")} hint={tr("Фамилия и инициалы в строке подписи акта")}>
+            <Input value={form.specialist ?? ''} maxLength={200} onChange={set('specialist')} />
+          </Field>
+          <Field label={tr("Директор ЦИТ")} hint={tr("Фамилия и инициалы в строке подписи акта")}>
             <Input value={form.head} maxLength={200} onChange={set('head')} />
           </Field>
         </FormGrid>

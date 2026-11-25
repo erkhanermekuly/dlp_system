@@ -75,7 +75,8 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
         r = client.put("/api/v1/settings/incident-documents", json=saved_documents | {"enabled": True, "minimum_severity": "low", "recipients": [],
                                                                                      "organization": "Казахский университет технологии и бизнеса",
                                                                                      "unit": "Служба информационной безопасности", "city": "г. Астана",
-                                                                                     "head": "Сериков А. Б.", "utc_offset_hours": 5})
+                                                                                     "head": "Сериков А. Б.", "specialist": "Ахметова Д. К.",
+                                                                                     "utc_offset_hours": 5})
         assert r.status_code == 200, r.text
 
         # A medium-severity incident: below the threshold of plain warnings, still an act (every incident gets one).
@@ -87,7 +88,7 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
         incident = next(x for x in client.get("/api/v1/incidents").json() if x["policy_id"] == policy["id"])
         document = wait(lambda: next((d for d in client.get("/api/v1/incident-documents", params={"incident_id": incident["id"]}).json()["items"]
                                       if d["mail_status"] == "sent"), None))
-        assert document["number"].startswith("ИБ-") and len(document["sha256"]) == 64 and document["mailed_to"] == ["ib.specialist@kaztbu.edu.kz"]
+        assert document["number"].startswith("DLP-А-") and len(document["sha256"]) == 64 and document["mailed_to"] == ["ib.specialist@kaztbu.edu.kz"]
         assert document["incident_number"] == incident["number"] and document["created_by"] == "system"
         assert audited("incident.document_issued", incident["id"]) == 1
 
@@ -101,13 +102,22 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
         assert len(files) == 1 and files[0].get_content_type() == "application/pdf" and files[0].get_filename().endswith(".pdf")
         data = files[0].get_content()
         assert data.startswith(b"%PDF")
-        text = pdf_text(data)
-        for expected in ("АКТ № " + document["number"], "о выявлении инцидента информационной безопасности", "КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА",
-                         incident["number"], "Носители в " + dept, dept, "Порядок дальнейших действий", "О персональных данных и их защите",
-                         "Специалист по информационной безопасности", "Сериков А. Б.", "С актом ознакомлен(а) работник", "г. Астана"):
+        # The form of the university «ДЦРИТ-Ф-16 Акт рассмотрения события DLP-системы»: its head, its nineteen lines
+        # (the first and the last here), what the system wrote into them, the appendices and the signatures.
+        text = " ".join(pdf_text(data).split())
+        for expected in ("Форма ДЦРИТ-Ф-16", "КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "г. Астана", "АКТ № " + document["number"] + " от «",
+                         "рассмотрения события DLP-системы", "№ Сведения Значение", "Номер события по журналу ДЦРИТ-Ж-12",
+                         "Предложения: обучение работника", "Инцидент в DLP-системе: " + incident["number"], "«Носители в " + dept + "»",
+                         "Уровень: средний", "Съёмный носитель", "Подразделение: " + dept,
+                         "Специалист по ИБ: ib.specialist@kaztbu.edu.kz", "Приложения: выгрузка из DLP-системы на 1 л.; объяснение работника на ___ л.",
+                         "Специалист по ИБ", "Ахметова Д. К.", "Директор ЦИТ", "Сериков А. Б.", "Руководитель подразделения",
+                         "С актом ознакомлен(а), экземпляр получил(а):", "Работник", "Приложение 1", "ВЫГРУЗКА ИЗ DLP-СИСТЕМЫ",
+                         "Подключён съёмный носитель", "SHA-256"):
             assert expected in text, expected
-        # Who, where and what — never the content; the serial of the medium names the medium.
-        assert "SHA-256" in text
+        # The medium is named by its serial number (a long one is carried over to the next line of its cell).
+        assert "серийныйномер" + secret_serial in "".join(text.split())
+        # Set in Times New Roman, or in Tinos where the server has none; not in the font of the reports.
+        assert (b"timesnewroman" in data.lower() or b"tinos" in data.lower()) and b"roboto" not in data.lower()
 
         # The copy from the journal is the same file; a changed copy is not authentic.
         copy = client.get(f"/api/v1/incident-documents/{document['id']}/file")

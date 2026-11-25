@@ -35,7 +35,8 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   expect([stored.from, stored.username, stored.recipients, stored.password_set]).toEqual(['ib.officer@kaztbu.edu.kz', 'ib.officer@kaztbu.edu.kz', ['ib.officer@kaztbu.edu.kz'], true]);
   await capture(page, 'acts-mail');
   // Requisites printed on the acts.
-  await page.getByLabel('Руководитель подразделения ИБ').fill('Сериков А. Б.');
+  await page.getByLabel('Специалист по ИБ').fill('Ахметова Д. К.');
+  await page.getByLabel('Директор ЦИТ').fill('Сериков А. Б.');
   await page.locator('section.dlp-panel').filter({ hasText: 'Что печатается в акте' }).getByRole('button', { name: 'Сохранить' }).click();
   await expect(toast(page, 'Настройки актов сохранены')).toBeVisible();
   // No mail server from here on: the acts of the scenarios below are only registered.
@@ -50,15 +51,15 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   const acts = page.getByRole('dialog', { name: 'Акт об инциденте' });
   await acts.getByText('Сразу отправить на почту специалистам ИБ').click();
   await acts.getByRole('button', { name: 'Сформировать новый акт' }).click();
-  await expect(toast(page, 'Сформирован акт № ИБ-')).toBeVisible();
-  await expect(acts.getByText(/^№ ИБ-\d{4}\/\d{6}$/).first()).toBeVisible();
+  await expect(toast(page, 'Сформирован акт № DLP-А-')).toBeVisible();
+  await expect(acts.getByText(/^№ DLP-А-\d{4}\/\d{6}$/).first()).toBeVisible();
 
   // The journal: the act, its incident, «mail is not set up».
   await page.goto('/#/acts');
   await expect(page.getByRole('heading', { level: 1, name: 'Акты об инцидентах' })).toBeVisible();
   await expect(page.getByText('Почта не настроена').first()).toBeVisible();
   const row = page.locator('tbody tr').first();
-  await expect(row).toContainText(/№ ИБ-\d{4}\/\d{6}/);
+  await expect(row).toContainText(/№ DLP-А-\d{4}\/\d{6}/);
   await capture(page, 'acts-journal');
   const listed = (await (await page.request.get('/api/v1/incident-documents')).json()).items[0];
   const pdf = await (await page.request.get(`/api/v1/incident-documents/${listed.id}/file`)).body();

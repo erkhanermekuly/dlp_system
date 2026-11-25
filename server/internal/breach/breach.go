@@ -22,10 +22,6 @@ func init() {
 	}})
 }
 
-// personalData are the detectors whose findings are personal data; the others (keys, markings, company numbers) are not.
-var personalData = map[string]bool{"kz_iin": true, "kz_phone": true, "kz_id_document": true, "iban_kz": true, "payment_card": true,
-	"student_records": true, "medical_data": true, "personal_data_marker": true}
-
 // Officer is what the officer writes; every field is optional.
 type Officer struct {
 	Organization string `json:"organization"`
@@ -116,7 +112,7 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 			found, _ := entry.(core.M)
 			id, _ := found["id"].(string)
 			if count := number(found["count"]); id != "" && count > 0 {
-				if personalData[id] {
+				if core.PersonalData[id] {
 					kinds[id] += count
 				} else {
 					other[id] += count

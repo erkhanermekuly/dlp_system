@@ -602,6 +602,10 @@ var Catalog = []Classifier{
 	{"medical_data", "Медицинские сведения", "Медицинская карта, диагноз, врачебная тайна — на русском, казахском и английском"},
 }
 
+// PersonalData are the detectors whose findings are personal data; the others (keys, markings, company numbers) are not.
+var PersonalData = map[string]bool{"kz_iin": true, "kz_phone": true, "kz_id_document": true, "iban_kz": true, "payment_card": true,
+	"student_records": true, "medical_data": true, "personal_data_marker": true}
+
 // KnownClassifier reports whether id names a built-in detector.
 func KnownClassifier(id string) bool {
 	for _, item := range Catalog {

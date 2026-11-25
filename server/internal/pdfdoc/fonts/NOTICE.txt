@@ -2,3 +2,9 @@ Roboto Regular and Roboto Bold
 Copyright 2011 Google Inc. All Rights Reserved.
 Licensed under the Apache License, Version 2.0 (LICENSE-Apache-2.0.txt).
 Used unmodified to write Cyrillic and Kazakh text into PDF reports of University DLP (TZ UI-05).
+
+Tinos Regular and Tinos Bold, version 1.23
+Digitized data copyright (c) 2010-2012 Google Corporation.
+Licensed under the Apache License, Version 2.0 (LICENSE-Apache-2.0.txt).
+Used unmodified for the official acts of University DLP on a server that has no Times New Roman: Tinos has the
+same letter widths, so an act is laid out alike in both.
