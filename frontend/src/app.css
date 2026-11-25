@@ -863,15 +863,13 @@ body {
   min-width: 0;
 }
 
-.dlp-field > label,
-.dlp-field > .dlp-field-label {
+.dlp-field > label {
   color: var(--dlp-text-2);
   font-size: 13px;
   line-height: 18px;
 }
 
-.dlp-field > label i,
-.dlp-field > .dlp-field-label i {
+.dlp-field > label i {
   margin-left: 3px;
   color: var(--dlp-danger);
   font-style: normal;
@@ -944,16 +942,6 @@ body {
   color: var(--dlp-text-3);
   font-size: 12px;
   white-space: nowrap;
-}
-
-.dlp-spin {
-  animation: dlp-spin 0.8s linear infinite;
-}
-
-@keyframes dlp-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 /* ---------- command palette, bell ---------- */
@@ -1167,12 +1155,6 @@ body {
 .dlp-grid-thirds {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.dlp-grid-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   gap: 16px;
 }
 

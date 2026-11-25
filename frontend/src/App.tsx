@@ -5,7 +5,7 @@ import ruRU from 'antd/locale/ru_RU';
 import kkKZ from 'antd/locale/kk_KZ';
 import enUS from 'antd/locale/en_US';
 import { api, query, type Row } from './services/api';
-import { beforeSigningOut, clearRouteParams, useHashRoute, useStored } from './services/hooks';
+import { clearRouteParams, useHashRoute, useStored } from './services/hooks';
 import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
@@ -229,9 +229,8 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       notify,
       refreshMe: async () => setMe(await api<Row>('/auth/me')),
       signOut: () => {
-        // What pages hold open on the server (a live viewing) is ended first, while the session is still valid.
-        beforeSigningOut()
-          .then(() => api<Row>('/auth/logout', 'POST'))
+        // What the user left going on the server (a live viewing) is ended by the server itself at sign-out.
+        api<Row>('/auth/logout', 'POST')
           .then((out) => {
             // An account of single sign-on leaves the identity provider too; it sends the browser back here.
             if (typeof out.sso_logout_url === 'string' && out.sso_logout_url) window.location.assign(out.sso_logout_url);

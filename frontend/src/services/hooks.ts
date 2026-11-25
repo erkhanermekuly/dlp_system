@@ -92,23 +92,6 @@ export function clearRouteParams(): void {
   if (params !== undefined) window.history.replaceState(null, '', path);
 }
 
-// Work that must reach the server while the session is still valid: a page ends what it holds open (a live
-// viewing) before the console signs out, or the server would refuse the request and keep it running.
-const beforeSignOut = new Set<() => Promise<unknown>>();
-
-/** Registers work to do before signing out; returns the function that removes it. */
-export function onSignOut(work: () => Promise<unknown>): () => void {
-  beforeSignOut.add(work);
-  return () => {
-    beforeSignOut.delete(work);
-  };
-}
-
-/** Runs the registered work, each part on its own; a failure of one does not keep the others or the sign-out back. */
-export async function beforeSigningOut(): Promise<void> {
-  await Promise.allSettled([...beforeSignOut].map((work) => work()));
-}
-
 /** Text that settles after the user stops typing, for search boxes that query the server. */
 export function useDebounced<T>(value: T, delay = 250): T {
   const [settled, setSettled] = useState(value);
