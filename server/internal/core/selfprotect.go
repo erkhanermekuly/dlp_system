@@ -147,13 +147,3 @@ func GetUninstallSecret(t *Tx) (*UninstallSecret, error) {
 	}
 	return &secret, nil
 }
-
-// CheckUninstallPassword compares a password with the stored hash.
-func CheckUninstallPassword(secret *UninstallSecret, password string) bool {
-	salt, err1 := base64.StdEncoding.DecodeString(secret.Salt)
-	want, err2 := base64.StdEncoding.DecodeString(secret.Hash)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	return cryptomod.Equal(UninstallHash(password, salt, secret.Iterations), want)
-}

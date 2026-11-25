@@ -293,9 +293,9 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	"discovery.scan": true, "mtls.tpm": true, "mtls.software": true,
 	// self-protection of the agent, its hardened service descriptor and the service that watches over it (SP-01 … SP-04, AG-08)
 	"selfprotect": true, "selfprotect.service": true, "selfprotect.guard": true,
-	// forbidden programs are closed and the file transfers of desktop messengers registered (MS-02, MS-03); the
-	// operations are intercepted with the standard mechanisms of the system, without a driver (AR-03)
-	"app.control": true, "app.transfers": true, "intercept.standard": true,
+	// forbidden programs are closed (MS-03); the operations are intercepted with the standard mechanisms of the
+	// system, without a driver (AR-03)
+	"app.control": true, "intercept.standard": true,
 	// what is about to be pasted into the desktop applications of AI services is judged by the rules for their sites
 	"clipboard.ai": true, "screen.capture": true,
 	// the process of a file operation from the events of the kernel and the files opened by messengers (FL-02, MS-02),

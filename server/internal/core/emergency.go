@@ -152,10 +152,3 @@ func noticeEmergency(t *Tx, row *Audit) error {
 	})
 	return nil
 }
-
-// ResetEmergencyQuiet forgets when emergency letters were sent (tests).
-func ResetEmergencyQuiet() {
-	emergencyMail.Lock()
-	emergencyMail.last = map[string]time.Time{}
-	emergencyMail.Unlock()
-}

@@ -86,7 +86,7 @@ type reader struct {
 	text                                                               strings.Builder
 	textRunes                                                          int
 	keys                                                               []string
-	documents, encrypted, damaged, unsupported, skipped, members, seen int
+	documents, encrypted, damaged, unsupported, skipped, members int
 	pictures                                                           int
 	unpacked                                                           int64
 	limit                                                              string

@@ -32,7 +32,7 @@ func TestFernetSpecificationVector(t *testing.T) {
 
 func TestTOTPRFC6238Vector(t *testing.T) {
 	// RFC 6238, appendix B, SHA-1: at T=59 the 8-digit code is 94287082; six digits are its tail.
-	code, err := TOTP("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", time.Unix(59, 0))
+	code, err := totpOfStep("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", TOTPStep(time.Unix(59, 0)))
 	if err != nil || code != "287082" {
 		t.Fatalf("TOTP = %q, %v; want 287082", code, err)
 	}
@@ -45,7 +45,7 @@ func TestTOTPAcceptsTheStepJustEnded(t *testing.T) {
 	moment := time.Unix(1_800_000_003, 0) // three seconds into a step
 	step := TOTPStep(moment)
 	code := func(offset time.Duration) string {
-		value, err := TOTP(secret, moment.Add(offset))
+		value, err := totpOfStep(secret, TOTPStep(moment.Add(offset)))
 		if err != nil {
 			t.Fatal(err)
 		}

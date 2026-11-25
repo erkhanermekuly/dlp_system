@@ -76,9 +76,6 @@ func OpenSpool(dir string) (*Spool, error) {
 	return s, nil
 }
 
-// Dir is where the spool lives.
-func (s *Spool) Dir() string { return s.dir }
-
 // SaveSession writes the state of a session.
 func (s *Spool) SaveSession(state *SessionState) error {
 	if !IsUUID(state.Report.ID) {

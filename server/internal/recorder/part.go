@@ -132,9 +132,6 @@ func NewBuilder(width, height int) *Builder {
 	return &Builder{width: width, height: height}
 }
 
-// Size is the current size of the terminal.
-func (b *Builder) Size() (int, int) { return b.width, b.height }
-
 // Output adds what the terminal displayed at the given moment.
 func (b *Builder) Output(at time.Time, data []byte) {
 	if len(data) == 0 {

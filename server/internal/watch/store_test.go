@@ -21,7 +21,7 @@ func TestRecordingIsSealedAndBoundToItsName(t *testing.T) {
 	if err := putRecording(key, picture); err != nil {
 		t.Fatal(err)
 	}
-	path, _ := storagePath(key)
+	path, _ := core.RecordingPath(key)
 	sealed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestRecordingIsSealedAndBoundToItsName(t *testing.T) {
 	}
 	// A file put under another name does not open: the name is part of the seal.
 	other := order + "/2026-11-11/" + core.UID() + ".bin"
-	otherPath, _ := storagePath(other)
+	otherPath, _ := core.RecordingPath(other)
 	if err := os.WriteFile(otherPath, sealed, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestRecordingIsSealedAndBoundToItsName(t *testing.T) {
 		t.Fatal("a changed file opened")
 	}
 	for _, bad := range []string{"", ".", "../outside.bin", "a/../../outside.bin", "/etc/passwd"} {
-		if _, err := storagePath(bad); err == nil {
+		if _, err := core.RecordingPath(bad); err == nil {
 			t.Fatalf("storage key %q was accepted", bad)
 		}
 	}

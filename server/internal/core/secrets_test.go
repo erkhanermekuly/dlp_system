@@ -223,3 +223,10 @@ func TestImportOfTheKeysOfAnInstallation(t *testing.T) {
 		t.Errorf("import: %v %v", written, vault.data)
 	}
 }
+
+// resetVault forgets what was read from the vault, so that each test reads its own.
+func resetVault() {
+	vault.Lock()
+	defer vault.Unlock()
+	vault.loaded, vault.values, vault.version, vault.err, vault.token = false, nil, 0, nil, ""
+}

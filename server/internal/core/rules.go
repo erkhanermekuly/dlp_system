@@ -887,9 +887,6 @@ func (t *Tally) Add(content string) { t.add(Truncate(content, MaxTallyRunes)) }
 // AddKeyContainers counts containers of private keys found by the bytes of a file (classifier eds_key).
 func (t *Tally) AddKeyContainers(count int) { t.occurrences[EDSKeyClassifier] += count }
 
-// Found tells whether any detector found anything.
-func (t *Tally) Found() bool { return len(t.Result()) > 0 }
-
 func (t *Tally) add(content string) {
 	runes := []rune(content)
 	lower := strings.ToLower(content)

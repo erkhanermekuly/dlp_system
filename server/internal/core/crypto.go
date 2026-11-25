@@ -273,11 +273,6 @@ func NewTOTPSecret() string {
 	return base32Secret.EncodeToString(cryptomod.RandomBytes(20))
 }
 
-// TOTP is the code of a secret for a moment.
-func TOTP(secret string, moment time.Time) (string, error) {
-	return totpOfStep(secret, TOTPStep(moment))
-}
-
 // TOTPStep is the number of the 30-second step a moment falls in.
 func TOTPStep(moment time.Time) int64 { return moment.Unix() / 30 }
 

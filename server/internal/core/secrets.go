@@ -398,10 +398,3 @@ func SecretsDescription() M {
 	out["values"], out["version"] = names, vault.version
 	return out
 }
-
-// resetVault forgets what was read (tests).
-func resetVault() {
-	vault.Lock()
-	defer vault.Unlock()
-	vault.loaded, vault.values, vault.version, vault.err, vault.token = false, nil, 0, nil, ""
-}

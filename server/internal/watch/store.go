@@ -14,8 +14,6 @@ import (
 
 func recordingsRoot() string { return core.RecordingsRoot() }
 
-func storagePath(key string) (string, error) { return core.RecordingPath(key) }
-
 func putRecording(key string, data []byte) error { return core.PutRecording(key, data) }
 
 func getRecording(key string) ([]byte, error) { return core.GetRecording(key) }

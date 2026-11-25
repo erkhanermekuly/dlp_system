@@ -104,9 +104,6 @@ func matchedLocally(t *Tx, policy *ActivePolicy, local map[localKey]bool, same m
 
 var severityRank = map[string]int{"low": 0, "medium": 1, "high": 2, "critical": 3}
 
-// SeverityRank orders severities: low 0 ... critical 3.
-func SeverityRank(severity string) int { return severityRank[severity] }
-
 // Ingest stores a batch of events of one device, judges each by the published policies and opens or
 // extends incidents. Delivery is idempotent: an identifier seen before is reported as a duplicate, and
 // the event, its incident and their links are committed together.

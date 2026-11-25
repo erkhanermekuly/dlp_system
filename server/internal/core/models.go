@@ -348,11 +348,6 @@ type BackupRun struct {
 	Verification string `db:"verification"`
 }
 
-type UserAccessState struct {
-	UserID   string `db:"user_id"`
-	Revision int    `db:"revision"`
-}
-
 type Department struct {
 	ID        string `db:"id"`
 	Name      string `db:"name"`
