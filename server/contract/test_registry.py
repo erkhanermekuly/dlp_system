@@ -24,8 +24,6 @@ from app.database import (
 )
 from app.registry import AGENT_TARGET_DEFAULT
 
-ADMIN = "Test-Password-Only-123!"
-
 
 def publish(c, **kwargs):
     p = make_policy(c, **kwargs)
@@ -498,6 +496,12 @@ def test_summary_is_aggregated_and_scoped(client):
     for n in range(3):
         send(client, h, "usb.volume_connected", {"serial": "SUM" + str(n)})
     send(client, h, "file.created", {"path": "C:\\x.txt"})
+    # An event of the last 24 hours that may bear yesterday's date: the totals cover the dates of the chart, so the
+    # two agree at any hour (a window of 24 hours counted such an event and the chart did not show it).
+    _, other, _ = make_agent(client, department())
+    earlier = (datetime.now(timezone.utc) - timedelta(hours=23)).isoformat()
+    late = {"event_id": str(uuid4()), "event_type": "file.created", "occurred_at": earlier, "details": {"path": "C:\\y.txt"}}
+    assert client.post("/api/v1/agents/events:batch", headers=other, json={"events": [late]}).status_code == 200
     s = client.get("/api/v1/reports/summary", params={"days": 1}).json()
     assert next(x for x in s["policies"] if x["id"] == p["id"])["matches"] == 3
     assert s["policies"] == sorted(s["policies"], key=lambda row: -row["matches"])

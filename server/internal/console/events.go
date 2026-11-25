@@ -416,7 +416,10 @@ func summary(c *core.Ctx) (any, error) {
 	days = min(max(days, 1), 90)
 	t := c.Tx
 	clock := time.Now().UTC()
-	cutoff := core.Stamp(clock.AddDate(0, 0, -days))
+	// The period is whole calendar days, today included: exactly the dates of the chart. A window of
+	// days×24 hours reached into one more date, so the totals counted events the chart did not show.
+	today := time.Date(clock.Year(), clock.Month(), clock.Day(), 0, 0, 0, 0, time.UTC)
+	cutoff := core.Stamp(today.AddDate(0, 0, -(days - 1)))
 	canAudit, err := core.Can(t, c.User, "audit")
 	if err != nil {
 		return nil, err
