@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,6 +56,22 @@ func DefaultSettings() Settings {
 }
 
 var current atomic.Pointer[Settings]
+
+// saved counts the savings of settings on this server. The pass of every minute reads the database and may end after
+// an officer saved new settings: what it read is then older than what is in force, and it is dropped — otherwise the
+// acts of the next minute would be made by the settings (and sent through the mail server) of before the saving.
+var saved struct {
+	sync.Mutex
+	times int
+}
+
+// putInForce puts in force what a saving on this server has just stored.
+func putInForce(put func()) {
+	saved.Lock()
+	defer saved.Unlock()
+	saved.times++
+	put()
+}
 
 func settingsNow() Settings {
 	if s := current.Load(); s != nil {
@@ -131,17 +148,31 @@ func register(app *core.App) {
 // server of the installation may have changed them).
 func background(ctx context.Context, app *core.App) {
 	load := func() {
+		saved.Lock()
+		before := saved.times
+		saved.Unlock()
+		var settings *Settings
+		var server *mailServer
 		_ = app.DB.InTx(func(t *core.Tx) error {
-			settings, err := readSettings(t)
-			if err == nil {
-				current.Store(&settings)
+			if read, err := readSettings(t); err == nil {
+				settings = &read
 			}
-			server, err := readMailServer(t)
-			if err == nil {
-				core.SetMailServer(server.inForce())
+			if read, err := readMailServer(t); err == nil {
+				server = &read
 			}
 			return nil
 		})
+		saved.Lock()
+		defer saved.Unlock()
+		if saved.times != before {
+			return
+		}
+		if settings != nil {
+			current.Store(settings)
+		}
+		if server != nil {
+			core.SetMailServer(server.inForce())
+		}
 	}
 	load()
 	app.Go(func() {
@@ -174,7 +205,7 @@ func putSettings(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	stored := settings
-	c.AfterCommit(func() { current.Store(&stored) })
+	c.AfterCommit(func() { putInForce(func() { current.Store(&stored) }) })
 	return settings, nil
 }
 

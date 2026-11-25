@@ -123,7 +123,7 @@ func putMailServer(c *core.Ctx) (any, error) {
 		"username": server.Username, "password_changed": body.Password != "" || body.ClearPassword, "recipients": server.Recipients}); err != nil {
 		return nil, err
 	}
-	c.AfterCommit(func() { core.SetMailServer(server.inForce()) })
+	c.AfterCommit(func() { putInForce(func() { core.SetMailServer(server.inForce()) }) })
 	return mailServerJSON(server), nil
 }
 
