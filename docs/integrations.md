@@ -150,4 +150,4 @@ def valid(headers, body: bytes, key: str) -> bool:
 
 Проверка на стенде: Keycloak 26.8.2 в режиме разработки (`data/tools/keycloak`, область строит
 `deployment/keycloak/stand-realm.py`), `DLP_TEST_OIDC_ISSUER=http://127.0.0.1:8180/realms/kaztbu` включает
-`server/contract/test_sso.py` и сценарий консоли `frontend/tests/sso.spec.ts`.
+`server/contract/test_sso.py`.

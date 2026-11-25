@@ -75,7 +75,7 @@ dlp-backup-report --server https://dlp.university.example --archive /secure-back
 
 После реального теста восстановления используйте --kind restore и --verification с описанием проверки БД/API/доказательств. Для ошибки — --status failed. Служба отправляет UUID задания, время, имя архива без пути, SHA-256 и размер; содержимое архива не передаётся. Receipts сохраняются локально до запроса, поэтому повтор после потери ответа не создаёт вторую запись. Для нового задания нужен новый путь receipt. Изменённый отчёт с прежним UUID отвергается.
 
-backup.sh/backup.ps1 вызывают этот клиент только если задан DLP_BACKUP_REPORT_SERVER. Дополнительно укажите DLP_REPORT_PYTHON — Python с зависимостями проекта. Без этих настроек поведение backup остаётся локальным. Docker daemon и реальные задания резервирования в этой сессии не запускались.
+backup.sh/backup.ps1 вызывают этот клиент только если задан DLP_BACKUP_REPORT_SERVER. Клиент — программа `dlp-backup-report` (собирается из `server/cmd/dlp-backup-report`); другой путь к ней задаёт DLP_REPORT_TOOL. Без DLP_BACKUP_REPORT_SERVER поведение backup остаётся локальным. Docker daemon и реальные задания резервирования в этой сессии не запускались.
 
 ## Покрытие и права
 

@@ -100,7 +100,7 @@
 
   // A letter being sent, read out of the body of a send request. null when the body is not a letter (e.g. a form, a
   // binary payload, or JSON without recipients and text).
-  function letterOf(url, body) {
+  function letterOf(body) {
     let data = body;
     if (typeof data === 'string') {
       try {
@@ -181,7 +181,7 @@
             }
           }
           if (typeof body === 'string') {
-            const letter = letterOf(url, body);
+            const letter = letterOf(body);
             if (letter && !(await ask(letter))) return refusal('Письмо не отправлено: это запрещено политикой защиты данных. Обратитесь в службу информационной безопасности.');
           }
         } catch {
@@ -204,7 +204,7 @@
   proto.send = function (body) {
     const info = this[KEY];
     if (!info || !info.async || (info.method !== 'POST' && info.method !== 'PUT') || typeof body !== 'string' || !sendPath(info.url)) return realSend.apply(this, arguments);
-    const letter = letterOf(info.url, body);
+    const letter = letterOf(body);
     if (!letter) return realSend.apply(this, arguments);
     const xhr = this;
     const args = arguments;
