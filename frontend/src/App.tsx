@@ -324,8 +324,9 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
 }
 
 export function App() {
-  const [stored, setTheme] = useStored('dlp-theme', 'dark');
-  const theme = stored === 'light' ? 'light' : 'dark';
+  // Light unless the person chose the dark scheme: Material opens light, as Google's own pages do.
+  const [stored, setTheme] = useStored('dlp-theme', 'light');
+  const theme = stored === 'dark' ? 'dark' : 'light';
   return (
     <ConfigProvider theme={themes[theme]} locale={language === 'kk' ? kkKZ : language === 'en' ? enUS : ruRU}>
       <ThemeVariables name={theme} />

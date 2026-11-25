@@ -20,8 +20,8 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await capture(page, 'overview');
 
   // A tooltip appears over the page and leaves the page visible
-  await page.getByRole('button', { name: 'Светлая тема' }).hover();
-  await expect(page.getByRole('tooltip', { name: 'Светлая тема' })).toBeVisible();
+  await page.getByRole('button', { name: 'Тёмная тема' }).hover();
+  await expect(page.getByRole('tooltip', { name: 'Тёмная тема' })).toBeVisible();
   await expectPageNotCovered(page);
 
   // Devices: search, filters, card with history
@@ -98,12 +98,12 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await open(page, 'Журнал аудита');
   await expect(page.getByText('Действие по инциденту', { exact: true }).first()).toBeVisible();
 
-  // The console starts dark; the light theme and a phone-width viewport
-  await page.getByRole('button', { name: 'Светлая тема' }).click();
+  // The console starts light, as Material does; the dark scheme and a phone-width viewport
+  await page.getByRole('button', { name: 'Тёмная тема' }).click();
   await open(page, 'Обзор');
   await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
-  await capture(page, 'overview-light');
-  await page.getByRole('button', { name: 'Тёмная тема' }).click();
+  await capture(page, 'overview-dark');
+  await page.getByRole('button', { name: 'Светлая тема' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);

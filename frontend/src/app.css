@@ -1,21 +1,16 @@
 /*
- * Layout and the few custom blocks of the console. Components come from Ant Design; colours come from the
- * CSS variables published by theme.ts (--dlp-*). No colour literals here except the QR code.
+ * Layout and the few custom blocks of the console, after Material Design 3: a canvas of «surface container» with the
+ * navigation drawer and the top bar on it, the page as a sheet of «surface» with round upper corners, cards, chips and
+ * a search bar in the shapes of its corner scale, text in the sizes of its type scale. Components come from Ant
+ * Design; colours come from the CSS variables published by theme.ts (--dlp-*). No colour literals here except the QR
+ * code and the dark ground of the player.
  */
 @font-face {
-  font-family: 'Onest';
+  font-family: 'Roboto';
   font-style: normal;
-  font-weight: 400 800;
+  font-weight: 400 700;
   font-display: swap;
-  src: url('/brand/fonts/onest.woff2') format('woff2');
-}
-
-@font-face {
-  font-family: 'Literata';
-  font-style: normal;
-  font-weight: 500 700;
-  font-display: swap;
-  src: url('/brand/fonts/literata.woff2') format('woff2');
+  src: url('/brand/fonts/roboto.woff2') format('woff2');
 }
 
 html,
@@ -31,6 +26,7 @@ body {
   color: var(--dlp-text);
   font-family: var(--dlp-font);
   font-size: 14px;
+  line-height: 20px;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -60,29 +56,26 @@ body {
 .dlp-side {
   display: flex;
   flex-direction: column;
-  width: 248px;
+  width: 256px;
   min-height: 0;
   background: var(--dlp-sidebar);
-  border-right: 1px solid var(--dlp-border-soft);
   color: var(--dlp-sidebar-text);
-  transition: width 0.16s ease;
+  transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .dlp-side.is-rail {
-  width: 60px;
+  width: 72px;
 }
 
 .dlp-brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
-  padding: 0 14px;
+  height: 64px;
+  padding: 0 20px;
   flex-shrink: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font: 600 16px/20px var(--dlp-heading);
-  letter-spacing: -0.01em;
+  color: var(--dlp-text);
+  font: 400 20px/28px var(--dlp-font);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -95,11 +88,19 @@ body {
   flex-shrink: 0;
 }
 
+.dlp-brand small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--dlp-sidebar-text);
+  letter-spacing: 0.04em;
+}
+
 .dlp-nav {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 10px 12px;
+  padding: 4px 12px 12px;
 }
 
 .dlp-nav-group {
@@ -113,24 +114,23 @@ body {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin-top: 10px;
-  padding: 4px 10px;
+  margin-top: 4px;
+  padding: 8px 16px 4px;
   border: 0;
   background: none;
-  color: var(--dlp-sidebar-muted);
-  font: 700 10.5px/16px var(--dlp-font);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  color: var(--dlp-sidebar-text);
+  font: 500 14px/20px var(--dlp-font);
+  letter-spacing: 0.1px;
   cursor: pointer;
 }
 
 .dlp-nav-title:hover {
-  color: #c5cede;
+  color: var(--dlp-text);
 }
 
 .dlp-nav-divider {
-  margin: 8px 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 8px 16px;
+  border-top: 1px solid var(--dlp-border-soft);
 }
 
 .dlp-nav-item {
@@ -139,45 +139,39 @@ body {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 34px;
-  padding: 0 10px;
+  min-height: 40px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 0;
+  border-radius: 20px;
   background: none;
   color: var(--dlp-sidebar-text);
-  font: 400 14px/20px var(--dlp-font);
+  font: 500 14px/20px var(--dlp-font);
+  letter-spacing: 0.1px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.15s, color 0.15s;
 }
 
 .dlp-nav-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background: var(--dlp-hover);
+  color: var(--dlp-text);
 }
 
 .dlp-nav-item.is-current {
-  background: var(--dlp-sidebar-active);
-  color: #fff;
-  font-weight: 500;
+  background: var(--dlp-selected);
+  color: var(--dlp-on-selected);
 }
 
 .dlp-nav-item.is-current::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--dlp-accent);
+  content: none;
 }
 
 .dlp-nav-item.is-current .dlp-nav-icon {
-  color: var(--dlp-accent);
+  color: inherit;
 }
 
 .dlp-nav-item.is-closed {
-  color: #56617a;
+  color: var(--dlp-text-3);
 }
 
 .dlp-nav-item:focus-visible,
@@ -194,7 +188,7 @@ body {
 .dlp-nav-icon {
   display: flex;
   flex-shrink: 0;
-  font-size: 17px;
+  font-size: 20px;
 }
 
 .dlp-nav-label {
@@ -207,22 +201,22 @@ body {
 .dlp-nav-count {
   min-width: 20px;
   padding: 0 6px;
-  border-radius: var(--dlp-radius);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  font: 600 11px/18px var(--dlp-font);
+  border-radius: 10px;
+  color: inherit;
+  font: 500 12px/18px var(--dlp-font);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-nav-count.is-danger {
   background: var(--dlp-danger);
+  color: var(--dlp-on-danger);
 }
 
 .dlp-nav-dot {
   position: absolute;
-  top: 7px;
-  left: 24px;
+  top: 8px;
+  left: 28px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -231,11 +225,10 @@ body {
 }
 
 .dlp-side-foot {
-  padding: 12px 20px 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  color: var(--dlp-sidebar-muted);
-  font-size: 11.5px;
-  line-height: 17px;
+  padding: 12px 28px 16px;
+  color: var(--dlp-text-2);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .dlp-live {
@@ -250,20 +243,18 @@ body {
 
 .dlp-body {
   display: grid;
-  grid-template-rows: 56px minmax(0, 1fr);
+  grid-template-rows: 64px minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
 
 .dlp-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 460px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 560px) minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding: 0 20px 0 12px;
-  border-bottom: 1px solid var(--dlp-border-soft);
-  background: color-mix(in srgb, var(--dlp-bg) 86%, transparent);
-  backdrop-filter: blur(10px);
+  padding: 0 16px 0 4px;
+  background: var(--dlp-bg);
 }
 
 .dlp-top-side {
@@ -279,35 +270,37 @@ body {
 
 .dlp-crumb {
   overflow: hidden;
-  color: var(--dlp-text-3);
+  color: var(--dlp-text-2);
+  font-size: 16px;
+  line-height: 24px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .dlp-crumb b {
   color: var(--dlp-text);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .dlp-search-button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px 0 12px;
-  border: 1px solid var(--dlp-border-soft);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
-  color: var(--dlp-text-3);
-  font: 400 14px var(--dlp-font);
+  height: 46px;
+  padding: 0 12px 0 16px;
+  border: 0;
+  border-radius: 23px;
+  background: var(--dlp-surface-3);
+  color: var(--dlp-text-2);
+  font: 400 16px var(--dlp-font);
   cursor: pointer;
-  transition: border-color 0.12s, color 0.12s;
+  transition: background 0.15s, box-shadow 0.15s;
 }
 
 .dlp-search-button:hover {
-  border-color: var(--dlp-primary);
-  color: var(--dlp-text-2);
+  background: var(--dlp-surface-4);
+  color: var(--dlp-text);
 }
 
 .dlp-search-button > span:not(.anticon) {
@@ -320,19 +313,19 @@ body {
 
 .dlp-kbd {
   padding: 0 6px;
-  border: 1px solid var(--dlp-border);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-3);
+  border: 1px solid var(--dlp-border-soft);
+  border-radius: var(--dlp-radius-xs);
+  color: var(--dlp-text-2);
   font: 500 11px/18px var(--dlp-mono);
   white-space: nowrap;
 }
 
 .dlp-main {
   min-width: 0;
+  margin-right: 16px;
   overflow-y: auto;
-  background-image: linear-gradient(var(--dlp-grid) 1px, transparent 1px), linear-gradient(90deg, var(--dlp-grid) 1px, transparent 1px);
-  background-size: 56px 56px;
+  border-radius: 24px 24px 0 0;
+  background: var(--dlp-surface);
 }
 
 .dlp-content {
@@ -364,18 +357,11 @@ body {
 
 .dlp-page-head h1 {
   margin: 0;
-  padding-left: 12px;
-  border-left: 3px solid var(--dlp-accent);
-  font: 600 26px/32px var(--dlp-heading);
-  letter-spacing: -0.02em;
-}
-
-.dlp-page-head h1 + p {
-  padding-left: 15px;
+  font: 400 28px/36px var(--dlp-font);
 }
 
 .dlp-page-head p {
-  margin: 2px 0 0;
+  margin: 4px 0 0;
   color: var(--dlp-text-2);
 }
 
@@ -399,8 +385,8 @@ body {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  min-height: 52px;
-  padding: 8px 16px;
+  min-height: 56px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--dlp-border-soft);
 }
 
@@ -412,20 +398,20 @@ body {
 
 .dlp-panel-title h2 {
   margin: 0;
-  font: 600 15.5px/22px var(--dlp-heading);
-  letter-spacing: -0.01em;
+  font: 500 16px/24px var(--dlp-font);
+  letter-spacing: 0.15px;
 }
 
 .dlp-panel-title small {
-  color: var(--dlp-text-3);
+  color: var(--dlp-text-2);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
 }
 
 .dlp-count {
   margin-left: 8px;
-  padding: 1px 7px;
-  border-radius: var(--dlp-radius);
+  padding: 1px 8px;
+  border-radius: 10px;
   background: var(--dlp-surface-3);
   color: var(--dlp-text-2);
   font: 500 12px/18px var(--dlp-font);
@@ -434,7 +420,7 @@ body {
 
 .dlp-panel-body {
   min-width: 0;
-  padding: 14px 16px;
+  padding: 16px 20px;
 }
 
 .dlp-panel-body.is-flush {
@@ -461,8 +447,8 @@ body {
 
 .dlp-section-title {
   margin: 12px 0 0;
-  font: 600 15.5px/22px var(--dlp-heading);
-  letter-spacing: -0.01em;
+  font: 500 16px/24px var(--dlp-font);
+  letter-spacing: 0.15px;
 }
 
 .dlp-empty {
@@ -512,15 +498,14 @@ body {
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 38px;
-  padding: 0 16px;
+  height: 44px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--dlp-border-soft);
   background: var(--dlp-surface);
-  color: var(--dlp-text-3);
-  font: 700 10.5px/16px var(--dlp-font);
-  letter-spacing: 0.1em;
+  color: var(--dlp-text-2);
+  font: 500 12px/16px var(--dlp-font);
+  letter-spacing: 0.5px;
   text-align: left;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -544,7 +529,7 @@ body {
 }
 
 .dlp-table td {
-  padding: 9px 16px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--dlp-border-soft);
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -644,35 +629,35 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
 }
 
 .dlp-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid transparent;
+  gap: 8px;
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid var(--dlp-border);
   border-radius: var(--dlp-radius);
   background: none;
   color: var(--dlp-text-2);
-  font: 400 13px var(--dlp-font);
+  font: 500 14px var(--dlp-font);
+  letter-spacing: 0.1px;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .dlp-chip:hover {
-  background: var(--dlp-surface-2);
+  background: var(--dlp-hover);
   color: var(--dlp-text);
 }
 
 .dlp-chip.is-on {
-  border-color: var(--dlp-primary);
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary-text);
-  font-weight: 500;
+  border-color: transparent;
+  background: var(--dlp-selected);
+  color: var(--dlp-on-selected);
 }
 
 .dlp-chip i {
@@ -791,11 +776,10 @@ body {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid var(--dlp-border-soft);
-  border-left: 3px solid var(--dlp-accent);
+  padding: 16px 20px;
+  border: 0;
   border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-surface);
+  background: var(--dlp-surface-2);
   color: var(--dlp-text);
   font: inherit;
   text-align: left;
@@ -804,26 +788,25 @@ body {
 
 .dlp-stat.is-link {
   cursor: pointer;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition: background 0.15s, box-shadow 0.15s;
 }
 
 .dlp-stat.is-link:hover {
-  border-color: var(--dlp-accent);
-  box-shadow: 0 8px 24px -12px var(--dlp-glow);
+  background: var(--dlp-surface-3);
+  box-shadow: var(--dlp-shadow);
 }
 
 .dlp-stat-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  color: var(--dlp-text-3);
-  font: 700 10.5px/16px var(--dlp-font);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  color: var(--dlp-text-2);
+  font: 500 14px/20px var(--dlp-font);
+  letter-spacing: 0.1px;
 }
 
 .dlp-stat-top .anticon {
-  font-size: 16px;
+  font-size: 20px;
 }
 
 .dlp-stat-row {
@@ -835,9 +818,10 @@ body {
 }
 
 .dlp-stat-value {
-  font: 600 34px/40px var(--dlp-heading);
-  letter-spacing: -0.02em;
-  font-variant-numeric: lining-nums tabular-nums;
+  font-size: 36px;
+  font-weight: 400;
+  line-height: 44px;
+  font-variant-numeric: tabular-nums;
 }
 
 .dlp-stat-value.is-danger {
@@ -990,8 +974,7 @@ body {
   padding: 8px 10px 2px;
   color: var(--dlp-text-3);
   font: 600 11px/16px var(--dlp-font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 
 .dlp-palette-option {
@@ -1000,7 +983,7 @@ body {
   gap: 12px;
   min-height: 40px;
   padding: 4px 10px;
-  border-radius: var(--dlp-radius);
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -1051,9 +1034,9 @@ body {
   right: -2px;
   min-width: 16px;
   padding: 0 4px;
-  border-radius: var(--dlp-radius);
+  border-radius: 8px;
   background: var(--dlp-danger);
-  color: #fff;
+  color: var(--dlp-on-danger);
   font: 600 10px/16px var(--dlp-font);
   text-align: center;
   pointer-events: none;
@@ -1301,7 +1284,7 @@ body {
 .dlp-task-count {
   min-width: 44px;
   padding: 2px 8px;
-  border-radius: var(--dlp-radius);
+  border-radius: 8px;
   background: var(--dlp-surface-3);
   font: 600 16px/24px var(--dlp-font);
   text-align: center;
@@ -1416,24 +1399,18 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
   padding: 64px;
   overflow: hidden;
   background:
-    radial-gradient(760px 420px at 78% 108%, color-mix(in srgb, var(--dlp-accent) 34%, transparent), transparent 62%),
-    radial-gradient(900px 560px at 12% 0%, var(--dlp-hero-light), transparent 64%),
+    radial-gradient(520px 420px at 88% 12%, var(--dlp-hero-2), transparent 68%),
+    radial-gradient(640px 520px at 8% 96%, var(--dlp-hero-3), transparent 66%),
     var(--dlp-hero);
-  color: #fff;
+  color: var(--dlp-on-hero);
 }
 
 .dlp-login-hero::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-  background-size: 56px 56px;
-  mask-image: radial-gradient(ellipse at 30% 40%, #000 20%, transparent 80%);
-  pointer-events: none;
+  content: none;
 }
 
 .dlp-login-hero > * {
@@ -1443,24 +1420,22 @@ body {
 
 .dlp-login-tag {
   align-self: flex-start;
-  padding: 3px 12px;
-  background: var(--dlp-accent);
-  color: var(--dlp-on-accent);
-  font: 700 11px/20px var(--dlp-font);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  padding: 5px 16px;
+  border: 1px solid currentColor;
+  border-radius: var(--dlp-radius);
+  font: 500 14px/20px var(--dlp-font);
+  letter-spacing: 0.1px;
 }
 
 .dlp-login-hero h2 {
-  margin: 10px 0 0;
-  font: 600 46px/52px var(--dlp-heading);
-  letter-spacing: -0.03em;
+  margin: 8px 0 0;
+  font: 400 45px/52px var(--dlp-font);
 }
 
 .dlp-login-hero p {
   margin: 0;
-  color: #aab4c8;
   font-size: 16px;
+  line-height: 24px;
 }
 
 .dlp-login-points {
@@ -1479,7 +1454,7 @@ body {
 
 .dlp-login-points .anticon {
   margin-top: 2px;
-  color: var(--dlp-accent);
+  color: var(--dlp-primary);
   font-size: 20px;
 }
 
@@ -1493,7 +1468,7 @@ body {
 }
 
 .dlp-login-points .dlp-muted {
-  color: #8f9bb3;
+  color: color-mix(in srgb, var(--dlp-on-hero) 78%, transparent);
 }
 
 .dlp-login-side {
@@ -1546,8 +1521,7 @@ body {
 
 .dlp-login-brand h1 {
   margin: 0;
-  font: 600 24px/30px var(--dlp-heading);
-  letter-spacing: -0.02em;
+  font: 400 28px/36px var(--dlp-font);
 }
 
 /* ---------- special control: the viewer of recordings ---------- */
@@ -1930,37 +1904,46 @@ body {
   background: #05070b;
 }
 
-/* ---------- the identity of the university's site on what Ant Design draws ---------- */
-.dlp-sheet-title h2,
+/* ---------- Material Design 3 on what Ant Design draws ---------- */
+.ant-btn {
+  letter-spacing: 0.1px;
+}
+
+/* The line under the open tab: three points high, round at the top. */
+.ant-tabs .ant-tabs-ink-bar {
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+}
+
+/* A side sheet is round on the side it comes from. */
+.ant-drawer-right .ant-drawer-content {
+  border-radius: var(--dlp-radius-lg) 0 0 var(--dlp-radius-lg);
+}
+
+.ant-drawer-left .ant-drawer-content {
+  border-radius: 0 var(--dlp-radius-lg) var(--dlp-radius-lg) 0;
+}
+
 .ant-modal-title,
-.ant-drawer-title {
-  font-family: var(--dlp-heading);
-  letter-spacing: -0.01em;
+.dlp-sheet-title h2 {
+  font-weight: 400;
 }
 
-/* A button that calls to action: gold, navy lettering in spaced capitals. */
-.ant-btn.ant-btn-variant-solid.ant-btn-color-primary:not(.ant-btn-icon-only) {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+/* The navigation as a rail: the signs alone, each in the middle of its round. */
+.dlp-side.is-rail .dlp-nav-item {
+  justify-content: center;
+  padding: 0;
 }
 
-/* The tick of a chosen box is navy on gold (white on gold cannot be read). */
-[data-theme='dark'] .ant-checkbox-checked .ant-checkbox-inner::after {
-  border-color: var(--dlp-on-accent);
+.dlp-side.is-rail .dlp-brand {
+  justify-content: center;
+  padding: 0;
 }
 
-/* The language of the console: the gold tab of the site's header. */
-.dlp-top .dlp-lang.ant-btn,
-.dlp-top .dlp-lang.ant-btn:not(:disabled):hover {
-  background: var(--dlp-accent);
-  color: var(--dlp-on-accent);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-}
-
-.dlp-top .dlp-lang.ant-btn:not(:disabled):hover {
-  background: var(--dlp-accent-strong);
+/* Where the navigation is hidden the sheet takes the whole width. */
+@media (max-width: 900px) {
+  .dlp-main {
+    margin-right: 0;
+    border-radius: 0;
+  }
 }

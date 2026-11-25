@@ -1,165 +1,258 @@
 import { theme as antd, type ThemeConfig } from 'antd';
 
 /**
- * Look of the console: the identity of the university's site (kaztbu.edu.kz) on Ant Design — deep navy, one gold
- * accent, headings in a serif face, square corners, labels in spaced capitals (decision of the owner of 25.11.2026:
- * «редизайн по сайту»). Dark by default, as the site opens; a light theme, like the inner pages of the site, for
- * bright rooms and printing. Colours live here and nowhere else; pages use components and the CSS variables that
- * publishVariables() derives from the active theme.
+ * Look of the console: Google's design system, Material Design 3 (https://m3.material.io), laid over Ant Design
+ * (decision of the owner of 25.11.2026: «возьми дизайн систему от Google»). What is taken from it:
  *
- * The colours are the CSS variables of the site: --navy, --navy-dark, --blue, --gold, --gold-dark, --text, --bg.
- * Its faces are Literata for headings and Manrope for text; Manrope has no Kazakh letters (ә, ғ, қ, ң, ұ), so the
- * text is set in Onest, a face of the same build that has them. Both are served by the console itself
- * (public/brand/fonts, SIL Open Font License): the console works without the internet.
+ * - colour: the roles of a Material 3 scheme (primary, secondary container, surface containers, outline…), in
+ *   the values Google's own products use, light and dark;
+ * - type: Roboto, the face of Material, in the sizes of its type scale;
+ * - shape: its corner scale — 4 for fields and menus, 8 for chips, 12 and 16 for cards, 28 for dialogs, a full
+ *   round for buttons, the search bar and the open item of the navigation;
+ * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container».
+ *
+ * Colours live here and nowhere else; pages use components and the CSS variables that publishVariables() gives.
+ * Roboto is served by the console itself (public/brand/fonts, SIL Open Font License): no call to the internet.
  */
-const site = {
-  navy: '#16355a',
-  navyDark: '#0f243f',
-  night: '#0b1830',
-  blue: '#1e3f6e',
-  gold: '#e8a020',
-  goldLight: '#f0b445',
-  goldDark: '#d08c12',
-  text: '#172033',
-  paper: '#f6f8fb',
-};
+type Scheme = Record<
+  | 'primary'
+  | 'onPrimary'
+  | 'primaryContainer'
+  | 'onPrimaryContainer'
+  | 'secondaryContainer'
+  | 'onSecondaryContainer'
+  | 'tertiary'
+  | 'tertiaryContainer'
+  | 'onTertiaryContainer'
+  | 'error'
+  | 'onError'
+  | 'errorContainer'
+  | 'onErrorContainer'
+  | 'surface'
+  | 'onSurface'
+  | 'onSurfaceVariant'
+  | 'surfaceContainerLow'
+  | 'surfaceContainer'
+  | 'surfaceContainerHigh'
+  | 'surfaceContainerHighest'
+  | 'outline'
+  | 'outlineVariant'
+  | 'inverseSurface'
+  | 'inverseOnSurface'
+  // Hues of meaning the scheme has no role for: a warning, a severe finding, a note.
+  | 'warning'
+  | 'severe'
+  | 'note',
+  string
+>;
 
-const text = "'Onest', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Roboto', sans-serif";
-const heading = "'Literata', Georgia, Cambria, 'Times New Roman', serif";
-
-const shared: ThemeConfig['token'] = {
-  borderRadius: 0,
-  fontFamily: text,
-  fontSize: 14,
-  controlHeight: 34,
-  wireframe: false,
-};
-
-/** A button that calls to action is the gold of the site with navy lettering in both themes; none casts a shadow. */
-const flat = {
-  primaryShadow: 'none',
-  defaultShadow: 'none',
-  dangerShadow: 'none',
-  primaryColor: site.navyDark,
-  fontWeight: 600,
-  colorPrimary: site.gold,
-  colorPrimaryHover: site.goldLight,
-  colorPrimaryActive: site.goldDark,
-};
-
-export const themes: Record<string, ThemeConfig> = {
-  dark: {
-    algorithm: antd.darkAlgorithm,
-    token: {
-      ...shared,
-      // The dark palette mixes a colour with the background: this seed comes out as the gold of the site.
-      colorPrimary: '#ffb81d',
-      colorLink: site.goldLight,
-      colorInfo: '#6aa9e9',
-      colorSuccess: '#3ecf8e',
-      colorWarning: '#ffd166',
-      colorError: '#ff6b6b',
-      colorBgBase: site.night,
-      colorBgLayout: site.night,
-      colorBgContainer: '#0f2744',
-      colorBgElevated: '#143258',
-      colorBorder: '#2b4a72',
-      colorBorderSecondary: '#1c3557',
-      colorTextBase: '#f4f7fa',
-    },
-    components: {
-      Button: flat,
-      Tabs: { inkBarColor: site.gold },
-      Drawer: { colorBgElevated: '#0d213f' },
-      Modal: { contentBg: '#0f2744', headerBg: '#0f2744' },
-      Tooltip: { colorBgSpotlight: site.blue },
-    },
-  },
+const schemes: Record<'light' | 'dark', Scheme> = {
   light: {
-    algorithm: antd.defaultAlgorithm,
-    token: {
-      ...shared,
-      // Navy carries what is read (links, the open tab, a field in focus): gold on white is too pale to read.
-      colorPrimary: site.navy,
-      colorLink: site.navy,
-      colorInfo: site.blue,
-      colorSuccess: '#1a7f4e',
-      colorWarning: '#b7791f',
-      colorError: '#c53030',
-      colorBgLayout: site.paper,
-      colorBgContainer: '#ffffff',
-      colorBorder: '#cdd6e2',
-      colorBorderSecondary: '#e2e8f0',
-      colorTextBase: site.text,
-    },
-    components: {
-      Button: flat,
-      Tabs: { inkBarColor: site.gold },
-    },
+    primary: '#0b57d0',
+    onPrimary: '#ffffff',
+    primaryContainer: '#d3e3fd',
+    onPrimaryContainer: '#041e49',
+    secondaryContainer: '#c2e7ff',
+    onSecondaryContainer: '#001d35',
+    tertiary: '#146c2e',
+    tertiaryContainer: '#c4eed0',
+    onTertiaryContainer: '#072711',
+    error: '#b3261e',
+    onError: '#ffffff',
+    errorContainer: '#f9dedc',
+    onErrorContainer: '#410e0b',
+    surface: '#ffffff',
+    onSurface: '#1f1f1f',
+    onSurfaceVariant: '#444746',
+    surfaceContainerLow: '#f8fafd',
+    surfaceContainer: '#f0f4f9',
+    surfaceContainerHigh: '#e9eef6',
+    surfaceContainerHighest: '#dde3ea',
+    outline: '#747775',
+    outlineVariant: '#c4c7c5',
+    inverseSurface: '#303030',
+    inverseOnSurface: '#f2f2f2',
+    warning: '#a56a00',
+    severe: '#c4480c',
+    note: '#7b3fc4',
+  },
+  dark: {
+    primary: '#a8c7fa',
+    onPrimary: '#062e6f',
+    primaryContainer: '#0842a0',
+    onPrimaryContainer: '#d3e3fd',
+    secondaryContainer: '#004a77',
+    onSecondaryContainer: '#c2e7ff',
+    tertiary: '#6dd58c',
+    tertiaryContainer: '#0f5223',
+    onTertiaryContainer: '#c4eed0',
+    error: '#f2b8b5',
+    onError: '#601410',
+    errorContainer: '#8c1d18',
+    onErrorContainer: '#f9dedc',
+    surface: '#131314',
+    onSurface: '#e3e3e3',
+    onSurfaceVariant: '#c4c7c5',
+    surfaceContainerLow: '#1b1b1b',
+    surfaceContainer: '#1e1f20',
+    surfaceContainerHigh: '#282a2c',
+    surfaceContainerHighest: '#333537',
+    outline: '#8e918f',
+    outlineVariant: '#444746',
+    inverseSurface: '#e3e3e3',
+    inverseOnSurface: '#303030',
+    warning: '#fdd663',
+    severe: '#ffa26b',
+    note: '#d7aefb',
   },
 };
 
-/**
- * The fixed colours of meaning and of the frame. A hue of meaning stands for a state and is not used for
- * decoration. The navigation column and its accents are those of the site's header in both themes.
- */
-const semantic = {
-  dark: { severe: '#ff7a45', info: '#a78bfa', sidebar: '#081428', sidebarText: '#b9c5d6', sidebarMuted: '#8494ab', grid: 'rgba(255, 255, 255, 0.028)', glow: 'rgba(232, 160, 32, 0.35)' },
-  light: { severe: '#c2410c', info: '#6d28d9', sidebar: site.navyDark, sidebarText: '#c3cddb', sidebarMuted: '#8fa0b8', grid: 'rgba(22, 53, 90, 0.035)', glow: 'rgba(22, 53, 90, 0.25)' },
-};
+const face = "'Roboto', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif";
+
+/** The corner scale of Material 3. */
+const corner = { extraSmall: 4, small: 8, medium: 12, large: 16, extraLarge: 28 };
+
+/** A colour laid over what is under it: the state layers of Material (8 % under the pointer, 12 % when pressed). */
+const over = (colour: string, share: number, under = 'transparent') => `color-mix(in srgb, ${colour} ${share}%, ${under})`;
+
+function config(name: 'light' | 'dark'): ThemeConfig {
+  const c = schemes[name];
+  return {
+    algorithm: name === 'dark' ? antd.darkAlgorithm : antd.defaultAlgorithm,
+    token: {
+      borderRadius: corner.extraSmall,
+      fontFamily: face,
+      fontSize: 14,
+      controlHeight: 40,
+      wireframe: false,
+      colorPrimary: c.primary,
+      colorLink: c.primary,
+      colorInfo: c.primary,
+      colorSuccess: c.tertiary,
+      colorWarning: c.warning,
+      colorError: c.error,
+      colorBgBase: c.surface,
+      colorBgLayout: c.surfaceContainer,
+      colorBgContainer: c.surface,
+      colorBgElevated: c.surfaceContainer,
+      colorBorder: c.outline,
+      colorBorderSecondary: c.outlineVariant,
+      colorTextBase: c.onSurface,
+      colorText: c.onSurface,
+      colorTextSecondary: c.onSurfaceVariant,
+      colorTextTertiary: c.outline,
+      colorTextLightSolid: c.onPrimary,
+      // What is chosen in a list wears the secondary container, as in a menu of Material.
+      controlItemBgActive: c.secondaryContainer,
+      controlItemBgActiveHover: c.secondaryContainer,
+      controlItemBgHover: over(c.onSurface, 8),
+    },
+    components: {
+      // Buttons are fully round: filled for the action of the page, outlined beside it with the label in primary.
+      Button: {
+        borderRadius: 20,
+        borderRadiusLG: 24,
+        borderRadiusSM: 16,
+        fontWeight: 500,
+        primaryShadow: 'none',
+        defaultShadow: 'none',
+        dangerShadow: 'none',
+        colorPrimary: c.primary,
+        colorPrimaryHover: over(c.primary, 92, c.onPrimary),
+        colorPrimaryActive: over(c.primary, 88, c.onPrimary),
+        primaryColor: c.onPrimary,
+        defaultColor: c.primary,
+        defaultBg: 'transparent',
+        defaultBorderColor: c.outline,
+        defaultHoverColor: c.primary,
+        defaultHoverBorderColor: c.outline,
+        defaultHoverBg: over(c.primary, 8),
+        defaultActiveColor: c.primary,
+        defaultActiveBorderColor: c.outline,
+        defaultActiveBg: over(c.primary, 12),
+      },
+      Input: { activeBorderColor: c.primary, hoverBorderColor: c.onSurface, activeShadow: `0 0 0 1px ${c.primary}` },
+      Select: { activeBorderColor: c.primary, hoverBorderColor: c.onSurface, activeOutlineColor: 'transparent', optionSelectedBg: c.secondaryContainer, optionSelectedColor: c.onSecondaryContainer },
+      Checkbox: { borderRadiusSM: 2, colorPrimary: c.primary, colorPrimaryHover: c.primary, colorWhite: c.onPrimary },
+      Switch: { colorPrimary: c.primary, colorPrimaryHover: c.primary },
+      Tabs: { inkBarColor: c.primary, itemSelectedColor: c.primary, itemHoverColor: c.onSurface, itemActiveColor: c.primary, itemColor: c.onSurfaceVariant },
+      Modal: { borderRadiusLG: corner.extraLarge, contentBg: c.surfaceContainerHigh, headerBg: c.surfaceContainerHigh, footerBg: c.surfaceContainerHigh, titleFontSize: 22 },
+      Drawer: { colorBgElevated: c.surfaceContainerLow },
+      Dropdown: { borderRadiusLG: corner.extraSmall },
+      Popover: { borderRadiusLG: corner.medium },
+      Tooltip: { colorBgSpotlight: c.inverseSurface, colorTextLightSolid: c.inverseOnSurface },
+      Alert: { borderRadiusLG: corner.medium },
+      Notification: { borderRadiusLG: corner.medium, colorBgElevated: c.surfaceContainerHigh },
+      Progress: { defaultColor: c.primary, remainingColor: c.surfaceContainerHighest },
+    },
+  };
+}
+
+export const themes: Record<string, ThemeConfig> = { light: config('light'), dark: config('dark') };
 
 type Tokens = ReturnType<typeof antd.useToken>['token'];
 
-/** Publishes the active theme as CSS variables on <html>, so plain CSS (and everything in a portal) can use it. */
+/** Publishes the active scheme as CSS variables on <html>, so plain CSS (and everything in a portal) can use it. */
 export function publishVariables(name: string, token: Tokens): void {
-  const light = name === 'light';
-  const extra = semantic[light ? 'light' : 'dark'];
+  const dark = name === 'dark';
+  const c = schemes[dark ? 'dark' : 'light'];
   const values: Record<string, string> = {
-    '--dlp-bg': token.colorBgLayout,
-    '--dlp-surface': token.colorBgContainer,
-    '--dlp-surface-2': token.colorFillQuaternary,
-    '--dlp-surface-3': token.colorFillTertiary,
-    '--dlp-elevated': token.colorBgElevated,
-    '--dlp-border': token.colorBorder,
-    '--dlp-border-soft': token.colorBorderSecondary,
-    '--dlp-text': token.colorText,
-    '--dlp-text-2': token.colorTextSecondary,
-    '--dlp-text-3': token.colorTextTertiary,
-    '--dlp-primary': light ? token.colorPrimary : site.gold,
-    '--dlp-primary-text': light ? token.colorPrimaryText : site.goldLight,
-    '--dlp-primary-soft': token.colorPrimaryBg,
-    '--dlp-primary-soft-hover': token.colorPrimaryBgHover,
-    '--dlp-danger': token.colorError,
-    '--dlp-danger-soft': token.colorErrorBg,
-    '--dlp-warning': token.colorWarning,
-    '--dlp-success': token.colorSuccess,
-    '--dlp-success-soft': token.colorSuccessBg,
-    '--dlp-severe': extra.severe,
-    '--dlp-info': extra.info,
-    // The accent of the site: gold, and the navy that is written on it.
-    '--dlp-accent': site.gold,
-    '--dlp-accent-strong': site.goldDark,
-    '--dlp-on-accent': site.navyDark,
-    '--dlp-sidebar': extra.sidebar,
-    '--dlp-sidebar-text': extra.sidebarText,
-    '--dlp-sidebar-muted': extra.sidebarMuted,
-    '--dlp-sidebar-active': 'rgba(232, 160, 32, 0.13)',
-    // The first screen of the site, for the sign-in page: the same in both themes.
-    '--dlp-hero': site.night,
-    '--dlp-hero-light': site.blue,
-    '--dlp-grid': extra.grid,
-    '--dlp-glow': extra.glow,
-    '--dlp-radius': token.borderRadius + 'px',
-    '--dlp-radius-lg': token.borderRadiusLG + 'px',
+    // The canvas and what lies on it.
+    '--dlp-bg': c.surfaceContainer,
+    '--dlp-surface': c.surface,
+    '--dlp-surface-low': c.surfaceContainerLow,
+    '--dlp-surface-2': c.surfaceContainer,
+    '--dlp-surface-3': c.surfaceContainerHigh,
+    '--dlp-surface-4': c.surfaceContainerHighest,
+    '--dlp-elevated': c.surfaceContainerHigh,
+    '--dlp-border': c.outline,
+    '--dlp-border-soft': c.outlineVariant,
+    '--dlp-text': c.onSurface,
+    '--dlp-text-2': c.onSurfaceVariant,
+    '--dlp-text-3': c.outline,
+    '--dlp-primary': c.primary,
+    '--dlp-on-primary': c.onPrimary,
+    '--dlp-primary-text': c.primary,
+    '--dlp-primary-soft': c.primaryContainer,
+    '--dlp-on-primary-soft': c.onPrimaryContainer,
+    '--dlp-primary-soft-hover': over(c.primary, 24),
+    '--dlp-selected': c.secondaryContainer,
+    '--dlp-on-selected': c.onSecondaryContainer,
+    '--dlp-danger': c.error,
+    '--dlp-on-danger': c.onError,
+    '--dlp-danger-soft': c.errorContainer,
+    '--dlp-warning': c.warning,
+    '--dlp-success': c.tertiary,
+    '--dlp-success-soft': c.tertiaryContainer,
+    '--dlp-severe': c.severe,
+    '--dlp-info': c.note,
+    // State layers: what lies under the pointer, and what is pressed.
+    '--dlp-hover': over(c.onSurface, 8),
+    '--dlp-pressed': over(c.onSurface, 12),
+    // The navigation is a part of the canvas, as the drawer of Google's own pages.
+    '--dlp-sidebar': c.surfaceContainer,
+    '--dlp-sidebar-text': c.onSurfaceVariant,
+    '--dlp-glow': over(c.primary, 30),
+    '--dlp-radius-xs': corner.extraSmall + 'px',
+    '--dlp-radius': corner.small + 'px',
+    '--dlp-radius-md': corner.medium + 'px',
+    '--dlp-radius-lg': corner.large + 'px',
+    '--dlp-radius-xl': corner.extraLarge + 'px',
     '--dlp-font': token.fontFamily,
-    '--dlp-heading': heading,
-    '--dlp-mono': "'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace",
-    '--dlp-shadow': token.boxShadowSecondary,
+    '--dlp-mono': "'Roboto Mono', 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace",
+    '--dlp-shadow': dark ? '0 1px 3px rgba(0, 0, 0, 0.5), 0 4px 8px 3px rgba(0, 0, 0, 0.3)' : '0 1px 2px rgba(0, 0, 0, 0.18), 0 2px 6px 2px rgba(0, 0, 0, 0.1)',
+    // The sign-in page: the pastel shapes of the first screen of m3.material.io.
+    '--dlp-hero': c.primaryContainer,
+    '--dlp-on-hero': c.onPrimaryContainer,
+    '--dlp-hero-2': c.tertiaryContainer,
+    '--dlp-hero-3': c.secondaryContainer,
   };
   const root = document.documentElement;
   for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);
-  root.dataset.theme = light ? 'light' : 'dark';
+  root.dataset.theme = dark ? 'dark' : 'light';
   root.style.colorScheme = root.dataset.theme;
+  // The bar of a phone's browser takes the colour of the canvas.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.surfaceContainer);
 }
 
 /** Chart colours follow the theme through the CSS variables; severity keeps its fixed hues. */
