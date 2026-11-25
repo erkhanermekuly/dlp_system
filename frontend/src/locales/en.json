@@ -2674,6 +2674,7 @@
  "Формат не поддерживается": "Format not supported",
  "Формат: json, csv или pdf": "Format: json, csv or pdf",
  "Формировать акт при каждом новом инциденте и отправлять его на почту": "Make an act for every new incident and mail it",
+ "Фото или скан не прочитан": "A photo or a scan was not read",
  "Фрагмент эталонного документа": "Reference document fragment",
  "Фрагментов": "Fragments",
  "Хеш файла": "File hash",

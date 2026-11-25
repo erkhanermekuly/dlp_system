@@ -139,8 +139,49 @@ func joinDigitGroups(text string) string {
 	}
 }
 
-// read gives the text of one picture, line by line; "" when there is none or no reader could read it.
-func (o *ocrEngine) read(picture []byte, budget time.Duration) string {
+// A reader now and then takes a digit for a sign that looks like it: «41111111111111]]», «9005153000I8». A number
+// that is all digits but for a few such signs is given once more with the digits put back, on a line of its own, so
+// that the detectors find the number however the reader misread it. A word, a code with other letters (an IBAN) and
+// a short number stay as they are.
+var lookAlikes = map[rune]rune{']': '1', '[': '1', '|': '1', 'l': '1', 'I': '1', '!': '1', 'i': '1', 'і': '1', 'І': '1',
+	'O': '0', 'o': '0', 'О': '0', 'о': '0', 'З': '3', 'з': '3', 'S': '5', 's': '5', 'б': '6', 'B': '8', 'В': '8', 'Z': '2', 'z': '2', 'g': '9', 'q': '9'}
+
+func mendDigits(text string) string {
+	var mended []string
+	for _, word := range strings.Fields(text) {
+		word = strings.Trim(word, ".,;:")
+		digits, alike, other := 0, 0, false
+		for _, sign := range word {
+			switch _, like := lookAlikes[sign]; {
+			case sign >= '0' && sign <= '9':
+				digits++
+			case like:
+				alike++
+			default:
+				other = true
+			}
+		}
+		// At least eight digits, and at most one sign in four is a look-alike.
+		if other || digits < 8 || alike == 0 || alike*3 > digits {
+			continue
+		}
+		mended = append(mended, strings.Map(func(sign rune) rune {
+			if digit, like := lookAlikes[sign]; like {
+				return digit
+			}
+			return sign
+		}, word))
+	}
+	if len(mended) == 0 {
+		return text
+	}
+	return text + "\n" + strings.Join(mended, "\n")
+}
+
+// read gives the text of one picture, line by line, and whether the picture was read at all: a picture without
+// text is read and gives ""; one that no reader could open (a format it does not know, a damaged file) or finish in
+// time is not read.
+func (o *ocrEngine) read(picture []byte, budget time.Duration) (string, bool) {
 	switch {
 	case o.extra == "":
 		return o.readTesseract(picture, budget)
@@ -148,13 +189,21 @@ func (o *ocrEngine) read(picture []byte, budget time.Duration) string {
 		return o.readExtra(picture, budget)
 	}
 	// Both readers work at once: together they take the time of the slower one, not the sum.
-	second := make(chan string, 1)
-	go func() { second <- o.readExtra(picture, budget) }()
-	first := o.readTesseract(picture, budget)
-	return mergeReadings(first, <-second)
+	type reading struct {
+		text string
+		read bool
+	}
+	second := make(chan reading, 1)
+	go func() {
+		text, read := o.readExtra(picture, budget)
+		second <- reading{text, read}
+	}()
+	first, read := o.readTesseract(picture, budget)
+	other := <-second
+	return mergeReadings(first, other.text), read || other.read
 }
 
-func (o *ocrEngine) readTesseract(picture []byte, budget time.Duration) string {
+func (o *ocrEngine) readTesseract(picture []byte, budget time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), min(budget, 8*time.Second))
 	defer cancel()
 	command := exec.CommandContext(ctx, o.program, "stdin", "stdout", "-l", o.languages, "--psm", "3")
@@ -162,14 +211,14 @@ func (o *ocrEngine) readTesseract(picture []byte, budget time.Duration) string {
 	command.Env = ocrEnvironment()
 	output, err := command.Output()
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return joinDigitGroups(strings.TrimSpace(string(output)))
+	return mendDigits(joinDigitGroups(strings.TrimSpace(string(output)))), true
 }
 
 // readExtra runs the second reader: «<program> --ocr-image», the picture on its input, the text in UTF-8 on its
-// output, exit code 0.
-func (o *ocrEngine) readExtra(picture []byte, budget time.Duration) string {
+// output, exit code 0; another exit code says that the reader could not open the picture.
+func (o *ocrEngine) readExtra(picture []byte, budget time.Duration) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), min(budget, 8*time.Second))
 	defer cancel()
 	command := exec.CommandContext(ctx, o.extra, "--ocr-image")
@@ -177,10 +226,10 @@ func (o *ocrEngine) readExtra(picture []byte, budget time.Duration) string {
 	command.Env = extraEnvironment()
 	output, err := command.Output()
 	if err != nil {
-		return ""
+		return "", false
 	}
 	text := strings.ReplaceAll(strings.ToValidUTF8(string(output), ""), "\r\n", "\n")
-	return joinDigitGroups(strings.TrimSpace(text))
+	return mendDigits(joinDigitGroups(strings.TrimSpace(text))), true
 }
 
 // mergeReadings joins what the two readers read of one picture: the text of Tesseract, then those lines of the

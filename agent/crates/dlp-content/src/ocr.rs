@@ -106,14 +106,16 @@ pub fn windows_language() -> String {
     imp::engine().and_then(|engine| imp::language(engine).ok()).unwrap_or_default()
 }
 
-/// The text of one picture, line by line; "" when there is none, when the picture cannot be decoded (not a
-/// picture after all, a format without a decoder here, a damaged file) or when Windows cannot read text.
+/// The text of one picture, line by line — "" for a picture without text. `None` when the picture was not read: it
+/// cannot be decoded (not a picture after all, a format without a decoder here, a damaged file) or Windows cannot
+/// read text. The two are told apart because a picture nobody could read was not looked at, and a file with one is
+/// not passed as inspected.
 #[cfg(windows)]
-pub fn read_with_windows(picture: &[u8]) -> String {
+pub fn read_with_windows(picture: &[u8]) -> Option<String> {
     if picture.is_empty() {
-        return String::new();
+        return None;
     }
-    imp::engine().and_then(|engine| imp::read(engine, picture).ok()).unwrap_or_default()
+    imp::engine().and_then(|engine| imp::read(engine, picture).ok())
 }
 
 // Stage 2 (Linux, macOS) has no reader built into the system: Tesseract alone reads there.
@@ -128,21 +130,26 @@ pub fn windows_language() -> String {
 }
 
 #[cfg(not(windows))]
-pub fn read_with_windows(_picture: &[u8]) -> String {
-    String::new()
+pub fn read_with_windows(_picture: &[u8]) -> Option<String> {
+    None
 }
 
+/// The exit code of «--ocr-image» for a picture that was not read (see [`read_with_windows`]).
+pub const EXIT_NOT_READ: i32 = 3;
+
 /// The mode «--ocr-image» of the agent, run by the content module: a picture on the standard input, its text in
-/// UTF-8 on the standard output. The exit code is 0 when the answer was written — an empty answer for a picture
-/// without text or one that cannot be read — and 1 when it could not be written.
+/// UTF-8 on the standard output. The exit code is 0 when the picture was read and the answer written — an empty
+/// answer for a picture without text; [`EXIT_NOT_READ`] when the picture could not be read; 1 when the answer
+/// could not be written.
 pub fn serve_stdin() -> i32 {
     let mut picture = Vec::new();
     // The content module never hands over more than the largest document it reads itself.
     let read = io::stdin().lock().take(MAX_DOCUMENT_BYTES + 1).read_to_end(&mut picture);
     let text = match read {
         Ok(_) if picture.len() as u64 <= MAX_DOCUMENT_BYTES => read_with_windows(&picture),
-        _ => String::new(),
+        _ => None,
     };
+    let Some(text) = text else { return EXIT_NOT_READ };
     let mut output = io::stdout().lock();
     match output.write_all(text.as_bytes()).and_then(|()| output.flush()) {
         Ok(()) => 0,
@@ -174,15 +181,16 @@ mod tests {
         }
         assert!(!windows_language().is_empty());
         let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../server/internal/inspect/testdata/kazakh-id.jpg");
-        let text = read_with_windows(&std::fs::read(sample).unwrap());
+        let text = read_with_windows(&std::fs::read(sample).unwrap()).expect("the sample is read");
         println!("read by Windows ({}): {text:?}", windows_language());
         // Made-up numbers of the sample; Windows has no Kazakh, so only what does not depend on its letters is asked.
         assert!(text.contains("900515300018"), "{text:?}");
         assert!(text.contains("012345678"), "{text:?}");
         // The reader can be asked from any thread, any number of times.
+        // What is no picture is not read — which is not the same as a picture without text.
         let again = std::thread::spawn(|| read_with_windows(b"\xff\xd8\xff not a picture after all")).join().unwrap();
-        assert_eq!(again, "");
-        assert_eq!(read_with_windows(b""), "");
-        assert_eq!(read_with_windows(b"plain text"), "");
+        assert_eq!(again, None);
+        assert_eq!(read_with_windows(b""), None);
+        assert_eq!(read_with_windows(b"plain text"), None);
     }
 }

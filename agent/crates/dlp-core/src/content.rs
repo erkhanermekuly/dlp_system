@@ -26,16 +26,22 @@ pub const MAX_DOCUMENT_BYTES: u64 = 25 << 20;
 /// How many times each classifier was found («kz_iin» → 2), each value once.
 pub type Counts = BTreeMap<String, i64>;
 
-/// An ИИН by its shape (decision of the owner of 16.11.2026, after a letter with an ИИН whose last digit was changed
-/// went out): twelve digits with a date of birth (YYMMDD) and the digit of century and sex 0–6 count as an ИИН in what
-/// a person sends — a letter, a message, a text for an AI service, a file to a site — whatever their control digit:
-/// the control digit is computed from the other eleven, so a changed one hides nothing. The same rule as the mail
-/// server (server/internal/mailgate/shape.go, deploy/mail/rspamd/dlp.lua). A БИН never has this shape: its fifth and
-/// sixth digits (40–63) are no day of a month.
+/// An ИИН by its shape: twelve digits with a date of birth (YYMMDD) and the digit of century and sex 0–6 count as an
+/// ИИН whatever their control digit. Decisions of the owner: 16.11.2026 for what a person sends, after a letter with
+/// an ИИН whose last digit was changed went out; 25.11.2026 for every file and every picture («любой файл с ИИН, любое
+/// фото с ИИН не должен пройти»). The control digit is computed from the other eleven, so a changed one hides
+/// nothing; and a reader of pictures now and then takes one digit for another, which must not let a photo of an
+/// identity card through. The detectors count this way everywhere (`dlp-content`, and `IINsByShape` in
+/// server/internal/core/rules.go; deploy/mail/rspamd/dlp.lua for the mail server). A БИН never has this shape: its
+/// fifth and sixth digits (40–63) are no day of a month.
 ///
 /// The numbers of that shape in a text, each once: written together (060613555221) or as a whole number in groups
 /// split by single spaces or dashes (060613 555221, 0606-1355-5221). Only the whole grouped number counts, never a
 /// part of a longer one: the first twelve digits of a card number are no ИИН.
+///
+/// A number of eleven digits is looked at with a zero before it: the ИИН of everybody born in 2000–2009 begins with
+/// a zero, and a spreadsheet that takes the ИИН for a number drops it («60203550486»). A telephone number never
+/// fits: after the zero its third and fourth digits are no month.
 pub fn iins_by_shape(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
@@ -45,6 +51,7 @@ pub fn iins_by_shape(text: &str) -> Vec<String> {
     };
     let mut found: Vec<String> = Vec::new();
     let mut consider = |candidate: String| {
+        let candidate = if candidate.len() == 11 { format!("0{candidate}") } else { candidate };
         if candidate.len() == 12 && shaped(&candidate) && !found.contains(&candidate) {
             found.push(candidate);
         }
@@ -77,7 +84,7 @@ pub fn iins_by_shape(text: &str) -> Vec<String> {
             consider(group.clone());
         }
         let whole: String = groups.concat();
-        if groups.len() > 1 && whole.len() == 12 {
+        if groups.len() > 1 && (whole.len() == 12 || whole.len() == 11) {
             consider(whole);
         }
         at = next.max(at + 1);
@@ -100,7 +107,8 @@ pub struct Inspection {
     /// «inspected» or «not_inspected».
     pub status: String,
     /// Why the file was not read: «encrypted», «damaged», «unsupported_format», «size_limit», «timeout»,
-    /// «no_extractable_text», «ocr_unavailable», «access_denied», «unreadable», «parser_failed»…; empty when it was.
+    /// «no_extractable_text», «ocr_unavailable», «unread_picture» (a picture or a page of a scan nobody could read),
+    /// «access_denied», «unreadable», «parser_failed»…; empty when it was.
     pub reason: String,
     /// The kind of the file told by its bytes: «pdf», «docx», «zip», «picture», «text»…
     pub format: String,
@@ -189,6 +197,13 @@ mod shape_tests {
             ("Номер заказа 1234 5678 9012 3456", 0),
             ("060613555221 и снова 060613555221, и 060613555222", 2),
             ("111111111111", 0),
+            // Eleven digits: the ИИН of somebody born in 2000–2009 without the zero a spreadsheet dropped. The
+            // same ИИН written both ways is one; a telephone number and any other number are none.
+            ("ИИН 60203550486", 1),
+            ("60203550486 и 060203550486", 1),
+            ("6020 3550 486", 1),
+            ("Тел. 87011234567, 77011234567, 8 727 250 10 20", 0),
+            ("Номер заказа 12345678901", 0),
         ] {
             assert_eq!(iins_by_shape(text).len(), want, "{text}: {:?}", iins_by_shape(text));
         }

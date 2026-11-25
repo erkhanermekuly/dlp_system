@@ -171,6 +171,7 @@ export const unreadReasonLabel: Record<string, string> = {
   page_limit: tr("Слишком много страниц"),
   no_extractable_text: tr("Нет текста"),
   ocr_unavailable: tr("Нет распознавания текста на картинках"),
+  unread_picture: tr("Фото или скан не прочитан"),
   parser_failed: tr("Ошибка разбора"),
   empty_archive: tr("Пустой архив"),
   unreadable: tr("Файл не открылся"),

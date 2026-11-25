@@ -18,6 +18,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -46,6 +47,8 @@ type Result struct {
 	UnreadEncrypted int      `json:"unread_encrypted,omitempty"`
 	UnreadDamaged   int      `json:"unread_damaged,omitempty"`
 	UnreadLimit     int      `json:"unread_limit,omitempty"`
+	// UnreadPictures: pictures of the file no reader could read, or left unread when the time ran out.
+	UnreadPictures int `json:"unread_pictures,omitempty"`
 	Limit           string   `json:"limit,omitempty"`
 }
 
@@ -57,9 +60,11 @@ const (
 	// An archive in an archive: a .tar.gz is two levels, a ZIP inside it a third.
 	maxDepth       = 5
 	maxText        = 400000
-	maxPictures    = 10
-	picturesPerDoc = 5
-	smallPicture   = 30 << 10
+	// The most pictures (pages of scans among them) read in one file; the time allowed usually ends first.
+	maxPictures = 100
+	// How many pictures of one document are with the readers at once: every reader is a process of its own, so a
+	// scan of many pages is read in a third of the time.
+	pictureReaders = 3
 )
 
 // Limits are the times a reader gives itself. Whoever runs the reader stops it by force some time later, and then
@@ -87,7 +92,9 @@ type reader struct {
 	textRunes                                                          int
 	keys                                                               []string
 	documents, encrypted, damaged, unsupported, skipped, members int
-	pictures                                                           int
+	// pictures: how many were given to the readers; unreadPictures: how many were not read — no reader could open
+	// them, their compression is not unpacked here, or the time or the number allowed ran out before them.
+	pictures, unreadPictures int
 	unpacked                                                           int64
 	limit                                                              string
 	ocr, ocrMissing                                                    bool
@@ -200,12 +207,11 @@ func (r *reader) read(data []byte, kind string, depth int, cut bool) {
 			r.ocrMissing = true
 			return
 		}
-		if text := r.readPicture(data); text != "" {
-			r.addText(text)
-			r.documents++
-		} else {
-			r.unsupported++
-		}
+		// A picture without text is a document read through: nothing was found on it.
+		r.addText(r.readPicture(data))
+		r.documents++
+	case "ms_office_97":
+		r.readLegacyOffice(data)
 	case "ms_office_encrypted":
 		r.encrypted++
 	default:
@@ -217,22 +223,67 @@ func (r *reader) read(data []byte, kind string, depth int, cut bool) {
 	}
 }
 
-// readPicture reads text on one picture within the number and the time allowed.
+// readPicture reads the text of one picture, every page of it (a scanner stores several pages in one TIFF). A page
+// that was not read — no reader could open it, or the time or the number allowed ran out before it — is counted: a
+// file with such a page was not inspected in full («unread_picture»).
 func (r *reader) readPicture(picture []byte) string {
-	if r.engine == nil || r.pictures >= maxPictures {
+	if r.engine == nil {
+		r.ocrMissing = true
 		return ""
 	}
-	left := r.limits.ReadingTime - time.Since(r.started)
-	if left <= time.Second {
-		r.skip("time_limit")
+	return r.readPages(pagesOf(picture))
+}
+
+// readPages gives pictures to the readers, a few at a time, within the number and the time allowed, and joins their
+// texts in the order of the pictures. Each picture is made ready when its turn comes. Every picture that was not
+// read is counted.
+func (r *reader) readPages(pages []page) string {
+	if len(pages) == 0 {
 		return ""
 	}
-	r.pictures++
-	text := r.engine.read(picture, left)
-	if text != "" {
-		r.ocr = true
+	if r.engine == nil {
+		r.ocrMissing = true
+		return ""
 	}
-	return text
+	type reading struct {
+		text string
+		read bool
+	}
+	readings := make([]reading, len(pages))
+	free := make(chan struct{}, pictureReaders)
+	var busy sync.WaitGroup
+	for i, page := range pages {
+		free <- struct{}{}
+		left := r.limits.ReadingTime - time.Since(r.started)
+		if r.pictures >= maxPictures || left <= time.Second {
+			<-free
+			break
+		}
+		r.pictures++
+		busy.Add(1)
+		go func() {
+			defer busy.Done()
+			defer func() { <-free }()
+			// A decoder that breaks on a hostile picture leaves it unread and takes nothing else with it.
+			defer func() { _ = recover() }()
+			if picture := page(); picture != nil {
+				text, read := r.engine.read(picture, left)
+				readings[i] = reading{text, read}
+			}
+		}()
+	}
+	busy.Wait()
+	var texts []string
+	for _, reading := range readings {
+		switch {
+		case !reading.read:
+			r.unreadPictures++
+		case reading.text != "":
+			r.ocr = true
+			texts = append(texts, reading.text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 func (r *reader) result() Result {
@@ -247,10 +298,13 @@ func (r *reader) result() Result {
 		out.Status, out.Reason = "not_inspected", "damaged"
 	case r.skipped > 0:
 		out.Status, out.Reason = "not_inspected", r.limit
-	case r.documents > 0 && r.text.Len() > 0:
-		out.Status = "inspected"
+	// A picture that was not read: whatever else the file holds, it was not looked at in full.
+	case r.unreadPictures > 0:
+		out.Status, out.Reason = "not_inspected", "unread_picture"
 	case r.ocrMissing:
 		out.Status, out.Reason = "not_inspected", "ocr_unavailable"
+	case r.documents > 0 && r.text.Len() > 0:
+		out.Status = "inspected"
 	case r.documents > 0:
 		out.Status, out.Reason = "not_inspected", "no_extractable_text"
 	case isArchive(r.format) && r.members == 0:
@@ -264,9 +318,10 @@ func (r *reader) result() Result {
 	if isArchive(r.format) {
 		out.Documents, out.Members = r.documents, r.members
 	}
-	if r.encrypted > 0 || r.damaged > 0 || r.skipped > 0 {
+	if r.encrypted > 0 || r.damaged > 0 || r.skipped > 0 || r.unreadPictures > 0 {
 		out.Partial = true
 		out.UnreadEncrypted, out.UnreadDamaged, out.UnreadLimit, out.Limit = r.encrypted, r.damaged, r.skipped, r.limit
+		out.UnreadPictures = r.unreadPictures
 	}
 	return out
 }
@@ -315,6 +370,9 @@ func Describe(result Result, details core.M) {
 	if result.Partial {
 		details["partial"] = true
 		details["unread_encrypted"], details["unread_damaged"], details["unread_limit"] = result.UnreadEncrypted, result.UnreadDamaged, result.UnreadLimit
+		if result.UnreadPictures > 0 {
+			details["unread_pictures"] = result.UnreadPictures
+		}
 		if result.Limit != "" {
 			details["limit"] = result.Limit
 		}

@@ -65,31 +65,47 @@ static DETECTORS: LazyLock<Detectors> = LazyLock::new(|| Detectors {
     // Around the sign of an assignment any space of Unicode may stand, and the value ends at one.
     secret: expression(&unicode_space(r"(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}")),
     // Dictionaries of the markers, in Russian, Kazakh and English (CI-03): each is an expression over the
-    // lower-cased text, so that the inflected forms of a word are found too.
+    // lower-cased text, so that the inflected forms of a word are found too. Between the words of a marker any
+    // space may stand, a line break among them: on a photo read by OCR the words fall on different lines.
+    // Medical data are told by the documents that carry them (a card, a certificate, a diagnosis, a sick leave,
+    // a policy of medical insurance), not by the words of bookkeeping.
     dictionaries: [
         (
             "student_records",
-            expression(concat!(
-                r"список\S* студент|экзаменационн\S* ведомост|ведомост\S* успеваемост|зач[её]тн\S* книжк|журнал\S* успеваемост|транскрипт|",
-                r"студенттер тізім|емтихан ведомос|бағалау ведомос|сынақ кітапша|",
-                r"student roster|grade ?book|grade report|transcript of records",
-            )),
+            expression(&unicode_space(concat!(
+                r"список\S*\s+студент|экзаменационн\S*\s+ведомост|ведомост\S*\s+успеваемост|зач[её]тн\S*\s+книжк|журнал\S*\s+успеваемост|транскрипт|",
+                r"студенттер\s+тізім|емтихан\s+ведомос|бағалау\s+ведомос|сынақ\s+кітапша|",
+                r"student\s+roster|grade\s?book|grade\s+report|transcript\s+of\s+records",
+            ))),
         ),
         (
             "confidential_marker",
-            expression(concat!(
-                r"конфиденциальн|коммерческ\S* тайн|для служебного пользования|не для распространения|",
-                r"құпия|қызметтік пайдалану үшін|таратуға жатпайды|",
-                r"confidential|internal use only|not for distribution|do not distribute",
-            )),
+            expression(&unicode_space(concat!(
+                r"конфиденциальн|коммерческ\S*\s+тайн|для\s+служебного\s+пользования|не\s+для\s+распространения|",
+                r"құпия|қызметтік\s+пайдалану\s+үшін|таратуға\s+жатпайды|",
+                r"confidential|internal\s+use\s+only|not\s+for\s+distribution|do\s+not\s+distribute",
+            ))),
         ),
         (
             "personal_data_marker",
-            expression(concat!(r"персональн\S* данн|", r"дербес деректер|жеке деректер|", r"personal data|personally identifiable|personal information")),
+            expression(&unicode_space(concat!(
+                r"персональн\S*\s+данн|",
+                r"дербес\s+деректер|жеке\s+деректер|",
+                r"personal\s+data|personally\s+identifiable|personal\s+information",
+            ))),
         ),
         (
             "medical_data",
-            expression(concat!(r"медицинск\S* карт|врачебн\S* тайн|диагноз|", r"медициналық карта|дәрігерлік құпия|диагнозы|", r"medical record|diagnosis|health record")),
+            expression(&unicode_space(concat!(
+                r"медицинск\S*\s+карт|врачебн\S*\s+тайн|диагноз|",
+                r"медицинск\S*\s+справк|медицинск\S*\s+заключени|истори\S*\s+болезн|амбулаторн\S*\s+карт|эпикриз|анамнез|",
+                r"лист\S*\s+(?:временной\s+)?нетрудоспособност|больничн\S*\s+лист|справк\S*\s+об\s+инвалидности|групп\S*\s+инвалидности|075/[уy]|086/[уy]|",
+                r"медицинск\S*\s+страховк|медицинск\S*\s+полис|страхов\S*\s+медицинск\S*\s+полис|полис\S*\s+(?:\S+\s+){0,3}медицинск\S*\s+страхован|",
+                r"медициналық\s+карта|дәрігерлік\s+құпия|диагнозы|",
+                r"медициналық\s+анықтама|медициналық\s+қорытынды|ауру\s+тарихы|еңбекке\s+жарамсыздық\s+парағ|мүгедектік\s+тобы|медициналық\s+сақтандыру\s+полис|",
+                r"medical\s+record|diagnosis|health\s+record|",
+                r"medical\s+certificate|medical\s+history|sick\s+leave|discharge\s+summary|health\s+insurance|medical\s+insurance",
+            ))),
         ),
     ],
 });
@@ -124,7 +140,11 @@ impl Tally {
         let text = head(text, MAX_TEXT_PER_DOCUMENT);
         let detectors = &*DETECTORS;
 
-        // Runs of exactly 12 digits: an IIN, or else a BIN.
+        // An ИИН is counted by its shape, in every text: a file, a picture read by OCR, a letter.
+        for candidate in dlp_core::content::iins_by_shape(text) {
+            self.value("kz_iin", candidate);
+        }
+        // Runs of exactly 12 digits that are a БИН (it never has the shape of an ИИН).
         let bytes = text.as_bytes();
         let mut at = 0;
         while at < bytes.len() {
@@ -136,13 +156,8 @@ impl Tally {
             while at < bytes.len() && bytes[at].is_ascii_digit() {
                 at += 1;
             }
-            if at - start == 12 {
-                let candidate = &text[start..at];
-                if valid_iin(candidate) {
-                    self.value("kz_iin", candidate.to_string());
-                } else if valid_bin(candidate) {
-                    self.value("kz_bin", candidate.to_string());
-                }
+            if at - start == 12 && valid_bin(&text[start..at]) {
+                self.value("kz_bin", text[start..at].to_string());
             }
         }
 

@@ -1,19 +1,23 @@
-//! A picture of a screen made ready to be sent (WT-03): one wider than 1920 points is reduced to 1920; the JPEG
-//! quality is 60 and is lowered only for a picture that would otherwise be larger than the server accepts.
-//! Nothing here touches the screen itself: the pixels come from [`crate::screen`].
+//! A picture of a screen made ready to be sent (WT-03), in 480p: the recordings are kept for months, so a picture is
+//! as light as it can be and still show what the person does (decision of the owner of 25.11.2026: «видео должны
+//! весить как можно меньше, качество 480»). The screen is reduced until its shorter side is at most 480 points and
+//! its longer side at most 854; the JPEG quality is lowered further only for a picture that would otherwise be
+//! larger than the server accepts. Small print is not readable at this size: the program and the title of the
+//! window in front travel beside every picture. Nothing here touches the screen itself: the pixels come from
+//! [`crate::screen`].
 
 use jpeg_encoder::{ColorType, Encoder};
 
-/// The widest picture kept; a wider screen is reduced to this.
-pub const MAX_WIDTH: i32 = 1920;
+/// The frame a picture is kept within: 480p. A screen that stands upright keeps its 480 points across.
+pub const SHORT_SIDE: i32 = 480;
+pub const LONG_SIDE: i32 = 854;
 /// The largest picture the server accepts.
 pub const MAX_FRAME_BYTES: usize = 1536 * 1024;
 /// The quality of a recorded frame, and those tried after it when the picture is too large.
-pub const QUALITIES: [u8; 3] = [60, 40, 25];
+pub const QUALITIES: [u8; 3] = [45, 32, 22];
 /// A live picture is encoded a little coarser than a recorded frame, so that two pictures a second stay light
 /// for the computer and the network.
-pub const LIVE_QUALITIES: [u8; 3] = [50, 35, 20];
-pub const LIVE_WIDTH: i32 = 1920;
+pub const LIVE_QUALITIES: [u8; 3] = [40, 30, 20];
 
 /// One monitor of one capture, ready to be sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,13 +37,18 @@ pub struct Pixels {
     pub bgra: Vec<u8>,
 }
 
-/// The size a picture is kept in: its own, or reduced in proportion to the widest one kept.
-pub fn fit(width: i32, height: i32, max_width: i32) -> (i32, i32) {
-    if width <= max_width {
-        (width, height)
-    } else {
-        (max_width, ((f64::from(height) * f64::from(max_width) / f64::from(width)).round_ties_even() as i32).max(1))
+/// The size a picture is kept in: its own when it lies within the frame, or reduced in proportion until it does.
+pub fn fit(width: i32, height: i32) -> (i32, i32) {
+    let (long, short) = (width.max(height), width.min(height));
+    if long <= 0 || short <= 0 {
+        return (width, height);
     }
+    let share = (f64::from(LONG_SIDE) / f64::from(long)).min(f64::from(SHORT_SIDE) / f64::from(short));
+    if share >= 1.0 {
+        return (width, height);
+    }
+    let reduced = |side: i32| ((f64::from(side) * share).round_ties_even() as i32).max(1);
+    (reduced(width), reduced(height))
 }
 
 /// Fixed-point weights add up to this.
@@ -105,20 +114,22 @@ fn reduce(screen: &Pixels, width: usize, height: usize) -> Vec<u8> {
 
 /// Reduces and encodes one picture: its size and the JPEG. `None` when even the lowest quality does not fit the
 /// size the server accepts, or the pixels are not those of a picture.
-pub fn to_jpeg(screen: &Pixels, max_width: i32, qualities: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
-    within(screen, max_width, qualities, MAX_FRAME_BYTES)
+pub fn to_jpeg(screen: &Pixels, qualities: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
+    within(screen, qualities, MAX_FRAME_BYTES)
 }
 
-fn within(screen: &Pixels, max_width: i32, qualities: &[u8], limit: usize) -> Option<(i32, i32, Vec<u8>)> {
+fn within(screen: &Pixels, qualities: &[u8], limit: usize) -> Option<(i32, i32, Vec<u8>)> {
     if screen.width == 0 || screen.height == 0 || screen.bgra.len() != screen.width * screen.height * 4 {
         return None;
     }
-    let (width, height) = fit(i32::try_from(screen.width).ok()?, i32::try_from(screen.height).ok()?, max_width);
+    let (width, height) = fit(i32::try_from(screen.width).ok()?, i32::try_from(screen.height).ok()?);
     let (encoded_width, encoded_height) = (u16::try_from(width).ok()?, u16::try_from(height).ok()?);
-    let reduced = (width as usize != screen.width).then(|| reduce(screen, width as usize, height as usize));
+    let reduced = ((width as usize, height as usize) != (screen.width, screen.height)).then(|| reduce(screen, width as usize, height as usize));
     for quality in qualities {
         let mut jpeg = Vec::new();
-        let encoder = Encoder::new(&mut jpeg, *quality);
+        let mut encoder = Encoder::new(&mut jpeg, *quality);
+        // Tables made for this very picture: a few percent lighter for a little more work on a small picture.
+        encoder.set_optimized_huffman_tables(true);
         let encoded = match &reduced {
             Some(pixels) => encoder.encode(pixels, encoded_width, encoded_height, ColorType::Bgr),
             None => encoder.encode(&screen.bgra, encoded_width, encoded_height, ColorType::Bgra),
@@ -166,28 +177,40 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_picture_wider_than_1920_points_is_reduced_in_proportion() {
-        assert_eq!(fit(1920, 1080, MAX_WIDTH), (1920, 1080));
-        assert_eq!(fit(1280, 1024, MAX_WIDTH), (1280, 1024));
-        assert_eq!(fit(3840, 2160, MAX_WIDTH), (1920, 1080));
-        assert_eq!(fit(3440, 1440, MAX_WIDTH), (1920, 804));
-        assert_eq!(fit(30000, 2, MAX_WIDTH), (1920, 1));
+    fn a_screen_is_reduced_in_proportion_to_480p() {
+        assert_eq!(fit(1920, 1080), (853, 480));
+        assert_eq!(fit(3840, 2160), (853, 480));
+        assert_eq!(fit(1366, 768), (854, 480));
+        assert_eq!(fit(1280, 1024), (600, 480));
+        assert_eq!(fit(1920, 1200), (768, 480));
+        // A very wide screen is held by its width, an upright one keeps 480 points across.
+        assert_eq!(fit(3440, 1440), (854, 357));
+        assert_eq!(fit(1080, 1920), (480, 853));
+        assert_eq!(fit(30000, 2), (854, 1));
+        // What lies within the frame stays as it is.
+        assert_eq!(fit(854, 480), (854, 480));
+        assert_eq!(fit(640, 480), (640, 480));
+        assert_eq!(fit(480, 800), (480, 800));
     }
 
     #[test]
-    fn a_wide_screen_becomes_a_jpeg_of_1920_points() {
+    fn a_screen_becomes_a_light_jpeg_of_480_points() {
         let wide = drawn(2560, 1440);
-        let (width, height, jpeg) = to_jpeg(&wide, MAX_WIDTH, &QUALITIES).unwrap();
-        assert_eq!((width, height), (1920, 1080));
+        let (width, height, jpeg) = to_jpeg(&wide, &QUALITIES).unwrap();
+        assert_eq!((width, height), (853, 480));
         assert!(is_jpeg(&jpeg) && jpeg.len() <= MAX_FRAME_BYTES);
-        assert_eq!(measure(&jpeg), Some((1920, 1080)));
+        assert_eq!(measure(&jpeg), Some((853, 480)));
+        // The same screen at its full size and at the quality of before is many times heavier.
+        let mut full = Vec::new();
+        Encoder::new(&mut full, 60).encode(&wide.bgra, 2560, 1440, ColorType::Bgra).unwrap();
+        assert!(jpeg.len() * 5 < full.len(), "{} against {}", jpeg.len(), full.len());
         // A screen that fits is encoded as it is, and the same screen gives the same bytes (WT-14 rests on it).
-        let small = drawn(1600, 900);
-        let (width, height, first) = to_jpeg(&small, MAX_WIDTH, &QUALITIES).unwrap();
-        assert_eq!((width, height, measure(&first)), (1600, 900, Some((1600, 900))));
-        assert_eq!(to_jpeg(&small, MAX_WIDTH, &QUALITIES).unwrap().2, first);
+        let small = drawn(800, 450);
+        let (width, height, first) = to_jpeg(&small, &QUALITIES).unwrap();
+        assert_eq!((width, height, measure(&first)), (800, 450, Some((800, 450))));
+        assert_eq!(to_jpeg(&small, &QUALITIES).unwrap().2, first);
         // A coarser encoding is smaller.
-        assert!(to_jpeg(&small, LIVE_WIDTH, &LIVE_QUALITIES).unwrap().2.len() < first.len());
+        assert!(to_jpeg(&small, &LIVE_QUALITIES).unwrap().2.len() < first.len());
     }
 
     #[test]
@@ -219,15 +242,15 @@ pub(crate) mod tests {
             })
             .collect();
         let noise = Pixels { width: 256, height: 256, bgra: noise };
-        let size = |quality: u8| within(&noise, MAX_WIDTH, &[quality], usize::MAX).unwrap().2.len();
-        let (fine, middle, coarse) = (size(60), size(40), size(25));
+        let size = |quality: u8| within(&noise, &[quality], usize::MAX).unwrap().2.len();
+        let (fine, middle, coarse) = (size(QUALITIES[0]), size(QUALITIES[1]), size(QUALITIES[2]));
         assert!(fine > middle && middle > coarse);
-        assert_eq!(within(&noise, MAX_WIDTH, &QUALITIES, fine).unwrap().2.len(), fine);
-        assert_eq!(within(&noise, MAX_WIDTH, &QUALITIES, fine - 1).unwrap().2.len(), middle);
-        assert_eq!(within(&noise, MAX_WIDTH, &QUALITIES, middle - 1).unwrap().2.len(), coarse);
-        assert_eq!(within(&noise, MAX_WIDTH, &QUALITIES, coarse - 1), None);
-        assert_eq!(to_jpeg(&noise, MAX_WIDTH, &QUALITIES).unwrap().2.len(), fine);
-        assert_eq!(to_jpeg(&Pixels { width: 0, height: 0, bgra: Vec::new() }, MAX_WIDTH, &QUALITIES), None);
-        assert_eq!(to_jpeg(&Pixels { width: 4, height: 4, bgra: vec![0; 7] }, MAX_WIDTH, &QUALITIES), None);
+        assert_eq!(within(&noise, &QUALITIES, fine).unwrap().2.len(), fine);
+        assert_eq!(within(&noise, &QUALITIES, fine - 1).unwrap().2.len(), middle);
+        assert_eq!(within(&noise, &QUALITIES, middle - 1).unwrap().2.len(), coarse);
+        assert_eq!(within(&noise, &QUALITIES, coarse - 1), None);
+        assert_eq!(to_jpeg(&noise, &QUALITIES).unwrap().2.len(), fine);
+        assert_eq!(to_jpeg(&Pixels { width: 0, height: 0, bgra: Vec::new() }, &QUALITIES), None);
+        assert_eq!(to_jpeg(&Pixels { width: 4, height: 4, bgra: vec![0; 7] }, &QUALITIES), None);
     }
 }

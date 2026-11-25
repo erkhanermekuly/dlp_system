@@ -20,22 +20,24 @@ from test_system import client, make_agent  # noqa: F401
 from test_system import audited
 
 KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "removable_credentials_block", "removable_eds_key_block",
-        "removable_id_document_block", "removable_confidential_block", "removable_encrypted_block", "removable_student_records_alert",
+        "removable_id_document_block", "removable_confidential_block",
+        # Medical data and medical insurance; photos and scans that could not be read (owner, 25.11.2026).
+        "removable_medical_block", "removable_encrypted_block", "removable_unread_picture_block", "removable_student_records_alert",
         "removable_write_audit",
         "web_iin_block", "web_iban_block", "web_card_block", "web_credentials_block", "web_eds_key_block", "web_id_document_block",
-        "web_confidential_block", "web_encrypted_block", "web_upload_audit",
+        "web_confidential_block", "web_medical_block", "web_encrypted_block", "web_unread_picture_block", "web_upload_audit",
         # Forbidden content everywhere, memos and invoices only inside the university (owner, 24.11.2026).
         "removable_adult_block", "web_adult_block", "removable_gambling_block", "web_gambling_block", "removable_ads_block", "web_ads_block",
         "removable_memo_block", "web_memo_block", "removable_invoice_block", "web_invoice_block",
         # Screenshots with personal data, cards and accounts, and the screenshot programs that send to the internet (owner, 24.11.2026).
         "screen_iin_block", "screen_id_document_block", "screen_card_block", "screen_iban_block", "screen_credentials_block",
-        "app_screenshot_tools_block",
+        "screen_medical_block", "app_screenshot_tools_block",
         "usb_untrusted_alert", "app_ai_audit"]
 # Offered, but not part of the set an installation starts with: made only on request, and as a draft.
 OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block", "app_ai_block",
             # The rules for the mail server (EM-01 … EM-03): they act once a mail server is connected.
             "mail_iin_block", "mail_id_document_block", "mail_iban_block", "mail_card_block", "mail_credentials_block", "mail_eds_key_block",
-            "mail_confidential_block", "mail_student_records_hold", "mail_encrypted_hold",
+            "mail_confidential_block", "mail_medical_block", "mail_student_records_hold", "mail_unread_picture_hold", "mail_encrypted_hold",
             "mail_adult_block", "mail_gambling_block", "mail_ads_block", "mail_memo_block", "mail_invoice_block",
             "ai_personal_data_block", "ai_student_records_block",
             "ai_phones_block", "ai_invoices_block", "ai_university_block"]

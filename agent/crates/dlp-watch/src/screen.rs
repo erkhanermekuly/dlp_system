@@ -176,7 +176,7 @@ pub fn capture_all() -> io::Result<Vec<CapturedFrame>> {
     let monitors = monitors()?;
     let mut frames = Vec::new();
     for (number, monitor) in monitors.iter().enumerate() {
-        if let Some((width, height, jpeg)) = picture::to_jpeg(&grab(monitor)?, picture::MAX_WIDTH, &picture::QUALITIES) {
+        if let Some((width, height, jpeg)) = picture::to_jpeg(&grab(monitor)?, &picture::QUALITIES) {
             frames.push(CapturedFrame { monitor: number as i32, monitors: monitors.len() as i32, width, height, jpeg });
         }
     }
@@ -206,7 +206,7 @@ pub fn capture_live(window: isize) -> io::Result<CapturedFrame> {
         })
         .unwrap_or(0);
     let (width, height, jpeg) =
-        picture::to_jpeg(&grab(&monitors[number])?, picture::LIVE_WIDTH, &picture::LIVE_QUALITIES).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "picture too large"))?;
+        picture::to_jpeg(&grab(&monitors[number])?, &picture::LIVE_QUALITIES).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "picture too large"))?;
     Ok(CapturedFrame { monitor: number as i32, monitors: monitors.len() as i32, width, height, jpeg })
 }
 
@@ -332,12 +332,12 @@ mod tests {
                 return;
             }
         };
-        println!("real screen capture of {} monitor(s) checked in memory", frames.len());
+        println!("real screen capture of {} monitor(s) checked in memory: {:?} bytes", frames.len(), frames.iter().map(|frame| (frame.width, frame.height, frame.jpeg.len())).collect::<Vec<_>>());
         assert!(!frames.is_empty() && frames.len() == monitors.len(), "not every monitor was captured");
         assert!(monitors[0].left == 0 && monitors[0].top == 0, "the primary monitor is not number 0");
         for frame in &frames {
             let monitor = monitors[frame.monitor as usize];
-            let expected = picture::fit(monitor.width(), monitor.height(), picture::MAX_WIDTH);
+            let expected = picture::fit(monitor.width(), monitor.height());
             assert_eq!(frame.monitors as usize, monitors.len());
             assert_eq!((frame.width, frame.height), expected);
             assert!(frame.jpeg.len() <= picture::MAX_FRAME_BYTES && is_jpeg(&frame.jpeg));

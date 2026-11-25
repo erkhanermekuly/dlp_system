@@ -168,6 +168,12 @@ func buildTallyVectors(t *testing.T, withLongTexts bool) tallyVectors {
 	add("an IIN that needs the second row of weights", "ЖСН "+secondRow)
 	add("an IIN with a wrong control digit", "ИИН 900515300019")
 	add("twelve digits no control digit fits", "ИИН "+uncontrollable+"0, "+uncontrollable+"5")
+	// An ИИН is told by its shape: a wrong control digit, groups, a line of its own on a picture.
+	add("an IIN in groups split by spaces and by dashes", "ИИН 060613 555221; ещё 0606-1355-5222; номер заказа 1234 5678 9012 3456")
+	add("an IIN as a picture gives it", "УДОСТОВЕРЕНИЕ ЛИЧНОСТИ\nИИН\n0602 0355 0486\n")
+	add("twelve digits that are no date of birth", "Номер заказа 123456789012, счёт 901332300018, 900500300018, 111111111111")
+	add("an IIN inside a longer number and beside a card", "99005153000181; 900515300018 4400 4301 2345 6789; 9005-1530-0018-1")
+	add("an IIN that lost its leading zero in a spreadsheet", "60203550486; 6020 3550 487; тел. 87011234567, 77011234567, 8 727 250 10 20; заказ 12345678901; полностью 060203550486")
 	add("IINs with month 13, day 32, day 00 and century digit 7", strings.Join([]string{month13, day32, day00, century7}, " "))
 	add("twelve equal digits", "000000000000 111111111111 999999999999")
 	add("an IIN inside a longer run of digits", "1"+iin+" "+iin+"7 "+iin[:11])
@@ -256,6 +262,11 @@ func buildTallyVectors(t *testing.T, withLongTexts bool) tallyVectors {
 	add("markers broken by a tab or a line end", "personal\tdata; internal use\nonly; персональные\nданные; для служебного  пользования")
 	add("markers with a no-break space", "персональные\u00a0x данные; персональные\u00a0данные; коммерческая\u00a0y тайна")
 	add("a marker in capitals with a dotted capital I", "CONF\u0130DENTIAL; D\u0130AGNOSIS; \u0130NTERNAL USE ONLY")
+	add("medical documents and insurance", "МЕДИЦИНСКАЯ СПРАВКА форма 075/у. Выписной эпикриз, история болезни. Амбулаторная карта. Лист временной нетрудоспособности, больничный лист. "+
+		"Справка об инвалидности, вторая группа инвалидности. Полис обязательного социального\nмедицинского страхования. Медицинская страховка, страховой медицинский полис, медицинский полис. "+
+		"Медициналық анықтама, ауру тарихы, мүгедектік тобы, медициналық сақтандыру полисі. Medical certificate, sick leave, health insurance, medical history.")
+	add("words about medicine that are no medical document", "Взносы на обязательное социальное медицинское страхование. Техническая диагностика. Квота для лиц с инвалидностью. Страховой полис автомобиля. Анализ данных.")
+	add("markers on the lines of a picture", "ДЛЯ СЛУЖЕБНОГО\nПОЛЬЗОВАНИЯ\nСписок\nстудентов\nперсональные\nданные\nмедицинская\nкарта\ngrade book, gradebook, grade\nbook")
 	add("markers repeated", "диагноз диагнозы diagnosis диагноз; конфиденциально, конфиденциальный, конфиденциальность")
 
 	// Whole documents.

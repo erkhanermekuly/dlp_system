@@ -310,6 +310,7 @@ var UnreadReasons = []Classifier{
 	{"timeout", "Проверка не уложилась во время", "Процесс разбора остановлен по времени"},
 	{"no_extractable_text", "Нет текста", "Документ без текста, например скан без распознавания"},
 	{"ocr_unavailable", "Нет распознавания текста", "Картинка или скан, а распознавание текста недоступно"},
+	{"unread_picture", "Фото или скан не прочитан", "Картинку или страницу скана не удалось прочитать: формат, который не открывается (HEIC, JPEG 2000, DjVu), повреждённый файл, либо проверка не успела дойти до неё"},
 	{"parser_failed", "Ошибка разбора", "Процесс разбора завершился с ошибкой"},
 	{"empty_archive", "Пустой архив", "В архиве нет файлов"},
 	{"page_limit", "Слишком много страниц", "Документ длиннее предела проверки"},
@@ -588,7 +589,7 @@ type Classifier struct {
 }
 
 var Catalog = []Classifier{
-	{"kz_iin", "ИИН РК", "12 цифр: дата рождения, признак века и пола, контрольный разряд по двум циклам весов; реестр не проверяется"},
+	{"kz_iin", "ИИН РК", "12 цифр с датой рождения и признаком века и пола — слитно или группами через пробел или дефис. Контрольный разряд не требуется: число такого вида считается ИИН и с изменённой последней цифрой. ИИН из 11 цифр — потерявший первый ноль в таблице Excel — тоже считается; реестр не проверяется"},
 	{"kz_bin", "БИН РК", "12 цифр: год и месяц регистрации, тип организации (5-я цифра 4, 5 или 6), контрольный разряд как у ИИН"},
 	{"iban_kz", "Банковский счёт KZ IBAN", "20 символов и контроль MOD97"},
 	{"payment_card", "Номер платёжной карты", "13–19 цифр (можно группами через пробел или дефис) с известным префиксом платёжной системы и проверкой по алгоритму Луна"},
@@ -599,7 +600,7 @@ var Catalog = []Classifier{
 	{"student_records", "Учебные ведомости", "Ведомости, списки студентов, зачётные книжки, транскрипты — на русском, казахском и английском"},
 	{"confidential_marker", "Конфиденциальные материалы", "Грифы конфиденциальности и ограниченного распространения на русском, казахском и английском"},
 	{"personal_data_marker", "Персональные данные", "Упоминание персональных данных на русском, казахском и английском (персональные данные, дербес деректер, personal data)"},
-	{"medical_data", "Медицинские сведения", "Медицинская карта, диагноз, врачебная тайна — на русском, казахском и английском"},
+	{"medical_data", "Медицинские сведения", "Медицинская карта, справка или заключение, диагноз, история болезни, лист нетрудоспособности, справка об инвалидности, полис медицинского страхования — на русском, казахском и английском"},
 }
 
 // PersonalData are the detectors whose findings are personal data; the others (keys, markings, company numbers) are not.
@@ -660,6 +661,83 @@ func ValidBIN(value string) bool {
 		return false
 	}
 	return kzControl(digits)
+}
+
+// IINShaped tells twelve digits that have the shape of an ИИН: a date of birth (YYMMDD) and the digit of century and
+// sex 0–6, whatever the control digit. A БИН never has this shape: its fifth and sixth digits (40–63) are no day of a
+// month.
+func IINShaped(candidate string) bool {
+	digits, ok := kzDigits(candidate)
+	if !ok {
+		return false
+	}
+	month, day := digits[2]*10+digits[3], digits[4]*10+digits[5]
+	return month >= 1 && month <= 12 && day >= 1 && day <= 31 && digits[6] <= 6
+}
+
+// IINsByShape lists, each once, the numbers of a text that have the shape of an ИИН: written together (060613555221)
+// or as a whole number in groups split by single spaces or dashes (060613 555221, 0606-1355-5221). Only the whole
+// grouped number counts, never a part of a longer one: the first twelve digits of a card are no ИИН.
+//
+// An ИИН is told by its shape and not by its control digit (decisions of the owner: 16.11.2026 for letters, after a
+// letter with an ИИН whose last digit was changed went out; 25.11.2026 for every file and every picture — «любой файл
+// с ИИН, любое фото с ИИН не должен пройти»). The control digit is computed from the other eleven, so a changed one
+// hides nothing; and a reader of pictures now and then takes one digit for another, which must not let a photo of an
+// identity card through. The agent counts the same way (agent/crates/dlp-core/src/content.rs), and so does the
+// rspamd module for the time the server does not answer (deploy/mail/rspamd/dlp.lua).
+//
+// A number of eleven digits is looked at with a zero before it: the ИИН of everybody born in 2000–2009 begins with a
+// zero, and a spreadsheet that takes the ИИН for a number drops it («60203550486»). A telephone number never fits:
+// after the zero its third and fourth digits are no month.
+func IINsByShape(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	consider := func(candidate string) {
+		if len(candidate) == 11 {
+			candidate = "0" + candidate
+		}
+		if len(candidate) != 12 || seen[candidate] {
+			return
+		}
+		seen[candidate] = true
+		if IINShaped(candidate) {
+			out = append(out, candidate)
+		}
+	}
+	digit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for i, n := 0, len(text); i < n; {
+		if !digit(text[i]) || i > 0 && digit(text[i-1]) {
+			i++
+			continue
+		}
+		var groups []string
+		var current strings.Builder
+		j := i
+		for j < n {
+			c := text[j]
+			if digit(c) {
+				current.WriteByte(c)
+				j++
+			} else if (c == ' ' || c == '-') && current.Len() > 0 && j+1 < n && digit(text[j+1]) {
+				groups = append(groups, current.String())
+				current.Reset()
+				j++
+			} else {
+				break
+			}
+		}
+		if current.Len() > 0 {
+			groups = append(groups, current.String())
+		}
+		for _, group := range groups {
+			consider(group)
+		}
+		if whole := strings.Join(groups, ""); len(groups) > 1 && (len(whole) == 12 || len(whole) == 11) {
+			consider(whole)
+		}
+		i = max(j, i+1)
+	}
+	return out
 }
 
 // kzControl checks the twelfth digit of an IIN or a BIN: weights 1…11, and 3…11,1,2 when the first sum gives 10.
@@ -834,21 +912,35 @@ func unicodeSpace(expression string) string {
 }
 
 // Dictionaries of the markers, in Russian, Kazakh and English (ТЗ 2.1, CI-03). Each is a regular expression over the
-// lower-cased text, so that the inflected forms of a word are found too.
+// lower-cased text, so that the inflected forms of a word are found too. Between the words of a marker any space may
+// stand, a line break among them: on a photo read by OCR, and in a narrow column of a document, the words of «для
+// служебного пользования» fall on different lines.
+//
+// Medical data (decision of the owner of 25.11.2026: «мед страховка, медицинские сведения не должны пройти») are told
+// by the documents that carry them — a medical card or certificate, a diagnosis, a sick leave, a policy of medical
+// insurance — and not by the words of bookkeeping: «взносы на обязательное социальное медицинское страхование» of a
+// payroll is no medical document.
 var markerDictionaries = map[string]*regexp.Regexp{
-	"student_records": regexp.MustCompile(`список\S* студент|экзаменационн\S* ведомост|ведомост\S* успеваемост|зач[её]тн\S* книжк|журнал\S* успеваемост|транскрипт|` +
-		`студенттер тізім|емтихан ведомос|бағалау ведомос|сынақ кітапша|` +
-		`student roster|grade ?book|grade report|transcript of records`),
-	"confidential_marker": regexp.MustCompile(`конфиденциальн|коммерческ\S* тайн|для служебного пользования|не для распространения|` +
-		`құпия|қызметтік пайдалану үшін|таратуға жатпайды|` +
-		`confidential|internal use only|not for distribution|do not distribute`),
-	"personal_data_marker": regexp.MustCompile(`персональн\S* данн|` +
-		`дербес деректер|жеке деректер|` +
-		`personal data|personally identifiable|personal information`),
-	"medical_data": regexp.MustCompile(`медицинск\S* карт|врачебн\S* тайн|диагноз|` +
-		`медициналық карта|дәрігерлік құпия|диагнозы|` +
-		`medical record|diagnosis|health record`),
+	"student_records": marker(`список\S*\s+студент|экзаменационн\S*\s+ведомост|ведомост\S*\s+успеваемост|зач[её]тн\S*\s+книжк|журнал\S*\s+успеваемост|транскрипт|` +
+		`студенттер\s+тізім|емтихан\s+ведомос|бағалау\s+ведомос|сынақ\s+кітапша|` +
+		`student\s+roster|grade\s?book|grade\s+report|transcript\s+of\s+records`),
+	"confidential_marker": marker(`конфиденциальн|коммерческ\S*\s+тайн|для\s+служебного\s+пользования|не\s+для\s+распространения|` +
+		`құпия|қызметтік\s+пайдалану\s+үшін|таратуға\s+жатпайды|` +
+		`confidential|internal\s+use\s+only|not\s+for\s+distribution|do\s+not\s+distribute`),
+	"personal_data_marker": marker(`персональн\S*\s+данн|` +
+		`дербес\s+деректер|жеке\s+деректер|` +
+		`personal\s+data|personally\s+identifiable|personal\s+information`),
+	"medical_data": marker(`медицинск\S*\s+карт|врачебн\S*\s+тайн|диагноз|` +
+		`медицинск\S*\s+справк|медицинск\S*\s+заключени|истори\S*\s+болезн|амбулаторн\S*\s+карт|эпикриз|анамнез|` +
+		`лист\S*\s+(?:временной\s+)?нетрудоспособност|больничн\S*\s+лист|справк\S*\s+об\s+инвалидности|групп\S*\s+инвалидности|075/[уy]|086/[уy]|` +
+		`медицинск\S*\s+страховк|медицинск\S*\s+полис|страхов\S*\s+медицинск\S*\s+полис|полис\S*\s+(?:\S+\s+){0,3}медицинск\S*\s+страхован|` +
+		`медициналық\s+карта|дәрігерлік\s+құпия|диагнозы|` +
+		`медициналық\s+анықтама|медициналық\s+қорытынды|ауру\s+тарихы|еңбекке\s+жарамсыздық\s+парағ|мүгедектік\s+тобы|медициналық\s+сақтандыру\s+полис|` +
+		`medical\s+record|diagnosis|health\s+record|` +
+		`medical\s+certificate|medical\s+history|sick\s+leave|discharge\s+summary|health\s+insurance|medical\s+insurance`),
 }
+
+func marker(expression string) *regexp.Regexp { return regexp.MustCompile(unicodeSpace(expression)) }
 
 func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
@@ -895,7 +987,11 @@ func (t *Tally) add(content string) {
 	runes := []rune(content)
 	lower := strings.ToLower(content)
 
-	// Runs of exactly 12 digits: an IIN, or else a BIN.
+	// An ИИН is counted by its shape, in every text: a file, a picture read by OCR, a letter (IINsByShape).
+	for _, candidate := range IINsByShape(content) {
+		t.value("kz_iin", candidate)
+	}
+	// Runs of exactly 12 digits that are a БИН (it never has the shape of an ИИН).
 	for i := 0; i < len(runes); {
 		if runes[i] < '0' || runes[i] > '9' {
 			i++
@@ -905,13 +1001,8 @@ func (t *Tally) add(content string) {
 		for i < len(runes) && runes[i] >= '0' && runes[i] <= '9' {
 			i++
 		}
-		if candidate := string(runes[start:i]); i-start == 12 {
-			switch {
-			case ValidIIN(candidate):
-				t.value("kz_iin", candidate)
-			case ValidBIN(candidate):
-				t.value("kz_bin", candidate)
-			}
+		if candidate := string(runes[start:i]); i-start == 12 && ValidBIN(candidate) {
+			t.value("kz_bin", candidate)
 		}
 	}
 

@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"golang.org/x/text/encoding/charmap"
-
-	"universitydlp/internal/core"
 )
 
 const iin = "900515300018" // the made-up IIN of the tests
@@ -126,31 +124,5 @@ func TestTheSameLetterIsKnownAgain(t *testing.T) {
 	if contentKey("g", "s@x", letter) != contentKey("g", "s@x", again) || contentKey("g", "s@x", letter) == contentKey("g", "s@x", other) ||
 		contentKey("g", "s@x", letter) == contentKey("g2", "s@x", letter) {
 		t.Error("content keys")
-	}
-}
-
-// The vectors of the rspamd module (deploy/mail/rspamd/dlp.lua, M.selftest) for the ИИН by its shape.
-func TestAnIINByItsShape(t *testing.T) {
-	for text, want := range map[string]int{
-		"ИИН 900515300018 в тексте":                      1,
-		"ИИН 900515300017 с неверной контрольной цифрой": 1,
-		"060613555222": 1,
-		"ИИН 060613 555221 через пробел":                    1,
-		"ИИН 0606-1355-5221 через дефисы":                   1,
-		"ИИН 060613555221 2 экз.":                           1,
-		"БИН 180640021138":                                  0,
-		"Карта 4111 1111 1111 1111":                         0,
-		"Номер заказа 123456789012":                         0,
-		"Индексы 010000 050000":                             0,
-		"Номер заказа 1234 5678 9012 3456":                  0,
-		"060613555221 и снова 060613555221, и 060613555222": 2,
-	} {
-		if got := len(iinsByShape(text)); got != want {
-			t.Errorf("%q: %d, want %d (%v)", text, got, want, iinsByShape(text))
-		}
-	}
-	findings := withShapedIINs([]any{}, "ИИН 060613555222")
-	if len(findings) != 1 || findings[0].(core.M)["id"] != "kz_iin" {
-		t.Errorf("findings: %v", findings)
 	}
 }

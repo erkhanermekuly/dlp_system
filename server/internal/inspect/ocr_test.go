@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -140,8 +139,12 @@ func TestSecondReaderAlone(t *testing.T) {
 	if !result.OCR || result.Text != "УДОСТОВЕРЕНИЕ ЛИЧНОСТИ № 012345678\nИИН "+iin {
 		t.Fatalf("the text of the second reader: %q", result.Text)
 	}
-	expect(t, "a picture the second reader could not read", drawn("x", "!fail"), "not_inspected", "unsupported_format", "picture")
-	expect(t, "a picture without text", drawn("x", ""), "not_inspected", "unsupported_format", "picture")
+	// A picture no reader could open was not looked at; a picture without text was, and nothing is on it.
+	unread := expect(t, "a picture the second reader could not read", drawn("x", "!fail"), "not_inspected", "unread_picture", "picture")
+	if !unread.Partial || unread.UnreadPictures != 1 {
+		t.Fatalf("an unread picture is not told: %+v", unread)
+	}
+	expect(t, "a picture without text", drawn("x", ""), "not_inspected", "no_extractable_text", "picture")
 }
 
 // Both readers: Tesseract knows the Kazakh letters, the second reader the digits; a failing reader does not take
@@ -154,27 +157,31 @@ func TestBothReaders(t *testing.T) {
 	}
 	picture := drawn("ЖЕКЕ КУӘЛІК № 012345678\nЖСН 9005 1530 001\nҚҰПИЯ", "ЖЕКЕ КУЭЛІК № 012345678\nЖСН 9005 1530 0018\nКУПИЯ")
 	want := "ЖЕКЕ КУӘЛІК № 012345678\nЖСН 90051530001\nҚҰПИЯ\nЖЕКЕ КУЭЛІК № 012345678\nЖСН " + iin + "\nКУПИЯ"
-	if got := engine.read(picture, 8*time.Second); got != want {
+	read := func(picture []byte, budget time.Duration) string {
+		text, _ := engine.read(picture, budget)
+		return text
+	}
+	if got := read(picture, 8*time.Second); got != want {
 		t.Fatalf("merged text: %q, want %q", got, want)
 	}
 	result := expect(t, "a picture read by both", picture, "inspected", "", "picture", "kz_iin", "kz_id_document", "confidential_marker")
 	if got := counts(result); got["kz_iin"] != 1 || got["kz_id_document"] != 1 || !result.OCR {
 		t.Fatalf("a number both readers read was counted twice: %v", got)
 	}
-	if got := engine.read(drawn("Құпия", "!fail"), 8*time.Second); got != "Құпия" {
+	if got := read(drawn("Құпия", "!fail"), 8*time.Second); got != "Құпия" {
 		t.Fatalf("the second reader failed and took Tesseract with it: %q", got)
 	}
-	if got := engine.read(drawn("!fail", "ИИН "+iin), 8*time.Second); got != "ИИН "+iin {
+	if got := read(drawn("!fail", "ИИН "+iin), 8*time.Second); got != "ИИН "+iin {
 		t.Fatalf("Tesseract failed and took the second reader with it: %q", got)
 	}
 	started := time.Now()
-	if got := engine.read(drawn("Құпия", "!hang"), time.Second); got != "Құпия" || time.Since(started) > 10*time.Second {
+	if got := read(drawn("Құпия", "!hang"), time.Second); got != "Құпия" || time.Since(started) > 10*time.Second {
 		t.Fatalf("a second reader that hangs: %q after %s", got, time.Since(started))
 	}
 	// The same picture inside a Word document.
 	document := zipOf(t,
 		[2]any{"[Content_Types].xml", []byte(`<Types/>`)},
 		[2]any{"word/document.xml", []byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>`)},
-		[2]any{"word/media/image1.jpeg", append(picture, []byte(strings.Repeat(" ", smallPicture))...)})
+		[2]any{"word/media/image1.jpeg", picture})
 	expect(t, "a picture in a document read by both", document, "inspected", "", "docx", "kz_iin", "confidential_marker")
 }

@@ -148,8 +148,23 @@ func officeEncrypted(head []byte, whole io.ReaderAt, size int64) bool {
 	return bytes.Contains(directory[:read], name)
 }
 
+// isPicture tells a picture by its first bytes: the formats the readers of text take (JPEG, PNG, GIF, BMP, TIFF,
+// WebP) and those a phone or a scanner also stores and no reader here may know (HEIC and AVIF, JPEG 2000, JPEG XL,
+// DjVu). The second kind is a picture all the same: when no reader can open it, the file is told as not read
+// (unread_picture) and not as a file of an unknown kind nobody had to look at.
 func isPicture(head []byte) bool {
-	return bytes.HasPrefix(head, []byte{0xff, 0xd8, 0xff}) ||
+	if len(head) >= 12 && string(head[4:8]) == "ftyp" {
+		switch string(head[8:12]) {
+		case "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1", "avif", "avis":
+			return true
+		}
+	}
+	return bytes.HasPrefix(head, []byte{0, 0, 0, 0x0c, 'j', 'P', ' ', ' ', 0x0d, 0x0a, 0x87, 0x0a}) ||
+		bytes.HasPrefix(head, []byte{0xff, 0x4f, 0xff, 0x51}) ||
+		bytes.HasPrefix(head, []byte{0xff, 0x0a}) ||
+		bytes.HasPrefix(head, []byte{0, 0, 0, 0x0c, 'J', 'X', 'L', ' ', 0x0d, 0x0a, 0x87, 0x0a}) ||
+		bytes.HasPrefix(head, []byte("AT&TFORM")) ||
+		bytes.HasPrefix(head, []byte{0xff, 0xd8, 0xff}) ||
 		bytes.HasPrefix(head, []byte{0x89, 'P', 'N', 'G'}) ||
 		bytes.HasPrefix(head, []byte("GIF8")) ||
 		(bytes.HasPrefix(head, []byte("BM")) && len(head) > 14) ||
@@ -310,39 +325,42 @@ func (r *reader) readOpenDocument(data []byte) {
 	r.documents++
 }
 
+// embeddedPictures reads the pictures pasted into a document, all of them: a bullet or an icon is told from a
+// picture that may carry text by its size in points, not in bytes — a cut of a screen with one line of text is a
+// small file.
 func (r *reader) embeddedPictures(archive *zip.Reader, folder string, out *strings.Builder) {
 	var candidates []*zip.File
 	for _, entry := range archive.File {
-		if strings.Contains(strings.ToLower(entry.Name), strings.ToLower(folder)) && entry.UncompressedSize64 >= smallPicture && entry.UncompressedSize64 <= MaxDocumentBytes {
+		if strings.Contains(strings.ToLower(entry.Name), strings.ToLower(folder)) && entry.UncompressedSize64 > 0 {
 			candidates = append(candidates, entry)
 		}
 	}
-	if len(candidates) == 0 {
-		return
-	}
-	if r.engine == nil {
-		r.ocrMissing = true
-		return
-	}
-	// The largest first: a photo of a document rather than a logo.
+	// The largest first: a photo of a document rather than a logo, should the time run out.
 	for i := 1; i < len(candidates); i++ {
 		for j := i; j > 0 && candidates[j].UncompressedSize64 > candidates[j-1].UncompressedSize64; j-- {
 			candidates[j], candidates[j-1] = candidates[j-1], candidates[j]
 		}
 	}
-	read := 0
+	var pages []page
+	held := 0
 	for _, entry := range candidates {
-		if read >= picturesPerDoc {
-			break
+		// The pictures of one document are held in memory together, up to the size of the largest document.
+		if entry.UncompressedSize64 > MaxDocumentBytes || held+int(entry.UncompressedSize64) > MaxDocumentBytes {
+			r.unreadPictures++
+			continue
 		}
 		blob, err := zipPart(entry, MaxDocumentBytes)
 		if err != nil || !isPicture(blob) {
 			continue
 		}
-		read++
-		if text := r.readPicture(blob); text != "" {
-			out.WriteString("\n" + text + "\n")
+		if width, height, known := pictureSize(blob); known && !worthReading(width, height) {
+			continue
 		}
+		held += len(blob)
+		pages = append(pages, pagesOf(blob)...)
+	}
+	if text := r.readPages(pages); text != "" {
+		out.WriteString("\n" + text + "\n")
 	}
 }
 
@@ -377,53 +395,15 @@ func (r *reader) readPDF(data []byte) {
 			break
 		}
 	}
-	// A scan has pictures and next to no text: the pictures (JPEG streams of the file) are read instead.
-	letters := 0
-	for _, c := range out.String() {
-		if c > ' ' {
-			letters++
-		}
+	// The pictures of the file are read too, whether it has text or not: a page a scanner or a phone stored as a
+	// picture, a photo of a document pasted into a letter.
+	var pictures []page
+	for _, picture := range pdfPictures(data, maxPictures+1) {
+		pictures = append(pictures, picture.ready)
 	}
-	if letters < 40*max(pages, 1) {
-		pictures := pdfPictures(data)
-		if len(pictures) > 0 && r.engine == nil {
-			r.ocrMissing = true
-		}
-		for i, picture := range pictures {
-			if i >= picturesPerDoc {
-				break
-			}
-			if text := r.readPicture(picture); text != "" {
-				out.WriteString("\n" + text + "\n")
-			}
-		}
+	if text := r.readPages(pictures); text != "" {
+		out.WriteString("\n" + text + "\n")
 	}
 	r.addText(out.String())
 	r.documents++
-}
-
-// pdfPictures finds the JPEG pictures of a PDF (the usual way a scanner or a phone stores a page): the bytes from a
-// JPEG start marker to the end of its stream.
-func pdfPictures(data []byte) [][]byte {
-	var out [][]byte
-	for at := 0; len(out) < maxPictures; {
-		start := bytes.Index(data[at:], []byte("stream"))
-		if start < 0 {
-			break
-		}
-		start += at + len("stream")
-		for start < len(data) && (data[start] == '\r' || data[start] == '\n') {
-			start++
-		}
-		end := bytes.Index(data[start:], []byte("endstream"))
-		if end < 0 {
-			break
-		}
-		body := bytes.TrimRight(data[start:start+end], "\r\n")
-		at = start + end + len("endstream")
-		if len(body) >= smallPicture && bytes.HasPrefix(body, []byte{0xff, 0xd8, 0xff}) {
-			out = append(out, body)
-		}
-	}
-	return out
 }

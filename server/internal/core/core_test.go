@@ -321,7 +321,7 @@ func TestCompareVersions(t *testing.T) {
 func TestReadyMadePolicies(t *testing.T) {
 	// What the Windows agent recognises by itself: a ready-made rule on another classifier would never match there.
 	agentKnows := map[string]bool{"kz_iin": true, "iban_kz": true, "credentials": true, "student_records": true, "confidential_marker": true, "eds_key": true, "payment_card": true, "kz_id_document": true,
-		"personal_data_marker": true, "kz_phone": true}
+		"personal_data_marker": true, "kz_phone": true, "medical_data": true}
 	templates := PolicyTemplates()
 	seen := map[string]bool{}
 	for i := range templates {

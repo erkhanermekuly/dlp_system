@@ -89,7 +89,7 @@ const CLASSIFIER_NAMES: [(&str, &str); 12] = [
 ];
 
 /// Why a file could not be read, in words for the person who sends it.
-const UNREAD_REASONS: [(&str, &str); 13] = [
+const UNREAD_REASONS: [(&str, &str); 14] = [
     ("encrypted", "файл или архив защищён паролем"),
     ("damaged", "файл повреждён"),
     ("unsupported_format", "формат файла не поддерживается"),
@@ -100,6 +100,7 @@ const UNREAD_REASONS: [(&str, &str); 13] = [
     ("timeout", "проверка не уложилась во время"),
     ("no_extractable_text", "в файле нет текста"),
     ("ocr_unavailable", "на компьютере не установлено распознавание текста"),
+    ("unread_picture", "фото или скан в файле не удалось прочитать"),
     ("parser_failed", "файл не удалось прочитать"),
     ("access_denied", "нет доступа к файлу"),
     ("unreadable", "файл не удалось открыть"),

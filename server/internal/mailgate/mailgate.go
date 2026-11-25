@@ -465,7 +465,7 @@ func check(c *core.Ctx) (any, error) {
 				out = append(out, item)
 			}
 		}
-		return withShapedIINs(out, text)
+		return out
 	}
 
 	shown := letter.Recipients
@@ -527,7 +527,7 @@ func check(c *core.Ctx) (any, error) {
 		details["inspection_status"], details["reason"] = item.result.Status, item.result.Reason
 		if item.result.Status == "inspected" {
 			details["text"] = item.result.Text
-			details["classifications"] = withShapedIINs(append(toAny(item.result.Classifications), contentSetFindings(item.result.Text, edmKey, sets)...), item.result.Text)
+			details["classifications"] = append(toAny(item.result.Classifications), contentSetFindings(item.result.Text, edmKey, sets)...)
 		} else {
 			details["classifications"] = toAny(item.result.Classifications)
 		}

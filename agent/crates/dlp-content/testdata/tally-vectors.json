@@ -35,12 +35,51 @@
   {
    "name": "an IIN with a wrong control digit",
    "text": "ИИН 900515300019",
-   "counts": {}
+   "counts": {
+    "kz_iin": 1
+   }
   },
   {
    "name": "twelve digits no control digit fits",
    "text": "ИИН 900515300910, 900515300915",
+   "counts": {
+    "kz_iin": 2
+   }
+  },
+  {
+   "name": "an IIN in groups split by spaces and by dashes",
+   "text": "ИИН 060613 555221; ещё 0606-1355-5222; номер заказа 1234 5678 9012 3456",
+   "counts": {
+    "kz_iin": 2
+   }
+  },
+  {
+   "name": "an IIN as a picture gives it",
+   "text": "УДОСТОВЕРЕНИЕ ЛИЧНОСТИ\nИИН\n0602 0355 0486\n",
+   "counts": {
+    "kz_iin": 1
+   }
+  },
+  {
+   "name": "twelve digits that are no date of birth",
+   "text": "Номер заказа 123456789012, счёт 901332300018, 900500300018, 111111111111",
    "counts": {}
+  },
+  {
+   "name": "an IIN inside a longer number and beside a card",
+   "text": "99005153000181; 900515300018 4400 4301 2345 6789; 9005-1530-0018-1",
+   "counts": {
+    "kz_iin": 1,
+    "payment_card": 1
+   }
+  },
+  {
+   "name": "an IIN that lost its leading zero in a spreadsheet",
+   "text": "60203550486; 6020 3550 487; тел. 87011234567, 77011234567, 8 727 250 10 20; заказ 12345678901; полностью 060203550486",
+   "counts": {
+    "kz_iin": 2,
+    "kz_phone": 2
+   }
   },
   {
    "name": "IINs with month 13, day 32, day 00 and century digit 7",
@@ -514,13 +553,15 @@
   {
    "name": "markers broken by a tab or a line end",
    "text": "personal\tdata; internal use\nonly; персональные\nданные; для служебного  пользования",
-   "counts": {}
+   "counts": {
+    "confidential_marker": 2,
+    "personal_data_marker": 2
+   }
   },
   {
    "name": "markers with a no-break space",
    "text": "персональные x данные; персональные данные; коммерческая y тайна",
    "counts": {
-    "confidential_marker": 1,
     "personal_data_marker": 1
    }
   },
@@ -530,6 +571,28 @@
    "counts": {
     "confidential_marker": 2,
     "medical_data": 1
+   }
+  },
+  {
+   "name": "medical documents and insurance",
+   "text": "МЕДИЦИНСКАЯ СПРАВКА форма 075/у. Выписной эпикриз, история болезни. Амбулаторная карта. Лист временной нетрудоспособности, больничный лист. Справка об инвалидности, вторая группа инвалидности. Полис обязательного социального\nмедицинского страхования. Медицинская страховка, страховой медицинский полис, медицинский полис. Медициналық анықтама, ауру тарихы, мүгедектік тобы, медициналық сақтандыру полисі. Medical certificate, sick leave, health insurance, medical history.",
+   "counts": {
+    "medical_data": 21
+   }
+  },
+  {
+   "name": "words about medicine that are no medical document",
+   "text": "Взносы на обязательное социальное медицинское страхование. Техническая диагностика. Квота для лиц с инвалидностью. Страховой полис автомобиля. Анализ данных.",
+   "counts": {}
+  },
+  {
+   "name": "markers on the lines of a picture",
+   "text": "ДЛЯ СЛУЖЕБНОГО\nПОЛЬЗОВАНИЯ\nСписок\nстудентов\nперсональные\nданные\nмедицинская\nкарта\ngrade book, gradebook, grade\nbook",
+   "counts": {
+    "confidential_marker": 1,
+    "medical_data": 1,
+    "personal_data_marker": 1,
+    "student_records": 4
    }
   },
   {

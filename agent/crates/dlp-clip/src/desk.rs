@@ -370,11 +370,18 @@ mod tests {
                 .unwrap();
             let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
             assert!(output.status.success(), "the check on a clipboard of its own failed:\n{said}");
+            if said.contains("clipboard of its own: skipped") {
+                println!("skipped: the window station of this logon session belongs to another program (a sandbox of a browser or of a tool); its clipboard is closed to this check");
+                return;
+            }
             assert!(said.contains("clipboard of its own: done"), "the check did not run:\n{said}");
             return;
         }
-        apart();
-        println!("clipboard of its own: done");
+        if apart() {
+            println!("clipboard of its own: done");
+        } else {
+            println!("clipboard of its own: skipped");
+        }
     }
 
     /// Finds an IIN where the text holds its digits.
@@ -399,7 +406,11 @@ mod tests {
         }
     }
 
-    fn apart() {
+    /// False when the check could not have a clipboard of its own: Windows names a window station made without a
+    /// name after the logon session, so when another program of the same person has made one already (the sandbox of
+    /// a browser or of a development tool), this process is given that one, with the rights its maker left — and
+    /// its clipboard may be closed to everybody else. Nothing is touched then.
+    fn apart() -> bool {
         const ALL: u32 = 0x1000_0000; // GENERIC_ALL
         // SAFETY: the station and the desktop live as long as this process. Without a name (only an administrator
         // may give one) Windows names the station after the logon session: it is not the one of the person's screen.
@@ -416,6 +427,15 @@ mod tests {
             let name = String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(0)]);
             println!("window station of the check: {name}");
             assert!(!name.is_empty() && !name.eq_ignore_ascii_case("WinSta0"), "the check would touch the clipboard of the person");
+            match OpenClipboard(None) {
+                Ok(()) => {
+                    let _ = CloseClipboard();
+                }
+                Err(error) => {
+                    println!("the clipboard of the window station {name} cannot be opened: {error}");
+                    return false;
+                }
+            }
         }
         let mut desk = WindowsDesk::new(Extras::default(), false);
         assert_eq!(desk.kept_forms.len(), 3, "the forms kept to be put back are known to this window station");
@@ -615,5 +635,6 @@ mod tests {
         assert_eq!((desk.sequence(), desk.read().unwrap().1), (written, iin_text), "a text was touched by the watch of screenshots");
         assert_eq!(events.lock().unwrap().len(), before + 1);
         std::fs::remove_dir_all(&folder).unwrap();
+        true
     }
 }
