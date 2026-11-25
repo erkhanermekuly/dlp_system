@@ -136,20 +136,10 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByText(/Лицензия не установлена: число агентов и срок не ограничены/)).toBeVisible();
   await expect(page.getByText(/Ключ проверки лицензий не задан/)).toBeVisible();
 
-  // The domain (DR-04, PV-01): saved, the password never comes back, an unreachable controller is reported; no domain login
-  await page.getByRole('tab', { name: 'Каталог AD' }).click();
-  await expect(page.getByLabel('Группа администраторов DLP')).toHaveCount(0);
-  await page.getByLabel('Адрес контроллера').fill('ldaps://127.0.0.1:1');
-  await page.getByLabel('Служебная учётная запись').fill('svc.dlp@kaztbu.local');
-  await page.getByLabel('Пароль служебной учётной записи').fill('Browser-Bind-Password-1!');
-  await page.getByLabel('База поиска').fill('DC=kaztbu,DC=local');
-  await page.getByRole('button', { name: 'Сохранить' }).click();
-  await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Настройки каталога сохранены' })).toBeVisible();
-  await expect(page.getByText('Сохранён; оставьте пустым, чтобы не менять')).toBeVisible();
-  await expect(page.getByLabel('Пароль служебной учётной записи')).toHaveValue('');
-  await page.getByRole('button', { name: 'Проверить подключение' }).click();
-  await expect(page.locator('.ant-notification-notice-error')).toBeVisible({ timeout: 30_000 });
-  await capture(page, 'directory');
+  // The catalogue of the domain is not part of the console: the owner does not want it at all
+  await expect(page.getByRole('tab', { name: 'Каталог AD' })).toHaveCount(0);
+  await page.goto('/#/endpoints?tab=directory');
+  await expect(page.getByRole('tab', { name: 'Компьютеры', selected: true })).toBeVisible();
 
   // The audit log: the chain is checked, a checkpoint is kept, the quarterly report on privileged roles (PV-05)
   await open(page, 'Журнал аудита');

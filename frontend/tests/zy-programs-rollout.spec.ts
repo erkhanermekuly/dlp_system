@@ -19,10 +19,11 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   // The overview counts the computer whose agent was removed apart from those that are merely off, and leads to it
   await page.getByRole('button', { name: /Агент удалён или остановлен/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Устройства', exact: true })).toBeVisible();
-  await expect(page.locator('tbody tr')).toHaveCount(1);
-  await expect(page.locator('tbody tr').first()).toContainText('DEMO-PC-024');
-  await expect(page.locator('tbody tr').first()).toContainText('Агент удалён или остановлен');
-  await page.locator('tbody tr').first().click();
+  const computers = page.getByRole('table', { name: 'Устройства' });
+  await expect(computers.locator('tbody tr')).toHaveCount(1);
+  await expect(computers.locator('tbody tr').first()).toContainText('DEMO-PC-024');
+  await expect(computers.locator('tbody tr').first()).toContainText('Агент удалён или остановлен');
+  await computers.locator('tbody tr').first().click();
   const stopped = page.getByRole('dialog');
   await expect(stopped.getByText('Агент остановлен или удалён с разрешения', { exact: true })).toBeVisible();
   await expect(stopped.getByText(/· удаление агента$/)).toBeVisible();
@@ -44,15 +45,20 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await expect(issued.getByText(/Токен регистрирует до 50 компьютеров/)).toBeVisible();
   const token = (await issued.locator('.dlp-secret').innerText()).trim();
   await issued.getByRole('button', { name: 'Отмена' }).click();
+  // What was added and has no agent yet is on the page at once: where it will belong, how many computers the token
+  // still registers
+  const waiting = page.locator('section.dlp-panel').filter({ hasText: 'Ждут установки агента' });
+  const tokenRow = waiting.locator('tbody tr').filter({ hasText: department });
+  await expect(tokenRow).toContainText(group);
+  await expect(tokenRow).toContainText('Ждёт установки агента');
+  await expect(tokenRow).toContainText('для раскатки: осталось 50 из 50');
+  await capture(page, 'devices-waiting');
   // A station of the rollout registers with it, without anybody at it
   const registration = await page.request.post('/api/v1/agents/enroll', { data: { token, hostname, agent_version: '0.9.0' } });
   expect(registration.status()).toBe(201);
   const agent = { Authorization: 'Bearer ' + (await registration.json()).agent_token };
-  await page.getByRole('button', { name: 'Подключить устройство' }).click();
-  const tokenRow = enroll.locator('.dlp-actions').filter({ hasText: department });
-  await expect(tokenRow).toContainText(group);
+  await page.getByRole('button', { name: 'Обновить' }).click();
   await expect(tokenRow).toContainText('для раскатки: осталось 49 из 50');
-  await enroll.getByRole('button', { name: 'Отмена' }).click();
 
   // A policy of the channel «Программы и мессенджеры»: a messenger of the list and another program by its file
   await open(page, 'Политики');
@@ -213,10 +219,9 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await open(page, 'Устройства');
   await page.getByRole('tab', { name: 'Компьютеры' }).click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
-  await page.locator('tbody tr').first().click();
+  await computers.locator('tbody tr').first().click();
   await expect(page.getByRole('dialog').getByText(new RegExp(version.replaceAll('.', '\\.') + ': новая версия не запустилась, возвращена прежняя'))).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
-  await page.getByRole('button', { name: 'Подключить устройство' }).click();
   await tokenRow.getByRole('button', { name: 'Отозвать' }).click();
   await expect(notice('Токен отозван')).toBeVisible();
   await expect(tokenRow).toHaveCount(0);

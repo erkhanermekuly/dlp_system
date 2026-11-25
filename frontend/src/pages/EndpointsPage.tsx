@@ -17,7 +17,6 @@ import { useApp } from '../components/app-context';
 import { PlaceWatchDialog } from '../modules/watch-place';
 import { AgentSettings, AgentUpdates, EnforcementTests } from '../modules/agent';
 import { LookSettings } from '../modules/look';
-import { DirectoryTab } from '../modules/directory';
 import { LicenseTab } from '../modules/license';
 import {
   Actions,
@@ -313,14 +312,13 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
 /**
  * Enrollment tokens for installing the agent. The one-time token of an hour registers one computer and is the
  * default; a deployment token goes into a package rolled out by group policy, which cannot carry a token per
- * computer, and registers a number of computers within its term. The tokens in force are listed without their
- * values and may be revoked.
+ * computer, and registers a number of computers within its term. The tokens in force are listed on the page
+ * (PendingDevices), without their values.
  */
 function EnrollDialog({ onClose }: { onClose: () => void }) {
   const { notify } = useApp();
   const [issued, setIssued] = useState<Row | null>(null);
   const [kind, setKind] = useState('single');
-  const tokens = useLoader<Row[]>(() => api('/enrollment-tokens'), []);
   if (issued) {
     return (
       <Modal title={tr("Токен регистрации")} onClose={onClose} actions={<CopyButton value={issued.token} label={tr("Копировать токен")} />}>
@@ -333,22 +331,13 @@ function EnrollDialog({ onClose }: { onClose: () => void }) {
           <Secret>{issued.token}</Secret>
           <Muted>
             {issued.single_use
-              ? tr("Используйте его при установке агента Windows: docs/installation.md. После регистрации компьютер появится в реестре сам.")
-              : tr("Укажите его в пакете установки агента, который раскатывается групповой политикой: docs/installation.md. Компьютеры появятся в реестре сами. Токен можно отозвать в окне «Подключить устройство».")}
+              ? tr("Вставьте его при установке агента на компьютере. Пока агент не установлен, компьютер виден в списке «Ждут установки агента»; после регистрации он появится в списке компьютеров сам.")
+              : tr("Укажите его при установке агента или в пакете, который раскатывается групповой политикой. Компьютеры появятся в списке сами. Токен виден в списке «Ждут установки агента», там же его можно отозвать.")}
           </Muted>
         </Stack>
       </Modal>
     );
   }
-  const revoke = async (id: string) => {
-    try {
-      await api('/enrollment-tokens/' + id + '/revoke', 'POST');
-      await tokens.reload();
-      notify(tr("Токен отозван: новых компьютеров он не зарегистрирует"), 'success');
-    } catch (problem) {
-      notify((problem as Error).message, 'error');
-    }
-  };
   return (
     <Modal
       title={tr("Подключить устройство")}
@@ -393,25 +382,61 @@ function EnrollDialog({ onClose }: { onClose: () => void }) {
             </Field>
           </FormGrid>
         )}
-        <SectionTitle>{tr("Действующие токены")}</SectionTitle>
-        <ErrorBar message={tokens.error} onRetry={tokens.reload} />
-        {(tokens.data ?? []).map((token) => (
-          <Actions key={token.id}>
-            <Cell
-              primary={`${token.department} · ${token.group}`}
-              secondary={
-                (token.single_use ? tr("одноразовый") : tr("для раскатки: осталось {0} из {1}", token.uses_left, token.max_uses)) +
-                tr(" · до {0} · выпустил {1}", formatDateTime(token.expires_at, true), token.created_by)
-              }
-            />
-            <Button size="small" onClick={() => void revoke(token.id)}>
-              {tr("Отозвать")}
-            </Button>
-          </Actions>
-        ))}
-        {tokens.data && !tokens.data.length && <Muted>{tr("Действующих токенов нет.")}</Muted>}
       </Stack>
     </Modal>
+  );
+}
+
+/**
+ * Computers that were added and have no agent yet: a token was issued for them and nobody has registered with it. A
+ * computer has no name before its agent registers, so the row says where it will belong and until when the token
+ * holds. A deployment token stays here while it still has registrations left.
+ */
+function PendingDevices({ tokens, onChanged }: { tokens: Row[]; onChanged: () => Promise<unknown> }) {
+  const { notify } = useApp();
+  const revoke = async (id: string) => {
+    try {
+      await api('/enrollment-tokens/' + id + '/revoke', 'POST');
+      await onChanged();
+      notify(tr("Токен отозван: новых компьютеров он не зарегистрирует"), 'success');
+    } catch (problem) {
+      notify((problem as Error).message, 'error');
+    }
+  };
+  const pending: Column<Row>[] = [
+    { key: 'place', title: tr("Подразделение"), render: (token) => <Cell primary={token.department} secondary={token.group} /> },
+    {
+      key: 'state',
+      title: tr("Статус"),
+      render: (token) => (
+        <Cell
+          primary={tr("Ждёт установки агента")}
+          secondary={token.single_use ? tr("одноразовый токен: один компьютер") : tr("для раскатки: осталось {0} из {1}", token.uses_left, token.max_uses)}
+        />
+      ),
+    },
+    { key: 'until', title: tr("Токен действует до"), render: (token) => formatDateTime(token.expires_at, true), width: '190px' },
+    { key: 'by', title: tr("Добавил"), render: (token) => <Cell primary={token.created_by} secondary={formatDateTime(token.created_at, true)} />, width: '190px' },
+    {
+      key: 'revoke',
+      title: '',
+      render: (token) => (
+        <Button size="small" onClick={() => void revoke(token.id)}>
+          {tr("Отозвать")}
+        </Button>
+      ),
+      width: '120px',
+    },
+  ];
+  return (
+    <Panel
+      flush
+      title={tr("Ждут установки агента")}
+      count={tokens.length}
+      description={tr("Добавлены, но агент на компьютере ещё не установлен. После установки компьютер сам перейдёт в список ниже; если токен истёк, добавьте устройство заново.")}
+    >
+      <DataTable label={tr("Ждут установки агента")} columns={pending} rows={tokens} rowKey={(token) => token.id} />
+    </Panel>
   );
 }
 
@@ -439,14 +464,16 @@ export function EndpointsPage() {
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [enroll, setEnroll] = useState(params.has('enroll'));
   // Tabs of the agent: its versions and updates (AG-07), the protocols of USB enforcement tests (PL-03, US-04), the
-  // domain of the university the computers are reconciled with (DR-04), the uninstall password and client certificates
-  // (AG-08, AG-03).
-  const tabs = ['devices', 'updates', 'tests', 'directory', ...(can('settings') ? ['agent', 'look'] : []), 'license'];
+  // uninstall password and client certificates (AG-08, AG-03).
+  const tabs = ['devices', 'updates', 'tests', ...(can('settings') ? ['agent', 'look'] : []), 'license'];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
   // The status is applied here rather than on the server, so that every quick filter can show its count.
   const list = useLoader<Row[]>(() => api('/endpoints' + query({ q, department, group })), [q, department, group], 60);
+  // Added and not installed yet: the tokens in force nobody has registered with.
+  const waiting = useLoader<Row[]>(() => (can('devices') ? api('/enrollment-tokens') : Promise.resolve([])), [], 60);
+  const reload = () => Promise.all([list.reload(), waiting.reload()]);
   const all = list.data ?? [];
   const rows = useMemo(() => (list.data ?? []).filter((endpoint) => !status || endpoint.status === status), [list.data, status]);
   const statusFilters = Object.entries(endpointStatusLabel)
@@ -467,7 +494,7 @@ export function EndpointsPage() {
               {tr("Экспорт CSV")}
             </Button>
           )}
-          <RefreshButton onClick={list.reload} />
+          <RefreshButton onClick={reload} />
           {can('devices') && (
             <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setEnroll(true)}>
               
@@ -482,18 +509,18 @@ export function EndpointsPage() {
         <Tab value="devices">{tr("Компьютеры")}</Tab>
         <Tab value="updates">{tr("Обновления агента")}</Tab>
         <Tab value="tests">{tr("Испытания запрета USB")}</Tab>
-        <Tab value="directory">{tr("Каталог AD")}</Tab>
         {can('settings') && <Tab value="agent">{tr("Настройки агента")}</Tab>}
         {can('settings') && <Tab value="look">{tr("Уведомления и водяной знак")}</Tab>}
         <Tab value="license">{tr("Лицензия")}</Tab>
       </TabList>
       {tab === 'updates' && <AgentUpdates />}
       {tab === 'tests' && <EnforcementTests />}
-      {tab === 'directory' && <DirectoryTab />}
       {tab === 'agent' && <AgentSettings />}
       {tab === 'look' && <LookSettings />}
       {tab === 'license' && <LicenseTab />}
       {tab === 'devices' && <ErrorBar message={list.error} onRetry={list.reload} />}
+      {/* Above the list: what was just added is seen at once, however long the list of computers is. */}
+      {tab === 'devices' && (waiting.data ?? []).length > 0 && <PendingDevices tokens={waiting.data ?? []} onChanged={waiting.reload} />}
       {tab === 'devices' && (
       <Panel
         flush
@@ -541,7 +568,14 @@ export function EndpointsPage() {
           step={() => rowStep(order.current, (row) => row.id === open, (row) => setOpen(row.id))}
         />
       )}
-      {enroll && <EnrollDialog onClose={() => setEnroll(false)} />}
+      {enroll && (
+        <EnrollDialog
+          onClose={() => {
+            setEnroll(false);
+            void waiting.reload();
+          }}
+        />
+      )}
     </Page>
   );
 }
