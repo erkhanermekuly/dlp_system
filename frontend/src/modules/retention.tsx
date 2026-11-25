@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlayCircleOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatBytes, formatDateTime, formatNumber } from '../services/labels';
@@ -94,12 +94,12 @@ function Recordings({ items }: { items: Row[] }) {
     {
       key: 'open',
       title: '',
-      width: '120px',
+      width: '150px',
       render: (row) => {
         const kind = recordingKinds[row.kind];
         const section = kind && allSections.find((item) => item.id === kind.section);
         return section && can(section.permission) ? (
-          <Button size="small" icon={<PlayCircleOutlined />} onClick={() => navigate(kind.route)}>
+          <Button size="small" icon={<Icon name="play_circle" />} onClick={() => navigate(kind.route)}>
             {tr("Смотреть")}
           </Button>
         ) : null;

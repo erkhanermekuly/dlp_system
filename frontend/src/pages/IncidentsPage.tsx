@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DownloadOutlined, UploadOutlined, UserSwitchOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, ensureConfirmed, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
@@ -70,7 +70,7 @@ const PAGE = 50;
 export const incidentColumns: Column<Row>[] = [
   { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
   { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '18%' },
-  { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '130px' },
+  { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '150px' },
   {
     key: 'status',
     title: tr("Статус"),
@@ -104,7 +104,7 @@ function EvidenceReason({ item, onClose }: { item: Row; onClose: () => void }) {
         onClose();
       }}
       actions={
-        <Button appearance="primary" type="submit" disabled={!ready} icon={<DownloadOutlined />}>
+        <Button appearance="primary" type="submit" disabled={!ready} icon={<Icon name="download" />}>
           {tr("Скачать")}
         </Button>
       }
@@ -145,7 +145,7 @@ function Evidence({ incidentId }: { incidentId: string }) {
             <Mono>SHA-256 {item.sha256}</Mono>
           </div>
           <Actions>
-            <Button size="small" icon={<DownloadOutlined />} onClick={() => setOpening(item)}>
+            <Button size="small" icon={<Icon name="download" />} onClick={() => setOpening(item)}>
               {tr("Скачать…")}
             </Button>
             <Checkbox
@@ -188,7 +188,7 @@ function Evidence({ incidentId }: { incidentId: string }) {
       >
         <FileField label={tr("Файл доказательства")} name="file" required hint={tr("До 1 МиБ. Загрузка и каждое скачивание записываются в аудит.")} />
         <div>
-          <Button type="submit" icon={<UploadOutlined />}>
+          <Button type="submit" icon={<Icon name="upload" />}>
             
             {tr("Добавить доказательство")}
           </Button>
@@ -255,7 +255,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               {can('investigate') && isActive(data) && data.assignee !== me.name && (
                 <Button
                   appearance="primary"
-                  icon={<UserSwitchOutlined />}
+                  icon={<Icon name="assignment_ind" />}
                   disabled={busy}
                   onClick={() =>
                     void act({ status: data.status === 'new' ? 'assigned' : data.status, assignee: me.name, comment: tr("Взято в работу"), resolution: data.resolution }, tr("Инцидент назначен на вас"))
@@ -458,14 +458,14 @@ export function IncidentsPage() {
         <>
           {can('export') && (
             <Tooltip content={tr("Все инциденты с учётом фильтров критичности и статуса")} relationship="description">
-              <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<DownloadOutlined />}>
+              <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<Icon name="download" />}>
                 
                 {tr("Экспорт CSV")}
               </Button>
             </Tooltip>
           )}
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/incidents.pdf' + query({ severity, status }))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/incidents.pdf' + query({ severity, status }))} icon={<Icon name="download" />}>
               {tr("Экспорт PDF")}
             </Button>
           )}

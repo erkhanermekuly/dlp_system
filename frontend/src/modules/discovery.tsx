@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DownloadOutlined, FolderOpenOutlined, PauseOutlined, PlayCircleOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { classifierLabel, formatBytes, formatDateTime, formatNumber } from '../services/labels';
@@ -258,14 +258,14 @@ export function DiscoveryPage() {
         can('policies') && (
           <Actions>
             {t.status === 'active' && (
-              <Button size="small" icon={<PlayCircleOutlined />} onClick={() => act(() => api(`/discovery/tasks/${t.id}/run-now`, 'POST'), tr("Компьютеры начнут поиск при следующей связи"))}>
+              <Button size="small" icon={<Icon name="play_circle" />} onClick={() => act(() => api(`/discovery/tasks/${t.id}/run-now`, 'POST'), tr("Компьютеры начнут поиск при следующей связи"))}>
                 
                 {tr("Запустить")}
               </Button>
             )}
             <Button
               size="small"
-              icon={t.status === 'active' ? <PauseOutlined /> : <PlayCircleOutlined />}
+              icon={t.status === 'active' ? <Icon name="pause" /> : <Icon name="play_circle" />}
               onClick={() => act(() => api(`/discovery/tasks/${t.id}`, 'PATCH', { status: t.status === 'active' ? 'paused' : 'active' }), t.status === 'active' ? tr("Задание приостановлено") : tr("Задание возобновлено"))}
             >
               {t.status === 'active' ? tr("Пауза") : tr("Возобновить")}
@@ -303,7 +303,7 @@ export function DiscoveryPage() {
       description={tr("Где на компьютерах и в общих папках лежат персональные данные, ключи и документы с грифом, кто владелец и кому они открыты.")}
       actions={
         can('policies') && (
-          <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+          <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setCreating(true)}>
             
             {tr("Задание поиска")}
           </Button>
@@ -319,7 +319,7 @@ export function DiscoveryPage() {
           rowKey={(t) => t.id}
           onOpen={setOpened}
           loading={tasks.loading && !tasks.data}
-          empty={<EmptyState icon={<FolderOpenOutlined />} title={tr("Заданий нет")} hint={tr("Создайте задание: например, раз в неделю обходить все локальные диски.")} />}
+          empty={<EmptyState icon={<Icon name="folder_open" />} title={tr("Заданий нет")} hint={tr("Создайте задание: например, раз в неделю обходить все локальные диски.")} />}
         />
       </Panel>
       <Panel
@@ -328,7 +328,7 @@ export function DiscoveryPage() {
         flush
         actions={
           can('export') && (
-            <Button icon={<DownloadOutlined />} onClick={() => window.open(fileUrl('/discovery/findings.csv' + query(filter)), '_blank')}>
+            <Button icon={<Icon name="download" />} onClick={() => window.open(fileUrl('/discovery/findings.csv' + query(filter)), '_blank')}>
               CSV
             </Button>
           )
@@ -373,7 +373,7 @@ export function DiscoveryPage() {
           onOffset={setOffset}
           pageSize={50}
           loading={findings.loading && !findings.data}
-          empty={<EmptyState icon={<SearchOutlined />} title={tr("Ничего не найдено")} hint={tr("Файлы появятся здесь после прохода задания.")} />}
+          empty={<EmptyState icon={<Icon name="search" />} title={tr("Ничего не найдено")} hint={tr("Файлы появятся здесь после прохода задания.")} />}
         />
       </Panel>
       <Note>

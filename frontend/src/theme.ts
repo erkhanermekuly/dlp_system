@@ -9,7 +9,8 @@ import { theme as antd, type ThemeConfig } from 'antd';
  * - type: Roboto, the face of Material, in the sizes of its type scale;
  * - shape: its corner scale — 4 for fields and menus, 8 for chips, 12 and 16 for cards, 28 for dialogs, a full
  *   round for buttons, the search bar and the open item of the navigation;
- * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container».
+ * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container»;
+ * - icons: Material Symbols, drawn by the console itself (components/icons.tsx).
  *
  * Colours live here and nowhere else; pages use components and the CSS variables that publishVariables() gives.
  * Roboto is served by the console itself (public/brand/fonts, SIL Open Font License): no call to the internet.
@@ -42,7 +43,12 @@ type Scheme = Record<
   // Hues of meaning the scheme has no role for: a warning, a severe finding, a note.
   | 'warning'
   | 'severe'
-  | 'note',
+  | 'note'
+  // The same meanings as marks: a dot, a bar, a part of a chart. Brighter than text may be, in Google's own hues.
+  | 'markRed'
+  | 'markOrange'
+  | 'markYellow'
+  | 'markGreen',
   string
 >;
 
@@ -75,6 +81,10 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     warning: '#a56a00',
     severe: '#c4480c',
     note: '#7b3fc4',
+    markRed: '#d93025',
+    markOrange: '#e8710a',
+    markYellow: '#f9ab00',
+    markGreen: '#1e8e3e',
   },
   dark: {
     primary: '#a8c7fa',
@@ -104,6 +114,10 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     warning: '#fdd663',
     severe: '#ffa26b',
     note: '#d7aefb',
+    markRed: '#f28b82',
+    markOrange: '#fcad70',
+    markYellow: '#fdd663',
+    markGreen: '#81c995',
   },
 };
 
@@ -149,6 +163,7 @@ function config(name: 'light' | 'dark'): ThemeConfig {
     },
     components: {
       // Buttons are fully round: filled for the action of the page, outlined beside it with the label in primary.
+      // The outline is «outline variant», as Material draws an outlined button now: the label names the button.
       Button: {
         borderRadius: 20,
         borderRadiusLG: 24,
@@ -163,12 +178,12 @@ function config(name: 'light' | 'dark'): ThemeConfig {
         primaryColor: c.onPrimary,
         defaultColor: c.primary,
         defaultBg: 'transparent',
-        defaultBorderColor: c.outline,
+        defaultBorderColor: c.outlineVariant,
         defaultHoverColor: c.primary,
-        defaultHoverBorderColor: c.outline,
+        defaultHoverBorderColor: c.outlineVariant,
         defaultHoverBg: over(c.primary, 8),
         defaultActiveColor: c.primary,
-        defaultActiveBorderColor: c.outline,
+        defaultActiveBorderColor: c.outlineVariant,
         defaultActiveBg: over(c.primary, 12),
       },
       Input: { activeBorderColor: c.primary, hoverBorderColor: c.onSurface, activeShadow: `0 0 0 1px ${c.primary}` },
@@ -181,7 +196,16 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       Dropdown: { borderRadiusLG: corner.extraSmall },
       Popover: { borderRadiusLG: corner.medium },
       Tooltip: { colorBgSpotlight: c.inverseSurface, colorTextLightSolid: c.inverseOnSurface },
-      Alert: { borderRadiusLG: corner.medium },
+      // A message on the page lies on a clean tint of its hue: what Ant Design derives from a dark amber is a dull beige.
+      Alert: {
+        borderRadiusLG: corner.medium,
+        colorSuccessBg: over(c.markGreen, 10, c.surface),
+        colorSuccessBorder: over(c.markGreen, 36, c.surface),
+        colorWarningBg: over(c.markYellow, 14, c.surface),
+        colorWarningBorder: over(c.markYellow, 52, c.surface),
+        colorErrorBg: over(c.markRed, 8, c.surface),
+        colorErrorBorder: over(c.markRed, 36, c.surface),
+      },
       Notification: { borderRadiusLG: corner.medium, colorBgElevated: c.surfaceContainerHigh },
       Progress: { defaultColor: c.primary, remainingColor: c.surfaceContainerHighest },
     },
@@ -226,6 +250,10 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-success-soft': c.tertiaryContainer,
     '--dlp-severe': c.severe,
     '--dlp-info': c.note,
+    '--dlp-mark-danger': c.markRed,
+    '--dlp-mark-severe': c.markOrange,
+    '--dlp-mark-warning': c.markYellow,
+    '--dlp-mark-success': c.markGreen,
     // State layers: what lies under the pointer, and what is pressed.
     '--dlp-hover': over(c.onSurface, 8),
     '--dlp-pressed': over(c.onSurface, 12),
@@ -260,5 +288,5 @@ export const chartColors = {
   line: 'var(--dlp-primary)',
   bars: 'var(--dlp-primary)',
   grid: 'var(--dlp-border-soft)',
-  severity: { critical: 'var(--dlp-danger)', high: 'var(--dlp-severe)', medium: 'var(--dlp-warning)', low: 'var(--dlp-success)' } as Record<string, string>,
+  severity: { critical: 'var(--dlp-mark-danger)', high: 'var(--dlp-mark-severe)', medium: 'var(--dlp-mark-warning)', low: 'var(--dlp-mark-success)' } as Record<string, string>,
 };

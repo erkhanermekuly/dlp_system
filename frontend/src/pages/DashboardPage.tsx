@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertOutlined, CheckOutlined, DesktopOutlined, RightOutlined, ThunderboltOutlined, WarningOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { auditActionLabel, channelLabel, endpointStatusLabel, formatDateTime, formatNumber, policyChannels } from '../services/labels';
@@ -25,7 +25,7 @@ function TaskList({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =>
     return (
       <div className="dlp-calm">
         <span>
-          <CheckOutlined />
+          <Icon name="check" />
         </span>
         <b>{tr("Сейчас нет задач, требующих действия")}</b>
         <Muted>{tr("Это не подтверждает полную защиту: проверьте раздел «Покрытие защиты».")}</Muted>
@@ -41,7 +41,7 @@ function TaskList({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =>
             <b>{task.title}</b>
             <Muted>{task.hint}</Muted>
           </span>
-          <RightOutlined />
+          <Icon name="chevron_right" />
         </button>
       ))}
     </div>
@@ -137,7 +137,7 @@ export function DashboardPage() {
               title={tr("Открытые инциденты")}
               value={formatNumber(s.open_incidents)}
               hint={tr("Требуют анализа, за всё время")}
-              icon={<AlertOutlined />}
+              icon={<Icon name="e911_emergency" />}
               danger={s.open_incidents > 0}
               onClick={investigator ? () => navigate('incidents?view=open') : undefined}
             />
@@ -145,7 +145,7 @@ export function DashboardPage() {
               title={tr("Критические инциденты")}
               value={formatNumber(s.severity.critical)}
               hint={tr("Зарегистрированы за период")}
-              icon={<WarningOutlined />}
+              icon={<Icon name="warning" />}
               danger={s.severity.critical > 0}
               onClick={investigator ? () => navigate('incidents?view=all&severity=critical') : undefined}
             />
@@ -153,14 +153,14 @@ export function DashboardPage() {
               title={tr("Защищаемые устройства")}
               value={formatNumber(s.endpoints)}
               hint={tr("{0} активны · {1} не в сети", s.active, s.offline + (s.agent_stopped ?? 0))}
-              icon={<DesktopOutlined />}
+              icon={<Icon name="desktop_windows" />}
               onClick={investigator ? () => navigate('endpoints') : undefined}
             />
             <StatCard
               title={tr("События за период")}
               value={formatNumber(s.events)}
               hint={tr("Все каналы контроля")}
-              icon={<ThunderboltOutlined />}
+              icon={<Icon name="bolt" />}
               trend={s.trend.map((day: Row) => day.events ?? 0)}
               onClick={investigator ? () => navigate('events') : undefined}
             />

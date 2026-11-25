@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
@@ -64,7 +64,7 @@ export function ProcessingRestrictions() {
       description={tr("События и закрытые инциденты человека не показываются в поиске, списках и выгрузках; события его открытых инцидентов остаются. Данные не удаляются.")}
       count={list.data?.filter((r) => r.active).length}
       actions={
-        <Button icon={<PlusOutlined />} onClick={() => setAdd(true)}>
+        <Button icon={<Icon name="add" />} onClick={() => setAdd(true)}>
           {tr("Ограничить обработку…")}
         </Button>
       }

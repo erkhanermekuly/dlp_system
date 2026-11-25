@@ -6,6 +6,7 @@ import kkKZ from 'antd/locale/kk_KZ';
 import enUS from 'antd/locale/en_US';
 import { api, query, type Row } from './services/api';
 import { clearRouteParams, useHashRoute, useStored } from './services/hooks';
+import { builtIn, stateIcon } from './components/icons';
 import { publishVariables, themes } from './theme';
 import { AppContext, lockMessage, type AppState, type Intent, type Lock } from './components/app-context';
 import { allSections } from './components/navigation';
@@ -159,7 +160,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
           const requests = notifications.filter((notification) => notification.kind === 'media_request');
           // Somebody is waiting at a computer: say so at once, wherever in the console the officer is.
           const told = toldRequests.current;
-          if (told) for (const request of requests) if (!told.has(request.id)) notification.open({ type: 'warning', title: String(request.title), description: tr("Решение: «Съёмные носители» → «Доступ к носителям»"), placement: 'bottomRight', duration: 15 });
+          if (told) for (const request of requests) if (!told.has(request.id)) notification.open({ type: 'warning', icon: stateIcon.warning, title: String(request.title), description: tr("Решение: «Съёмные носители» → «Доступ к носителям»"), placement: 'bottomRight', duration: 15 });
           toldRequests.current = new Set(requests.map((request) => String(request.id)));
           setCounters((now) => ({
             ...now,
@@ -194,7 +195,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
 
   // Shown in the corner, where it covers neither the page heading nor an open card.
   const notify = useCallback(
-    (text: string, intent: Intent = 'info') => notification.open({ type: intent, title: text, placement: 'bottomRight', duration: intent === 'error' || intent === 'warning' ? 8 : 4 }),
+    (text: string, intent: Intent = 'info') => notification.open({ type: intent, icon: stateIcon[intent], title: text, placement: 'bottomRight', duration: intent === 'error' || intent === 'warning' ? 8 : 4 }),
     [notification],
   );
 
@@ -328,7 +329,7 @@ export function App() {
   const [stored, setTheme] = useStored('dlp-theme', 'light');
   const theme = stored === 'dark' ? 'dark' : 'light';
   return (
-    <ConfigProvider theme={themes[theme]} locale={language === 'kk' ? kkKZ : language === 'en' ? enUS : ruRU}>
+    <ConfigProvider theme={themes[theme]} locale={language === 'kk' ? kkKZ : language === 'en' ? enUS : ruRU} {...builtIn}>
       <ThemeVariables name={theme} />
       <AntApp notification={{ maxCount: 3 }} style={{ height: '100%' }}>
         <Console theme={theme} setTheme={setTheme} />

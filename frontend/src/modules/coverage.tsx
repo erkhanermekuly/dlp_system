@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
@@ -27,7 +27,7 @@ export function CoveragePage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/operations/readiness/download')} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/operations/readiness/download')} icon={<Icon name="download" />}>
               
               {tr("Скачать проверяемый отчёт")}
             </Button>
@@ -81,7 +81,7 @@ export function CoveragePage() {
               pageSize={10}
               columns={[
                 { key: 'title', title: tr("Условие"), render: (f: Row) => f.title },
-                { key: 'severity', title: tr("Важность"), render: (f: Row) => <SeverityBadge value={f.severity} />, width: '140px' },
+                { key: 'severity', title: tr("Важность"), render: (f: Row) => <SeverityBadge value={f.severity} />, width: '150px' },
               ]}
               rows={data.operational_findings}
               rowKey={(row) => row.title + row.kind}

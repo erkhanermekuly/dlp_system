@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CaretRightOutlined, PauseOutlined, ReloadOutlined, VerticalRightOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Button, Checkbox, Muted, Scrubber } from '../components/ui';
@@ -133,10 +133,10 @@ export function TerminalPlayer({ events, width, height, startedAt }: { events: T
         }}
       />
       <div className="dlp-viewer-controls">
-        <Button aria-label={tr("В начало")} icon={<VerticalRightOutlined />} onClick={() => seek(0)} />
+        <Button aria-label={tr("В начало")} icon={<Icon name="first_page" />} onClick={() => seek(0)} />
         <Button
           appearance="primary"
-          icon={playing ? <PauseOutlined /> : <CaretRightOutlined />}
+          icon={playing ? <Icon name="pause" /> : <Icon name="play_arrow" />}
           onClick={() => {
             if (!playing && position >= events.length) seek(0);
             setPlaying(!playing);
@@ -149,7 +149,7 @@ export function TerminalPlayer({ events, width, height, startedAt }: { events: T
           {tr("Скорость: ×")}{speed}
         </Button>
         <Button
-          icon={<ReloadOutlined />}
+          icon={<Icon name="last_page" />}
           onClick={() => {
             setPlaying(false);
             seek(events.length);

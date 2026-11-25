@@ -1,7 +1,7 @@
 /** Search and commands in one place (Ctrl+K): go to a section, find an incident, a device or a policy, run a frequent action. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Modal, Spin } from 'antd';
-import { AlertOutlined, DesktopOutlined, LogoutOutlined, MoonOutlined, PlusOutlined, SafetyCertificateOutlined, SearchOutlined, SunOutlined } from '@ant-design/icons';
+import { Icon } from './icons';
 import { api, query, type Row } from '../services/api';
 import { useDebounced } from '../services/hooks';
 import { useApp } from './app-context';
@@ -48,7 +48,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
             group: tr("Инциденты"),
             title: incident.title,
             hint: `${incident.number} · ${incident.hostname}`,
-            icon: <AlertOutlined />,
+            icon: <Icon name="e911_emergency" />,
             run: () => navigate('incidents?open=' + incident.id),
           })),
           ...endpoints.slice(0, 5).map((endpoint) => ({
@@ -56,7 +56,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
             group: tr("Устройства"),
             title: endpoint.hostname,
             hint: [endpoint.department, endpoint.username].filter(Boolean).join(' · '),
-            icon: <DesktopOutlined />,
+            icon: <Icon name="desktop_windows" />,
             run: () => navigate('endpoints?open=' + endpoint.id),
           })),
           ...policies
@@ -67,7 +67,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
               group: tr("Политики"),
               title: policy.name,
               hint: policy.description,
-              icon: <SafetyCertificateOutlined />,
+              icon: <Icon name="policy" />,
               run: () => navigate('policies?open=' + policy.id),
             })),
         ]);
@@ -84,20 +84,19 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
     const sections: Command[] = allSections
       .filter((section) => can(section.permission) && (!typed || matches(section.label, typed) || matches(section.description, typed)))
       .map((section) => {
-        const Icon = section.icon;
-        return { id: 'go-' + section.id, group: tr("Разделы"), title: section.label, hint: section.description, icon: <Icon />, run: () => navigate(section.id) };
+        return { id: 'go-' + section.id, group: tr("Разделы"), title: section.label, hint: section.description, icon: <Icon name={section.icon} />, run: () => navigate(section.id) };
       });
     const actions: Command[] = [
-      ...(can('policies') && !locked ? [{ id: 'new-policy', group: tr("Действия"), title: tr("Создать политику"), icon: <PlusOutlined />, run: () => navigate('policies?new=1') }] : []),
-      ...(can('devices') && !locked ? [{ id: 'enroll', group: tr("Действия"), title: tr("Подключить устройство"), icon: <PlusOutlined />, run: () => navigate('endpoints?enroll=1') }] : []),
+      ...(can('policies') && !locked ? [{ id: 'new-policy', group: tr("Действия"), title: tr("Создать политику"), icon: <Icon name="add" />, run: () => navigate('policies?new=1') }] : []),
+      ...(can('devices') && !locked ? [{ id: 'enroll', group: tr("Действия"), title: tr("Подключить устройство"), icon: <Icon name="add" />, run: () => navigate('endpoints?enroll=1') }] : []),
       {
         id: 'theme',
         group: tr("Действия"),
         title: dark ? tr("Включить светлую тему") : tr("Включить тёмную тему"),
-        icon: dark ? <SunOutlined /> : <MoonOutlined />,
+        icon: dark ? <Icon name="light_mode" /> : <Icon name="dark_mode" />,
         run: () => onTheme(dark ? 'light' : 'dark'),
       },
-      { id: 'sign-out', group: tr("Действия"), title: tr("Выйти"), icon: <LogoutOutlined />, run: signOut },
+      { id: 'sign-out', group: tr("Действия"), title: tr("Выйти"), icon: <Icon name="logout" />, run: signOut },
     ].filter((action) => !typed || matches(action.title, typed));
     // What was typed is most often a record: records come first once there are any.
     return [...found, ...sections, ...actions];
@@ -117,7 +116,7 @@ export function CommandPalette({ theme, onTheme, onClose }: { theme: string; onT
   return (
     <Modal open className="dlp-palette" width={640} style={{ top: '10vh' }} footer={null} closable={false} onCancel={onClose} aria-label={tr("Поиск и команды")}>
       <div className="dlp-palette-field">
-        {searching ? <Spin size="small" /> : <SearchOutlined />}
+        {searching ? <Spin size="small" /> : <Icon name="search" />}
         <input
           autoFocus
           role="combobox"

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
@@ -48,7 +48,7 @@ const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (e) => formatDateTime(e.occurred_at, true), width: '130px' },
   { key: 'event', title: tr("Событие"), render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details)} /> },
   { key: 'device', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} />, width: '190px' },
-  { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '130px' },
+  { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '150px' },
   { key: 'outcome', title: tr("Результат"), render: (e) => <StatusBadge value={e.outcome} labels={outcomeLabel} tones={outcomeTone} />, width: '230px' },
 ];
 
@@ -140,13 +140,13 @@ export function EventsPage() {
       actions={
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.csv' + query(filter))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/events.csv' + query(filter))} icon={<Icon name="download" />}>
               
               {tr("Экспорт CSV")}
             </Button>
           )}
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.pdf' + query(filter))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/events.pdf' + query(filter))} icon={<Icon name="download" />}>
               {tr("Экспорт PDF")}
             </Button>
           )}

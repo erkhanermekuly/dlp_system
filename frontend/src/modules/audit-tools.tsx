@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, formatNumber } from '../services/labels';
@@ -69,7 +69,7 @@ export function AuditIntegrity() {
             <Actions>
               <Button onClick={() => void state.reload()}>{tr("Проверить ещё раз")}</Button>
               {data.checkpoint && (
-                <Button icon={<DownloadOutlined />} onClick={download}>
+                <Button icon={<Icon name="download" />} onClick={download}>
                   {tr("Скачать контрольную точку")}
                 </Button>
               )}
@@ -164,10 +164,10 @@ export function PrivilegedRolesReport() {
                 </option>
               ))}
             </Select>
-            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'pdf' }))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'pdf' }))} icon={<Icon name="download" />}>
               PDF
             </Button>
-            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'csv' }))} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'csv' }))} icon={<Icon name="download" />}>
               CSV
             </Button>
           </Actions>

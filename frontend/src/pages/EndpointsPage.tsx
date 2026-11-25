@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { DownloadOutlined, PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import {
@@ -448,7 +448,7 @@ const columns: Column<Row>[] = [
     title: tr("Статус"),
     render: (e) => <StatusBadge value={e.status} labels={endpointStatusLabel} tones={endpointStatusTone} />,
     sort: (e) => e.status,
-    width: '220px',
+    width: '250px',
   },
   { key: 'agent', title: tr("Агент"), render: (e) => <Mono>v{e.agent_version}</Mono>, sort: (e) => e.agent_version, width: '100px' },
   { key: 'seen', title: tr("Последняя связь"), render: (e) => relativeTime(e.last_seen), sort: (e) => e.last_seen, width: '160px' },
@@ -489,14 +489,14 @@ export function EndpointsPage() {
         tab === 'devices' && (
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<DownloadOutlined />}>
+            <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<Icon name="download" />}>
               
               {tr("Экспорт CSV")}
             </Button>
           )}
           <RefreshButton onClick={reload} />
           {can('devices') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setEnroll(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setEnroll(true)}>
               
               {tr("Подключить устройство")}
             </Button>

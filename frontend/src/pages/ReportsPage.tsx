@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime, formatNumber, incidentStatusLabel, incidentStatusTone, outcomeLabel } from '../services/labels';
@@ -27,7 +27,7 @@ export function ReportsPage() {
           {can('export') && (
             <MenuButton
               label={tr("Экспорт CSV")}
-              icon={<DownloadOutlined />}
+              icon={<Icon name="download" />}
               items={[
                 { key: 'events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.csv')) },
                 { key: 'incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.csv')) },
@@ -38,7 +38,7 @@ export function ReportsPage() {
           {can('export') && (
             <MenuButton
               label={tr("Экспорт PDF")}
-              icon={<DownloadOutlined />}
+              icon={<Icon name="download" />}
               items={[
                 { key: 'operational', label: tr("Этот отчёт"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
                 { key: 'events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },

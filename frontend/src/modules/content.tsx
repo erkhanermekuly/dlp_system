@@ -1,6 +1,6 @@
 import { tr } from '../services/i18n';
 import { useState } from 'react';
-import { DatabaseOutlined, FileProtectOutlined, PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime, formatNumber } from '../services/labels';
@@ -353,11 +353,11 @@ export function ContentSetsPage() {
       description={tr("Документы, копии и выдержки которых нельзя выносить, и выгрузки студентов и сотрудников для точного сравнения. Хранятся только хеши.")}
       actions={
         <Actions>
-          <Button icon={<PlusOutlined />} onClick={() => setAdding('fingerprint')}>
+          <Button icon={<Icon name="add" />} onClick={() => setAdding('fingerprint')}>
             
             {tr("Эталонный документ")}
           </Button>
-          <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdding('edm')}>
+          <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdding('edm')}>
             
             {tr("Выгрузка EDM")}
           </Button>
@@ -376,7 +376,7 @@ export function ContentSetsPage() {
           rows={of('fingerprint')}
           rowKey={(s) => s.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<FileProtectOutlined />} title={tr("Эталонных документов нет")} hint={tr("Например: положение о персональных данных, приказ с грифом.")} />}
+          empty={<EmptyState icon={<Icon name="fingerprint" />} title={tr("Эталонных документов нет")} hint={tr("Например: положение о персональных данных, приказ с грифом.")} />}
         />
       </Panel>
       <Panel title={tr("Выгрузки для точного сравнения (EDM)")} count={of('edm').length} flush>
@@ -386,7 +386,7 @@ export function ContentSetsPage() {
           rows={of('edm')}
           rowKey={(s) => s.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<DatabaseOutlined />} title={tr("Выгрузок нет")} hint={tr("Список студентов или сотрудников с ИИН, ФИО, телефонами — в CSV.")} />}
+          empty={<EmptyState icon={<Icon name="database" />} title={tr("Выгрузок нет")} hint={tr("Список студентов или сотрудников с ИИН, ФИО, телефонами — в CSV.")} />}
         />
       </Panel>
       {adding === 'fingerprint' && <ReferenceDialog onClose={() => setAdding('')} onDone={() => done(tr("Эталонный документ добавлен"))} />}

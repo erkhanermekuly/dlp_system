@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { CaretRightOutlined, DownloadOutlined, ExpandOutlined, EyeOutlined, PauseOutlined, PlusOutlined, StepBackwardOutlined, StepForwardOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, type Loader } from '../services/hooks';
 import {
@@ -257,7 +257,7 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
           </Filters>
         </span>
         <Button
-          icon={<ExpandOutlined />}
+          icon={<Icon name="fullscreen" />}
           onClick={() => {
             if (document.fullscreenElement) void document.exitFullscreen();
             else void stage.current?.requestFullscreen?.();
@@ -330,11 +330,11 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
             </div>
           </div>
           <div className="dlp-viewer-controls">
-            <Button aria-label={tr("Предыдущий снимок")} icon={<StepBackwardOutlined />} disabled={position === 0} onClick={() => jump(position - 1)} />
-            <Button appearance="primary" icon={playing ? <PauseOutlined /> : <CaretRightOutlined />} onClick={() => setPlaying(!playing)}>
+            <Button aria-label={tr("Предыдущий снимок")} icon={<Icon name="skip_previous" />} disabled={position === 0} onClick={() => jump(position - 1)} />
+            <Button appearance="primary" icon={playing ? <Icon name="pause" /> : <Icon name="play_arrow" />} onClick={() => setPlaying(!playing)}>
               {playing ? tr("Пауза") : tr("Воспроизвести")}
             </Button>
-            <Button aria-label={tr("Следующий снимок")} icon={<StepForwardOutlined />} disabled={position >= moments.length - 1} onClick={() => jump(position + 1)} />
+            <Button aria-label={tr("Следующий снимок")} icon={<Icon name="skip_next" />} disabled={position >= moments.length - 1} onClick={() => jump(position + 1)} />
             <Button title={tr("Сменить скорость воспроизведения")} onClick={() => setSpeed(speed >= 8 ? 1 : speed * 2)}>
               
               {tr("Скорость:")} {speed} {tr("в секунду")}
@@ -443,7 +443,7 @@ function Recordings({ order }: { order: Row }) {
         <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка обстоятельств инцидента по поручению руководителя службы ИБ")} />
       </Field>
       <div>
-        <Button appearance="primary" type="submit" icon={<EyeOutlined />} disabled={busy}>
+        <Button appearance="primary" type="submit" icon={<Icon name="visibility" />} disabled={busy}>
           
           {tr("Открыть записи")}
         </Button>
@@ -473,7 +473,7 @@ function ShadowCopies({ orderId, access }: { orderId: string; access: string }) 
       key: 'open',
       title: '',
       render: (c) => (
-        <Button size="small" icon={<DownloadOutlined />} onClick={() => window.open(fileUrl(`/watch/shadow-copies/${c.id}` + query({ access })), '_blank')}>
+        <Button size="small" icon={<Icon name="download" />} onClick={() => window.open(fileUrl(`/watch/shadow-copies/${c.id}` + query({ access })), '_blank')}>
           
           {tr("Скачать")}
         </Button>
@@ -814,7 +814,7 @@ function Orders() {
             <Search placeholder={tr("Пользователь, компьютер или номер")} value={search} onChange={setSearch} />
             <RefreshButton onClick={reload} />
             {can('watch') && (
-              <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setPlace(true)}>
+              <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setPlace(true)}>
                 
                 {tr("Поставить под контроль")}
               </Button>

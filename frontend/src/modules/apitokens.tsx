@@ -1,7 +1,7 @@
 // Tokens of external systems for the REST API (ТЗ 2.1, IG-03): a service desk, a SIEM that pulls, a reporting
 // system. A token holds only the rights given to it; the token itself is shown once.
 import { useState } from 'react';
-import { KeyOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
@@ -66,7 +66,7 @@ export function APITokensPanel() {
       actions={
         <Actions>
           <Link href="/api/v1/openapi.json">{tr("Описание API (OpenAPI)")}</Link>
-          <Button icon={<KeyOutlined />} onClick={() => setCreate(true)}>
+          <Button icon={<Icon name="key" />} onClick={() => setCreate(true)}>
             {tr("Выдать токен")}
           </Button>
         </Actions>

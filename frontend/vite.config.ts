@@ -18,7 +18,9 @@ export default defineConfig({
       output: {
         manualChunks: {
           charts: ['recharts'],
-          antd: ['antd', '@ant-design/icons'],
+          antd: ['antd'],
+          // The outlines of the Material Symbols: they change only when a picture is added.
+          symbols: ['/src/components/symbols.ts'],
         },
       },
     },

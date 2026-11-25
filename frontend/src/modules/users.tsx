@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { UserAddOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import { roleLabel } from '../services/labels';
@@ -113,7 +113,7 @@ function Users() {
         title={tr("Учётные записи")}
         count={list.data?.length}
         actions={
-          <Button appearance="primary" icon={<UserAddOutlined />} onClick={() => setDialog({ kind: 'create' })}>
+          <Button appearance="primary" icon={<Icon name="person_add" />} onClick={() => setDialog({ kind: 'create' })}>
             
             {tr("Добавить пользователя")}
           </Button>

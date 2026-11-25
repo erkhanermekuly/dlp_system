@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
-import { KeyOutlined, LineChartOutlined, LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Field, Input, Muted } from '../components/ui';
 import { tr } from '../services/i18n';
 
 const points = [
-  { icon: <SafetyCertificateOutlined />, title: tr("Контроль каналов передачи"), text: tr("USB, файловые операции, веб, почта и печать в одном журнале.") },
-  { icon: <LineChartOutlined />, title: tr("Расследования и отчёты"), text: tr("Срабатывания правил, ход проверки и показатели за период.") },
-  { icon: <LockOutlined />, title: tr("Данные внутри университета"), text: tr("Платформа работает локально, действия записываются в журнал аудита.") },
+  { icon: <Icon name="verified_user" />, title: tr("Контроль каналов передачи"), text: tr("USB, файловые операции, веб, почта и печать в одном журнале.") },
+  { icon: <Icon name="monitoring" />, title: tr("Расследования и отчёты"), text: tr("Срабатывания правил, ход проверки и показатели за период.") },
+  { icon: <Icon name="lock" />, title: tr("Данные внутри университета"), text: tr("Платформа работает локально, действия записываются в журнал аудита.") },
 ];
 
 /** Why the identity provider did not let the person in (the server sends the browser back with ?sso_error=). */
@@ -108,7 +108,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               <div className="dlp-login-or">
                 <span>{tr("или")}</span>
               </div>
-              <Button size="large" icon={<KeyOutlined />} href="/api/v1/auth/sso/start">
+              <Button size="large" icon={<Icon name="key" />} href="/api/v1/auth/sso/start">
                 {sso.label}
               </Button>
             </>

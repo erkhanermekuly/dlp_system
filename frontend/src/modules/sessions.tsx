@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EyeOutlined, PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { ApiError, api, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, type Loader } from '../services/hooks';
 import {
@@ -161,7 +161,7 @@ function Recording({ session }: { session: Row }) {
         <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка изменений в Active Directory по заявке руководителя")} />
       </Field>
       <div>
-        <Button appearance="primary" type="submit" icon={<EyeOutlined />} disabled={busy}>
+        <Button appearance="primary" type="submit" icon={<Icon name="visibility" />} disabled={busy}>
           
           {tr("Открыть запись")}
         </Button>
@@ -524,7 +524,7 @@ function Servers() {
         count={list.data?.length}
         actions={
           can('watch_approve') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdd(true)}>
               
               {tr("Добавить сервер")}
             </Button>
@@ -630,7 +630,7 @@ function Accounts({ settings }: { settings: Row | undefined }) {
     {
       key: 'actions',
       title: '',
-      width: '120px',
+      width: '170px',
       render: (a) =>
         can('watch_approve') &&
         (a.account === own ? (
@@ -659,7 +659,7 @@ function Accounts({ settings }: { settings: Row | undefined }) {
         count={list.data?.length}
         actions={
           can('watch_approve') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdd(true)}>
               
               {tr("Добавить учётную запись")}
             </Button>

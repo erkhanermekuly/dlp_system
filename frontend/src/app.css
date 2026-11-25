@@ -40,10 +40,35 @@ body {
   background: var(--dlp-primary-soft-hover);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--dlp-border) transparent;
+/* Scroll bars: a thin round thumb and no arrows. Where the browser knows only the standard properties, they are used. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dlp-border-soft) transparent;
+  }
 }
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background-color: var(--dlp-border-soft);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--dlp-text-3);
+}
+
 
 /* ---------- frame ---------- */
 .dlp-frame {
@@ -100,7 +125,9 @@ body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 12px 12px;
+  /* The place of the scroll bar is kept on the right, so the sections stand the same whether the list scrolls or not. */
+  scrollbar-gutter: stable;
+  padding: 4px 0 12px 12px;
 }
 
 .dlp-nav-group {
@@ -225,7 +252,9 @@ body {
 }
 
 .dlp-side-foot {
-  padding: 12px 28px 16px;
+  margin: 0 12px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--dlp-border-soft);
   color: var(--dlp-text-2);
   font-size: 12px;
   line-height: 16px;
@@ -303,7 +332,7 @@ body {
   color: var(--dlp-text);
 }
 
-.dlp-search-button > span:not(.anticon) {
+.dlp-search-button > span:not(.dlp-icon) {
   flex: 1;
   overflow: hidden;
   text-align: left;
@@ -465,13 +494,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
-  border: 1px dashed var(--dlp-border);
+  width: 56px;
+  height: 56px;
+  margin-bottom: 8px;
   border-radius: 50%;
-  color: var(--dlp-text-3);
-  font-size: 22px;
+  background: var(--dlp-surface-2);
+  color: var(--dlp-text-2);
+  font-size: 24px;
 }
 
 .dlp-empty b {
@@ -618,7 +647,7 @@ body {
 .dlp-bars i {
   width: 3px;
   border-radius: 1px;
-  background: var(--dlp-border);
+  background: var(--dlp-border-soft);
 }
 
 .dlp-bars i.is-on {
@@ -639,7 +668,7 @@ body {
   gap: 8px;
   height: 32px;
   padding: 0 16px;
-  border: 1px solid var(--dlp-border);
+  border: 1px solid var(--dlp-border-soft);
   border-radius: var(--dlp-radius);
   background: none;
   color: var(--dlp-text-2);
@@ -682,12 +711,6 @@ body {
   width: 240px;
   max-width: 100%;
   flex-shrink: 0;
-}
-
-.dlp-filter.is-on .ant-select-selector,
-.dlp-filter.is-on.ant-select {
-  border-color: var(--dlp-primary) !important;
-  color: var(--dlp-primary-text);
 }
 
 /* ---------- key/value, timeline, code ---------- */
@@ -805,8 +828,8 @@ body {
   letter-spacing: 0.1px;
 }
 
-.dlp-stat-top .anticon {
-  font-size: 20px;
+.dlp-stat-top .dlp-icon {
+  font-size: 24px;
 }
 
 .dlp-stat-row {
@@ -991,9 +1014,9 @@ body {
   background: var(--dlp-primary-soft);
 }
 
-.dlp-palette-option > .anticon {
+.dlp-palette-option > .dlp-icon {
   color: var(--dlp-text-3);
-  font-size: 16px;
+  font-size: 20px;
 }
 
 .dlp-palette-option div {
@@ -1276,9 +1299,9 @@ body {
   background: var(--dlp-surface-2);
 }
 
-.dlp-task > .anticon {
+.dlp-task > .dlp-icon {
   color: var(--dlp-text-3);
-  font-size: 12px;
+  font-size: 20px;
 }
 
 .dlp-task-count {
@@ -1452,13 +1475,13 @@ body {
   gap: 14px;
 }
 
-.dlp-login-points .anticon {
+.dlp-login-points .dlp-icon {
   margin-top: 2px;
   color: var(--dlp-primary);
-  font-size: 20px;
+  font-size: 24px;
 }
 
-.dlp-login-points span {
+.dlp-login-points span:not(.dlp-icon) {
   display: flex;
   flex-direction: column;
 }
@@ -1916,11 +1939,15 @@ body {
 }
 
 /* A side sheet is round on the side it comes from. */
-.ant-drawer-right .ant-drawer-content {
+.ant-drawer-right .ant-drawer-content-wrapper,
+.ant-drawer-right .ant-drawer-section {
+  overflow: hidden;
   border-radius: var(--dlp-radius-lg) 0 0 var(--dlp-radius-lg);
 }
 
-.ant-drawer-left .ant-drawer-content {
+.ant-drawer-left .ant-drawer-content-wrapper,
+.ant-drawer-left .ant-drawer-section {
+  overflow: hidden;
   border-radius: 0 var(--dlp-radius-lg) var(--dlp-radius-lg) 0;
 }
 
@@ -1946,4 +1973,163 @@ body {
     margin-right: 0;
     border-radius: 0;
   }
+}
+
+/* ---------- Material Symbols ---------- */
+/* A symbol takes the colour of the text around it. Its size is Material's: 20 beside a label, 18 in a button with a
+   caption, 24 where it stands alone. */
+.dlp-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  font-size: 20px;
+  line-height: 1;
+  vertical-align: -0.25em;
+}
+
+.dlp-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+}
+
+.dlp-icon.is-turning {
+  animation: dlp-turn 1s linear infinite;
+}
+
+@keyframes dlp-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlp-icon.is-turning {
+    animation-duration: 3s;
+  }
+}
+
+.dlp-icon.is-success {
+  color: var(--dlp-success);
+}
+
+.dlp-icon.is-info {
+  color: var(--dlp-primary);
+}
+
+.dlp-icon.is-warning {
+  color: var(--dlp-warning);
+}
+
+.dlp-icon.is-error {
+  color: var(--dlp-danger);
+}
+
+.ant-btn .dlp-icon {
+  font-size: 18px;
+}
+
+.ant-btn.ant-btn-sm .dlp-icon {
+  font-size: 16px;
+}
+
+.ant-btn.ant-btn-icon-only .dlp-icon {
+  font-size: 20px;
+}
+
+.ant-btn.ant-btn-icon-only.ant-btn-sm .dlp-icon {
+  font-size: 18px;
+}
+
+.dlp-topbar .ant-btn.ant-btn-icon-only .dlp-icon {
+  font-size: 22px;
+}
+
+.dlp-nav-item > .dlp-icon {
+  color: var(--dlp-text-3);
+  font-size: 18px;
+}
+
+.dlp-empty-icon .dlp-icon,
+.dlp-calm > span:first-child .dlp-icon {
+  font-size: 24px;
+}
+
+.dlp-table th .dlp-icon {
+  font-size: 16px;
+}
+
+.ant-input-affix-wrapper .dlp-icon {
+  color: var(--dlp-text-2);
+}
+
+.ant-alert .ant-alert-icon.dlp-icon {
+  font-size: 20px;
+}
+
+.ant-notification .ant-notification-notice-icon .dlp-icon {
+  font-size: 24px;
+}
+
+/* ---------- the fields of a list ---------- */
+/* The search of a list and its filters sort what is shown; they are not the fields of a form. They are filled and
+   round, as the search bar of the top bar, and carry no outline until they are worked with. */
+.ant-input-affix-wrapper.dlp-search,
+.ant-select.dlp-filter {
+  border-color: transparent;
+  border-radius: 20px;
+  background: var(--dlp-surface-2);
+  box-shadow: none;
+}
+
+.ant-input-affix-wrapper.dlp-search {
+  padding-inline: 14px;
+}
+
+.ant-select.dlp-filter {
+  padding-inline: 16px 10px;
+  color: var(--dlp-text);
+  font-weight: 500;
+}
+
+.ant-input-affix-wrapper.dlp-search:hover,
+.ant-select.dlp-filter:hover {
+  border-color: transparent;
+  background: var(--dlp-surface-3);
+}
+
+.ant-input-affix-wrapper.dlp-search:focus-within,
+.ant-select.dlp-filter.ant-select-focused,
+.ant-select.dlp-filter.ant-select-open {
+  border-color: var(--dlp-primary);
+  background: var(--dlp-surface);
+  box-shadow: 0 0 0 1px var(--dlp-primary);
+}
+
+.ant-input-affix-wrapper.dlp-search .ant-input {
+  background: transparent;
+}
+
+.ant-select.dlp-filter.is-on {
+  background: var(--dlp-selected);
+  color: var(--dlp-on-selected);
+}
+
+/* ---------- the actions of a row ---------- */
+/* They stand at the end of the row. A small button keeps the air a round button needs. */
+.ant-btn.ant-btn-sm:not(.ant-btn-icon-only) {
+  padding-inline: 12px;
+}
+
+.dlp-table td:last-child:has(.ant-btn) {
+  padding-left: 0;
+  text-align: right;
+}
+
+.dlp-table td:last-child:has(.ant-btn) .dlp-actions {
+  justify-content: flex-end;
 }

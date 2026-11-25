@@ -1,7 +1,7 @@
 /** The bell of the top bar: the latest warnings in a flyout, so that reading one does not mean leaving the current page. */
 import { useState } from 'react';
 import { Button, Popover, Spin, Tooltip } from 'antd';
-import { BellOutlined, CheckOutlined } from '@ant-design/icons';
+import { Icon } from './icons';
 import { api, type Row } from '../services/api';
 import { relativeTime } from '../services/labels';
 import { useApp } from './app-context';
@@ -71,7 +71,7 @@ export function NotificationBell() {
             </button>
             {!item.read && item.kind !== 'media_request' && (
               <Tooltip title={tr("Отметить прочитанным")}>
-                <Button type="text" size="small" aria-label={tr("Отметить прочитанным")} icon={<CheckOutlined />} onClick={() => void markRead(item.id)} />
+                <Button type="text" size="small" aria-label={tr("Отметить прочитанным")} icon={<Icon name="check" />} onClick={() => void markRead(item.id)} />
               </Tooltip>
             )}
           </div>
@@ -107,7 +107,7 @@ export function NotificationBell() {
         }}
       >
         <Tooltip title={open ? '' : label}>
-          <Button type="text" aria-label={label} aria-haspopup="dialog" aria-expanded={open} icon={<BellOutlined />} />
+          <Button type="text" aria-label={label} aria-haspopup="dialog" aria-expanded={open} icon={<Icon name="notifications" />} />
         </Tooltip>
       </Popover>
       {counters.unread > 0 && <span className="dlp-bell-count">{counters.unread > 99 ? '99+' : counters.unread}</span>}

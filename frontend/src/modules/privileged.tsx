@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
@@ -66,7 +66,7 @@ export function PrivilegedAccounts() {
         count={list.data?.length}
         actions={
           can('users') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdd(true)}>
               {tr("Добавить учётную запись")}
             </Button>
           )

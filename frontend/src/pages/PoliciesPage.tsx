@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CaretRightOutlined, FileSearchOutlined, InboxOutlined, PauseOutlined, PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, isoToLocal, localToIso, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import {
@@ -213,24 +213,24 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
             <StatusBadge value={selected.status} labels={policyStatusLabel} tones={policyStatusTone} />
             <Caption1>{state(selected)}</Caption1>
             {can('publish') && selected.status !== 'archived' && selected.published_version !== selected.version && (
-              <Button appearance="primary" icon={<CaretRightOutlined />} disabled={busy} onClick={() => void publish(tr("Политика опубликована"))}>
+              <Button appearance="primary" icon={<Icon name="play_arrow" />} disabled={busy} onClick={() => void publish(tr("Политика опубликована"))}>
                 {selected.published_version ? tr("Опубликовать v{0}", selected.version) : tr("Опубликовать")}
               </Button>
             )}
             {can('publish') && selected.published_version && (
-              <Button icon={<PauseOutlined />} disabled={busy} onClick={() => setStatus('paused', tr("Политика приостановлена"))}>
+              <Button icon={<Icon name="pause" />} disabled={busy} onClick={() => setStatus('paused', tr("Политика приостановлена"))}>
                 
                 {tr("Приостановить")}
               </Button>
             )}
             {can('publish') && selected.status !== 'archived' && (
-              <Button icon={<InboxOutlined />} disabled={busy} onClick={() => setArchive(true)}>
+              <Button icon={<Icon name="archive" />} disabled={busy} onClick={() => setArchive(true)}>
                 
                 {tr("В архив")}
               </Button>
             )}
             {can('publish') && selected.status === 'archived' && (
-              <Button icon={<CaretRightOutlined />} disabled={busy} onClick={() => void publish(tr("Политика опубликована снова"))}>
+              <Button icon={<Icon name="play_arrow" />} disabled={busy} onClick={() => void publish(tr("Политика опубликована снова"))}>
                 
                 {tr("Опубликовать снова")}
               </Button>
@@ -686,9 +686,9 @@ function InspectDialog({ onClose }: { onClose: () => void }) {
 
 const columns: Column<Row>[] = [
   { key: 'name', title: tr("Политика"), render: (p) => <Cell primary={p.name} secondary={p.description} truncate />, sort: (p) => p.name },
-  { key: 'channel', title: tr("Канал"), render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '170px' },
-  { key: 'scope', title: tr("Область"), render: scope },
-  { key: 'severity', title: tr("Критичность"), render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '130px' },
+  { key: 'channel', title: tr("Канал"), render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '190px' },
+  { key: 'scope', title: tr("Область"), render: scope, width: '24%' },
+  { key: 'severity', title: tr("Критичность"), render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '150px' },
   { key: 'mode', title: tr("Режим"), render: (p) => <ToneBadge tone={p.mode === 'block' ? 'danger' : 'subtle'}>{String(p.mode).toUpperCase()}</ToneBadge>, sort: (p) => p.mode, width: '110px' },
   {
     key: 'status',
@@ -815,18 +815,18 @@ export function PoliciesPage() {
       actions={
         <>
           <RefreshButton onClick={list.reload} />
-          <Button icon={<SafetyCertificateOutlined />} onClick={() => setTemplates(true)}>
+          <Button icon={<Icon name="verified_user" />} onClick={() => setTemplates(true)}>
             
             {tr("Готовые политики")}
           </Button>
           {can('policies') && (
-            <Button icon={<FileSearchOutlined />} onClick={() => setInspect(true)}>
+            <Button icon={<Icon name="find_in_page" />} onClick={() => setInspect(true)}>
               
               {tr("Проверить документ")}
             </Button>
           )}
           {can('policies') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setOpen('new')}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setOpen('new')}>
               
               {tr("Создать политику")}
             </Button>

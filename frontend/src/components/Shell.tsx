@@ -1,7 +1,7 @@
 /** Application frame after Material Design 3: a navigation drawer on the canvas, a top bar with the search bar and commands, the page as a sheet. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
-import { DownOutlined, GlobalOutlined, LockOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, MoonOutlined, RightOutlined, SearchOutlined, SunOutlined, UserOutlined } from '@ant-design/icons';
+import { Icon } from './icons';
 import { useMediaQuery, useStored } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { lockMessage, useApp } from './app-context';
@@ -35,12 +35,11 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                 onClick={() => setClosedGroups((isFolded ? folded.filter((title) => title !== group.title) : [...folded, group.title]).join('|'))}
               >
                 {group.title}
-                {isFolded ? <RightOutlined aria-hidden /> : <DownOutlined aria-hidden />}
+                <Icon name={isFolded ? 'chevron_right' : 'expand_more'} />
               </button>
             )}
             {!isFolded &&
               items.map((item) => {
-                const Icon = item.icon;
                 const count = badge(item);
                 const selected = route === item.id;
                 const button = (
@@ -55,11 +54,11 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                     onClick={() => onNavigate(item.id)}
                   >
                     <span className="dlp-nav-icon">
-                      <Icon />
+                      <Icon name={item.icon} filled={selected} />
                     </span>
                     {collapsed && !closed && count > 0 && <span className="dlp-nav-dot" />}
                     {!collapsed && <span className="dlp-nav-label">{item.label}</span>}
-                    {!collapsed && closed && <LockOutlined />}
+                    {!collapsed && closed && <Icon name="lock" />}
                     {!collapsed && !closed && count > 0 && <span className={'dlp-nav-count' + (item.id === 'incidents' ? ' is-danger' : '')}>{count}</span>}
                   </button>
                 );
@@ -174,24 +173,24 @@ export function Shell({
                 className="dlp-only-wide"
                 aria-label={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}
                 aria-expanded={!collapsed}
-                icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                icon={collapsed ? <Icon name="menu" /> : <Icon name="menu_open" />}
                 onClick={() => setRail(collapsed ? 'open' : 'rail')}
               />
             </Tooltip>
-            <Button type="text" className="dlp-only-narrow" aria-label={tr("Открыть навигацию")} icon={<MenuOutlined />} onClick={() => setDrawer(true)} />
+            <Button type="text" className="dlp-only-narrow" aria-label={tr("Открыть навигацию")} icon={<Icon name="menu" />} onClick={() => setDrawer(true)} />
             <span className="dlp-crumb">
               {groupOf(route) && groupOf(route) + ' / '}
               <b>{section?.label}</b>
             </span>
           </div>
           <button type="button" className="dlp-search-button" aria-keyshortcuts="Control+K" onClick={() => setPalette(true)}>
-            <SearchOutlined aria-hidden />
+            <Icon name="search" aria-hidden />
             <span>{tr("Поиск и команды")}</span>
             <kbd className="dlp-kbd">Ctrl K</kbd>
           </button>
           <div className="dlp-top-side is-end">
             <Tooltip title={tr("Поиск и команды")}>
-              <Button type="text" className="dlp-only-phone" aria-label={tr("Поиск и команды")} icon={<SearchOutlined />} onClick={() => setPalette(true)} />
+              <Button type="text" className="dlp-only-phone" aria-label={tr("Поиск и команды")} icon={<Icon name="search" />} onClick={() => setPalette(true)} />
             </Tooltip>
             {can('read') && <NotificationBell />}
             <Dropdown
@@ -204,12 +203,12 @@ export function Shell({
                 onClick: ({ key }) => key !== language && setLanguage(key as typeof language),
               }}
             >
-              <Button type="text" aria-label={tr("Язык")} icon={<GlobalOutlined />}>
+              <Button type="text" aria-label={tr("Язык")} icon={<Icon name="language" />}>
                 <span className="dlp-hide-phone">{language.toUpperCase()}</span>
               </Button>
             </Dropdown>
             <Tooltip title={dark ? tr("Светлая тема") : tr("Тёмная тема")}>
-              <Button type="text" aria-label={dark ? tr("Светлая тема") : tr("Тёмная тема")} icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={() => onTheme(dark ? 'light' : 'dark')} />
+              <Button type="text" aria-label={dark ? tr("Светлая тема") : tr("Тёмная тема")} icon={dark ? <Icon name="light_mode" /> : <Icon name="dark_mode" />} onClick={() => onTheme(dark ? 'light' : 'dark')} />
             </Tooltip>
             <Dropdown
               trigger={['click']}
@@ -228,8 +227,8 @@ export function Shell({
                     ),
                   },
                   { type: 'divider' },
-                  { key: 'account', icon: <UserOutlined aria-hidden />, label: tr("Профиль и безопасность"), onClick: () => navigate('account') },
-                  { key: 'out', icon: <LogoutOutlined aria-hidden />, label: tr("Выйти"), onClick: signOut },
+                  { key: 'account', icon: <Icon name="person" aria-hidden />, label: tr("Профиль и безопасность"), onClick: () => navigate('account') },
+                  { key: 'out', icon: <Icon name="logout" aria-hidden />, label: tr("Выйти"), onClick: signOut },
                 ],
               }}
             >

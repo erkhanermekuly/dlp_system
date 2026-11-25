@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, localToIso, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
@@ -109,7 +109,7 @@ function Trusted() {
         count={list.data?.length}
         actions={
           can('devices') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdd(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdd(true)}>
               
               {tr("Добавить разрешение")}
             </Button>
@@ -242,7 +242,7 @@ function Approvals() {
         title={tr("Запросы временного разрешения")}
         count={list.data?.length}
         actions={
-          <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setRequest(true)}>
+          <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setRequest(true)}>
             
             {tr("Новый запрос")}
           </Button>
@@ -457,7 +457,7 @@ function Access() {
         title={tr("Открытый доступ")}
         actions={
           can('devices') && (
-            <Button icon={<PlusOutlined />} onClick={() => setOpen(true)}>
+            <Button icon={<Icon name="add" />} onClick={() => setOpen(true)}>
               
               {tr("Открыть без запроса")}
             </Button>

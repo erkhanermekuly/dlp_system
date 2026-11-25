@@ -2,7 +2,7 @@
 // what, when, the volume and the measures. The server fills what its records show; the officer adds the rest and
 // downloads the PDF. The text only prepares the notification: the university decides whether to send it.
 import { useState } from 'react';
-import { DownloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
@@ -98,7 +98,7 @@ export function BreachNotice({ incidentId, onClose }: { incidentId: string; onCl
               <Button appearance="primary" type="submit" disabled={busy}>
                 {tr("Сохранить сведения")}
               </Button>
-              <Button as="a" href={fileUrl('/incidents/' + incidentId + '/breach-notice?format=pdf')} icon={<DownloadOutlined />}>
+              <Button as="a" href={fileUrl('/incidents/' + incidentId + '/breach-notice?format=pdf')} icon={<Icon name="download" />}>
                 {tr("Скачать PDF")}
               </Button>
             </Actions>

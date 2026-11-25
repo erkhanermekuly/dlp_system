@@ -2,7 +2,7 @@
 // the check of a file against the journal, and the settings — the requisites printed on the acts and the mail server
 // they go out through. Every new incident gets its act and the act is mailed to the information security officer.
 import { useEffect, useState } from 'react';
-import { DownloadOutlined, FileDoneOutlined, MailOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, fileUrl, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { formatDateTime, severityLabel, type Tone } from '../services/labels';
@@ -138,7 +138,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
         />
       ),
     },
-    { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '130px' },
+    { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '150px' },
     { key: 'by', title: tr("Сформировал"), render: (act) => (act.created_by === 'system' ? tr("система, сразу") : act.created_by), width: '130px' },
     {
       key: 'mail',
@@ -154,12 +154,12 @@ function Journal({ onSetup }: { onSetup: () => void }) {
       render: (act) => (
         <Actions>
           {can('investigate') && (
-            <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<DownloadOutlined />}>
+            <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<Icon name="download" />}>
               {tr("PDF")}
             </Button>
           )}
           {can('investigate') && (
-            <Button size="small" icon={<MailOutlined />} onClick={() => void resend(act)}>
+            <Button size="small" icon={<Icon name="mail" />} onClick={() => void resend(act)}>
               {tr("Отправить")}
             </Button>
           )}
@@ -175,7 +175,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
             <span>{tr("Акты формируются и хранятся в журнале, но на почту не уходят. Специалист ИБ указывает свою почту — и акты будут приходить ему.")}</span>
             {can('settings') && (
               <div>
-                <Button appearance="primary" icon={<MailOutlined />} onClick={onSetup}>
+                <Button appearance="primary" icon={<Icon name="mail" />} onClick={onSetup}>
                   {tr("Настроить почту")}
                 </Button>
               </div>
@@ -192,7 +192,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
         actions={
           <Actions>
             <Search value={search} onChange={setSearch} placeholder={tr("Номер акта, инцидента или правило")} />
-            <Button icon={<SafetyCertificateOutlined />} onClick={() => setVerifying(true)}>
+            <Button icon={<Icon name="verified_user" />} onClick={() => setVerifying(true)}>
               {tr("Проверить подлинность")}
             </Button>
             <RefreshButton onClick={list.reload} />
@@ -205,7 +205,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
           rows={rows}
           rowKey={(act) => act.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<FileDoneOutlined />} title={tr("Актов пока нет")} hint={tr("Акт появляется сам при каждом новом инциденте.")} />}
+          empty={<EmptyState icon={<Icon name="task" />} title={tr("Актов пока нет")} hint={tr("Акт появляется сам при каждом новом инциденте.")} />}
         />
       </Panel>
       {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}
@@ -421,7 +421,7 @@ function OfficerMail() {
             {tr("Сохранить")}
           </Button>
           <Button
-            icon={<MailOutlined />}
+            icon={<Icon name="mail" />}
             disabled={busy || !String(form.address ?? '').trim() || Boolean(form.environment)}
             onClick={async () => {
               setBusy(true);
@@ -477,7 +477,7 @@ export function IncidentActs({ incidentId, onClose }: { incidentId: string; onCl
             <Cell primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />
             <MailBadge act={act} />
             {can('investigate') && (
-              <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<DownloadOutlined />}>
+              <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<Icon name="download" />}>
                 {tr("PDF")}
               </Button>
             )}
@@ -489,7 +489,7 @@ export function IncidentActs({ incidentId, onClose }: { incidentId: string; onCl
             <div>
               <Button
                 appearance="primary"
-                icon={<FileDoneOutlined />}
+                icon={<Icon name="task" />}
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);

@@ -2,7 +2,7 @@
 // about every letter its users send. Here the security officer decides about held letters, sees the checked ones,
 // connects mail servers and finds the rules for mail.
 import { useState } from 'react';
-import { MailOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { classifierLabel, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
@@ -260,7 +260,7 @@ function HeldLetters() {
           loading={list.loading}
           onOpen={setSelected}
           activeKey={selected?.id}
-          empty={<EmptyState icon={<MailOutlined />} title={status === 'held' ? tr("Писем, ждущих решения, нет") : tr("Писем нет")} />}
+          empty={<EmptyState icon={<Icon name="mail" />} title={status === 'held' ? tr("Писем, ждущих решения, нет") : tr("Писем нет")} />}
         />
       </Panel>
       {selected && (
@@ -371,7 +371,7 @@ function CheckedLetters() {
           rows={letters}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState icon={<MailOutlined />} title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер (вкладка «Почтовые серверы»).")} />}
+          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер (вкладка «Почтовые серверы»).")} />}
         />
       </Panel>
     </Stack>
@@ -467,7 +467,7 @@ function Gateways() {
             </Button>
             <Button
               size="small"
-              icon={<ReloadOutlined />}
+              icon={<Icon name="refresh" />}
               onClick={async () => {
                 try {
                   setIssued({ ...g, ...(await api<Row>('/mail-gateways/' + g.id + '/token', 'POST')) });
@@ -492,7 +492,7 @@ function Gateways() {
         count={list.data?.length}
         actions={
           can('settings') && (
-            <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setAdding(true)}>
+            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdding(true)}>
               {tr("Подключить почтовый сервер")}
             </Button>
           )
@@ -504,7 +504,7 @@ function Gateways() {
           rows={list.data ?? []}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState icon={<MailOutlined />} title={tr("Почтовый сервер не подключён")} hint={tr("Подключите его: консоль выдаст токен для модуля почтового сервера.")} />}
+          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Почтовый сервер не подключён")} hint={tr("Подключите его: консоль выдаст токен для модуля почтового сервера.")} />}
         />
       </Panel>
       {status.data && (

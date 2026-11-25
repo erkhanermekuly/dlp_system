@@ -25,7 +25,7 @@ export function NotificationsPage() {
 
   const columns: Column<Row>[] = [
     { key: 'title', title: tr("Предупреждение"), render: (n) => <Cell primary={n.title} secondary={formatDateTime(n.created_at)} />, sort: (n) => n.created_at },
-    { key: 'severity', title: tr("Критичность"), render: (n) => <SeverityBadge value={n.severity} />, width: '140px' },
+    { key: 'severity', title: tr("Критичность"), render: (n) => <SeverityBadge value={n.severity} />, width: '150px' },
     {
       key: 'state',
       title: tr("Состояние"),

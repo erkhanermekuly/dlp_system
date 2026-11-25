@@ -34,18 +34,7 @@ import {
   Tabs,
   Tooltip as AntTooltip,
 } from 'antd';
-import {
-  CloseOutlined,
-  CopyOutlined,
-  DownOutlined,
-  FileSearchOutlined,
-  LeftOutlined,
-  PaperClipOutlined,
-  RightOutlined,
-  SearchOutlined,
-  SyncOutlined,
-  UpOutlined,
-} from '@ant-design/icons';
+import { Icon } from './icons';
 import qrcode from 'qrcode-generator';
 import { severityLabel, severityTone, type Tone } from '../services/labels';
 import { tr } from '../services/i18n';
@@ -385,7 +374,7 @@ export function MenuButton({ label, icon, items }: { label: string; icon?: React
   return (
     <Dropdown trigger={['click']} menu={{ items: items.map((item) => ({ key: item.key, label: item.label })), onClick: ({ key }) => items.find((item) => item.key === key)?.onClick() }}>
       <AntButton icon={decor(icon)}>
-        {label} <DownOutlined aria-hidden />
+        {label} <Icon name="arrow_drop_down" />
       </AntButton>
     </Dropdown>
   );
@@ -471,10 +460,10 @@ export function Panel({
 
 /** Colour of a state. Always next to its name, so the words alone still carry the meaning. */
 const toneColor: Record<Tone, string> = {
-  success: 'var(--dlp-success)',
-  warning: 'var(--dlp-warning)',
-  danger: 'var(--dlp-danger)',
-  severe: 'var(--dlp-severe)',
+  success: 'var(--dlp-mark-success)',
+  warning: 'var(--dlp-mark-warning)',
+  danger: 'var(--dlp-mark-danger)',
+  severe: 'var(--dlp-mark-severe)',
   important: 'var(--dlp-text)',
   informative: 'var(--dlp-info)',
   brand: 'var(--dlp-primary)',
@@ -514,7 +503,7 @@ export function StatusBadge({ value, labels, tones }: { value: string; labels: R
 export function EmptyState({ title, hint, icon, action }: { title: string; hint?: string; icon?: ReactNode; action?: ReactNode }) {
   return (
     <div className="dlp-empty">
-      <span className="dlp-empty-icon">{icon ?? <FileSearchOutlined />}</span>
+      <span className="dlp-empty-icon">{icon ?? <Icon name="find_in_page" />}</span>
       <b>{title}</b>
       {hint && <span>{hint}</span>}
       {action}
@@ -653,7 +642,7 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
                       }}
                     >
                       {column.title}
-                      {sort?.key === column.key && (sort.descending ? <DownOutlined /> : <UpOutlined />)}
+                      {sort?.key === column.key && <Icon name={sort.descending ? 'arrow_downward' : 'arrow_upward'} />}
                     </button>
                   ) : (
                     column.title
@@ -702,7 +691,7 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
             type="text"
             size="small"
             aria-label={tr("Предыдущая страница")}
-            icon={<LeftOutlined />}
+            icon={<Icon name="chevron_left" />}
             disabled={first === 0}
             onClick={() => (server ? onOffset!(Math.max(0, offset - pageSize)) : setPage(current - 1))}
           />
@@ -710,7 +699,7 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
             type="text"
             size="small"
             aria-label={tr("Следующая страница")}
-            icon={<RightOutlined />}
+            icon={<Icon name="chevron_right" />}
             disabled={first + visible.length >= count}
             onClick={() => (server ? onOffset!(offset + pageSize) : setPage(current + 1))}
           />
@@ -833,14 +822,14 @@ export function SideSheet({
                   {position.position} {tr("из")} {position.total}
                 </span>
                 <AntTooltip title={tr("Предыдущая запись (K)")}>
-                  <AntButton type="text" aria-label={tr("Предыдущая запись")} icon={<UpOutlined />} disabled={!position.previous} onClick={position.previous} />
+                  <AntButton type="text" aria-label={tr("Предыдущая запись")} icon={<Icon name="keyboard_arrow_up" />} disabled={!position.previous} onClick={position.previous} />
                 </AntTooltip>
                 <AntTooltip title={tr("Следующая запись (J)")}>
-                  <AntButton type="text" aria-label={tr("Следующая запись")} icon={<DownOutlined />} disabled={!position.next} onClick={position.next} />
+                  <AntButton type="text" aria-label={tr("Следующая запись")} icon={<Icon name="keyboard_arrow_down" />} disabled={!position.next} onClick={position.next} />
                 </AntTooltip>
               </>
             )}
-            <AntButton type="text" aria-label={tr("Закрыть")} icon={<CloseOutlined />} onClick={onClose} />
+            <AntButton type="text" aria-label={tr("Закрыть")} icon={<Icon name="close" />} onClick={onClose} />
           </div>
         </div>
       }
@@ -934,7 +923,7 @@ export function CopyButton({ value, label = tr("Копировать") }: { valu
   return (
     <AntButton
       size="small"
-      icon={<CopyOutlined aria-hidden />}
+      icon={<Icon name="content_copy" aria-hidden />}
       onClick={() =>
         navigator.clipboard
           .writeText(value)
@@ -1106,7 +1095,7 @@ export function FileField({
               onSelect?.(file);
             }}
           />
-          <AntButton icon={<PaperClipOutlined aria-hidden />} onClick={() => input.current?.click()}>
+          <AntButton icon={<Icon name="attach_file" aria-hidden />} onClick={() => input.current?.click()}>
             
             {multiple ? tr("Выбрать файлы") : tr("Выбрать файл")}
           </AntButton>
@@ -1153,8 +1142,8 @@ export function Search({ value, onChange, placeholder, label }: { value: string;
       type="search"
       aria-label={label ?? tr("Поиск")}
       placeholder={placeholder}
-      prefix={<SearchOutlined aria-hidden />}
-      allowClear={{ clearIcon: <CloseOutlined aria-label={tr("Очистить поиск")} /> }}
+      prefix={<Icon name="search" aria-hidden />}
+      allowClear={{ clearIcon: <Icon name="close" aria-label={tr("Очистить поиск")} /> }}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -1198,7 +1187,7 @@ export function RefreshButton({ onClick }: { onClick: () => Promise<unknown> | v
     <AntTooltip title={tr("Обновить")}>
       <AntButton
         aria-label={tr("Обновить")}
-        icon={<SyncOutlined spin={busy} />}
+        icon={<Icon name="refresh" spin={busy} />}
         onClick={() => {
           setBusy(true);
           void Promise.resolve(onClick()).finally(() => setBusy(false));

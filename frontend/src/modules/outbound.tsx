@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { relativeTime } from '../services/labels';
@@ -114,7 +114,7 @@ export function OutboundPanel() {
         title={tr("Получатели: SIEM, веб-хуки, Telegram")}
         count={list.data?.length}
         actions={
-          <Button icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+          <Button icon={<Icon name="add" />} onClick={() => setCreating(true)}>
             
             {tr("Добавить получателя")}
           </Button>

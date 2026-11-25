@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PlusOutlined } from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatDateTime } from '../services/labels';
@@ -58,7 +58,7 @@ export function ExternalSystems() {
         title={tr("Источники событий")}
         count={list.data?.length}
         actions={
-          <Button appearance="primary" icon={<PlusOutlined />} onClick={() => setCreate(true)}>
+          <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setCreate(true)}>
             {tr("Подключить источник")}
           </Button>
         }

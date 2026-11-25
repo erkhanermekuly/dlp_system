@@ -1,18 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Switch } from 'antd';
-import {
-  CaretRightOutlined,
-  DesktopOutlined,
-  ExpandOutlined,
-  EyeOutlined,
-  PauseOutlined,
-  PlayCircleOutlined,
-  StepBackwardOutlined,
-  StepForwardOutlined,
-  StopOutlined,
-  VerticalRightOutlined,
-  VideoCameraOutlined,
-} from '@ant-design/icons';
+import { Icon } from '../components/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { endpointStatusLabel, endpointStatusTone, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
@@ -316,18 +304,18 @@ function LiveScreen({
       actions={
         <>
           {recording ? (
-            <Button icon={<StopOutlined />} disabled={switching} onClick={() => void record(false)}>
+            <Button icon={<Icon name="stop_circle" />} disabled={switching} onClick={() => void record(false)}>
               
               {tr("Остановить запись")}
             </Button>
           ) : (
-            <Button icon={<VideoCameraOutlined />} disabled={switching} onClick={() => void record(true)}>
+            <Button icon={<Icon name="videocam" />} disabled={switching} onClick={() => void record(true)}>
               
               {tr("Записать видео")}
             </Button>
           )}
           <Button
-            icon={<ExpandOutlined />}
+            icon={<Icon name="fullscreen" />}
             onClick={() => {
               if (document.fullscreenElement) void document.exitFullscreen();
               else void stage.current?.requestFullscreen?.();
@@ -336,7 +324,7 @@ function LiveScreen({
             
             {tr("На весь экран")}
           </Button>
-          <Button appearance="danger" icon={<StopOutlined />} onClick={() => onStop(recorded.current !== null)}>
+          <Button appearance="danger" icon={<Icon name="stop_circle" />} onClick={() => onStop(recorded.current !== null)}>
             
             {tr("Остановить")}
           </Button>
@@ -350,7 +338,7 @@ function LiveScreen({
             <img src={image} alt={tr("Экран компьютера {0}", watching.hostname)} />
           ) : liveStateExplained[state] ? (
             <EmptyState
-              icon={<DesktopOutlined />}
+              icon={<Icon name="desktop_windows" />}
               title={state === 'agent_outdated' && frame?.agent_version ? tr("Агент {0} не умеет показывать экран", frame.agent_version) : (liveStateLabel[state] ?? state)}
               hint={liveStateExplained[state]}
             />
@@ -423,7 +411,7 @@ function ReasonDialog({
         }
       }}
       actions={
-        <Button appearance="primary" type="submit" icon={<EyeOutlined />} disabled={busy}>
+        <Button appearance="primary" type="submit" icon={<Icon name="visibility" />} disabled={busy}>
           {putUnder ? tr("Включить и смотреть") : tr("Смотреть")}
         </Button>
       }
@@ -557,7 +545,7 @@ function RecordingPlayer({ recording, onClose }: { recording: Row; onClose: () =
         {!data.data && !data.error && <Busy />}
         {data.data && !frame && (
           <EmptyState
-            icon={<VideoCameraOutlined />}
+            icon={<Icon name="videocam" />}
             title={tr("В записи нет кадров")}
             hint={tr("Пока шла запись, компьютер не прислал ни одного кадра: агент был не на связи или канал показа экрана не подключился.")}
           />
@@ -573,7 +561,7 @@ function RecordingPlayer({ recording, onClose }: { recording: Row; onClose: () =
                   onError={failed}
                 />
               ) : (
-                <EmptyState icon={<DesktopOutlined />} title={recordedStateLabel[frame.state] ?? liveStateLabel[frame.state] ?? frame.state} />
+                <EmptyState icon={<Icon name="desktop_windows" />} title={recordedStateLabel[frame.state] ?? liveStateLabel[frame.state] ?? frame.state} />
               )}
             </div>
             {missing === seq && <Note intent="warning">{tr("Кадр недоступен: файл записи отсутствует или повреждён.")}</Note>}
@@ -610,18 +598,18 @@ function RecordingPlayer({ recording, onClose }: { recording: Row; onClose: () =
               </div>
             </div>
             <div className="dlp-viewer-controls">
-              <Button aria-label={tr("В начало")} icon={<VerticalRightOutlined />} onClick={() => setPosition(0)} />
-              <Button aria-label={tr("Предыдущий кадр")} icon={<StepBackwardOutlined />} disabled={index === 0} onClick={() => step(-1)} />
-              <Button appearance="primary" icon={playing ? <PauseOutlined /> : <CaretRightOutlined />} onClick={toggle}>
+              <Button aria-label={tr("В начало")} icon={<Icon name="first_page" />} onClick={() => setPosition(0)} />
+              <Button aria-label={tr("Предыдущий кадр")} icon={<Icon name="skip_previous" />} disabled={index === 0} onClick={() => step(-1)} />
+              <Button appearance="primary" icon={playing ? <Icon name="pause" /> : <Icon name="play_arrow" />} onClick={toggle}>
                 {playing ? tr("Пауза") : tr("Воспроизвести")}
               </Button>
-              <Button aria-label={tr("Следующий кадр")} icon={<StepForwardOutlined />} disabled={index >= frames.length - 1} onClick={() => step(1)} />
+              <Button aria-label={tr("Следующий кадр")} icon={<Icon name="skip_next" />} disabled={index >= frames.length - 1} onClick={() => step(1)} />
               <Button title={tr("Сменить скорость воспроизведения")} onClick={() => setSpeed(speed >= 16 ? 1 : speed * 2)}>
                 
                 {tr("Скорость: ×")}{speed}
               </Button>
               <Button
-                icon={<ExpandOutlined />}
+                icon={<Icon name="fullscreen" />}
                 onClick={() => {
                   if (document.fullscreenElement) void document.exitFullscreen();
                   else void stage.current?.requestFullscreen?.();
@@ -691,9 +679,9 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
     {
       key: 'open',
       title: '',
-      width: '130px',
+      width: '150px',
       render: (row) => (
-        <Button size="small" icon={<PlayCircleOutlined />} onClick={() => onOpen(row)}>
+        <Button size="small" icon={<Icon name="play_circle" />} onClick={() => onOpen(row)}>
           
           {tr("Смотреть")}
         </Button>
@@ -719,7 +707,7 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
               empty={
                 search.trim() ? (
                   <EmptyState
-                    icon={<VideoCameraOutlined />}
+                    icon={<Icon name="videocam" />}
                     title={tr("Ничего не найдено по «{0}»", search.trim())}
                     hint={tr("Поиск идёт по имени компьютера, пользователю, тому, кто записал, и основанию.")}
                     action={
@@ -730,7 +718,7 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
                     }
                   />
                 ) : (
-                  <EmptyState icon={<VideoCameraOutlined />} title={tr("Записей пока нет")} hint={tr("Запись включается кнопкой «Записать видео» во время трансляции экрана.")} />
+                  <EmptyState icon={<Icon name="videocam" />} title={tr("Записей пока нет")} hint={tr("Запись включается кнопкой «Записать видео» во время трансляции экрана.")} />
                 )
               }
             />
@@ -911,7 +899,7 @@ export function ControlPage() {
         // A recording of this computer goes on behind: the button brings it back, no new viewing is started.
         if (going && watching?.view_id !== going.view_id) {
           return (
-            <Button size="small" appearance="danger" icon={<VideoCameraOutlined />} onClick={() => start(going)}>
+            <Button size="small" appearance="danger" icon={<Icon name="videocam" />} onClick={() => start(going)}>
               {tr("Идёт запись")}
             </Button>
           );
@@ -920,7 +908,7 @@ export function ControlPage() {
           <Button
             size="small"
             appearance={watching?.endpoint_id === row.id ? 'primary' : 'secondary'}
-            icon={<EyeOutlined />}
+            icon={<Icon name="visibility" />}
             disabled={row.status === 'disabled' || stale.has(String(row.id))}
             onClick={() => setDialog({ endpoint: row, putUnder: false })}
           >
@@ -991,7 +979,7 @@ export function ControlPage() {
                 empty={
                   search.trim() ? (
                     <EmptyState
-                      icon={<DesktopOutlined />}
+                      icon={<Icon name="desktop_windows" />}
                       title={tr("Ничего не найдено по «{0}»", search.trim())}
                       hint={tr("Поиск идёт по имени компьютера, пользователю, подразделению и адресу.")}
                       action={
@@ -1002,7 +990,7 @@ export function ControlPage() {
                       }
                     />
                   ) : (
-                    <EmptyState icon={<DesktopOutlined />} title={tr("Компьютеров нет")} hint={tr("Здесь появятся компьютеры, на которых агент зарегистрирован токеном из «Устройств».")} />
+                    <EmptyState icon={<Icon name="desktop_windows" />} title={tr("Компьютеров нет")} hint={tr("Здесь появятся компьютеры, на которых агент зарегистрирован токеном из «Устройств».")} />
                   )
                 }
               />
