@@ -210,7 +210,12 @@ pub(crate) fn stamp(root: &Path) -> Option<(u64, SystemTime)> {
 /// this after an update whose signature it verified itself and put in place; the running watch takes the new
 /// baseline up at its next pass.
 pub fn rebaseline(install_dir: &Path, root: &Path) -> io::Result<()> {
-    let baseline = Baseline { files: fingerprint(install_dir), services: service_prints(service::system().as_ref()) };
+    rebaseline_with(install_dir, root, service::system().as_ref())
+}
+
+/// [`rebaseline`] with the service manager to ask (the one of Windows, outside the checks).
+pub(crate) fn rebaseline_with(install_dir: &Path, root: &Path, services: &dyn ServiceManager) -> io::Result<()> {
+    let baseline = Baseline { files: fingerprint(install_dir), services: service_prints(services) };
     baseline.save(root)
 }
 

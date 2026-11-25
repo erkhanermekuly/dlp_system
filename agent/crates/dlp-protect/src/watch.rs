@@ -495,9 +495,10 @@ mod tests {
         data_folder(&bench);
         bench.watch.look(0);
         fs::write(bench.program("dlp-agent.exe"), "agent 0.9.1").unwrap();
-        // The main program put the update in place and says so; the real service manager knows no services of
-        // the agent here, so the configuration the watch learned is learned again.
-        integrity::rebaseline(&bench.scratch.path().join("program"), &bench.root()).unwrap();
+        // The main program put the update in place and says so. The service manager it asked knew no services of
+        // the agent (as on a computer the agent is not installed on), so the configuration the watch learned is
+        // learned again.
+        integrity::rebaseline_with(&bench.scratch.path().join("program"), &bench.root(), &Services::with(&[])).unwrap();
         bench.watch.look(30_000);
         bench.watch.look(60_000);
         assert!(bench.take().is_empty());

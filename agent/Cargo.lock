@@ -161,7 +161,6 @@ dependencies = [
  "dlp-watch",
  "log",
  "ring",
- "serde",
  "serde_json",
  "time",
  "uuid",
@@ -200,7 +199,6 @@ dependencies = [
 name = "dlp-core"
 version = "0.9.6"
 dependencies = [
- "base64",
  "log",
  "ring",
  "rusqlite",

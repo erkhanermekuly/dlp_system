@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, ErrorCode, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -275,12 +275,6 @@ impl DurableQueue {
 
     pub fn is_empty(&self) -> io::Result<bool> {
         Ok(self.len()? == 0)
-    }
-
-    /// The oldest queued event id, for tests and diagnostics.
-    pub fn first_id(&self) -> io::Result<Option<String>> {
-        let connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
-        connection.query_row("SELECT id FROM events ORDER BY seq LIMIT 1", [], |row| row.get(0)).optional().map_err(sql)
     }
 }
 

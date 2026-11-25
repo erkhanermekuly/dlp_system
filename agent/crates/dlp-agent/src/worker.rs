@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use dlp_core::content::ContentAnalysis;
 use dlp_core::http::Client;
-use dlp_core::intercept::Interception;
+use dlp_core::intercept::{Interception, RemovableStorage};
 use dlp_core::policy::Policies;
 use dlp_core::queue::{self, DurableQueue};
 use dlp_core::session::Who;
@@ -47,6 +47,12 @@ pub fn standard_interception(install_dir: &Path) -> Interception {
 }
 
 /// How a policy is carried out on this computer, said truthfully to the server (PL-08).
+/// The «reason» of the event «agent.enforcement_failed»: the kind of error the mechanism names, or the state itself
+/// when the restriction is not in force for another cause (a conflict with a group policy, values left to restore).
+fn enforcement_reason(storage: &dyn RemovableStorage, state: &str) -> String {
+    storage.last_failure().unwrap_or(state).to_string()
+}
+
 fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> String {
     if json::text(policy, "channel") == "app" {
         // The agent closes forbidden programs itself; a rule that only registers is confirmed as such.
@@ -289,7 +295,7 @@ impl Agent {
         if matches!(storage_state.as_str(), "failed" | "conflict" | "restore_required") {
             (self.emit)(
                 "agent.enforcement_failed",
-                json!({"mechanism": self.interception.storage.mechanism(), "state": storage_state, "reason": storage_state}),
+                json!({"mechanism": self.interception.storage.mechanism(), "state": storage_state, "reason": enforcement_reason(self.interception.storage.as_ref(), &storage_state)}),
                 None,
             );
         }
@@ -810,6 +816,31 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("dlp-agent-worker-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    /// The event about a restriction that did not take says why: the error the mechanism met, else the state.
+    #[test]
+    fn a_failed_restriction_is_reported_with_its_cause() {
+        struct Storage(Option<&'static str>);
+        impl RemovableStorage for Storage {
+            fn mechanism(&self) -> &'static str {
+                "test"
+            }
+            fn apply(&self, _policies: &[Value], _data_root: &Path) -> String {
+                "failed".into()
+            }
+            fn last_failure(&self) -> Option<&'static str> {
+                self.0
+            }
+            fn describe(&self, _volume: &str) -> Map<String, Value> {
+                Map::new()
+            }
+            fn eject(&self, _device: &Map<String, Value>) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        assert_eq!(enforcement_reason(&Storage(Some("UnauthorizedAccessException")), "failed"), "UnauthorizedAccessException");
+        assert_eq!(enforcement_reason(&Storage(None), "conflict"), "conflict");
     }
 
     /// A student logs off, another logs on and plugs a stick in before the agent next talks to its server: the

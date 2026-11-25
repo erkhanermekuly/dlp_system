@@ -54,6 +54,12 @@ pub trait RemovableStorage: Send + Sync {
     /// «configured_pending_test», «conflict», «restore_required», «failed».
     fn apply(&self, policies: &[Value], data_root: &Path) -> String;
 
+    /// The kind of error behind the last «failed» of [`RemovableStorage::apply`], for the «reason» of the event
+    /// «agent.enforcement_failed»; `None` when the last call did not fail with an error.
+    fn last_failure(&self) -> Option<&'static str> {
+        None
+    }
+
     /// What is known of the medium behind a volume («E:\»): serial number, model, device path, transport.
     fn describe(&self, volume: &str) -> Map<String, Value>;
 

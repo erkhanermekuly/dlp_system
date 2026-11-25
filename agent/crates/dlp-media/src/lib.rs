@@ -53,14 +53,6 @@ impl StandardStorage {
     pub fn new() -> StandardStorage {
         StandardStorage::default()
     }
-
-    /// The kind of error behind the last «failed» of [`RemovableStorage::apply`] («UnauthorizedAccessException»:
-    /// the agent has no right to write the policy; «CryptographicException»: the record of the former values was
-    /// altered; «IOException»), for the «reason» of the event «agent.enforcement_failed»; `None` when the last
-    /// call did not fail with an error.
-    pub fn last_failure(&self) -> Option<&'static str> {
-        *self.failure.lock().unwrap_or_else(|e| e.into_inner())
-    }
 }
 
 impl RemovableStorage for StandardStorage {
@@ -81,6 +73,12 @@ impl RemovableStorage for StandardStorage {
         };
         *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = failure;
         state.to_string()
+    }
+
+    /// «UnauthorizedAccessException»: the agent has no right to write the policy; «CryptographicException»: the
+    /// record of the former values was altered; «IOException».
+    fn last_failure(&self) -> Option<&'static str> {
+        *self.failure.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn describe(&self, volume: &str) -> Map<String, Value> {
