@@ -6,14 +6,14 @@ import { theme as antd, type ThemeConfig } from 'antd';
  *
  * - colour: the roles of a Material 3 scheme (primary, secondary container, surface containers, outline…), in
  *   the values Google's own products use, light and dark;
- * - type: Roboto, the face of Material, in the sizes of its type scale;
+ * - type: the sizes of its type scale, in Poppins with Montserrat for the Cyrillic letters (owner, 26.11.2026);
  * - shape: its corner scale — 4 for fields and menus, 8 for chips, 12 and 16 for cards, 28 for dialogs, a full
  *   round for buttons, the search bar and the open item of the navigation;
  * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container»;
  * - icons: Material Symbols, drawn by the console itself (components/icons.tsx).
  *
  * Colours live here and nowhere else; pages use components and the CSS variables that publishVariables() gives.
- * Roboto is served by the console itself (public/brand/fonts, SIL Open Font License): no call to the internet.
+ * The faces are served by the console itself (public/brand/fonts, SIL Open Font License): no call to the internet.
  */
 type Scheme = Record<
   | 'primary'
@@ -121,7 +121,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
   },
 };
 
-const face = "'Roboto', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif";
+const face = "'Poppins', 'Montserrat', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif";
 
 /** The corner scale of Material 3. */
 const corner = { extraSmall: 4, small: 8, medium: 12, large: 16, extraLarge: 28 };

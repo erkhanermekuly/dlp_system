@@ -501,7 +501,7 @@ function Servers() {
     {
       key: 'actions',
       title: '',
-      width: '130px',
+      width: '170px',
       render: (s) =>
         can('watch_approve') && (
           <Button size="small" onClick={() => setRemove(s)}>
