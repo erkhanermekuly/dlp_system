@@ -33,7 +33,7 @@ const outlined = [
   'play_arrow', 'pause', 'play_circle', 'stop_circle', 'skip_previous', 'skip_next', 'first_page', 'last_page', 'fullscreen',
   // directions
   'chevron_left', 'chevron_right', 'expand_more', 'keyboard_arrow_up', 'keyboard_arrow_down', 'arrow_upward', 'arrow_downward',
-  'arrow_drop_down', 'expand_less', 'menu', 'more_horiz',
+  'arrow_drop_down', 'arrow_forward', 'expand_less', 'menu', 'more_horiz',
   // states
   'visibility_off', 'progress_activity',
 ];

@@ -110,7 +110,7 @@ function Assignee({ incident, onChanged }: { incident: Row; onChanged?: () => vo
 }
 
 /** The columns of a list of incidents; `onChanged` reloads the list after an incident is taken from it. */
-export function incidentColumns(onChanged?: () => void): Column<Row>[] {
+function incidentColumns(onChanged?: () => void): Column<Row>[] {
   return [
     { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
     { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '17%' },

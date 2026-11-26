@@ -1006,18 +1006,22 @@ export function CopyButton({ value, label = tr("Копировать") }: { valu
   );
 }
 
-/** Small trend line for a stat card. */
-export function Sparkline({ values }: { values: number[] }) {
-  if (values.length < 2) return null;
-  const top = Math.max(...values, 1);
-  const points = values.map((value, index) => `${(index / (values.length - 1)) * 100},${30 - (value / top) * 26}`);
+/** The last days as small bars: a dash for a day without any, the tallest day full height. */
+export function MiniBars({ values }: { values: number[] }) {
+  const days = values.slice(-12);
+  if (!days.length) return null;
+  const top = Math.max(...days, 1);
   return (
-    <svg viewBox="0 0 100 32" width="100%" height="100%" preserveAspectRatio="none" aria-hidden>
-      <polygon points={`0,32 ${points.join(' ')} 100,32`} fill="currentColor" opacity={0.14} />
-      <polyline points={points.join(' ')} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
+    <span className="dlp-minibars" aria-hidden>
+      {days.map((value, index) => (
+        <i key={index} className={value ? undefined : 'is-empty'} style={value ? { height: `${Math.max(18, (value / top) * 100)}%` } : undefined} />
+      ))}
+    </span>
   );
 }
+
+/** Colour of the tile behind the icon of a headline number. */
+export type StatTone = 'danger' | 'severe' | 'brand' | 'neutral';
 
 /** Headline number. With `onClick` it is a link to the records behind the number. */
 export function StatCard({
@@ -1025,33 +1029,29 @@ export function StatCard({
   value,
   hint,
   icon,
+  tone = 'neutral',
   onClick,
   danger = false,
   trend,
 }: {
   title: string;
   value: ReactNode;
-  hint?: string;
+  hint?: ReactNode;
   icon?: ReactNode;
+  tone?: StatTone;
   onClick?: () => void;
   danger?: boolean;
+  /** Numbers of the last days, drawn as small bars where the icon would stand. */
   trend?: number[];
 }) {
   const content = (
     <>
       <span className="dlp-stat-top">
-        {title}
-        {icon}
+        <span className="dlp-stat-title">{title}</span>
+        {trend ? <MiniBars values={trend} /> : icon && <span className={cx('dlp-stat-icon', 'is-' + (danger ? 'danger' : tone))}>{icon}</span>}
       </span>
-      <span className="dlp-stat-row">
-        <span className={cx('dlp-stat-value', danger && 'is-danger')}>{value}</span>
-        {trend && (
-          <span className="dlp-stat-chart">
-            <Sparkline values={trend} />
-          </span>
-        )}
-      </span>
-      {hint && <span className="dlp-muted">{hint}</span>}
+      <span className="dlp-stat-value">{value}</span>
+      {hint && <span className="dlp-stat-hint">{hint}</span>}
     </>
   );
   return onClick ? (
@@ -1060,6 +1060,19 @@ export function StatCard({
     </button>
   ) : (
     <div className="dlp-stat">{content}</div>
+  );
+}
+
+/** A few choices side by side, the chosen one raised (the period of the overview). */
+export function Segments({ label, options, value, onChange }: { label: string; options: Array<{ value: string; label: string }>; value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="dlp-segmented" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={option.value === value} className={cx(option.value === value && 'is-on')} onClick={() => onChange(option.value)}>
+          {option.label}
+        </button>
+      ))}
+    </div>
   );
 }
 

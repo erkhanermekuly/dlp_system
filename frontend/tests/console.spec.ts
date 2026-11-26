@@ -8,10 +8,20 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   // Overview; console and server are the same release, so there is no "server not updated" warning
   await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
   await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
+  // The overview after the owner's picture (26.11.2026): headline numbers, attention, severity, days and channels
   await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Часто срабатывающие политики' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Последние административные действия' })).toBeVisible();
-  await expect(page.locator('tbody tr').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Требует внимания' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Критичность', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Каналы контроля' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Открытые инциденты/ })).toBeVisible();
+  // The period is chosen with one click and every number follows it
+  const period = page.getByRole('group', { name: 'Период' });
+  await period.getByRole('button', { name: '30 дней' }).click();
+  await expect(period.getByRole('button', { name: '30 дней' })).toHaveAttribute('aria-pressed', 'true');
+  const days = async (count: number) => ((await (await page.request.get(`/api/v1/reports/summary?days=${count}`)).json()).trend as unknown[]).length;
+  await expect(page.locator('.dlp-days-col')).toHaveCount(await days(30));
+  await period.getByRole('button', { name: '7 дней' }).click();
+  await expect(page.locator('.dlp-days-col')).toHaveCount(await days(7));
   // The badge of the incidents is the number of open incidents the server counts, not that of one page of the list
   const openIncidents = Number((await (await page.request.get('/api/v1/incidents?view=open&limit=1')).json()).total);
   const badge = page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Инциденты', exact: true }).locator('.dlp-nav-count');

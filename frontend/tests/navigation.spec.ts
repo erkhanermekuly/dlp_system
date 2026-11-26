@@ -21,7 +21,7 @@ test('navigation: search, links that carry filters, moving between records, navi
   // A headline number on the overview leads to exactly those records
   await open(page, 'Обзор');
   await expect(page.getByRole('heading', { name: 'Требует внимания' })).toBeVisible();
-  await page.getByRole('button', { name: /Критические инциденты/ }).click();
+  await page.getByRole('button', { name: /Открытые критические инциденты/ }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Инциденты', exact: true })).toBeVisible();
   await expectChosen(page.getByLabel('Критичность'), 'Критический');
   await expect(page.locator('tbody tr').first()).toContainText('Критический');
