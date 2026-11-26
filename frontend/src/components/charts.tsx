@@ -8,7 +8,7 @@ import { EmptyState, FilterSelect, Muted, ProgressBar } from './ui';
 import { tr } from '../services/i18n';
 
 /** Class names of the page grids (see app.css). */
-export const grid = { stats: 'dlp-stats', two: 'dlp-grid-two', halves: 'dlp-grid-halves', thirds: 'dlp-grid-thirds', list: 'dlp-rows', row: 'dlp-row' };
+export const grid = { stats: 'dlp-stats', two: 'dlp-grid-two', halves: 'dlp-grid-halves', list: 'dlp-rows', row: 'dlp-row' };
 export const useChartStyles = () => grid;
 
 const isoDay = /^\d{4}-\d{2}-\d{2}/;
@@ -120,7 +120,7 @@ export function SeverityChart({ severity, total }: { severity: Record<string, nu
 }
 
 /** A named share: label, number and a bar on the common scale of the list. */
-export function ShareRow({ label, value, top, onClick }: { label: string; value: number; top: number; onClick?: () => void }) {
+function ShareRow({ label, value, top, onClick }: { label: string; value: number; top: number; onClick?: () => void }) {
   const content = (
     <>
       <div className="dlp-row">

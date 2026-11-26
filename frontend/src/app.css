@@ -216,7 +216,7 @@ body {
 
 .dlp-nav-divider {
   margin: 8px 16px;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
 }
 
 .dlp-nav-item {
@@ -473,7 +473,7 @@ body {
 .dlp-panel {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius-xl);
   background: var(--dlp-surface);
 }
@@ -486,7 +486,7 @@ body {
   gap: 8px 12px;
   min-height: 64px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
 }
 
 .dlp-panel-title {
@@ -599,7 +599,7 @@ body {
   z-index: 1;
   height: 48px;
   padding: 0 16px;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
   background: var(--dlp-surface-2);
   color: var(--dlp-text-2);
   font: 500 14px/20px var(--dlp-font);
@@ -634,7 +634,7 @@ body {
 
 .dlp-table td {
   padding: 14px 16px;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
   vertical-align: middle;
   overflow-wrap: anywhere;
 }
@@ -693,7 +693,7 @@ body {
   gap: 8px;
   min-height: 56px;
   padding: 8px 16px 8px 24px;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
   color: var(--dlp-text-2);
   font-size: 14px;
   font-variant-numeric: tabular-nums;
@@ -710,6 +710,11 @@ body {
 
 .dlp-cell.is-plain b {
   font-weight: 400;
+}
+
+/* A number of a document is read as one piece. */
+.dlp-cell.is-nowrap b {
+  white-space: nowrap;
 }
 
 .dlp-cell small {
@@ -844,7 +849,7 @@ body {
   gap: 2px;
   min-width: 0;
   padding: 14px 24px 16px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius-xl);
   background: var(--dlp-surface);
   color: var(--dlp-text);
@@ -1017,7 +1022,7 @@ body {
   gap: 8px;
   min-width: 0;
   padding: 20px 22px 22px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius-xl);
   background: var(--dlp-surface);
   color: var(--dlp-text);
@@ -1286,7 +1291,7 @@ body {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
   color: var(--dlp-text-3);
   font-size: 16px;
 }
@@ -1355,7 +1360,7 @@ body {
   display: flex;
   gap: 16px;
   padding: 8px 16px;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
   color: var(--dlp-text-3);
   font-size: 12px;
 }
@@ -1396,8 +1401,8 @@ body {
   max-height: 380px;
   margin: 0 -12px;
   overflow-y: auto;
-  border-top: 1px solid var(--dlp-border-soft);
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
+  border-bottom: 1px solid var(--dlp-line);
 }
 
 .dlp-flyout-row {
@@ -1405,7 +1410,7 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 8px 8px 16px;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
 }
 
 .dlp-flyout-row:last-child {
@@ -1434,6 +1439,27 @@ body {
 .dlp-row-link b {
   overflow: hidden;
   font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dlp-table .dlp-row-link {
+  width: 100%;
+}
+
+.dlp-table .dlp-row-link b {
+  color: var(--dlp-primary);
+}
+
+.dlp-table .dlp-row-link:hover b {
+  text-decoration: underline;
+}
+
+.dlp-row-link small {
+  overflow: hidden;
+  color: var(--dlp-text-3);
+  font-size: 12px;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1478,12 +1504,6 @@ body {
 .dlp-grid-halves {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.dlp-grid-thirds {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -1596,7 +1616,7 @@ body {
   gap: 20px;
   min-width: 0;
   padding: 24px 28px 28px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius-xl);
   background: var(--dlp-surface);
 }
@@ -1869,7 +1889,7 @@ button.dlp-sev-tile {
 }
 
 button.dlp-sev-tile:hover {
-  box-shadow: inset 0 0 0 1px var(--dlp-border-soft);
+  box-shadow: inset 0 0 0 1px var(--dlp-line);
 }
 
 .dlp-sev-tile.is-on {
@@ -1914,7 +1934,7 @@ button.dlp-sev-tile:hover {
   position: absolute;
   right: 0;
   left: 0;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
 }
 
 .dlp-days-line span {
@@ -2399,7 +2419,7 @@ button.dlp-channel:hover .dlp-channel-line span {
 .dlp-login-or::after {
   content: '';
   flex: 1;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
 }
 
 .dlp-login-note {
@@ -2408,7 +2428,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   gap: 12px;
   margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid var(--dlp-border-soft);
+  border-top: 1px solid var(--dlp-line);
   color: var(--dlp-text-2);
   font-size: 12px;
   line-height: 16px;
@@ -2622,7 +2642,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   gap: 6px;
   min-height: 220px;
   padding: 6px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   background: #05070b;
 }
@@ -2760,7 +2780,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   margin: 0;
   padding: 0;
   overflow: auto;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   list-style: none;
 }
@@ -2771,7 +2791,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-bottom: 1px solid var(--dlp-border-soft);
+  border-bottom: 1px solid var(--dlp-line);
   background: none;
   color: inherit;
   font: inherit;
@@ -2795,12 +2815,6 @@ button.dlp-channel:hover .dlp-channel-line span {
 
 @media (max-width: 700px) {
   .dlp-viewer-lists {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 1250px) {
-  .dlp-grid-thirds {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -3001,7 +3015,7 @@ button.dlp-channel:hover .dlp-channel-line span {
     flex-direction: column;
     gap: 4px;
     padding: 12px 16px;
-    border-bottom: 1px solid var(--dlp-border-soft);
+    border-bottom: 1px solid var(--dlp-line);
   }
 
   .dlp-table td {
@@ -3077,7 +3091,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   max-width: 100%;
   overflow: auto;
   padding: 8px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   background: #05070b;
 }
@@ -3286,7 +3300,21 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 /* ---------- the actions of a row ---------- */
-/* They stand at the end of the row. A small button keeps the air a round button needs. */
+/* They stand at the end of the row. A small button keeps the air a round button needs. In a table a button carries
+   no outline: a column of outlined buttons is louder than the records it stands beside. */
+.dlp-table td .ant-btn-default.ant-btn-sm:not(.ant-btn-dangerous) {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.dlp-table td .ant-btn-default.ant-btn-sm:not(.ant-btn-dangerous):hover {
+  border-color: transparent;
+}
+
+.dlp-table td .dlp-actions {
+  gap: 2px;
+}
+
 .ant-btn.ant-btn-sm:not(.ant-btn-icon-only) {
   padding-inline: 12px;
 }

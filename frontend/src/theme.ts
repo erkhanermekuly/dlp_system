@@ -38,6 +38,9 @@ type Scheme = Record<
   | 'surfaceContainerHighest'
   | 'outline'
   | 'outlineVariant'
+  // The line that only divides: the edge of a card, the rows of a table. Lighter than «outline variant», which stays
+  // on what is pressed (a button, a chip); the value is the one of the owner's pictures of 26.11.2026.
+  | 'hairline'
   | 'inverseSurface'
   | 'inverseOnSurface'
   // Hues of meaning the scheme has no role for: a warning, a severe finding, a note.
@@ -76,6 +79,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     surfaceContainerHighest: '#dde3ea',
     outline: '#747775',
     outlineVariant: '#c4c7c5',
+    hairline: '#dde3ea',
     inverseSurface: '#303030',
     inverseOnSurface: '#f2f2f2',
     warning: '#a56a00',
@@ -109,6 +113,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     surfaceContainerHighest: '#333537',
     outline: '#8e918f',
     outlineVariant: '#444746',
+    hairline: '#2d2f31',
     inverseSurface: '#e3e3e3',
     inverseOnSurface: '#303030',
     warning: '#fdd663',
@@ -150,7 +155,8 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       colorBgContainer: c.surface,
       colorBgElevated: c.surfaceContainer,
       colorBorder: c.outline,
-      colorBorderSecondary: c.outlineVariant,
+      colorBorderSecondary: c.hairline,
+      colorSplit: c.hairline,
       colorTextBase: c.onSurface,
       colorText: c.onSurface,
       colorTextSecondary: c.onSurfaceVariant,
@@ -196,15 +202,18 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       Dropdown: { borderRadiusLG: corner.extraSmall },
       Popover: { borderRadiusLG: corner.medium },
       Tooltip: { colorBgSpotlight: c.inverseSurface, colorTextLightSolid: c.inverseOnSurface },
-      // A message on the page lies on a clean tint of its hue: what Ant Design derives from a dark amber is a dull beige.
+      // A message on the page lies on a clean, light tint of its hue and has no frame: its sign and its words say
+      // what it is. (What Ant Design derives from a dark amber is a dull beige.)
       Alert: {
-        borderRadiusLG: corner.medium,
+        borderRadiusLG: corner.large,
+        colorInfoBg: over(c.primary, 6, c.surface),
+        colorInfoBorder: 'transparent',
         colorSuccessBg: over(c.markGreen, 10, c.surface),
-        colorSuccessBorder: over(c.markGreen, 36, c.surface),
+        colorSuccessBorder: 'transparent',
         colorWarningBg: over(c.markYellow, 14, c.surface),
-        colorWarningBorder: over(c.markYellow, 52, c.surface),
+        colorWarningBorder: 'transparent',
         colorErrorBg: over(c.markRed, 8, c.surface),
-        colorErrorBorder: over(c.markRed, 36, c.surface),
+        colorErrorBorder: 'transparent',
       },
       Notification: { borderRadiusLG: corner.medium, colorBgElevated: c.surfaceContainerHigh },
       Progress: { defaultColor: c.primary, remainingColor: c.surfaceContainerHighest },
@@ -231,6 +240,7 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-elevated': c.surfaceContainerHigh,
     '--dlp-border': c.outline,
     '--dlp-border-soft': c.outlineVariant,
+    '--dlp-line': c.hairline,
     '--dlp-text': c.onSurface,
     '--dlp-text-2': c.onSurfaceVariant,
     '--dlp-text-3': c.outline,
@@ -292,6 +302,6 @@ export function publishVariables(name: string, token: Tokens): void {
 export const chartColors = {
   line: 'var(--dlp-primary)',
   bars: 'var(--dlp-primary)',
-  grid: 'var(--dlp-border-soft)',
+  grid: 'var(--dlp-line)',
   severity: { critical: 'var(--dlp-mark-danger)', high: 'var(--dlp-mark-severe)', medium: 'var(--dlp-mark-warning)', low: 'var(--dlp-mark-success)' } as Record<string, string>,
 };

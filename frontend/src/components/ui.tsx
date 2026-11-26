@@ -379,15 +379,27 @@ export function ProgressBar({ value, 'aria-label': label, thickness }: { value: 
 }
 
 /** Button that opens a short list of actions. */
-/** A button that opens a short menu. An item with an address is a link (a download), one without it runs `onClick`. */
-export function MenuButton({ label, icon, items }: { label: string; icon?: ReactNode; items: Array<{ key: string; label: string; onClick?: () => void; href?: string }> }) {
+interface MenuItem {
+  key: string;
+  label: string;
+  onClick?: () => void;
+  href?: string;
+}
+
+/**
+ * A button that opens a short menu. An item with an address is a link (a download), one without it runs `onClick`.
+ * With `sections` the menu is several headed lists (the files of an export by their kind) under one button.
+ */
+export function MenuButton({ label, icon, items = [], sections }: { label: string; icon?: ReactNode; items?: MenuItem[]; sections?: Array<{ title: string; items: MenuItem[] }> }) {
+  const entry = (item: MenuItem) => ({ key: item.key, label: item.href ? <a href={item.href}>{item.label}</a> : item.label });
+  const all = sections ? sections.flatMap((section) => section.items) : items;
   return (
     <Dropdown
       trigger={['click']}
       placement="bottomRight"
       menu={{
-        items: items.map((item) => ({ key: item.key, label: item.href ? <a href={item.href}>{item.label}</a> : item.label })),
-        onClick: ({ key }) => items.find((item) => item.key === key)?.onClick?.(),
+        items: sections ? sections.map((section) => ({ type: 'group' as const, key: section.title, label: section.title, children: section.items.map(entry) })) : items.map(entry),
+        onClick: ({ key }) => all.find((item) => item.key === key)?.onClick?.(),
       }}
     >
       <AntButton icon={decor(icon)} aria-haspopup="menu">
@@ -773,10 +785,27 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
   );
 }
 
-/** Two-line cell: main text and a quieter second line. `plain` keeps the main text at the weight of the text (a time). */
-export function Cell({ primary, secondary, mono = false, truncate = false, plain = false }: { primary: ReactNode; secondary?: ReactNode; mono?: boolean; truncate?: boolean; plain?: boolean }) {
+/**
+ * Two-line cell: main text and a quieter second line. `plain` keeps the main text at the weight of the text (a time),
+ * `nowrap` keeps it in one piece (the number of a document).
+ */
+export function Cell({
+  primary,
+  secondary,
+  mono = false,
+  truncate = false,
+  plain = false,
+  nowrap = false,
+}: {
+  primary: ReactNode;
+  secondary?: ReactNode;
+  mono?: boolean;
+  truncate?: boolean;
+  plain?: boolean;
+  nowrap?: boolean;
+}) {
   return (
-    <div className={cx('dlp-cell', plain && 'is-plain')}>
+    <div className={cx('dlp-cell', plain && 'is-plain', nowrap && 'is-nowrap')}>
       <b className={mono ? 'dlp-mono' : undefined}>{primary}</b>
       {secondary !== undefined && secondary !== '' && (
         <small className={truncate ? 'is-truncated' : undefined} title={truncate && typeof secondary === 'string' ? secondary : undefined}>

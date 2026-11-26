@@ -24,30 +24,32 @@ export function ReportsPage() {
       actions={
         <>
           <PeriodSelect days={days} onChange={setDays} />
-          {can('export') && (
-            <MenuButton
-              label={tr("Экспорт CSV")}
-              icon={<Icon name="download" />}
-              items={[
-                { key: 'events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.csv')) },
-                { key: 'incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.csv')) },
-                { key: 'endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.csv')) },
-              ]}
-            />
-          )}
-          {can('export') && (
-            <MenuButton
-              label={tr("Экспорт PDF")}
-              icon={<Icon name="download" />}
-              items={[
-                { key: 'operational', label: tr("Этот отчёт"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
-                { key: 'events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },
-                { key: 'incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.pdf')) },
-                { key: 'endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.pdf')) },
-              ]}
-            />
-          )}
           <RefreshButton onClick={() => Promise.all([summary.reload(), report.reload()])} />
+          {can('export') && (
+            <MenuButton
+              label={tr("Экспорт")}
+              icon={<Icon name="download" />}
+              sections={[
+                {
+                  title: tr("Документ PDF"),
+                  items: [
+                    { key: 'pdf-operational', label: tr("Этот отчёт"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
+                    { key: 'pdf-events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },
+                    { key: 'pdf-incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.pdf')) },
+                    { key: 'pdf-endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.pdf')) },
+                  ],
+                },
+                {
+                  title: tr("Таблица CSV"),
+                  items: [
+                    { key: 'csv-events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.csv')) },
+                    { key: 'csv-incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.csv')) },
+                    { key: 'csv-endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.csv')) },
+                  ],
+                },
+              ]}
+            />
+          )}
         </>
       }
     >
@@ -73,8 +75,8 @@ export function ReportsPage() {
                 label={tr("Нарушения по подразделениям")}
                 columns={[
                   { key: 'name', title: tr("Подразделение"), render: (d: Row) => d.name, sort: (d: Row) => d.name },
-                  { key: 'events', title: tr("События"), render: (d: Row) => formatNumber(d.events), sort: (d: Row) => d.events },
-                  { key: 'incidents', title: tr("Инциденты"), render: (d: Row) => formatNumber(d.incidents), sort: (d: Row) => d.incidents },
+                  { key: 'events', title: tr("События"), render: (d: Row) => formatNumber(d.events), sort: (d: Row) => d.events, width: '120px' },
+                  { key: 'incidents', title: tr("Инциденты"), render: (d: Row) => formatNumber(d.incidents), sort: (d: Row) => d.incidents, width: '130px' },
                 ]}
                 rows={s.departments}
                 rowKey={(row) => row.name}
@@ -92,7 +94,7 @@ export function ReportsPage() {
                 pageSize={10}
                 columns={[
                   { key: 'host', title: tr("Компьютер"), render: (e: Row) => <Cell primary={e.hostname} secondary={e.department} />, sort: (e: Row) => e.hostname },
-                  { key: 'seen', title: tr("Последняя связь"), render: (e: Row) => formatDateTime(e.last_seen), sort: (e: Row) => e.last_seen },
+                  { key: 'seen', title: tr("Последняя связь"), render: (e: Row) => formatDateTime(e.last_seen), sort: (e: Row) => e.last_seen, width: '190px' },
                 ]}
                 rows={r.offline}
                 rowKey={(row) => row.hostname + row.last_seen}
@@ -105,7 +107,7 @@ export function ReportsPage() {
                 pageSize={10}
                 columns={[
                   { key: 'host', title: tr("Компьютер"), render: (e: Row) => <Cell primary={e.hostname} secondary={e.department} />, sort: (e: Row) => e.hostname },
-                  { key: 'version', title: tr("Версия"), render: (e: Row) => <Mono>v{e.agent_version}</Mono>, sort: (e: Row) => e.agent_version },
+                  { key: 'version', title: tr("Версия"), render: (e: Row) => <Mono>v{e.agent_version}</Mono>, sort: (e: Row) => e.agent_version, width: '130px' },
                 ]}
                 rows={r.outdated}
                 rowKey={(row) => row.hostname + row.agent_version}
@@ -120,14 +122,15 @@ export function ReportsPage() {
                   label={tr("Применение политик")}
                   columns={[
                     { key: 'policy', title: tr("Политика"), render: (p: Row) => p.policy, sort: (p: Row) => p.policy },
-                    { key: 'version', title: tr("Версия"), render: (p: Row) => 'v' + p.version },
-                    { key: 'mode', title: tr("Режим"), render: (p: Row) => String(p.mode).toUpperCase() },
-                    { key: 'targeted', title: tr("Устройств в области"), render: (p: Row) => p.targeted, sort: (p: Row) => p.targeted },
+                    { key: 'version', title: tr("Версия"), render: (p: Row) => 'v' + p.version, width: '100px' },
+                    { key: 'mode', title: tr("Режим"), render: (p: Row) => String(p.mode).toUpperCase(), width: '120px' },
+                    { key: 'targeted', title: tr("Устройств в области"), render: (p: Row) => p.targeted, sort: (p: Row) => p.targeted, width: '200px' },
                     {
                       key: 'confirmed',
                       title: tr("Подтвердили"),
                       render: (p: Row) => <ToneBadge tone={p.confirmed === p.targeted ? 'success' : 'warning'}>{p.confirmed} {tr("из")} {p.targeted}</ToneBadge>,
                       sort: (p: Row) => p.confirmed,
+                      width: '170px',
                     },
                   ]}
                   rows={r.policy_application}
@@ -142,9 +145,10 @@ export function ReportsPage() {
                   columns={[
                     { key: 'host', title: tr("Компьютер"), render: (e: Row) => <Cell primary={e.hostname} secondary={e.department} />, sort: (e: Row) => e.hostname },
                     { key: 'policy', title: tr("Политика"), render: (e: Row) => e.policy, sort: (e: Row) => e.policy },
-                    { key: 'expected', title: tr("Ожидалась"), render: (e: Row) => 'v' + e.expected_version },
+                    { key: 'expected', title: tr("Ожидалась"), render: (e: Row) => 'v' + e.expected_version, width: '130px' },
                     {
                       key: 'reported',
+                      width: '240px',
                       title: tr("Сообщено агентом"),
                       render: (e: Row) => (e.reported_version ? `v${e.reported_version} · ` : '') + (outcomeLabel[e.reported_status] ?? e.reported_status),
                     },
@@ -177,12 +181,12 @@ export function ReportsPage() {
               label={tr("Результаты расследований")}
               pageSize={10}
               columns={[
-                { key: 'incident', title: tr("Инцидент"), render: (i: Row) => <Cell primary={i.title} secondary={`${i.number} · ${i.department}`} />, sort: (i: Row) => i.title },
-                { key: 'severity', title: tr("Критичность"), render: (i: Row) => <SeverityBadge value={i.severity} /> },
-                { key: 'status', title: tr("Решение"), render: (i: Row) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} /> },
-                { key: 'assignee', title: tr("Ответственный"), render: (i: Row) => i.assignee || '—' },
-                { key: 'resolution', title: tr("Итог расследования"), render: (i: Row) => i.resolution || '—' },
-                { key: 'closed', title: tr("Закрыт"), render: (i: Row) => <Cell primary={formatDateTime(i.closed_at, true)} secondary={tr("{0} ч", i.hours_to_close)} />, sort: (i: Row) => i.closed_at },
+                { key: 'incident', title: tr("Инцидент"), render: (i: Row) => <Cell primary={i.title} secondary={`${i.number} · ${i.department}`} truncate />, sort: (i: Row) => i.title },
+                { key: 'severity', title: tr("Критичность"), render: (i: Row) => <SeverityBadge value={i.severity} />, width: '168px' },
+                { key: 'status', title: tr("Решение"), render: (i: Row) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />, width: '180px' },
+                { key: 'assignee', title: tr("Ответственный"), render: (i: Row) => i.assignee || '—', width: '160px' },
+                { key: 'resolution', title: tr("Итог расследования"), render: (i: Row) => i.resolution || '—', width: '20%' },
+                { key: 'closed', title: tr("Закрыт"), render: (i: Row) => <Cell plain primary={formatDateTime(i.closed_at, true)} secondary={tr("{0} ч", i.hours_to_close)} />, sort: (i: Row) => i.closed_at, width: '130px' },
               ]}
               rows={r.investigations.results}
               rowKey={(row) => row.number}
@@ -196,14 +200,15 @@ export function ReportsPage() {
                 pageSize={10}
                 columns={[
                   { key: 'policy', title: tr("Политика"), render: (p: Row) => p.policy, sort: (p: Row) => p.policy },
-                  { key: 'incidents', title: tr("Инциденты"), render: (p: Row) => formatNumber(p.incidents), sort: (p: Row) => p.incidents },
-                  { key: 'decided', title: tr("С решением"), render: (p: Row) => formatNumber(p.decided), sort: (p: Row) => p.decided },
-                  { key: 'false', title: tr("Ложные"), render: (p: Row) => formatNumber(p.false_positive), sort: (p: Row) => p.false_positive },
+                  { key: 'incidents', title: tr("Инциденты"), render: (p: Row) => formatNumber(p.incidents), sort: (p: Row) => p.incidents, width: '130px' },
+                  { key: 'decided', title: tr("С решением"), render: (p: Row) => formatNumber(p.decided), sort: (p: Row) => p.decided, width: '140px' },
+                  { key: 'false', title: tr("Ложные"), render: (p: Row) => formatNumber(p.false_positive), sort: (p: Row) => p.false_positive, width: '120px' },
                   {
                     key: 'share',
                     title: tr("Доля ложных"),
                     render: (p: Row) => (p.share_percent === null ? '—' : <ToneBadge tone={p.share_percent >= 50 ? 'danger' : p.share_percent >= 20 ? 'warning' : 'success'}>{p.share_percent} %</ToneBadge>),
                     sort: (p: Row) => p.share_percent ?? -1,
+                    width: '150px',
                   },
                 ]}
                 rows={r.false_positives}
@@ -216,8 +221,8 @@ export function ReportsPage() {
               <DataTable
                 label={tr("Действия администраторов")}
                 columns={[
-                  { key: 'actor', title: tr("Пользователь"), render: (a: Row) => a.actor, sort: (a: Row) => a.actor },
-                  { key: 'total', title: tr("Всего действий"), render: (a: Row) => a.total, sort: (a: Row) => a.total },
+                  { key: 'actor', title: tr("Пользователь"), render: (a: Row) => a.actor, sort: (a: Row) => a.actor, width: '200px' },
+                  { key: 'total', title: tr("Всего действий"), render: (a: Row) => a.total, sort: (a: Row) => a.total, width: '160px' },
                   {
                     key: 'top',
                     title: tr("Чаще всего"),

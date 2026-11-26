@@ -33,8 +33,12 @@ const word = (name) => name.replace(/[^\p{L}\p{N}]+/gu, '-');
 
 /** What sticks out of a cell of a table: a button wider than its column, a line that does not wrap. */
 const sticking = () =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('.dlp-table td')].flatMap((cell) => {
+  page.evaluate(() => [
+    // A table wider than its panel: its last columns are reached only by scrolling sideways.
+    ...[...document.querySelectorAll('.dlp-table-wrap')]
+      .filter((wrap) => wrap.scrollWidth > wrap.clientWidth + 1)
+      .map((wrap) => `${wrap.querySelector('table')?.getAttribute('aria-label') ?? 'a table'}: wider than its panel by ${wrap.scrollWidth - wrap.clientWidth} px`),
+    ...[...document.querySelectorAll('.dlp-table td')].flatMap((cell) => {
       const box = cell.getBoundingClientRect();
       const out = [...cell.querySelectorAll('button, a, span, b')].find((inner) => {
         const own = inner.getBoundingClientRect();
@@ -44,7 +48,7 @@ const sticking = () =>
       const table = cell.closest('table')?.getAttribute('aria-label') ?? 'a table';
       return [`${table} / ${cell.dataset.label || 'the column without a title'}: ${(out.textContent ?? '').trim().slice(0, 40)}`];
     }),
-  );
+  ]);
 const faults = new Set();
 
 await page.goto(address);

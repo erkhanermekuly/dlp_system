@@ -1,4 +1,4 @@
-// Official acts about incidents: the journal of acts (registration number, incident, to whom it was mailed, SHA-256),
+// Official acts about incidents: the journal of acts (registration number, incident, to whom it was mailed),
 // the check of a file against the journal, and the settings — the requisites printed on the acts and the mail server
 // they go out through. Every new incident gets its act and the act is mailed to the information security officer.
 import { useEffect, useState } from 'react';
@@ -21,7 +21,6 @@ import {
   Input,
   KeyValues,
   Modal,
-  Mono,
   Muted,
   Note,
   Page,
@@ -35,6 +34,7 @@ import {
   TabList,
   Textarea,
   ToneBadge,
+  Tooltip,
   type Column,
 } from '../components/ui';
 import { IncidentSheet } from '../pages/IncidentsPage';
@@ -95,7 +95,7 @@ function VerifyDialog({ onClose }: { onClose: () => void }) {
               {tr("Акт № {0} по инциденту {1} от {2}, сформировал: {3}.", answer.document.number, answer.document.incident_number, formatDateTime(answer.document.created_at), answer.document.created_by === 'system' ? tr("система") : answer.document.created_by)}
             </Note>
           ) : (
-            <Note title={tr("Акт не найден в журнале")}>{tr("Файл изменён, пересохранён или выдан не этой системой. SHA-256: {0}", answer.sha256)}</Note>
+            <Note title={tr("Акт не найден в журнале")}>{tr("Файл изменён, пересохранён или выдан не этой системой.")}</Note>
           ))}
       </Stack>
     </Modal>
@@ -121,50 +121,49 @@ function Journal({ onSetup }: { onSetup: () => void }) {
       notify((problem as Error).message, 'error');
     }
   };
+  // A journal that is handed over is read line by line: the number in one piece, who made the act under it, the
+  // incident by its number and name, what became of the letter. The checksum stays in the server's journal (the check
+  // of a file uses it) and is not a column: nobody reads it.
   const columns: Column<Row>[] = [
-    { key: 'number', title: tr("Акт"), render: (act) => <Cell primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />, sort: (act) => act.created_at, width: '200px' },
+    {
+      key: 'number',
+      title: tr("Акт"),
+      render: (act) => <Cell nowrap primary={'№ ' + act.number} secondary={`${formatDateTime(act.created_at)} · ${act.created_by === 'system' ? tr("система") : act.created_by}`} />,
+      sort: (act) => act.created_at,
+      width: '250px',
+    },
     {
       key: 'incident',
       title: tr("Инцидент"),
       render: (act) => (
-        <Cell
-          primary={
-            <Button appearance="transparent" size="small" onClick={() => setOpen(act.incident_id)}>
-              {act.incident_number || '—'}
-            </Button>
-          }
-          secondary={act.incident_title}
-          truncate
-        />
+        <button type="button" className="dlp-row-link" title={tr("Открыть инцидент")} onClick={() => setOpen(act.incident_id)}>
+          <b>{act.incident_number || '—'}</b>
+          <small>{act.incident_title}</small>
+        </button>
       ),
     },
     { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '168px' },
-    { key: 'by', title: tr("Сформировал"), render: (act) => (act.created_by === 'system' ? tr("система, сразу") : act.created_by), width: '130px' },
     {
       key: 'mail',
       title: tr("Отправка"),
       render: (act) => <Cell primary={<MailBadge act={act} />} secondary={(act.mailed_to ?? []).join(', ') || act.mail_error || undefined} truncate />,
-      width: '200px',
+      width: '240px',
     },
-    { key: 'sha', title: 'SHA-256', render: (act) => <Mono>{String(act.sha256).slice(0, 12)}…</Mono>, width: '140px' },
     {
       key: 'actions',
       title: '',
-      width: '250px',
-      render: (act) => (
-        <Actions>
-          {can('investigate') && (
-            <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<Icon name="download" />}>
-              {tr("PDF")}
-            </Button>
-          )}
-          {can('investigate') && (
-            <Button size="small" icon={<Icon name="mail" />} onClick={() => void resend(act)}>
-              {tr("Отправить")}
-            </Button>
-          )}
-        </Actions>
-      ),
+      width: '112px',
+      render: (act) =>
+        can('investigate') && (
+          <Actions>
+            <Tooltip content={tr("Скачать акт (PDF)")} relationship="label">
+              <Button appearance="subtle" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<Icon name="download" />} />
+            </Tooltip>
+            <Tooltip content={tr("Отправить акт на почту")} relationship="label">
+              <Button appearance="subtle" icon={<Icon name="mail" />} onClick={() => void resend(act)} />
+            </Tooltip>
+          </Actions>
+        ),
     },
   ];
   return (
@@ -474,7 +473,7 @@ export function IncidentActs({ incidentId, onClose }: { incidentId: string; onCl
         {rows.length === 0 && !list.loading && <Muted>{tr("Актов по этому инциденту ещё нет.")}</Muted>}
         {rows.map((act) => (
           <Actions key={act.id}>
-            <Cell primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />
+            <Cell nowrap primary={'№ ' + act.number} secondary={formatDateTime(act.created_at)} />
             <MailBadge act={act} />
             {can('investigate') && (
               <Button size="small" as="a" href={fileUrl('/incident-documents/' + act.id + '/file')} icon={<Icon name="download" />}>
