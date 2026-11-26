@@ -130,9 +130,10 @@ body {
   background: var(--dlp-sidebar);
   color: var(--dlp-sidebar-text);
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
-  /* The navigation is a blue panel with light words. Inside it the common variables take the values of the panel, so
-     every rule of the navigation below reads them as it stands: a title is quiet, the open section is a white pill,
-     a line and the thumb of the scroll bar are a light veil, the mark of the system is white with a blue shield. */
+  /* The navigation is a deep blue panel with light words. Inside it the common variables take the values of the
+     panel, so every rule of the navigation below reads them as it stands: a title is quiet, the open section is a pill
+     of the primary colour, a line and the thumb of the scroll bar are a light veil, the mark of the system is a blue
+     tile with a white shield, as on the sign-in page. */
   --dlp-text: var(--dlp-nav-strong);
   --dlp-text-2: var(--dlp-nav-quiet);
   --dlp-text-3: var(--dlp-nav-quiet);
@@ -285,6 +286,12 @@ body {
   outline-offset: -2px;
 }
 
+/* The pill is the primary colour, so the ring of the keyboard is white on the panel: it is seen on both. */
+.dlp-side .dlp-nav-item:focus-visible,
+.dlp-side .dlp-nav-title:focus-visible {
+  outline-color: var(--dlp-nav-strong);
+}
+
 .dlp-nav-icon {
   display: flex;
   flex-shrink: 0;
@@ -316,7 +323,7 @@ body {
   line-height: 24px;
 }
 
-/* On the white pill of the open section the counter is the blue of the panel. */
+/* On the pill of the open section the counter is the colour of the panel. */
 .dlp-nav-item.is-current .dlp-nav-count.is-strong {
   background: var(--dlp-sidebar);
   color: var(--dlp-nav-strong);

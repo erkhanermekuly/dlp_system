@@ -57,8 +57,9 @@ type Scheme = Record<
   // The canvas the sheet of a page lies on: a light blue that goes with the panel of the navigation (owner,
   // 26.11.2026: «фон тоже измени»). The fills of fields and chips stay the neutral «surface container».
   | 'canvas'
-  // The panel of the navigation: its blue, the words on it (usual, strong, quiet), the pill of the open section and
-  // the sign that the server answers.
+  // The panel of the navigation: a deep blue, the one of the sign-in page (owner, 26.11.2026, of the bright blue
+  // tried first: «детский совсем»); the words on it (usual, strong, quiet), the pill of the open section — the primary
+  // colour of the scheme — and the sign that the server answers.
   | 'nav'
   | 'onNav'
   | 'onNavStrong'
@@ -104,13 +105,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
     canvas: '#e3ecfb',
-    nav: '#0b57d0',
-    onNav: '#e4edfd',
+    nav: '#041e49',
+    onNav: '#d6e2f7',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#cfe0fc',
-    navSelected: '#ffffff',
-    onNavSelected: '#0b57d0',
-    navOk: '#8ee6a8',
+    onNavQuiet: '#9fb6dc',
+    navSelected: '#0b57d0',
+    onNavSelected: '#ffffff',
+    navOk: '#6dd58c',
   },
   dark: {
     primary: '#a8c7fa',
@@ -146,10 +147,10 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#fdd663',
     markGreen: '#81c995',
     canvas: '#131a27',
-    nav: '#0c2d66',
+    nav: '#0a2048',
     onNav: '#d3e3fd',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#9bb9ee',
+    onNavQuiet: '#9bb4e0',
     navSelected: '#a8c7fa',
     onNavSelected: '#062e6f',
     navOk: '#6dd58c',
