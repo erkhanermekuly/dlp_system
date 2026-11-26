@@ -54,6 +54,9 @@ type Scheme = Record<
   | 'markOrange'
   | 'markYellow'
   | 'markGreen'
+  // The canvas the sheet of a page lies on: a light blue that goes with the panel of the navigation (owner,
+  // 26.11.2026: «фон тоже измени»). The fills of fields and chips stay the neutral «surface container».
+  | 'canvas'
   // The panel of the navigation: its blue, the words on it (usual, strong, quiet), the pill of the open section and
   // the sign that the server answers.
   | 'nav'
@@ -100,6 +103,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#e8710a',
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
+    canvas: '#e3ecfb',
     nav: '#0b57d0',
     onNav: '#e4edfd',
     onNavStrong: '#ffffff',
@@ -141,6 +145,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#fcad70',
     markYellow: '#fdd663',
     markGreen: '#81c995',
+    canvas: '#131a27',
     nav: '#0c2d66',
     onNav: '#d3e3fd',
     onNavStrong: '#ffffff',
@@ -176,7 +181,7 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       colorWarning: c.warning,
       colorError: c.error,
       colorBgBase: c.surface,
-      colorBgLayout: c.surfaceContainer,
+      colorBgLayout: c.canvas,
       colorBgContainer: c.surface,
       colorBgElevated: c.surfaceContainer,
       colorBorder: c.outline,
@@ -256,7 +261,7 @@ export function publishVariables(name: string, token: Tokens): void {
   const c = schemes[dark ? 'dark' : 'light'];
   const values: Record<string, string> = {
     // The canvas and what lies on it.
-    '--dlp-bg': c.surfaceContainer,
+    '--dlp-bg': c.canvas,
     '--dlp-surface': c.surface,
     '--dlp-surface-low': c.surfaceContainerLow,
     '--dlp-surface-2': c.surfaceContainer,
@@ -327,7 +332,7 @@ export function publishVariables(name: string, token: Tokens): void {
   root.dataset.theme = dark ? 'dark' : 'light';
   root.style.colorScheme = root.dataset.theme;
   // The bar of a phone's browser takes the colour of the canvas.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.surfaceContainer);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.canvas);
 }
 
 /** Chart colours follow the theme through the CSS variables; severity keeps its fixed hues. */
