@@ -76,7 +76,7 @@ export const navigation: NavGroup[] = [
         label: tr("Почта"),
         icon: 'mail',
         permission: 'read',
-        description: tr("Письма, которые почтовый сервер университета проверяет у DLP-сервера: задержанные до решения, проверенные, почтовые серверы и правила."),
+        description: tr("Письма, которые почтовый сервер университета проверяет у DLP-сервера: задержанные до решения, проверенные и правила."),
       },
       {
         id: 'discovery',
@@ -99,6 +99,13 @@ export const navigation: NavGroup[] = [
     title: tr("Администрирование"),
     items: [
       { id: 'users', label: tr("Пользователи и роли"), icon: 'group', permission: 'users', description: tr("Учётные записи, роли и область доступа.") },
+      {
+        id: 'mailservices',
+        label: tr("Почтовые сервисы"),
+        icon: 'alternate_email',
+        permission: 'settings',
+        description: tr("Подключение системы к почте: через какой сервис уходят акты и оповещения и как проверяются письма сотрудников."),
+      },
       { id: 'retention', label: tr("Хранение данных"), icon: 'database', permission: 'settings', description: tr("Сроки хранения и контролируемая очистка.") },
       { id: 'audit', label: tr("Журнал аудита"), icon: 'history', permission: 'audit', description: tr("Действия администраторов и пользователей системы.") },
     ],

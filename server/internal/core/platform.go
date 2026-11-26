@@ -525,7 +525,7 @@ func EnforcementMechanism(config *PolicyConfig) string {
 func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 	if config.Channel == "email" && (config.Mode == "block" || config.Mode == "approval") {
 		// Carried out by the mail server, which asks the DLP server about every letter and refuses or holds it on the
-		// answer (Почта → Почтовые серверы). Content rules read the letter on the server.
+		// answer (Почтовые сервисы → Проверка писем). Content rules read the letter on the server.
 		if (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent {
 			return "Чтобы блокировать или задерживать письма по содержимому, разрешите проверку содержимого этой политикой.", nil
 		}

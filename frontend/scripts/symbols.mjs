@@ -18,7 +18,7 @@ const filled = [
   // the sections of the navigation
   'dashboard', 'e911_emergency', 'bolt', 'notifications', 'task', 'visibility', 'videocam', 'dns', 'policy', 'fingerprint',
   'desktop_windows', 'usb', 'mail', 'folder', 'warning', 'radar', 'monitoring', 'group', 'database', 'history', 'person',
-  'shield', 'file_copy',
+  'shield', 'file_copy', 'alternate_email',
   // the signs of a state
   'info', 'check_circle', 'error', 'cancel',
 ];

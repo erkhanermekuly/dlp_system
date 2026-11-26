@@ -12,6 +12,8 @@ import { mkdirSync } from 'node:fs';
 
 const [folder, width = '1510', height = '830', scale = '1.25', scheme = 'light', only = ''] = process.argv.slice(2);
 if (!folder) throw new Error('Where to put the pictures?');
+// Port 8001 is where a local installation usually runs: without a named stand this would sign in to a working one.
+if (!process.env.DLP_UI_URL && !process.env.DLP_FIXTURE_PORT) throw new Error('Which stand? Set DLP_UI_URL or DLP_FIXTURE_PORT.');
 const address = process.env.DLP_UI_URL ?? `http://127.0.0.1:${process.env.DLP_FIXTURE_PORT ?? '8001'}`;
 const password = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
 mkdirSync(folder, { recursive: true });

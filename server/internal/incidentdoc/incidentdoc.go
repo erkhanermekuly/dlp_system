@@ -483,7 +483,7 @@ func resend(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	if !core.MailCanSend() || len(recipients(settings)) == 0 {
-		return nil, core.Invalid("", "Почтовый сервер или получатели не заданы: «Акты об инцидентах → Почта и реквизиты»")
+		return nil, core.Invalid("", "Почтовый сервер или получатели не заданы: раздел «Почтовые сервисы»")
 	}
 	if _, err := c.Tx.Exec("UPDATE incident_documents SET mail_status='queued', mail_error='' WHERE id=?", document.ID); err != nil {
 		return nil, err

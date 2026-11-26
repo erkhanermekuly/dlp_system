@@ -1,6 +1,6 @@
 // Official acts about incidents: the journal of acts (registration number, incident, to whom it was mailed),
-// the check of a file against the journal, and the settings — the requisites printed on the acts and the mail server
-// they go out through. Every new incident gets its act and the act is mailed to the information security officer.
+// the check of a file against the journal, and the requisites printed on the acts. Every new incident gets its act and
+// the act is mailed to the information security officer through the mail service connected in «Почтовые сервисы».
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, fileUrl, query, type Row } from '../services/api';
@@ -19,7 +19,6 @@ import {
   FileField,
   FormGrid,
   Input,
-  KeyValues,
   Modal,
   Muted,
   Note,
@@ -32,7 +31,6 @@ import {
   Stack,
   Tab,
   TabList,
-  Textarea,
   ToneBadge,
   Tooltip,
   type Column,
@@ -48,12 +46,6 @@ const mailStatusLabel: Record<string, string> = {
   off: tr("Не отправлялся"),
 };
 const mailStatusTone: Record<string, Tone> = { queued: 'informative', sent: 'success', failed: 'danger', not_configured: 'warning', off: 'subtle' };
-
-const lines = (value: string) =>
-  value
-    .split(/[\n,;]+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
 
 function MailBadge({ act }: { act: Row }) {
   return <ToneBadge tone={mailStatusTone[act.mail_status] ?? 'subtle'}>{mailStatusLabel[act.mail_status] ?? act.mail_status}</ToneBadge>;
@@ -171,18 +163,18 @@ function Journal({ onSetup }: { onSetup: () => void }) {
       {!mail.enabled && (
         <Note title={tr("Почта не настроена")}>
           <Stack>
-            <span>{tr("Акты формируются и хранятся в журнале, но на почту не уходят. Специалист ИБ указывает свою почту — и акты будут приходить ему.")}</span>
+            <span>{tr("Акты формируются и хранятся в журнале, но на почту не уходят. Подключите почтовый сервис — и акты будут приходить специалисту ИБ.")}</span>
             {can('settings') && (
               <div>
                 <Button appearance="primary" icon={<Icon name="mail" />} onClick={onSetup}>
-                  {tr("Настроить почту")}
+                  {tr("Подключить почту")}
                 </Button>
               </div>
             )}
           </Stack>
         </Note>
       )}
-      {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Почта и реквизиты».")}</Note>}
+      {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Реквизиты акта».")}</Note>}
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
@@ -286,178 +278,6 @@ function ActSettings() {
   );
 }
 
-/** The mail server of an address, as the university and the common services take letters to send (submission). */
-export function serverOf(address: string): { host: string; port: number; starttls: boolean } {
-  const domain = (address.split('@')[1] ?? '').trim().toLowerCase();
-  const tls465 = (host: string) => ({ host, port: 465, starttls: false });
-  const known: Record<string, { host: string; port: number; starttls: boolean }> = {
-    'gmail.com': { host: 'smtp.gmail.com', port: 587, starttls: true },
-    'googlemail.com': { host: 'smtp.gmail.com', port: 587, starttls: true },
-    'outlook.com': { host: 'smtp-mail.outlook.com', port: 587, starttls: true },
-    'hotmail.com': { host: 'smtp-mail.outlook.com', port: 587, starttls: true },
-    'yandex.ru': tls465('smtp.yandex.ru'),
-    'yandex.kz': tls465('smtp.yandex.ru'),
-    'ya.ru': tls465('smtp.yandex.ru'),
-    'mail.ru': tls465('smtp.mail.ru'),
-    'inbox.ru': tls465('smtp.mail.ru'),
-    'list.ru': tls465('smtp.mail.ru'),
-    'bk.ru': tls465('smtp.mail.ru'),
-  };
-  return known[domain] ?? { host: domain ? 'mail.' + domain : '', port: 587, starttls: true };
-}
-
-/**
- * The mail of the information security officer: their own address and its password. Letters about incidents and the
- * acts are sent from this mailbox to it (and to colleagues of the security service named below) — to nobody else.
- */
-function OfficerMail() {
-  const { notify } = useApp();
-  const saved = useLoader<Row>(() => api('/settings/mail-server'), []);
-  const [form, setForm] = useState<Row | null>(null);
-  const [details, setDetails] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [checked, setChecked] = useState<Row | null>(null);
-  useEffect(() => {
-    if (!saved.data) return;
-    const own = String(saved.data.from || saved.data.username || '');
-    const others = ((saved.data.recipients ?? []) as string[]).filter((address) => address.toLowerCase() !== own.toLowerCase());
-    // An address kept without a server (an earlier save, or the address only) gets the server of its domain at once.
-    const server = !String(saved.data.host ?? '').trim() && own ? serverOf(own) : null;
-    setForm({
-      ...saved.data,
-      ...(server ?? {}),
-      address: own,
-      login: saved.data.username && saved.data.username !== own ? saved.data.username : '',
-      others: others.join('\n'),
-      password: '',
-    });
-  }, [saved.data]);
-  if (!form) return <ErrorBar message={saved.error} onRetry={saved.reload} />;
-  const status = (form.status ?? {}) as Row;
-  const set = (key: string) => (_: unknown, data: { value: string }) => setForm((now) => ({ ...now, [key]: data.value, ...(['host', 'port'].includes(key) ? { custom: true } : {}) }));
-  // The server follows the address until it is set by hand.
-  const changeAddress = (_: unknown, data: { value: string }) =>
-    setForm((now) => {
-      const server = serverOf(data.value);
-      return { ...now, address: data.value, ...(now?.custom ? {} : { host: server.host, port: server.port, starttls: server.starttls }) };
-    });
-  const save = async () => {
-    const address = String(form.address ?? '').trim();
-    // The address decides the server unless one was set by hand: a mailbox is never saved without its server.
-    const host = String(form.host ?? '').trim() || serverOf(address).host;
-    const body = {
-      host,
-      port: Number(form.port) || 587,
-      from: address,
-      username: String(form.login ?? '').trim() || address,
-      password: form.password,
-      starttls: Boolean(form.starttls),
-      recipients: address ? [address, ...lines(String(form.others ?? ''))] : [],
-      minimum_severity: form.minimum_severity || 'high',
-    };
-    const answer = await api<Row>('/settings/mail-server', 'PUT', body);
-    setForm((now) => ({ ...now, ...answer, password: '' }));
-    return address;
-  };
-  return (
-    <Panel
-      title={tr("Почта специалиста ИБ")}
-      description={tr("Укажите свою рабочую почту и пароль от неё: акты и письма об инцидентах будут приходить на неё — только специалистам ИБ, указанным здесь. Сотрудник видит лишь окно о запрете на своём компьютере.")}
-    >
-      <Stack>
-        {form.environment && (
-          <Note title={tr("Почта задана при развёртывании")}>{tr("Сервер настроен переменными DLP_SMTP_* на самом сервере DLP: настройки ниже не используются, пока они заданы.")}</Note>
-        )}
-        <FormGrid>
-          <Field label={tr("Ваша почта")} required>
-            <Input type="email" value={form.address} placeholder="ib.specialist@kaztbu.edu.kz" autoComplete="email" onChange={changeAddress} />
-          </Field>
-          <Field label={tr("Пароль от почты")} hint={form.password_set ? tr("Задан. Оставьте пустым, чтобы не менять") : tr("Хранится зашифрованным и не показывается")}>
-            <Input type="password" value={form.password} autoComplete="new-password" onChange={set('password')} />
-          </Field>
-        </FormGrid>
-        <Muted>
-          {form.host
-            ? tr("Почтовый сервер: {0}, порт {1}", String(form.host), String(form.port)) + (Number(form.port) === 465 ? ' (SSL)' : form.starttls ? ' (STARTTLS)' : '')
-            : tr("Почтовый сервер определится по адресу")}{' '}
-          <Button appearance="transparent" size="small" onClick={() => setDetails((now) => !now)}>
-            {details ? tr("Скрыть") : tr("Изменить сервер")}
-          </Button>
-        </Muted>
-        {details && (
-          <FormGrid>
-            <Field label={tr("Сервер (SMTP)")}>
-              <Input value={form.host} placeholder="mail.kaztbu.edu.kz" onChange={set('host')} />
-            </Field>
-            <Field label={tr("Порт")} hint={tr("587 — STARTTLS, 465 — SSL, 25 — внутренний без шифрования")}>
-              <Input type="number" min={1} max={65535} value={String(form.port)} onChange={set('port')} />
-            </Field>
-            <Field label={tr("Логин")} hint={tr("Если отличается от адреса почты")}>
-              <Input value={form.login} autoComplete="off" onChange={set('login')} />
-            </Field>
-            <Checkbox label={tr("Шифровать соединение (STARTTLS)")} checked={Boolean(form.starttls)} onChange={(_, data) => setForm((now) => ({ ...now, starttls: data.checked, custom: true }))} />
-          </FormGrid>
-        )}
-        <Field label={tr("Коллеги по службе ИБ (необязательно)")} hint={tr("Им тоже будут приходить акты. По адресу в строке.")}>
-          <Textarea value={form.others} rows={2} onChange={set('others')} placeholder="ib.head@kaztbu.edu.kz" />
-        </Field>
-        <Actions>
-          <Button
-            appearance="primary"
-            disabled={busy || Boolean(form.environment)}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await save();
-                notify(tr("Почта сохранена"), 'success');
-              } catch (problem) {
-                notify((problem as Error).message, 'error');
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {tr("Сохранить")}
-          </Button>
-          <Button
-            icon={<Icon name="mail" />}
-            disabled={busy || !String(form.address ?? '').trim() || Boolean(form.environment)}
-            onClick={async () => {
-              setBusy(true);
-              setChecked(null);
-              try {
-                const address = await save();
-                setChecked(await api<Row>('/settings/mail-server/test', 'POST', { to: address }));
-                void saved.reload();
-              } catch (problem) {
-                setChecked({ sent: false, error: (problem as Error).message });
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? tr("Отправляется…") : tr("Сохранить и отправить проверочное письмо себе")}
-          </Button>
-        </Actions>
-        {checked &&
-          (checked.sent ? (
-            <Note title={tr("Письмо принято почтовым сервером")}>{tr("Проверьте свой ящик: акты об инцидентах будут приходить туда же.")}</Note>
-          ) : (
-            <Note title={tr("Письмо не отправлено")}>{checked.error}</Note>
-          ))}
-        <KeyValues
-          items={[
-            [tr("Почта"), status.enabled ? tr("настроена") : tr("не настроена")],
-            [tr("Отправлено писем"), String(status.sent ?? 0)],
-            [tr("Ошибок отправки"), String(status.failed ?? 0)],
-            [tr("Последняя ошибка"), status.last_error || '—'],
-          ]}
-        />
-      </Stack>
-    </Panel>
-  );
-}
-
 /** The acts of one incident, in its card: download, make a new one after the investigation, mail it. */
 export function IncidentActs({ incidentId, onClose }: { incidentId: string; onClose: () => void }) {
   const { notify, can } = useApp();
@@ -514,7 +334,7 @@ export function IncidentActs({ incidentId, onClose }: { incidentId: string; onCl
 }
 
 export function ActsPage() {
-  const { can } = useApp();
+  const { can, navigate } = useApp();
   const [params] = useState(routeParams);
   const tabs = ['journal', ...(can('settings') ? ['settings'] : [])];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'journal');
@@ -522,12 +342,14 @@ export function ActsPage() {
     <Page title={tr("Акты об инцидентах")} description={tr("Официальный акт о каждом инциденте: регистрационный номер, отправка специалисту ИБ, проверка подлинности.")}>
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
         <Tab value="journal">{tr("Журнал актов")}</Tab>
-        {can('settings') && <Tab value="settings">{tr("Почта и реквизиты")}</Tab>}
+        {can('settings') && <Tab value="settings">{tr("Реквизиты акта")}</Tab>}
       </TabList>
-      {tab === 'journal' && <Journal onSetup={() => setTab('settings')} />}
+      {tab === 'journal' && <Journal onSetup={() => navigate('mailservices')} />}
       {tab === 'settings' && (
         <Stack>
-          <OfficerMail />
+          <Note actions={<Button onClick={() => navigate('mailservices')}>{tr("Почтовые сервисы")}</Button>}>
+            {tr("Почта, через которую уходят акты, и их получатели задаются в разделе «Почтовые сервисы».")}
+          </Note>
           <ActSettings />
         </Stack>
       )}

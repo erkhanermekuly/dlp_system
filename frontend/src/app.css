@@ -893,6 +893,189 @@ body {
   outline-offset: 2px;
 }
 
+/* ---------- mail services ---------- */
+/* A service to connect is a card: what it is, where its server is, and the way in. The connected one is filled, as the
+   chosen view of a list is. The tile carries letters or a picture of the console, never the logo of another company. */
+.dlp-services {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 16px;
+}
+
+.dlp-service {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius-xl);
+  background: var(--dlp-surface);
+  color: var(--dlp-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+.dlp-service:hover {
+  background: var(--dlp-surface-low);
+  box-shadow: var(--dlp-shadow);
+}
+
+.dlp-service:focus-visible {
+  outline: 2px solid var(--dlp-primary);
+  outline-offset: 2px;
+}
+
+.dlp-service.is-on {
+  border-color: transparent;
+  background: var(--dlp-primary-soft);
+  color: var(--dlp-on-primary-soft);
+}
+
+.dlp-service-head,
+.dlp-service-now {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dlp-service-head b {
+  min-width: 0;
+  font: 600 16px/22px var(--dlp-font);
+}
+
+.dlp-service-mark {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-3);
+  color: var(--dlp-text-2);
+  font: 600 16px/1 var(--dlp-font);
+}
+
+.dlp-service-mark .dlp-icon {
+  font-size: 22px;
+}
+
+.dlp-service.is-on .dlp-service-mark,
+.dlp-service-now .dlp-service-mark {
+  background: var(--dlp-primary-soft);
+  color: var(--dlp-primary);
+}
+
+.dlp-service.is-on .dlp-service-mark {
+  background: var(--dlp-surface);
+}
+
+.dlp-service small {
+  flex: 1;
+  color: var(--dlp-text-2);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.dlp-service.is-on small {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.dlp-service-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  color: var(--dlp-text-3);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.dlp-service-foot > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dlp-service.is-on .dlp-service-foot {
+  color: inherit;
+}
+
+.dlp-service-go {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  color: var(--dlp-primary);
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.dlp-service-go .dlp-icon {
+  font-size: 18px;
+}
+
+/* The connected service at the top of the page: its tile, its name over the mailbox, and how it is doing. */
+.dlp-service-now > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dlp-service-now b {
+  font: 600 18px/26px var(--dlp-font);
+}
+
+.dlp-service-now .dlp-muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What to do on the side of the service, step by step: the number of a step stands in a small circle. */
+.dlp-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: dlp-step;
+}
+
+.dlp-steps li {
+  position: relative;
+  min-height: 24px;
+  padding-left: 36px;
+  line-height: 22px;
+  counter-increment: dlp-step;
+  overflow-wrap: anywhere;
+}
+
+.dlp-steps li::before {
+  content: counter(dlp-step);
+  position: absolute;
+  top: -1px;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--dlp-primary-soft);
+  color: var(--dlp-primary);
+  font: 600 13px/1 var(--dlp-font);
+}
+
 /* Several rows picked: what can be done with all of them stands where the filters were. */
 .dlp-bulk {
   display: flex;

@@ -9,8 +9,8 @@
 // attachments, is an event; a match opens an incident as any other event does.
 //
 // A held letter is kept encrypted with the key of the evidence. Let go, it is sent on by the DLP server through the
-// relay of the mail server (DLP_MAIL_RELAY_*) with a mark (X-University-DLP-Release) that the check recognises, so
-// it is not held a second time.
+// relay of the mail server (set in the console, «Почтовые сервисы», or by DLP_MAIL_RELAY_*) with a mark
+// (X-University-DLP-Release) that the check recognises, so it is not held a second time.
 package mailgate
 
 import (
@@ -62,6 +62,9 @@ func register(app *core.App) {
 	app.Route("POST /api/v1/mail-gateways/{gateway_id}/token", core.Permission("settings"), renewToken)
 	app.Route("POST /api/v1/mail-gateway/check", core.Public, check)
 	app.Route("GET /api/v1/mail/status", core.Permission("read"), mailStatus)
+	app.Route("GET /api/v1/settings/mail-relay", core.Permission("settings"), getRelay)
+	app.Route("PUT /api/v1/settings/mail-relay", core.Permission("settings"), putRelay)
+	app.Route("POST /api/v1/settings/mail-relay/check", core.Permission("settings"), checkRelay)
 	app.Route("GET /api/v1/mail/held", core.Permission("read"), heldList)
 	app.Route("GET /api/v1/mail/held/{held_id}", core.Permission("evidence"), heldLetter)
 	app.Route("POST /api/v1/mail/held/{held_id}/decision", core.Permission("investigate"), decide)
@@ -245,8 +248,8 @@ func mailStatus(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	relay := relayConfiguration()
-	return core.M{"gateways": count, "waiting": waiting, "undelivered": failed, "relay": relay.host != "", "relay_host": relay.host, "relay_port": relay.port}, nil
+	relay := relayConfiguration(c.Tx)
+	return core.M{"gateways": count, "waiting": waiting, "undelivered": failed, "relay": relay.Host != "", "relay_host": relay.Host, "relay_port": relay.Port}, nil
 }
 
 // ---- the check of a letter ----

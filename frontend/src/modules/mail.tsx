@@ -1,25 +1,22 @@
 // The DLP of the mail server (ТЗ 2.1, EM-01 … EM-03, PL-04): the mail server of the university asks the DLP server
-// about every letter its users send. Here the security officer decides about held letters, sees the checked ones,
-// connects mail servers and finds the rules for mail.
+// about every letter its users send. Here the security officer decides about held letters, sees the checked ones and
+// finds the rules for mail. The mail servers themselves are connected in «Почтовые сервисы» (modules/mailservices).
 import { useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, formValues, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
-import { classifierLabel, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
+import { classifierLabel, formatBytes, formatDateTime, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Actions,
   Button,
   Cell,
-  Checkbox,
-  CopyButton,
   DataTable,
   EmptyState,
   ErrorBar,
   Field,
   FilterSelect,
   Filters,
-  FormGrid,
   Input,
   KeyValues,
   Modal,
@@ -29,7 +26,6 @@ import {
   Page,
   Panel,
   RefreshButton,
-  Secret,
   SideSheet,
   Stack,
   Tab,
@@ -54,7 +50,7 @@ const deliveryLabel: Record<string, string> = {
   sent: tr("Отправлено получателям"),
   passed: tr("Отправлено получателям"),
   failed: tr("Не отправлено, повтор"),
-  no_relay: tr("Не отправлено: не задан почтовый сервер для отправки"),
+  no_relay: tr("Не отправлено: не задан сервер для выпущенных писем («Почтовые сервисы»)"),
 };
 
 const decisionLabel: Record<string, string> = { accept: tr("Отправлено"), reject: tr("Отклонено"), hold: tr("Задержано") };
@@ -371,177 +367,9 @@ function CheckedLetters() {
           rows={letters}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер (вкладка «Почтовые серверы»).")} />}
+          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер: он подключается в разделе «Почтовые сервисы».")} />}
         />
       </Panel>
-    </Stack>
-  );
-}
-
-function GatewayDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (answer: Row) => void }) {
-  const { notify } = useApp();
-  const [enforce, setEnforce] = useState(false);
-  const [busy, setBusy] = useState(false);
-  return (
-    <Modal
-      title={tr("Подключить почтовый сервер")}
-      onClose={onClose}
-      onSubmit={async (form) => {
-        const values = formValues(form);
-        setBusy(true);
-        try {
-          onSaved(await api<Row>('/mail-gateways', 'POST', { name: values.name, enforce, hold_hours: Number(values.hold_hours || 72) }));
-        } catch (problem) {
-          notify((problem as Error).message, 'error');
-        } finally {
-          setBusy(false);
-        }
-      }}
-      actions={
-        <Button appearance="primary" type="submit" disabled={busy}>
-          {tr("Подключить")}
-        </Button>
-      }
-    >
-      <Stack>
-        <FormGrid>
-          <Field label={tr("Почтовый сервер")} required hint={tr("Например: mail.kaztbu.edu.kz")}>
-            <Input name="name" required minLength={3} maxLength={200} />
-          </Field>
-          <Field label={tr("Сколько ждать решения, часов")} hint={tr("Задержанное письмо без решения после этого не уходит")}>
-            <Input name="hold_hours" type="number" min={1} max={336} defaultValue="72" />
-          </Field>
-        </FormGrid>
-        <Checkbox label={tr("Блокировать и задерживать письма сразу")} checked={enforce} onChange={(_, value) => setEnforce(Boolean(value.checked))} />
-        <Muted>{tr("Без отметки сервер работает в режиме наблюдения: все письма уходят, а в событиях видно, что было бы отклонено или задержано. Режим меняется в любой момент.")}</Muted>
-      </Stack>
-    </Modal>
-  );
-}
-
-function Gateways() {
-  const { can, notify } = useApp();
-  const list = useLoader<Row[]>(() => api('/mail-gateways'), [], 60);
-  const status = useLoader<Row>(() => api('/mail/status'), [], 60);
-  const [adding, setAdding] = useState(false);
-  const [issued, setIssued] = useState<Row | null>(null);
-  const change = async (gateway: Row, values: Row, done: string) => {
-    try {
-      await api('/mail-gateways/' + gateway.id, 'PATCH', values);
-      notify(done, 'success');
-      await list.reload();
-    } catch (problem) {
-      notify((problem as Error).message, 'error');
-    }
-  };
-  const columns: Column<Row>[] = [
-    { key: 'name', title: tr("Почтовый сервер"), render: (g) => <Cell primary={g.name} secondary={g.last_version ? tr("модуль: {0}", g.last_version) : tr("ещё не обращался")} />, sort: (g) => g.name },
-    {
-      key: 'mode',
-      title: tr("Режим"),
-      render: (g) => (
-        <ToneBadge tone={!g.enabled ? 'subtle' : g.enforce ? 'success' : 'informative'}>{!g.enabled ? tr("Отключён") : g.enforce ? tr("Блокирует и задерживает") : tr("Наблюдение")}</ToneBadge>
-      ),
-      width: '200px',
-    },
-    { key: 'seen', title: tr("Последнее обращение"), render: (g) => (g.last_seen && g.last_version ? formatDateTime(g.last_seen, true) : '—'), sort: (g) => g.last_seen, width: '170px' },
-    {
-      key: 'counts',
-      title: tr("Писем"),
-      render: (g) => <Cell primary={tr("проверено {0}", formatNumber(g.checked))} secondary={tr("отклонено {0} · задержано {1} · ждут {2}", formatNumber(g.refused), formatNumber(g.held), formatNumber(g.waiting))} />,
-    },
-    {
-      key: 'actions',
-      title: '',
-      width: '330px',
-      render: (g) =>
-        can('settings') && (
-          <Actions>
-            {g.enabled && (
-              <Button size="small" onClick={() => void change(g, { enforce: !g.enforce }, g.enforce ? tr("Режим наблюдения: письма уходят") : tr("Почтовый сервер блокирует и задерживает письма"))}>
-                {g.enforce ? tr("Только наблюдать") : tr("Блокировать")}
-              </Button>
-            )}
-            <Button size="small" onClick={() => void change(g, { enabled: !g.enabled }, g.enabled ? tr("Почтовый сервер отключён") : tr("Почтовый сервер включён"))}>
-              {g.enabled ? tr("Отключить") : tr("Включить")}
-            </Button>
-            <Button
-              size="small"
-              icon={<Icon name="refresh" />}
-              onClick={async () => {
-                try {
-                  setIssued({ ...g, ...(await api<Row>('/mail-gateways/' + g.id + '/token', 'POST')) });
-                } catch (problem) {
-                  notify((problem as Error).message, 'error');
-                }
-              }}
-            >
-              {tr("Новый токен")}
-            </Button>
-          </Actions>
-        ),
-    },
-  ];
-  return (
-    <Stack>
-      <ErrorBar message={list.error || status.error} onRetry={() => void (list.reload(), status.reload())} />
-      <Panel
-        flush
-        title={tr("Почтовые серверы")}
-        description={tr("Почтовый сервер университета спрашивает DLP-сервер о каждом исходящем письме — модуль rspamd (deploy/mail/rspamd) или любой фильтр, который умеет HTTP-запрос. Текст и вложения письма читаются на DLP-сервере: документы, архивы, сканы, ключи ЭЦП.")}
-        count={list.data?.length}
-        actions={
-          can('settings') && (
-            <Button appearance="primary" icon={<Icon name="add" />} onClick={() => setAdding(true)}>
-              {tr("Подключить почтовый сервер")}
-            </Button>
-          )
-        }
-      >
-        <DataTable
-          label={tr("Почтовые серверы")}
-          columns={columns}
-          rows={list.data ?? []}
-          rowKey={(row) => row.id}
-          loading={list.loading}
-          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Почтовый сервер не подключён")} hint={tr("Подключите его: консоль выдаст токен для модуля почтового сервера.")} />}
-        />
-      </Panel>
-      {status.data && (
-        <Note intent={status.data.relay ? 'info' : 'warning'} title={tr("Отправка выпущенных писем")}>
-          {status.data.relay
-            ? tr("Выпущенные письма уходят через {0}:{1}.", status.data.relay_host, status.data.relay_port)
-            : tr("Не задан почтовый сервер, через который DLP-сервер отправляет выпущенные письма (DLP_MAIL_RELAY_HOST, DLP_MAIL_RELAY_USERNAME, DLP_MAIL_RELAY_PASSWORD). Пока он не задан, выпущенные письма ждут.")}
-          {status.data.undelivered > 0 && ' ' + tr("Не отправлено писем: {0}.", status.data.undelivered)}
-        </Note>
-      )}
-      {adding && !issued && (
-        <GatewayDialog
-          onClose={() => setAdding(false)}
-          onSaved={(answer) => {
-            setIssued(answer);
-            void list.reload();
-          }}
-        />
-      )}
-      {issued && (
-        <Modal
-          title={tr("Токен почтового сервера {0}", issued.name)}
-          onClose={() => {
-            setIssued(null);
-            setAdding(false);
-          }}
-        >
-          <Stack>
-            <Note intent="warning">{tr("Токен показывается один раз. Запишите его в файл токена модуля на почтовом сервере (по умолчанию /etc/rspamd/local.d/university-dlp.token, права 600) и перезапустите rspamd.")}</Note>
-            <Secret>
-              <Mono>{issued.token}</Mono>
-            </Secret>
-            <CopyButton value={issued.token} />
-            <Muted>{tr("Адрес проверки для модуля: {0}/api/v1/mail-gateway/check", window.location.origin)}</Muted>
-          </Stack>
-        </Modal>
-      )}
     </Stack>
   );
 }
@@ -623,19 +451,21 @@ function MailRules() {
 }
 
 export function MailPage() {
-  const { can } = useApp();
+  const { can, navigate } = useApp();
   const [tab, setTab] = useState('held');
   return (
-    <Page title={tr("Почта")} description={tr("Письма, которые почтовый сервер университета проверяет у DLP-сервера: задержанные до решения, проверенные, подключённые почтовые серверы и правила.")}>
+    <Page
+      title={tr("Почта")}
+      description={tr("Письма, которые почтовый сервер университета проверяет у DLP-сервера: задержанные до решения, проверенные и правила.")}
+      actions={can('settings') && <Button onClick={() => navigate('mailservices?tab=check')}>{tr("Подключение почтовых серверов")}</Button>}
+    >
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
         <Tab value="held">{tr("Задержанные письма")}</Tab>
         <Tab value="checked">{tr("Проверенные письма")}</Tab>
-        {can('settings') && <Tab value="gateways">{tr("Почтовые серверы")}</Tab>}
         <Tab value="rules">{tr("Правила почты")}</Tab>
       </TabList>
       {tab === 'held' && <HeldLetters />}
       {tab === 'checked' && <CheckedLetters />}
-      {tab === 'gateways' && can('settings') && <Gateways />}
       {tab === 'rules' && <MailRules />}
     </Page>
   );

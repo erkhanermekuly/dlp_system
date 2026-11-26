@@ -29,7 +29,7 @@ local M = {}
 local DLP = {
   -- The check of the DLP server.
   url = os.getenv("DLP_MAIL_CHECK_URL") or "https://dlp.kaztbu.edu.kz/api/v1/mail-gateway/check",
-  -- The token of this mail server: «Почта → Почтовые серверы → Добавить» in the DLP console shows it once. Keep it
+  -- The token of this mail server: «Почтовые сервисы → Проверка писем» in the DLP console shows it once. Keep it
   -- in a file only rspamd reads (chmod 600).
   token_file = os.getenv("DLP_MAIL_TOKEN_FILE") or "/etc/rspamd/local.d/university-dlp.token",
   -- Seconds to wait for the answer: archives and scans are read on the DLP server.

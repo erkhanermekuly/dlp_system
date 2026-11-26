@@ -8,6 +8,7 @@ has it, with its envelope in the headers. A small SMTP server stands in for the 
 import base64
 import socketserver
 import threading
+import time
 from uuid import uuid4
 
 import httpx
@@ -22,7 +23,7 @@ IIN = "900515300018"  # the made-up IIN of the tests
 
 
 class Relay(socketserver.StreamRequestHandler):
-    """Just enough of SMTP to take a letter: what came, from whom, to whom."""
+    """Just enough of SMTP to take a letter: what came, from whom, to whom, and who logged in."""
 
     def handle(self):
         def say(line):
@@ -38,7 +39,13 @@ class Relay(socketserver.StreamRequestHandler):
             upper = command.upper()
             if upper.startswith("EHLO") or upper.startswith("HELO"):
                 say("250-relay.test")
+                say("250-AUTH PLAIN")
                 say("250 8BITMIME")
+            elif upper.startswith("AUTH PLAIN"):
+                _, user, password = base64.b64decode(command.split()[2]).decode().split("\0")
+                self.server.logins.append((user, password))
+                expected = getattr(self.server, "password", None)
+                say("235 2.7.0 accepted" if expected in (None, password) else "535 5.7.8 authentication failed")
             elif upper.startswith("MAIL FROM:"):
                 sender = command[10:].split()[0].strip("<>")
                 say("250 ok")
@@ -63,11 +70,16 @@ class Relay(socketserver.StreamRequestHandler):
                 say("250 ok")
 
 
+def relay_server():
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay)
+    server.daemon_threads, server.letters, server.logins = True, [], []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 @pytest.fixture
 def relay(monkeypatch):
-    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Relay)
-    server.daemon_threads, server.letters = True, []
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = relay_server()
     monkeypatch.setenv("DLP_MAIL_RELAY_HOST", "127.0.0.1")
     monkeypatch.setenv("DLP_MAIL_RELAY_PORT", str(server.server_address[1]))
     monkeypatch.setenv("DLP_MAIL_RELAY_TLS", "none")
@@ -266,3 +278,66 @@ def test_email_rules_may_block_and_hold_but_other_channels_do_not_hold(client):
     assert r.status_code == 422 and "Подтвердить" in r.text  # the review is asked for, the rule itself may be published
     templates = {t["key"]: t for t in client.get("/api/v1/policy-templates").json()}
     assert templates["mail_iin_block"]["optional"] is True and templates["mail_student_records_hold"]["policy"]["mode"] == "approval"
+
+
+def test_the_relay_is_set_in_the_console_and_a_letter_that_waited_leaves_through_it(client, gateway, monkeypatch):
+    """Without DLP_MAIL_RELAY_* the relay is the one the officer names in «Почтовые сервисы»: a letter let go before
+    waits for it and leaves once it is set; the password is kept sealed and never given back."""
+    server = relay_server()
+    server.password = "Relay-Secret-1"
+    empty = {"host": "", "port": 587, "security": "starttls", "username": "", "password_set": False, "environment": False}
+    try:
+        assert client.get("/api/v1/settings/mail-relay").json() == empty
+        word = "договор-" + uuid4().hex[:6]
+        mail_policy(client, gateway, condition="keyword", value=word, mode="approval", severity="medium")
+        raw = letter(subject=word, text="Договор во вложении.")
+        number = check(gateway, raw).json()["held"]
+        held = next(h for h in client.get("/api/v1/mail/held").json() if h["number"] == number)
+        r = client.post("/api/v1/mail/held/" + held["id"] + "/decision", json={"decision": "release", "reason": "Согласовано с юристом"})
+        assert r.status_code == 200 and r.json()["delivery"] == "no_relay", r.text
+        status = client.get("/api/v1/mail/status").json()
+        assert status["relay"] is False and status["undelivered"] >= 1
+        # Nothing to check yet, and wrong values are refused.
+        assert client.post("/api/v1/settings/mail-relay/check").status_code == 422
+        for wrong in ({"host": "mail server!"}, {"host": "mail.kaztbu.edu.kz", "port": 0}, {"host": "mail.kaztbu.edu.kz", "security": "ssl"}):
+            assert client.put("/api/v1/settings/mail-relay", json={"port": 587, "security": "starttls"} | wrong).status_code == 422, wrong
+        # The officer names the relay: the letter that waited leaves through it, under the account of the relay.
+        named = {"host": "127.0.0.1", "port": server.server_address[1], "security": "none", "username": "dlp-relay@kaztbu.edu.kz"}
+        r = client.put("/api/v1/settings/mail-relay", json=named | {"password": "Relay-Secret-1"})
+        assert r.status_code == 200 and r.json() == named | {"password_set": True, "environment": False}, r.text
+        assert audited("settings.mail_relay_changed", "") >= 1
+        with Session() as db:
+            stored = db.execute(text("SELECT value FROM settings WHERE key='mail_relay'")).scalar()
+        assert "Relay-Secret-1" not in str(stored)
+        deadline = time.monotonic() + 20
+        while not server.letters and time.monotonic() < deadline:
+            harness.hook("mail-run")
+            time.sleep(0.2)
+        assert len(server.letters) == 1, server.letters
+        sent = server.letters[0]
+        assert sent["from"] == "aigerim@kaztbu.edu.kz" and sent["to"] == ["someone@gmail.com"] and server.logins == [("dlp-relay@kaztbu.edu.kz", "Relay-Secret-1")]
+        assert sent["data"].startswith(b"X-University-DLP-Release: " + held["id"].encode() + b".")
+        status = client.get("/api/v1/mail/status").json()
+        assert status["relay"] is True and status["relay_host"] == "127.0.0.1" and status["relay_port"] == server.server_address[1]
+        # The check opens the connection and logs in; no letter is sent by it.
+        assert client.post("/api/v1/settings/mail-relay/check").json() == {"ok": True}
+        assert len(server.letters) == 1
+        # The password stays when it is not given again; a wrong one is told in words, without the words of the server.
+        assert client.put("/api/v1/settings/mail-relay", json=named).json()["password_set"] is True
+        assert client.post("/api/v1/settings/mail-relay/check").json() == {"ok": True}
+        client.put("/api/v1/settings/mail-relay", json=named | {"password": "another"})
+        failed = client.post("/api/v1/settings/mail-relay/check").json()
+        assert failed["ok"] is False and "не принял учётную запись" in failed["error"] and "535 5.7.8" in failed["error"], failed
+        # Without a login no password is kept.
+        assert client.put("/api/v1/settings/mail-relay", json=named | {"username": ""}).json()["password_set"] is False
+        # What the deployment names wins, and the console shows it.
+        monkeypatch.setenv("DLP_MAIL_RELAY_HOST", "relay.kaztbu.edu.kz")
+        monkeypatch.setenv("DLP_MAIL_RELAY_TLS", "tls")
+        shown = client.get("/api/v1/settings/mail-relay").json()
+        assert shown["environment"] is True and (shown["host"], shown["port"], shown["security"]) == ("relay.kaztbu.edu.kz", 465, "tls")
+    finally:
+        monkeypatch.delenv("DLP_MAIL_RELAY_HOST", raising=False)
+        monkeypatch.delenv("DLP_MAIL_RELAY_TLS", raising=False)
+        assert client.put("/api/v1/settings/mail-relay", json={"host": ""}).json()["host"] == ""
+        server.shutdown()
+        server.server_close()

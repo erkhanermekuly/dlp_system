@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { createHash, sign } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -111,4 +112,63 @@ export async function chooseNth(field: Locator, index: number): Promise<void> {
 /** The option a choice field shows as chosen. */
 export async function expectChosen(field: Locator, option: string): Promise<void> {
   await expect(field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]')).toContainText(option);
+}
+
+/** A letter a mail server of a scenario took: its envelope and the letter as it came. */
+export interface TakenLetter {
+  from: string;
+  to: string[];
+  data: string;
+}
+
+/**
+ * A mail server for a scenario: it listens on this computer only, takes every letter without a login and keeps it.
+ * The console is pointed at it instead of a real mail server, so nothing a scenario sends ever leaves the computer.
+ */
+export async function fakeMailServer(): Promise<{ port: number; letters: TakenLetter[]; close: () => Promise<void> }> {
+  const letters: TakenLetter[] = [];
+  const server = createServer((socket) => {
+    let from = '';
+    let to: string[] = [];
+    let body: string[] | null = null;
+    let rest = '';
+    socket.setEncoding('utf8');
+    socket.on('error', () => undefined);
+    socket.write('220 fake.test ESMTP\r\n');
+    socket.on('data', (chunk: string) => {
+      rest += chunk;
+      for (let end = rest.indexOf('\r\n'); end >= 0; end = rest.indexOf('\r\n')) {
+        const line = rest.slice(0, end);
+        rest = rest.slice(end + 2);
+        if (body) {
+          if (line === '.') {
+            letters.push({ from, to, data: body.join('\r\n') });
+            [from, to, body] = ['', [], null];
+            socket.write('250 stored\r\n');
+          } else body.push(line.startsWith('..') ? line.slice(1) : line);
+          continue;
+        }
+        const command = line.toUpperCase();
+        if (command.startsWith('EHLO') || command.startsWith('HELO')) socket.write('250-fake.test\r\n250 8BITMIME\r\n');
+        else if (command.startsWith('MAIL FROM:')) {
+          from = line.slice(10).trim().split(' ')[0].replace(/[<>]/g, '');
+          socket.write('250 ok\r\n');
+        } else if (command.startsWith('RCPT TO:')) {
+          to.push(line.slice(8).trim().replace(/[<>]/g, ''));
+          socket.write('250 ok\r\n');
+        } else if (command === 'DATA') {
+          body = [];
+          socket.write('354 go on\r\n');
+        } else if (command === 'QUIT') {
+          socket.end('221 bye\r\n');
+        } else socket.write('250 ok\r\n');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: (server.address() as AddressInfo).port,
+    letters,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
 }

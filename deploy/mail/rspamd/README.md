@@ -1,7 +1,7 @@
 # University DLP on the mail server (Stalwart → rspamd)
 
 > **State (24.11.2026).** The module asks the DLP server about every outbound letter; the IB specialist decides in the
-> DLP console (**Почта**: held letters, checked letters, mail servers, rules). Verified against a real rspamd 3.8.1 and
+> DLP console (**Почта**: held letters, checked letters, rules; mail servers are connected in **Почтовые сервисы**). Verified against a real rspamd 3.8.1 and
 > a Linux build of `dlp-server` on a test stand; **not deployed on `mail.kaztbu.edu.kz`**: the filter there stays
 > turned off (owner's decision of 16.11.2026) until the owner says to turn it on. The DLP server must first be
 > reachable from the mail server over HTTPS.
@@ -48,7 +48,7 @@ the whole letter. To hold letters with attachments at send time, the probe must 
 
 ## Connecting a mail server
 
-1. **DLP console → Почта → Почтовые серверы → Подключить почтовый сервер.** Name it (e.g. `mail.kaztbu.edu.kz`). Leave
+1. **DLP console → Почтовые сервисы → Проверка писем → Подключить почтовый сервер.** Name it (e.g. `mail.kaztbu.edu.kz`). Leave
    «Блокировать и задерживать письма сразу» off for a pilot: every letter goes, the events show what would have
    happened. The console shows the token **once**.
 2. On the mail server, write the token to the token file, readable by the rspamd user of the container only
@@ -76,12 +76,15 @@ the whole letter. To hold letters with attachments at send time, the probe must 
    ```
    The letter appears in **Почта → Проверенные письма**; with a Block rule for ИИН (Почта → Правила почты → Добавить
    черновиками, then publish it in Политики) and blocking on, `Action: reject`.
-6. When the pilot looks right: **Почтовые серверы → Блокировать**. Back to observation: **Только наблюдать** (asks for
+6. When the pilot looks right: **Почтовые сервисы → Проверка писем → Блокировать**. Back to observation: **Только наблюдать** (asks for
    the password).
 
 ## Sending letters let go (relay)
 
-The DLP server sends a letter let go through a mail server, in the name of its sender, to its recipients:
+The DLP server sends a letter let go through a mail server, in the name of its sender, to its recipients. Name that
+server in the console — **Почтовые сервисы → Проверка писем → Отправка выпущенных писем**: the server, the port, the
+encryption and the account; «Сохранить и проверить соединение» connects and logs in without sending a letter, and the
+letters that waited leave at once. The deployment may name it instead, and what it names wins:
 
 ```
 DLP_MAIL_RELAY_HOST=mail.kaztbu.edu.kz
@@ -93,7 +96,7 @@ DLP_MAIL_RELAY_PASSWORD_FILE=/etc/university-dlp/mail-relay.password   # or mail
 
 The account must be allowed to send in the name of the university's people (Stalwart: a relay account exempt from the
 «sender must match the login» rule; Postfix: SASL with `smtpd_sender_login_maps` allowing it). Until the relay is set,
-letters let go wait, and the console says so on **Почтовые серверы**.
+letters let go wait, and the console says so on **Почтовые сервисы → Проверка писем**.
 
 ## Turning it off
 

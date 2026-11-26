@@ -2,11 +2,8 @@ package mailgate
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
-	"net"
 	"net/http"
-	"net/smtp"
 	"os"
 	"strconv"
 	"strings"
@@ -219,7 +216,7 @@ func decide(c *core.Ctx) (any, error) {
 	action := "mail.refused"
 	if body.Decision == "release" {
 		held.Status, held.Delivery, action = "released", "pending", "mail.released"
-		if relayConfiguration().host == "" {
+		if relayConfiguration(c.Tx).Host == "" {
 			held.Delivery = "no_relay"
 		}
 	} else {
@@ -264,68 +261,17 @@ func tellSender(held *Held) {
 
 // ---- sending a letter let go ----
 
-type relayConfig struct {
-	host, username, password string
-	port                     int
-	mode                     string // starttls | tls | none
-}
-
-// relayConfiguration: the mail server through which letters let go are sent on. Its account must be allowed to send
-// in the name of the people of the university (Stalwart: a relay account; Postfix: a trusted network or SASL login).
-func relayConfiguration() relayConfig {
-	password := os.Getenv("DLP_MAIL_RELAY_PASSWORD")
-	if file := os.Getenv("DLP_MAIL_RELAY_PASSWORD_FILE"); password == "" && file != "" {
-		if content, err := os.ReadFile(file); err == nil {
-			password = strings.TrimSpace(string(content))
-		}
-	}
-	if password == "" {
-		password = core.SecretValue("mail_relay_password")
-	}
-	mode := strings.ToLower(strings.TrimSpace(os.Getenv("DLP_MAIL_RELAY_TLS")))
-	if mode != "tls" && mode != "none" {
-		mode = "starttls"
-	}
-	port, err := strconv.Atoi(os.Getenv("DLP_MAIL_RELAY_PORT"))
-	if err != nil || port < 1 || port > 65535 {
-		port = map[string]int{"tls": 465, "starttls": 587, "none": 25}[mode]
-	}
-	return relayConfig{host: strings.TrimSpace(os.Getenv("DLP_MAIL_RELAY_HOST")), port: port, username: strings.TrimSpace(os.Getenv("DLP_MAIL_RELAY_USERNAME")),
-		password: password, mode: mode}
-}
+// noRelay is what the console says about a letter let go that has no mail server to leave through.
+const noRelay = "Не задан почтовый сервер для отправки выпущенных писем: «Почтовые сервисы → Проверка писем»"
 
 // send hands a letter to the relay: the envelope of the original letter, the letter as it was written with the mark of
 // the release on top (and a Message-ID when it had none).
-func send(config relayConfig, from string, recipients []string, message []byte) error {
-	address := net.JoinHostPort(config.host, strconv.Itoa(config.port))
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	var connection net.Conn
-	var err error
-	if config.mode == "tls" {
-		connection, err = tls.DialWithDialer(dialer, "tcp", address, &tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12})
-	} else {
-		connection, err = dialer.Dial("tcp", address)
-	}
+func send(config core.SMTPAccount, from string, recipients []string, message []byte) error {
+	client, err := core.SMTPOpen(config, 2*time.Minute)
 	if err != nil {
-		return err
-	}
-	_ = connection.SetDeadline(time.Now().Add(2 * time.Minute))
-	client, err := smtp.NewClient(connection, config.host)
-	if err != nil {
-		connection.Close()
 		return err
 	}
 	defer client.Close()
-	if config.mode == "starttls" {
-		if err := client.StartTLS(&tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12}); err != nil {
-			return err
-		}
-	}
-	if config.username != "" {
-		if err := client.Auth(smtp.PlainAuth("", config.username, config.password, config.host)); err != nil {
-			return err
-		}
-	}
 	if err := client.Mail(from); err != nil {
 		return err
 	}
@@ -375,14 +321,15 @@ func marked(held *Held, raw []byte) ([]byte, error) {
 func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 	done := core.M{"sent": 0, "failed": 0, "expired": 0, "cleared": 0}
 	var due []Held
+	var config core.SMTPAccount
 	if err := app.DB.InTx(func(t *core.Tx) (err error) {
+		config = relayConfiguration(t)
 		due, err = core.Select[Held](t, "SELECT * FROM mail_held WHERE status='released' AND delivery IN ('pending','failed','no_relay') AND delivery_attempts<30 ORDER BY decided_at LIMIT 20")
 		return err
 	}); err != nil {
 		app.Log.Error("mail: cannot read letters let go", "error", err.Error())
 		return done
 	}
-	config := relayConfiguration()
 	key, keyErr := core.EvidenceKey()
 	for i := range due {
 		held := &due[i]
@@ -396,7 +343,7 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 				continue
 			}
 		}
-		if config.host == "" && held.Delivery == "no_relay" {
+		if config.Host == "" && held.Delivery == "no_relay" {
 			continue // nothing changed: the relay is still not set
 		}
 		// One pass sends a letter: the one that marks it as being sent (the decision starts a pass at once, the
@@ -411,8 +358,8 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 		}
 		status, problem := "sent", ""
 		switch {
-		case config.host == "":
-			status, problem = "no_relay", "Не задан почтовый сервер для отправки выпущенных писем (DLP_MAIL_RELAY_HOST)"
+		case config.Host == "":
+			status, problem = "no_relay", noRelay
 		case keyErr != nil || held.Encrypted == "":
 			status, problem = "failed", "Содержимое письма недоступно"
 		default:

@@ -76,6 +76,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   coverage: section(async () => ({ CoveragePage: (await import('./modules/coverage')).CoveragePage }), 'CoveragePage'),
   reports: section(async () => ({ ReportsPage: (await import('./pages/ReportsPage')).ReportsPage }), 'ReportsPage'),
   users: section(async () => ({ UsersPage: (await import('./modules/users')).UsersPage }), 'UsersPage'),
+  mailservices: section(async () => ({ MailServicesPage: (await import('./modules/mailservices')).MailServicesPage }), 'MailServicesPage'),
   retention: section(async () => ({ RetentionPage: (await import('./modules/retention')).RetentionPage }), 'RetentionPage'),
   audit: section(async () => ({ AuditPage: (await import('./pages/AuditPage')).AuditPage }), 'AuditPage'),
   account: section(async () => ({ AccountPage: (await import('./pages/AccountPage')).AccountPage }), 'AccountPage'),

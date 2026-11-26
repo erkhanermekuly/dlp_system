@@ -188,3 +188,38 @@ def test_the_officer_sets_up_their_own_mail_and_the_letters_come_to_it(client):
     finally:
         client.put("/api/v1/settings/mail-server", json={"host": "", "port": 587, "from": "", "starttls": True, "recipients": [], "minimum_severity": "high",
                                                          "clear_password": True})
+
+
+def test_the_mail_service_names_its_encryption_and_may_need_no_login(client):
+    """«Почтовые сервисы»: the setting keeps which service the officer picked and how the connection is encrypted; a mail
+    server that trusts the DLP server by its address takes the letters without a login."""
+    server = smtp_server()
+    base = {"recipients": ["ib.specialist@kaztbu.edu.kz"], "minimum_severity": "high"}
+    try:
+        # A setting saved before the encryption could be named: port 465 is encrypted from its first byte.
+        r = client.put("/api/v1/settings/mail-server", json=base | {"host": "smtp.yandex.ru", "port": 465, "from": "ib@yandex.ru", "starttls": False})
+        assert r.status_code == 200 and (r.json()["security"], r.json()["starttls"], r.json()["service"]) == ("tls", False, ""), r.text
+        # A service of the console: its name is kept, the encryption is the one named.
+        r = client.put("/api/v1/settings/mail-server", json=base | {"host": "smtp.gmail.com", "port": 587, "from": "ib.officer@gmail.com", "username": "ib.officer@gmail.com",
+                                                                     "password": "abcd efgh ijkl mnop", "security": "starttls", "starttls": False, "service": "google"})
+        assert r.status_code == 200, r.text
+        assert (r.json()["security"], r.json()["starttls"], r.json()["service"], r.json()["password_set"]) == ("starttls", True, "google", True)
+        assert client.get("/api/v1/settings/mail-server").json()["service"] == "google"
+        for wrong in ({"security": "ssl"}, {"service": "Google Workspace!"}):
+            body = base | {"host": "smtp.gmail.com", "port": 587, "from": "ib.officer@gmail.com", "security": "starttls"} | wrong
+            assert client.put("/api/v1/settings/mail-server", json=body).status_code == 422, wrong
+        # No login: the mail server of the organisation takes the letter of the DLP server by its address.
+        r = client.put("/api/v1/settings/mail-server", json=base | {"host": "127.0.0.1", "port": server.server_address[1], "from": "dlp@kaztbu.edu.kz", "username": "",
+                                                                     "security": "none", "service": "own", "clear_password": True})
+        assert r.status_code == 200 and (r.json()["username"], r.json()["password_set"], r.json()["security"], r.json()["service"]) == ("", False, "none", "own"), r.text
+        assert client.post("/api/v1/settings/mail-server/test", json={"to": "check@kaztbu.edu.kz"}).json() == {"sent": True}
+        letter = email.message_from_bytes(wait(lambda: server.messages)[0], policy=email.policy.default)
+        assert letter["To"] == "check@kaztbu.edu.kz" and letter["From"] == "dlp@kaztbu.edu.kz"
+        # Removing the server forgets the service.
+        r = client.put("/api/v1/settings/mail-server", json={"host": "", "port": 587, "from": "", "recipients": [], "minimum_severity": "high", "service": "own", "clear_password": True})
+        assert r.status_code == 200 and r.json()["service"] == "" and r.json()["password_set"] is False
+    finally:
+        client.put("/api/v1/settings/mail-server", json={"host": "", "port": 587, "from": "", "starttls": True, "recipients": [], "minimum_severity": "high",
+                                                         "clear_password": True})
+        server.shutdown()
+        server.server_close()

@@ -478,6 +478,8 @@ export const auditActionLabel: Record<string, string> = {
   'settings.incident_documents_changed': tr("Изменены настройки актов об инцидентах"),
   'settings.mail_server_changed': tr("Изменён почтовый сервер для отправки актов и оповещений"),
   'settings.mail_server_tested': tr("Проверка почтового сервера для отправки актов и оповещений"),
+  'settings.mail_relay_changed': tr("Изменён сервер для отправки выпущенных писем"),
+  'settings.mail_relay_checked': tr("Проверка сервера для отправки выпущенных писем"),
   'settings.user_notice_changed': tr("Изменено окно о запрете"),
   'settings.watermark_changed': tr("Изменён водяной знак на экране"),
   'watch.shadow_copy_downloaded': tr("Особый контроль: скачана копия отправленного файла"),

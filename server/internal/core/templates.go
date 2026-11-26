@@ -83,7 +83,7 @@ func aiServices(key, name, why string, change func(*PolicyConfig)) PolicyTemplat
 }
 
 // forMail makes an optional ready-made policy for the letters the mail server asks about (EM-01 … EM-03): it acts only
-// once a mail server is connected (Почта → Почтовые серверы), so it is offered as a draft.
+// once a mail server is connected (Почтовые сервисы → Проверка писем), so it is offered as a draft.
 func forMail(key, name, why string, change func(*PolicyConfig)) PolicyTemplate {
 	item := template(key, name, why, func(p *PolicyConfig) {
 		p.Channel, p.Location, p.NotifyUser = "email", "any", false
@@ -289,7 +289,7 @@ func PolicyTemplates() []PolicyTemplate {
 		browsers,
 		aiBan,
 		forMail("mail_iin_block", "ИИН в письмах: блокировка",
-			"Письмо, в тексте или во вложении которого ИИН, почтовый сервер не отправляет: отправитель получает отказ с объяснением. Действует, когда подключён почтовый сервер (Почта → Почтовые серверы).",
+			"Письмо, в тексте или во вложении которого ИИН, почтовый сервер не отправляет: отправитель получает отказ с объяснением. Действует, когда подключён почтовый сервер (Почтовые сервисы → Проверка писем).",
 			func(p *PolicyConfig) { p.Value = "kz_iin" }),
 		forMail("mail_id_document_block", "Удостоверения личности и паспорта в письмах: блокировка",
 			"Письмо с удостоверением личности или паспортом — в тексте, документе, на фото или скане — не отправляется.",

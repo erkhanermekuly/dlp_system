@@ -27,9 +27,85 @@ type mailConfig struct {
 	port                                                  int
 	recipients                                            []string
 	startTLS                                              bool
+	security                                              string // starttls | tls | none
 }
 
-// MailServer is the mail server the administrator set in the console («Уведомления → Почта»). It is used only while
+// SMTPAccount is a mail server and the account a program sends letters through. Without a user name the server is not
+// logged in to: it takes the letters of the DLP server by its address in the network.
+type SMTPAccount struct {
+	Host     string
+	Port     int
+	Security string // starttls | tls (encrypted from the first byte) | none
+	Username string
+	Password string
+}
+
+// MailSecurity names how the connection to a mail server is encrypted. A setting saved before the choice existed has
+// none: port 465 is encrypted from its first byte, another port by STARTTLS when that was ticked.
+func MailSecurity(security string, startTLS bool, port int) string {
+	switch security {
+	case "starttls", "tls", "none":
+		return security
+	}
+	switch {
+	case port == 465:
+		return "tls"
+	case startTLS:
+		return "starttls"
+	}
+	return "none"
+}
+
+// SMTPOpen connects to a mail server as a program that sends letters does: the connection, its encryption and the
+// login. The whole conversation, the letter included, must end within patience.
+func SMTPOpen(account SMTPAccount, patience time.Duration) (*smtp.Client, error) {
+	address := net.JoinHostPort(account.Host, strconv.Itoa(account.Port))
+	dialer := &net.Dialer{Timeout: 15 * time.Second}
+	secure := &tls.Config{ServerName: account.Host, MinVersion: tls.VersionTLS12}
+	var connection net.Conn
+	var err error
+	if account.Security == "tls" {
+		// SMTPS: the connection is encrypted from its first byte (Mail.ru, Yandex and others take letters so).
+		connection, err = tls.DialWithDialer(dialer, "tcp", address, secure)
+	} else {
+		connection, err = dialer.Dial("tcp", address)
+	}
+	if err != nil {
+		return nil, err
+	}
+	_ = connection.SetDeadline(time.Now().Add(patience))
+	client, err := smtp.NewClient(connection, account.Host)
+	if err != nil {
+		connection.Close()
+		return nil, err
+	}
+	if account.Security == "starttls" {
+		if err := client.StartTLS(secure); err != nil {
+			client.Close()
+			return nil, err
+		}
+	}
+	if account.Username != "" {
+		if err := client.Auth(smtp.PlainAuth("", account.Username, account.Password, account.Host)); err != nil {
+			client.Close()
+			return nil, err
+		}
+	}
+	return client, nil
+}
+
+// SMTPCheck tells whether a mail server answers, encrypts the connection as asked and takes the account. No letter is
+// sent.
+func SMTPCheck(account SMTPAccount) error {
+	client, err := SMTPOpen(account, 30*time.Second)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Quit()
+}
+
+// MailServer is the mail server the administrator set in the console («Почтовые сервисы»). It is used only while
 // the environment of the server names none (DLP_SMTP_HOST): an installation configured by its deployment keeps that.
 type MailServer struct {
 	Host       string
@@ -38,6 +114,7 @@ type MailServer struct {
 	Username   string
 	Password   string
 	StartTLS   bool
+	Security   string // starttls | tls | none; empty: by StartTLS and the port, as before the choice existed
 	Recipients []string
 	Minimum    string
 }
@@ -62,7 +139,7 @@ func mailConfiguration() mailConfig {
 		}
 		return mailConfig{host: strings.TrimSpace(server.Host), port: port, sender: strings.TrimSpace(server.From), recipients: server.Recipients,
 			username: strings.TrimSpace(server.Username), password: server.Password, startTLS: server.StartTLS, minimum: minimum,
-			consoleURL: strings.TrimRight(os.Getenv("DLP_PUBLIC_URL"), "/")}
+			security: MailSecurity(server.Security, server.StartTLS, port), consoleURL: strings.TrimRight(os.Getenv("DLP_PUBLIC_URL"), "/")}
 	}
 	password := os.Getenv("DLP_SMTP_PASSWORD")
 	if file := os.Getenv("DLP_SMTP_PASSWORD_FILE"); password == "" && file != "" {
@@ -92,6 +169,7 @@ func mailConfiguration() mailConfig {
 		host: strings.TrimSpace(os.Getenv("DLP_SMTP_HOST")), port: port, sender: strings.TrimSpace(os.Getenv("DLP_SMTP_FROM")),
 		recipients: recipients, username: strings.TrimSpace(os.Getenv("DLP_SMTP_USERNAME")), password: password,
 		startTLS: startTLS == "" || startTLS == "true", minimum: minimum, consoleURL: strings.TrimRight(os.Getenv("DLP_PUBLIC_URL"), "/"),
+		security: MailSecurity("", startTLS == "" || startTLS == "true", port),
 	}
 }
 
@@ -123,6 +201,7 @@ func MailStatus() M {
 		source = "console"
 	}
 	return M{"enabled": config.enabled(), "source": source, "minimum_severity": config.minimum, "recipients": len(config.recipients), "starttls": config.startTLS,
+		"security": config.security,
 		"queued": len(mail.queue), "sent": mail.sent, "failed": mail.failed, "dropped": mail.dropped, "last_error": mail.lastError, "last_sent_at": mail.lastSentAt}
 }
 
@@ -220,35 +299,11 @@ type MailAttachment struct {
 }
 
 func deliver(config mailConfig, message []byte) error {
-	address := net.JoinHostPort(config.host, strconv.Itoa(config.port))
-	var connection net.Conn
-	var err error
-	if config.port == 465 {
-		// SMTPS: the connection is encrypted from its first byte (Mail.ru, Yandex and others take letters so).
-		connection, err = tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", address, &tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12})
-	} else {
-		connection, err = net.DialTimeout("tcp", address, 15*time.Second)
-	}
+	client, err := SMTPOpen(SMTPAccount{Host: config.host, Port: config.port, Security: config.security, Username: config.username, Password: config.password}, 30*time.Second)
 	if err != nil {
-		return err
-	}
-	_ = connection.SetDeadline(time.Now().Add(30 * time.Second))
-	client, err := smtp.NewClient(connection, config.host)
-	if err != nil {
-		connection.Close()
 		return err
 	}
 	defer client.Close()
-	if config.startTLS && config.port != 465 {
-		if err := client.StartTLS(&tls.Config{ServerName: config.host, MinVersion: tls.VersionTLS12}); err != nil {
-			return err
-		}
-	}
-	if config.username != "" {
-		if err := client.Auth(smtp.PlainAuth("", config.username, config.password, config.host)); err != nil {
-			return err
-		}
-	}
 	if err := client.Mail(config.sender); err != nil {
 		return err
 	}
@@ -369,7 +424,19 @@ func SendTestMail(to []string, subject string, lines []string) error {
 		return errMailOff
 	}
 	config.recipients = to
-	return deliver(config, compose(config, M{"kind": "notice", "subject": subject, "lines": lines}))
+	err := deliver(config, compose(config, M{"kind": "notice", "subject": subject, "lines": lines}))
+	// The letter of the check counts with the others: the console shows whether the last letter went.
+	mail.Lock()
+	defer mail.Unlock()
+	if err != nil {
+		mail.failed++
+		mail.lastError = MailProblem(err)
+	} else {
+		mail.sent++
+		mail.lastSentAt = Now()
+		mail.lastError = ""
+	}
+	return err
 }
 
 // MailNotify queues a warning about a newly opened incident. It reports whether the warning was queued.

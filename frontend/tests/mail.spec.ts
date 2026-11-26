@@ -1,20 +1,22 @@
 import { expect, test } from '@playwright/test';
-import { capture, open, signIn, watchErrors } from './helpers';
+import { capture, choose, fakeMailServer, open, signIn, watchErrors } from './helpers';
 
 /**
- * The DLP of the mail server (ТЗ 2.1, EM-01 … EM-03, PL-04) in the console: a mail server is connected and gets its
- * token, a rule for mail holds a letter, the officer opens the held letter with a reason and lets it go, and the
+ * The DLP of the mail server (ТЗ 2.1, EM-01 … EM-03, PL-04) in the console: a mail server is connected in «Почтовые
+ * сервисы» and gets its token, the server the letters let go leave through is named there too, a rule for mail holds a
+ * letter, the officer opens the held letter with a reason and lets it go — it leaves through that server — and the
  * checked letters show what was decided. The request of the mail server is made as the rspamd module makes it.
  */
 test('mail: a mail server is connected, a held letter is opened with a reason and let go', async ({ page }) => {
   const errors = watchErrors(page);
+  const relay = await fakeMailServer();
   await signIn(page);
   const suffix = Date.now().toString(36);
   const word = 'смета-' + suffix;
   const server = 'mail-' + suffix + '.kaztbu.edu.kz';
 
-  await open(page, 'Почта');
-  await page.getByRole('tab', { name: 'Почтовые серверы' }).click();
+  await open(page, 'Почтовые сервисы');
+  await page.getByRole('tab', { name: 'Проверка писем' }).click();
   await page.getByRole('button', { name: 'Подключить почтовый сервер' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Подключить почтовый сервер' });
   await dialog.locator('input[name=name]').fill(server);
@@ -27,6 +29,22 @@ test('mail: a mail server is connected, a held letter is opened with a reason an
   await capture(page, 'mail-token');
   await issued.getByRole('button', { name: 'Отмена' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: server })).toContainText('Блокирует и задерживает');
+
+  // The server the letters let go leave through: a mail server of the scenario, which takes them without a login.
+  const through = page.locator('section.dlp-panel').filter({ hasText: 'Отправка выпущенных писем' });
+  await expect(through).toContainText('Сервер не задан');
+  await through.getByRole('button', { name: 'Задать сервер' }).click();
+  const named = page.getByRole('dialog', { name: 'Сервер для выпущенных писем' });
+  await named.getByLabel('Сервер (SMTP)').fill('127.0.0.1');
+  await choose(named.getByLabel('Шифрование'), 'Без шифрования');
+  await expect(named.getByLabel('Порт')).toHaveValue('25');
+  await named.getByLabel('Порт').fill(String(relay.port));
+  await choose(named.getByLabel('Вход на сервер'), 'Без входа');
+  await named.getByRole('button', { name: 'Сохранить и проверить соединение' }).click();
+  await expect(page.getByText('Сервер для выпущенных писем подключён: соединение проверено')).toBeVisible();
+  await expect(through).toContainText(`127.0.0.1, порт ${relay.port}, без шифрования`);
+  await expect(page.locator('tbody tr').filter({ hasText: 'Веб-почта в браузере' })).toContainText('В браузере');
+  await capture(page, 'mailservices-check');
 
   // A rule that holds letters about one estimate until the officer decides.
   const created = await page.request.post('/api/v1/policies', {
@@ -50,8 +68,10 @@ test('mail: a mail server is connected, a held letter is opened with a reason an
   const answer = await checked.json();
   expect(answer.action).toBe('hold');
 
-  // The officer sees it, opens it with a reason and lets it go.
-  await page.getByRole('tab', { name: 'Задержанные письма' }).click();
+  // The officer goes to the letters: the held one is there. They open it with a reason and let it go.
+  await page.getByRole('button', { name: 'Письма и правила почты' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Почта', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Задержанные письма' })).toHaveAttribute('aria-selected', 'true');
   const row = page.locator('tbody tr').filter({ hasText: subject });
   await expect(row).toBeVisible();
   await expect(row).toContainText('aigerim@kaztbu.edu.kz');
@@ -72,6 +92,10 @@ test('mail: a mail server is connected, a held letter is opened with a reason an
   await decision.getByRole('button', { name: 'Выпустить' }).click();
   await expect(page.getByText('Письмо выпущено: оно уходит получателям')).toBeVisible();
   await expect(page.locator('tbody tr').filter({ hasText: subject })).toHaveCount(0);
+  // It left through the server named in the console, from its author to its recipient, with the mark of the release.
+  await expect.poll(() => relay.letters.length, { timeout: 20_000 }).toBe(1);
+  expect([relay.letters[0].from, relay.letters[0].to]).toEqual(['aigerim@kaztbu.edu.kz', ['partner@gmail.com']]);
+  expect(relay.letters[0].data).toContain('X-University-DLP-Release: ');
 
   const audit = await (await page.request.get('/api/v1/audit-log?limit=50')).json();
   const actions = ((audit.items ?? audit) as Array<{ action: string }>).map((record) => record.action);
@@ -92,5 +116,8 @@ test('mail: a mail server is connected, a held letter is opened with a reason an
 
   // The rule ends with the scenario: no letter of another one is held by it.
   expect((await page.request.post(`/api/v1/policies/${policy.id}/status`, { data: { status: 'archived' } })).ok()).toBe(true);
+  // And the server of the scenario is taken away: the next scenarios find none.
+  expect((await page.request.put('/api/v1/settings/mail-relay', { data: { host: '' } })).ok()).toBe(true);
+  await relay.close();
   expect(errors).toEqual([]);
 });
