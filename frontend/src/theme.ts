@@ -57,10 +57,10 @@ type Scheme = Record<
   // The canvas the sheet of a page lies on: a light blue that goes with the panel of the navigation (owner,
   // 26.11.2026: «фон тоже измени»). The fills of fields and chips stay the neutral «surface container».
   | 'canvas'
-  // The panel of the navigation: a light blue with dark words, a blue-grey in the dark scheme (owner, 26.11.2026:
-  // «левый сайдбар сделай голубым или синим»; of the bright blue tried first — «детский совсем», of the deep blue
-  // after it — «еще другой сделай»); the words on it (usual, strong, quiet), the pill of the open section — the
-  // primary colour of the scheme — and the sign that the server answers.
+  // The panel of the navigation: a dark teal with light words (owner, 26.11.2026: after a bright blue — «детский
+  // совсем», a deep blue and a light blue — «другой сделай», the owner chose «тёмно-зелёный, бирюзовый» from a list);
+  // the words on it (usual, strong, quiet), the pill of the open section — a lighter tone of the panel — and the
+  // sign that the server answers.
   | 'nav'
   | 'onNav'
   | 'onNavStrong'
@@ -106,13 +106,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
     canvas: '#e3ecfb',
-    nav: '#c8dbfa',
-    onNav: '#1b2a44',
-    onNavStrong: '#041e49',
-    onNavQuiet: '#47597a',
-    navSelected: '#0b57d0',
+    nav: '#0b3f45',
+    onNav: '#d5eaea',
+    onNavStrong: '#ffffff',
+    onNavQuiet: '#93bdbf',
+    navSelected: '#1f7c85',
     onNavSelected: '#ffffff',
-    navOk: '#146c2e',
+    navOk: '#7ddc9a',
   },
   dark: {
     primary: '#a8c7fa',
@@ -148,12 +148,12 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#fdd663',
     markGreen: '#81c995',
     canvas: '#131a27',
-    nav: '#1b2a45',
-    onNav: '#d3e3fd',
+    nav: '#0b2e33',
+    onNav: '#cfe6e6',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#9bb4e0',
-    navSelected: '#a8c7fa',
-    onNavSelected: '#062e6f',
+    onNavQuiet: '#8fb6b8',
+    navSelected: '#1f7c85',
+    onNavSelected: '#ffffff',
     navOk: '#6dd58c',
   },
 };
