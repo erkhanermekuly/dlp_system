@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { api, query, type Row } from '../services/api';
+import { api, fileUrl, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
-import { Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, ToneBadge, type Column, RefreshButton } from '../components/ui';
+import { Icon } from '../components/icons';
+import { Button, Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, ToneBadge, type Column, RefreshButton } from '../components/ui';
 import { tr } from '../services/i18n';
 import { AuditIntegrity, DatabaseAccess, EmergencyRecipients, PrivilegedRolesReport } from '../modules/audit-tools';
 
@@ -59,6 +60,9 @@ export function AuditPage() {
         actions={
           <Filters>
             <Search placeholder={tr("Пользователь или код действия")} value={search} onChange={setSearch} />
+            <Button as="a" href={fileUrl('/reports/audit.pdf' + query({ q }))} icon={<Icon name="download" />}>
+              {tr("Журнал (PDF)")}
+            </Button>
           </Filters>
         }
       >

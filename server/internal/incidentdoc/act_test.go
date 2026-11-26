@@ -40,7 +40,7 @@ func sample() (*facts, *Document, Settings) {
 
 func TestTheActFollowsTheFormOfTheUniversity(t *testing.T) {
 	f, document, settings := sample()
-	now := time.Date(2026, 11, 24, 11, 52, 30, 0, zoneOf(settings))
+	now := time.Date(2026, 11, 24, 11, 52, 30, 0, settings.Zone())
 	data, err := render(f, document, settings, now, []string{"ib.specialist@kaztbu.edu.kz"})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestAnIncidentWithoutEventsStillGetsTheWholeForm(t *testing.T) {
 		Resolution: "Плановое обслуживание компьютера", CreatedAt: "2026-11-24T07:00:00+00:00"}, policy: "Служба агента остановлена без разрешения", mode: "system",
 		sets: map[string]string{}}
 	settings := DefaultSettings()
-	data, err := render(f, &Document{Row: Row{Number: "DLP-А-2026/000018", CreatedBy: "admin"}}, settings, time.Date(2026, 11, 25, 9, 0, 0, 0, zoneOf(settings)), nil)
+	data, err := render(f, &Document{Row: Row{Number: "DLP-А-2026/000018", CreatedBy: "admin"}}, settings, time.Date(2026, 11, 25, 9, 0, 0, 0, settings.Zone()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

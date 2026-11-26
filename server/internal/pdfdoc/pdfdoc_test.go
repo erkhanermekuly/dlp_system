@@ -7,8 +7,15 @@ import (
 	"unicode"
 )
 
+// paper is a document as the reports and the journals are: the head of the organisation, the title with a number.
+func paper(title, subject string, landscape bool) *Doc {
+	return NewOfficial(Official{Organization: "Казахский университет технологии и бизнеса", Unit: "Служба информационной безопасности", City: "г. Астана",
+		Title: title, Subject: subject, Lines: []string{"за период с 27.10.2026 по 26.11.2026"}, Footer: "Отчёт № DLP-О-2026/000004", Landscape: landscape,
+		TableSize: 10.5})
+}
+
 func TestDocument(t *testing.T) {
-	doc := New("Отчёт о привилегированных ролях", "IV квартал 2026", false)
+	doc := paper("ОТЧЁТ № DLP-О-2026/000004 от «26» ноября 2026 г.", "о привилегированных ролях", false)
 	doc.Heading("Учётные записи")
 	doc.Fields([][2]string{{"Организация", "Қазақ технология және бизнес университеті"}, {"Пустое поле", ""}})
 	doc.Paragraph(strings.Repeat("Длинный текст абзаца, который переносится на следующие строки. ", 20))
@@ -17,6 +24,9 @@ func TestDocument(t *testing.T) {
 		rows = append(rows, []string{"admin", "Администратор", "2026-11-18T09:00:00", "Изменение прав доступа с длинным пояснением, которое переносится"})
 	}
 	doc.Table([]string{"Логин", "Роль", "Время", "Изменение"}, []float64{1, 1, 1.2, 2.5}, rows)
+	doc.Table([]string{"Пустая таблица"}, []float64{1}, nil)
+	doc.Sign("Специалист по ИБ", "Ахметова Д. К.")
+	doc.Note("Документ сформирован DLP-системой.")
 	data, err := doc.Bytes()
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +43,7 @@ func TestDocument(t *testing.T) {
 // fpdf measures and embeds text through a table of 65 536 widths. Any text of a document may hold one.
 func TestCharactersBeyondTheBasicPlane(t *testing.T) {
 	odd := "Закрыто " + string(rune(0x1F44D)) + " " + string(rune(0x20000))
-	doc := New("Инцидент "+odd, odd, true)
+	doc := paper("Инцидент "+odd, odd, true)
 	doc.Heading(odd)
 	doc.Paragraph(odd)
 	doc.Fields([][2]string{{odd, odd}})
@@ -58,10 +68,10 @@ func TestTallCellIsCutToOnePage(t *testing.T) {
 	row := func(number, resolution string) []string {
 		return []string{number, "2026-11-18T09:00:00", "PC-01", "Бухгалтерия", "ИИН", "high", "closed", "admin", resolution, "3", "2026-11-18T10:00:00"}
 	}
-	doc := New("Инциденты", "строк: 2", true)
+	doc := paper("ЖУРНАЛ УЧЁТА ИНЦИДЕНТОВ DLP-СИСТЕМЫ", "Выписка № DLP-Ж-2026/000001 от «26» ноября 2026 г.", true)
 	doc.Table([]string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус", "Ответственный", "Итог расследования", "Событий", "Обновлён UTC"},
 		[]float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, [][]string{row("INC-0001", string(resolution)), row("INC-0002", "Закрыто")})
-	// The title stays alone on the first page (the long row does not fit under it), the long row fills the second page,
+	// The head stays alone on the first page (the long row does not fit under it), the long row fills the second page,
 	// the next row is on the third.
 	if pages := doc.pdf.PageCount(); pages != 3 {
 		t.Fatalf("pages: %d, want 3", pages)
@@ -74,8 +84,8 @@ func TestTallCellIsCutToOnePage(t *testing.T) {
 	}
 
 	// The cut keeps as many lines as asked, and its last line still fits the column with «…» added.
-	check := New("Проверка", "", false)
-	check.pdf.SetFont("Roboto", "", 8)
+	check := paper("Проверка", "", false)
+	check.pdf.SetFont(check.look.face, "", 8)
 	lines := check.pdf.SplitText(string(resolution), 30)
 	cut := check.cut(lines, 30, 5)
 	if len(cut) != 5 || !strings.HasSuffix(cut[4], "…") || len(check.pdf.SplitText(cut[4], 30)) != 1 || cut[3] != lines[3] {

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
-	"universitydlp/internal/pdfdoc"
 )
 
 // PV-05: the quarterly report on privileged roles for the auditor. In the console every account holds the role
@@ -248,9 +247,6 @@ func privilegedReport(c *core.Ctx) (any, error) {
 	if format != "csv" && format != "pdf" {
 		return nil, core.Invalid("format", "Формат: json, csv или pdf")
 	}
-	if err := c.Audit(c.User.Username, "report.exported", "privileged-roles-"+q.Name+"."+format, core.M{"period": q.Name}); err != nil {
-		return nil, err
-	}
 	accounts, _ := payload["accounts"].([]any)
 	changes, _ := payload["changes"].([]any)
 	servers, _ := payload["server_accounts"].([]any)
@@ -279,6 +275,9 @@ func privilegedReport(c *core.Ctx) (any, error) {
 	}
 	name := "privileged-roles-" + q.Name
 	if format == "csv" {
+		if err := c.Audit(c.User.Username, "report.exported", name+".csv", core.M{"period": q.Name}); err != nil {
+			return nil, err
+		}
 		rows := [][]string{}
 		for _, r := range accountRows {
 			rows = append(rows, append([]string{"Учётная запись"}, r...))
@@ -292,27 +291,39 @@ func privilegedReport(c *core.Ctx) (any, error) {
 		return core.CSV(name+".csv", []string{"Раздел", "Поле 1", "Поле 2", "Поле 3", "Поле 4", "Поле 5", "Поле 6", "Поле 7", "Поле 8"}, rows), nil
 	}
 	usage := asMap(payload["usage"])
-	doc := pdfdoc.New("Отчёт о привилегированных ролях", text(payload["title"]), true)
-	kept := "отчёт текущего квартала, сформирован по запросу"
-	if at := text(payload["kept_at"]); at != "" {
-		kept = "сохранён по окончании квартала " + at + ", контрольное значение " + text(payload["seal"])
-	}
-	doc.Fields([][2]string{{"Период", text(payload["from"])[:10] + " — " + text(payload["to"])[:10] + " (UTC, конец не включён)"}, {"Состояние", kept},
-		{"Учётные записи — на момент", text(payload["accounts_as_of"])}, {"Примечание", text(payload["note"])}})
-	doc.Heading("Учётные записи консоли и их роли")
-	doc.Table([]string{"Логин", "Имя", "Роли", "Вход", "Включена", "MFA", "Аварийная", "Последний вход (UTC)"}, []float64{1.2, 1.6, 1.3, 1, 0.7, 0.6, 0.8, 1.5}, accountRows)
-	doc.Heading("Изменения учётных записей и прав за квартал")
-	doc.Table([]string{"Время (UTC)", "Кто", "Изменение", "Учётная запись / объект"}, []float64{1.4, 1.2, 2.6, 1.8}, changeRows)
-	doc.Heading("Перечень привилегированных учётных записей (PV-01)")
-	doc.Table([]string{"Учётная запись", "Владелец", "Внёс", "Когда (UTC)"}, []float64{1.5, 2, 1.2, 1.5}, serverRows)
-	doc.Heading("Использование за квартал")
-	doc.Fields([][2]string{{"Действия аварийной учётной записи", text(usage["emergency_actions"])}, {"Аварийные восстановления с сервера", text(usage["break_glass"])},
-		{"Прямые обращения к базе данных", text(usage["direct_database_access"])}})
-	data, err := doc.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	return core.File(name+".pdf", "application/pdf", data), nil
+	issue := core.Issue{Series: core.SeriesReport, Kind: "report.privileged", Title: "Отчёт о привилегированных ролях: " + text(payload["title"]),
+		File: "Отчёт о привилегированных ролях", Action: "report.exported", Target: name + ".pdf", Details: core.M{"period": q.Name}}
+	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		// The moments of the rows are written in the time of the organisation.
+		at := func(rows [][]string, column int) [][]string {
+			out := make([][]string, len(rows))
+			for i, row := range rows {
+				out[i] = append([]string{}, row...)
+				out[i][column] = p.Moment(row[column])
+			}
+			return out
+		}
+		doc := p.Open(p.Registered("ОТЧЁТ"), "о привилегированных ролях и учётных записях", "Отчёт о привилегированных ролях",
+			[]string{"за " + text(payload["title"])}, true)
+		kept := "отчёт текущего квартала, сформирован по запросу"
+		if stamp := text(payload["kept_at"]); stamp != "" {
+			kept = "сохранён по окончании квартала " + p.Moment(stamp) + ", контрольное значение " + text(payload["seal"])
+		}
+		doc.Heading("1. Общие сведения")
+		doc.Fields([][2]string{{"Период", "с " + p.Day(text(payload["from"])) + " до " + p.Day(text(payload["to"])) + " (конец не включён)"}, {"Состояние отчёта", kept},
+			{"Учётные записи — по состоянию на", p.Moment(text(payload["accounts_as_of"]))}, {"Примечание", text(payload["note"])}})
+		doc.Heading("2. Учётные записи консоли и их роли")
+		doc.Table([]string{"Учётная запись", "Имя", "Роли", "Способ входа", "Включена", "MFA", "Аварийная", "Последний вход"}, []float64{1.3, 1.7, 1.3, 1.1, 0.8, 0.6, 0.9, 1.1}, at(accountRows, 7))
+		doc.Heading("3. Изменения учётных записей и прав за квартал")
+		doc.Table([]string{"Дата и время", "Кто изменил", "Изменение", "Учётная запись или объект"}, []float64{1.1, 1.2, 2.8, 2}, at(changeRows, 0))
+		doc.Heading("4. Перечень привилегированных учётных записей защищаемых серверов")
+		doc.Table([]string{"Учётная запись", "Владелец", "Кто внёс", "Дата и время"}, []float64{1.5, 2, 1.3, 1.1}, at(serverRows, 3))
+		doc.Heading("5. Использование за квартал")
+		doc.Fields([][2]string{{"Действия аварийной учётной записи", text(usage["emergency_actions"])}, {"Аварийные восстановления с сервера", text(usage["break_glass"])},
+			{"Прямые обращения к базе данных", text(usage["direct_database_access"])}})
+		p.Close(doc, [2]string{"Специалист по ИБ", p.Specialist}, [2]string{"Директор ЦИТ", p.Head})
+		return doc.Bytes()
+	})
 }
 
 func anyList(value any) []any {

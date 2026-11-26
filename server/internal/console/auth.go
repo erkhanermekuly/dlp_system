@@ -64,6 +64,7 @@ func Register(app *core.App) {
 	app.Route("POST /api/v1/incidents/{incident_id}/actions", core.Permission("investigate"), incidentAction)
 	app.Route("POST /api/v1/incidents/{incident_id}/exception", core.Permission("policies"), incidentException)
 	app.Route("GET /api/v1/audit-log", core.Permission("audit"), auditLog)
+	app.Route("GET /api/v1/reports/audit.pdf", core.Permission("audit"), auditJournal)
 	app.Route("GET /api/v1/reports/summary", core.Permission("reports"), summary)
 	app.Route("GET /api/v1/reports/events.csv", core.Permission("export"), exportEvents("csv"))
 	app.Route("GET /api/v1/reports/events.pdf", core.Permission("export"), exportEvents("pdf"))

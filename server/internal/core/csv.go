@@ -40,14 +40,6 @@ func ExportCut(held int, total int64) string {
 	return fmt.Sprintf("В выгрузку вошли %d самых новых строк из %d подходящих. Чтобы получить остальные, сузьте период или уточните условия отбора.", held, total)
 }
 
-// ExportRows is the subtitle of an exported document: how many rows it holds, and out of how many when it was cut.
-func ExportRows(held int, total int64) string {
-	if int64(held) >= total {
-		return "строк: " + strconv.Itoa(held)
-	}
-	return fmt.Sprintf("строк: %d из %d", held, total)
-}
-
 // CutCSV is CSV of an export that holds at most a fixed number of the newest rows out of total matching ones: when
 // rows were left out, its last line says how many of how many it holds (ExportCut). The X-Total-Count header carries
 // the total either way, for a program that reads the file.

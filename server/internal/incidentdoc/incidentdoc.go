@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,28 +32,22 @@ func init() {
 }
 
 const (
-	settingsKey   = "incident_documents"
+	settingsKey   = core.RequisitesKey
 	mailServerKey = "mail_server"
 )
 
-// Settings are the requisites printed on the acts and when they are mailed.
+// Settings are when the acts are made and mailed, and the requisites printed on them. The requisites are those of
+// every document of the system (core.Requisites): one setting holds both, and the console sets them in one place.
 type Settings struct {
-	Enabled      bool     `json:"enabled"`
-	Minimum      string   `json:"minimum_severity"`
-	Recipients   []string `json:"recipients"`
-	Organization string   `json:"organization"`
-	Unit         string   `json:"unit"`
-	City         string   `json:"city"`
-	UTCOffset    int      `json:"utc_offset_hours"`
-	// The names written into the lines for the signatures: the director of the IT centre and the specialist.
-	Head       string `json:"head"`
-	Specialist string `json:"specialist"`
+	Enabled    bool     `json:"enabled"`
+	Minimum    string   `json:"minimum_severity"`
+	Recipients []string `json:"recipients"`
+	core.Requisites
 }
 
 // DefaultSettings: every incident gets its act and the act is mailed, as soon as a mail server is known.
 func DefaultSettings() Settings {
-	return Settings{Enabled: true, Minimum: "low", Recipients: []string{}, Organization: "Казахский университет технологии и бизнеса",
-		Unit: "Служба информационной безопасности", City: "г. Астана", UTCOffset: 5}
+	return Settings{Enabled: true, Minimum: "low", Recipients: []string{}, Requisites: core.DefaultRequisites()}
 }
 
 var current atomic.Pointer[Settings]
@@ -138,6 +133,8 @@ func register(app *core.App) {
 	app.Route("PUT /api/v1/settings/mail-server", core.Permission("settings"), putMailServer)
 	app.Route("POST /api/v1/settings/mail-server/test", core.Permission("settings"), testMailServer)
 	app.Route("GET /api/v1/incident-documents", core.Permission("read"), listDocuments)
+	app.Route("GET /api/v1/incident-documents/journal.pdf", core.Permission("export"), journalDocument)
+	app.Route("GET /api/v1/issued-documents", core.Permission("read"), issuedDocuments)
 	app.Route("GET /api/v1/incident-documents/{document_id}/file", core.Permission("investigate"), documentFile)
 	app.Route("POST /api/v1/incident-documents/{document_id}/send", core.Permission("investigate"), resend)
 	app.Route("POST /api/v1/incident-documents/verify", core.Permission("read"), verify)
@@ -289,8 +286,7 @@ func issue(t *core.Tx, incidentID, by string, settings Settings, mailed bool) (*
 	if err != nil {
 		return nil, nil, err
 	}
-	zone := time.FixedZone(fmt.Sprintf("UTC%+d", settings.UTCOffset), settings.UTCOffset*3600)
-	now := time.Now().In(zone)
+	now := time.Now().In(settings.Zone())
 	var document *Document
 	// The number of the year: the next after the greatest; a concurrent act of another server takes the number first
 	// and this one takes the next.
@@ -413,8 +409,9 @@ const journal = `SELECT d.id, d.number, d.year, d.sequence, d.incident_id, d.kin
 	COALESCE(i.severity, '') AS severity, COALESCE(e.hostname, '') AS hostname, COALESCE(e.department, '') AS department
 	FROM incident_documents d LEFT JOIN incidents i ON i.id = d.incident_id LEFT JOIN endpoints e ON e.id = i.endpoint_id`
 
-func listDocuments(c *core.Ctx) (any, error) {
-	where, args := " WHERE 1=1", []any{}
+// journalFilter is the part of the journal of acts a request asks for.
+func journalFilter(c *core.Ctx) (where string, args []any) {
+	where, args = " WHERE 1=1", []any{}
 	if incident := strings.TrimSpace(c.Query("incident_id")); incident != "" {
 		where += " AND d.incident_id=?"
 		args = append(args, incident)
@@ -422,6 +419,79 @@ func listDocuments(c *core.Ctx) (any, error) {
 	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
 		where += " AND (" + core.Like("d.number", q, &args) + " OR " + core.Like("i.number", q, &args) + " OR " + core.Like("i.title", q, &args) + ")"
 	}
+	return where, args
+}
+
+// mailTitle is what became of the letter with an act, as the journal writes it.
+func mailTitle(d *Document) string {
+	switch d.MailStatus {
+	case "sent":
+		return "отправлен: " + strings.Join(core.JSON(d.MailedTo).Strings(), ", ")
+	case "queued":
+		return "отправляется"
+	case "failed":
+		return "не отправлен"
+	case "not_configured":
+		return "почта не подключена"
+	}
+	return "не отправлялся"
+}
+
+// journalDocument is the journal of acts as a document: an extract in the order the acts were registered, the newest
+// 2000 of those the search matches.
+func journalDocument(c *core.Ctx) (any, error) {
+	where, args := journalFilter(c)
+	const most = 2000
+	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC LIMIT "+strconv.Itoa(most), args...)
+	if err != nil {
+		return nil, err
+	}
+	total := int64(len(rows))
+	if len(rows) == most {
+		if total, err = core.Scalar[int64](c.Tx, "SELECT count(*) FROM incident_documents d LEFT JOIN incidents i ON i.id = d.incident_id"+where, args...); err != nil {
+			return nil, err
+		}
+	}
+	selected := "Условия отбора: все записи"
+	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
+		selected = "Условия отбора: поиск — «" + q + "»"
+	}
+	issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.acts", Title: "Выписка из журнала регистрации актов", File: "Журнал актов",
+		Action: "report.exported", Target: "acts.pdf", Details: core.M{"rows": len(rows), "total": total}}
+	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		written := make([][]string, 0, len(rows))
+		for i := len(rows) - 1; i >= 0; i-- {
+			d := &rows[i]
+			written = append(written, []string{d.Number, p.Moment(d.CreatedAt), d.IncidentNumber, d.IncidentTitle, core.SeverityTitle(d.Severity), d.Hostname + "\n" + d.Department,
+				core.ActorTitle(d.CreatedBy), mailTitle(d)})
+		}
+		return p.Records(core.Records{Title: "ЖУРНАЛ РЕГИСТРАЦИИ АКТОВ РАССМОТРЕНИЯ СОБЫТИЙ DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала регистрации актов",
+			Lines:   []string{p.AsOf(), selected},
+			Columns: []string{"Номер акта", "Дата и время", "Инцидент", "Правило (политика)", "Критичность", "Компьютер, подразделение", "Кто сформировал", "Направлен на почту"},
+			Widths:  []float64{38, 24, 30, 40, 25, 34, 28, 36}, Rows: written, Total: total, Signer: "Выписка верна. Специалист по ИБ"})
+	})
+}
+
+// issuedDocuments is the journal of issued documents: the reports, extracts and lists the system handed out as files,
+// the newest first.
+func issuedDocuments(c *core.Ctx) (any, error) {
+	where, args := "", []any{}
+	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
+		where = " WHERE " + core.Like("number", q, &args) + " OR " + core.Like("title", q, &args) + " OR " + core.Like("created_by", q, &args)
+	}
+	rows, err := core.Select[core.IssuedDocument](c.Tx, "SELECT * FROM issued_documents"+where+" ORDER BY created_at DESC LIMIT 500", args...)
+	if err != nil {
+		return nil, err
+	}
+	out := []core.M{}
+	for i := range rows {
+		out = append(out, core.IssuedJSON(&rows[i]))
+	}
+	return core.M{"items": out}, nil
+}
+
+func listDocuments(c *core.Ctx) (any, error) {
+	where, args := journalFilter(c)
 	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
@@ -501,7 +571,7 @@ func resend(c *core.Ctx) (any, error) {
 func verify(c *core.Ctx) (any, error) {
 	file, _, err := c.R.FormFile("file")
 	if err != nil {
-		return nil, core.Invalid("file", "Выберите файл акта (PDF)")
+		return nil, core.Invalid("file", "Выберите файл документа (PDF)")
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, inspect.MaxDocumentBytes+1))
@@ -513,11 +583,21 @@ func verify(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.Audit(c.User.Username, "incident.document_verified", sum, core.M{"found": document != nil}); err != nil {
+	// Not an act: a report, an extract or a list of the journal of issued documents, perhaps.
+	var issued *core.IssuedDocument
+	if document == nil {
+		if issued, err = core.FindIssued(c.Tx, sum); err != nil {
+			return nil, err
+		}
+	}
+	if err := c.Audit(c.User.Username, "incident.document_verified", sum, core.M{"found": document != nil || issued != nil}); err != nil {
 		return nil, err
 	}
-	if document == nil {
-		return core.M{"found": false, "sha256": sum}, nil
+	switch {
+	case document != nil:
+		return core.M{"found": true, "sha256": sum, "document": documentJSON(document, "", "", "")}, nil
+	case issued != nil:
+		return core.M{"found": true, "sha256": sum, "issued": core.IssuedJSON(issued)}, nil
 	}
-	return core.M{"found": true, "sha256": sum, "document": documentJSON(document, "", "", "")}, nil
+	return core.M{"found": false, "sha256": sum}, nil
 }

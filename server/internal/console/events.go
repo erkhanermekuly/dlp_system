@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
-	"universitydlp/internal/pdfdoc"
 )
 
 // eventFilter reads the search of the event list and its exports (UI-03): text, user, computer, department,
@@ -381,16 +380,28 @@ func incidentAction(c *core.Ctx) (any, error) {
 
 // auditLog lists the latest records. Each says whether it is sealed; a record without a seal is either one of the
 // first releases (legacy) or one that breaks the integrity of the log (see core.AuditIntegrity).
-func auditLog(c *core.Ctx) (any, error) {
-	where, args := "WHERE 1=1", []any{}
+// auditFilter is the condition of the audit journal a request asks for: the text of the search, and what this account
+// may see.
+func auditFilter(c *core.Ctx) (where string, args []any, err error) {
+	where, args = "WHERE 1=1", []any{}
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("a.actor", q, &args) + " OR " + core.Like("a.action", q, &args) + ")"
 	}
 	// Records about special control are shown to those who may read its register.
-	if sees, err := core.SeesWatch(c.Tx, c.User); err != nil {
-		return nil, err
-	} else if !sees {
+	sees, err := core.SeesWatch(c.Tx, c.User)
+	if err != nil {
+		return "", nil, err
+	}
+	if !sees {
 		where += " AND a.action NOT LIKE 'watch.%'"
+	}
+	return where, args, nil
+}
+
+func auditLog(c *core.Ctx) (any, error) {
+	where, args, err := auditFilter(c)
+	if err != nil {
+		return nil, err
 	}
 	type record struct {
 		core.Audit
@@ -609,23 +620,138 @@ func exportEvents(format string) core.Handler {
 				core.EnforcementStatus(&row)})
 		}
 		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат", "enforcement_status"}
-		if err := c.Audit(c.User.Username, "report.exported", "events."+format, core.M{"rows": len(rows), "total": total}); err != nil {
-			return nil, err
-		}
+		details := core.M{"rows": len(rows), "total": total}
 		if format == "csv" {
+			if err := c.Audit(c.User.Username, "report.exported", "events.csv", details); err != nil {
+				return nil, err
+			}
 			return core.CutCSV("events.csv", header, lines, total), nil
 		}
-		doc := pdfdoc.New("События", core.ExportRows(len(lines), total), true)
-		doc.Table(header, []float64{2.2, 1.5, 1.1, 1.2, 1.2, 1.4, 0.8, 0.9, 1}, lines)
-		if note := core.ExportCut(len(lines), total); note != "" {
-			doc.Paragraph(note)
+		// The document is an extract of the journal of events: the words and the time of the organisation instead of the
+		// codes, and the first characters of the identifier, by which the event is found in the console.
+		conditions := eventConditions(c)
+		issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.events", Title: "Выписка из журнала событий", File: "Журнал событий",
+			Action: "report.exported", Target: "events.pdf", Details: details}
+		return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+			// As a journal reads: the earliest record first (the list of the console shows the newest first).
+			written := make([][]string, 0, len(rows))
+			for i := len(rows) - 1; i >= 0; i-- {
+				row := &rows[i]
+				device := devices[row.EndpointID]
+				written = append(written, []string{p.Moment(row.OccurredAt), device.Hostname + "\n" + device.Department, row.Username, core.EventTitle(row.EventType),
+					core.SeverityTitle(row.Severity), core.OutcomeTitle(row.Outcome), core.Truncate(row.ID, 8)})
+			}
+			return p.Records(core.Records{Title: "ЖУРНАЛ СОБЫТИЙ DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала событий",
+				Lines:   []string{p.AsOf(), conditions},
+				Columns: []string{"Дата и время", "Компьютер, подразделение", "Пользователь", "Событие", "Критичность", "Результат", "Код события"},
+				Widths:  []float64{24, 36, 32, 60, 26, 44, 22}, Rows: written, Total: total, Signer: "Выписка верна. Специалист по ИБ"})
+		})
+	}
+}
+
+var channelTitles = map[string]string{"usb": "съёмные носители", "file": "файлы", "web": "веб и облака", "email": "электронная почта", "print": "печать",
+	"app": "программы", "screen": "снимки экрана"}
+
+// eventConditions says in words which events a request selected: the line «Условия отбора» of the document.
+func eventConditions(c *core.Ctx) string {
+	conditions := []string{}
+	add := func(name, value string) {
+		if value != "" {
+			conditions = append(conditions, name+" — "+value)
 		}
-		data, err := doc.Bytes()
+	}
+	zone := time.UTC
+	if requisites, err := core.ReadRequisites(c.Tx); err == nil {
+		zone = requisites.Zone()
+	}
+	add("с", core.OfficialMoment(c.Query("since"), zone))
+	add("по", core.OfficialMoment(c.Query("until"), zone))
+	add("подразделение", core.Truncate(c.Query("department"), 100))
+	if severity := c.Query("severity"); severity != "" {
+		add("критичность", strings.ToLower(core.SeverityTitle(severity)))
+	}
+	if channel := core.Truncate(c.Query("channel"), 20); channel != "" {
+		if title := channelTitles[channel]; title != "" {
+			channel = title
+		}
+		add("канал", channel)
+	}
+	add("пользователь", core.Truncate(c.Query("username"), 100))
+	if c.Query("endpoint_id") != "" {
+		if name, err := core.Scalar[string](c.Tx, "SELECT COALESCE(MAX(hostname), '') FROM endpoints WHERE id=?", c.Query("endpoint_id")); err == nil {
+			add("компьютер", name)
+		}
+	}
+	if c.Query("policy_id") != "" {
+		if name, err := core.Scalar[string](c.Tx, "SELECT COALESCE(MAX(name), '') FROM policies WHERE id=?", c.Query("policy_id")); err == nil {
+			add("политика", name)
+		}
+	}
+	add("хеш файла", core.Truncate(strings.TrimSpace(c.Query("hash")), 64))
+	if text := core.Truncate(c.Query("q"), 100); text != "" {
+		add("поиск", "«"+text+"»")
+	}
+	if len(conditions) == 0 {
+		return "Условия отбора: все записи"
+	}
+	return "Условия отбора: " + strings.Join(conditions, "; ")
+}
+
+// auditJournal is the audit journal as a document: an extract of the newest records the search matches, at most 2000.
+// The record of this very export is written after the extract is read, so the extract does not hold it.
+func auditJournal(c *core.Ctx) (any, error) {
+	where, args, err := auditFilter(c)
+	if err != nil {
+		return nil, err
+	}
+	conditions := []string{}
+	if q := core.Truncate(c.Query("q"), 100); q != "" {
+		conditions = append(conditions, "поиск — «"+q+"»")
+	}
+	for _, edge := range [][3]string{{"since", "a.created_at>=?", "с"}, {"until", "a.created_at<?", "по"}} {
+		moment, err := c.QueryMoment(edge[0])
 		if err != nil {
 			return nil, err
 		}
-		return core.File("events.pdf", "application/pdf", data), nil
+		if moment != "" {
+			where, args = where+" AND "+edge[1], append(args, moment)
+			conditions = append(conditions, edge[2]+" — "+moment)
+		}
 	}
+	const most = 2000
+	rows, err := core.Select[core.Audit](c.Tx, "SELECT a.* FROM audit_log a "+where+" ORDER BY a.created_at DESC LIMIT "+strconv.Itoa(most), args...)
+	if err != nil {
+		return nil, err
+	}
+	total := int64(len(rows))
+	if len(rows) == most {
+		if total, err = core.Scalar[int64](c.Tx, "SELECT count(*) FROM audit_log a "+where, args...); err != nil {
+			return nil, err
+		}
+	}
+	issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.audit", Title: "Выписка из журнала аудита", File: "Журнал аудита",
+		Action: "report.exported", Target: "audit.pdf", Details: core.M{"rows": len(rows), "total": total}}
+	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		written := make([][]string, 0, len(rows))
+		for i := len(rows) - 1; i >= 0; i-- {
+			row := &rows[i]
+			written = append(written, []string{p.Moment(row.CreatedAt), core.ActorTitle(row.Actor), core.AuditTitle(row.Action), core.Truncate(row.Target, 120)})
+		}
+		selected := "Условия отбора: все записи"
+		if len(conditions) > 0 {
+			for i, condition := range conditions {
+				// A moment of the period is written in the time of the organisation.
+				if name, value, found := strings.Cut(condition, " — "); found && (name == "с" || name == "по") {
+					conditions[i] = name + " — " + p.Moment(value)
+				}
+			}
+			selected = "Условия отбора: " + strings.Join(conditions, "; ")
+		}
+		return p.Records(core.Records{Title: "ЖУРНАЛ АУДИТА DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала аудита",
+			Lines:   []string{p.AsOf(), selected},
+			Columns: []string{"Дата и время", "Учётная запись", "Действие", "Объект"},
+			Widths:  []float64{26, 40, 100, 80}, Rows: written, Total: total, Signer: "Выписка верна. Специалист по ИБ"})
+	})
 }
 
 func health(c *core.Ctx) (any, error) {

@@ -101,7 +101,7 @@ var serif = sync.OnceValue(func() face {
 			}
 		}
 	}
-	slog.Warn("Times New Roman is not on this server: official acts are set in Tinos, which has the same letter widths; name a folder with times.ttf and timesbd.ttf in DLP_FONT_DIR")
+	slog.Warn("Times New Roman is not on this server: official documents are set in Tinos, which has the same letter widths; name a folder with times.ttf and timesbd.ttf in DLP_FONT_DIR")
 	return face{family: "Tinos", name: "Tinos", regular: tinosRegular, bold: tinosBold}
 })
 

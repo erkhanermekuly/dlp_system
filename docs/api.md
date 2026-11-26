@@ -49,6 +49,10 @@
 - Инциденты: `GET /api/v1/incidents`, `GET /api/v1/incidents/{incident_id}`, действие —
   `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`). Карточка инцидента содержит его события, самые
   новые первыми: страницу `events` (`events_limit` до 500, по умолчанию 500; `events_offset`) и их число `events_total`.
+- Документы PDF (`events.pdf`, `incidents.pdf`, `endpoints.pdf`, `operational.pdf`, `audit.pdf` — право `audit`,
+  `GET /api/v1/incident-documents/journal.pdf`) — официальные документы с регистрационным номером; каждый записывается
+  в журнал выданных документов (`GET /api/v1/issued-documents`, право `read`) с контрольной суммой SHA-256, и файл
+  проверяется по ней: `POST /api/v1/incident-documents/verify`.
 - Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`). Файл
   событий или инцидентов содержит не больше 10 000 самых новых строк (PDF событий — 2000); если подходящих больше,
   последняя строка файла говорит, сколько из скольких выгружено. Заголовок ответа CSV `X-Total-Count` — число всех

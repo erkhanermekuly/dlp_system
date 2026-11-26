@@ -93,14 +93,8 @@ func gather(t *core.Tx, incidentID string) (*facts, error) {
 	return f, nil
 }
 
-var severityLabel = map[string]string{"low": "Низкий", "medium": "Средний", "high": "Высокий", "critical": "Критический"}
-
-var modeLabel = map[string]string{"block": "блокировка", "alert": "оповещение", "audit": "аудит (регистрация)", "approval": "согласование",
-	"system": "защита агента DLP-системы"}
-
-var statusLabel = map[string]string{"new": "Новый", "assigned": "Назначен", "investigating": "Расследуется", "waiting": "Ожидает", "confirmed": "Подтверждён",
-	"false_positive": "Ложное срабатывание", "closed": "Закрыт"}
-
+// The words of the act for a kind of event and for its result. The appendix of the act says what the system did in
+// its own words («заблокировано агентом»); levels and states are worded as everywhere (core.SeverityTitle).
 var actionLabel = map[string]string{
 	"usb.volume_connected": "Подключён съёмный носитель", "usb.device_connected": "Подключено USB-устройство", "usb.media_blocked": "Съёмный носитель заблокирован",
 	"usb.access_requested": "Запрошен доступ к носителю", "file.created": "Файл создан", "file.modified": "Файл изменён", "file.deleted": "Файл удалён",
@@ -115,26 +109,8 @@ var actionLabel = map[string]string{
 var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "заблокировано агентом",
 	"failed": "блокировка не удалась", "allowed": "разрешено", "approval_pending": "задержано до решения", "held": "задержано до решения"}
 
-var months = [...]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
-
-// dated writes a date as documents do: «25» ноября 2026 г.
-func dated(at time.Time) string {
-	return fmt.Sprintf("«%02d» %s %d г.", at.Day(), months[at.Month()-1], at.Year())
-}
-
-func zoneOf(settings Settings) *time.Location {
-	return time.FixedZone(fmt.Sprintf("UTC%+d", settings.UTCOffset), settings.UTCOffset*3600)
-}
-
-// moment writes a stored moment in the time of the university: «24.11.2026 11:55».
-func moment(value string, zone *time.Location) string {
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999", "2006-01-02 15:04:05"} {
-		if at, err := time.Parse(layout, value); err == nil {
-			return at.In(zone).Format("02.01.2006 15:04")
-		}
-	}
-	return value
-}
+var modeLabel = map[string]string{"block": "блокировка", "alert": "оповещение", "audit": "аудит (регистрация)", "approval": "согласование",
+	"system": "защита агента DLP-системы"}
 
 func text(details core.M, keys ...string) string {
 	for _, key := range keys {
@@ -556,7 +532,7 @@ func (f *facts) rows(zone *time.Location, offset string, notified []string, now 
 		known += fmt.Sprintf("\nСобытие (первое из %d): %s", len(f.events), f.events[0].ID)
 	}
 	if len(f.events) > 0 {
-		happened = "Событие: " + moment(f.events[0].OccurredAt, zone) + " (" + offset + ")\n"
+		happened = "Событие: " + core.OfficialMoment(f.events[0].OccurredAt, zone) + " (" + offset + ")\n"
 	}
 	mode := modeLabel[f.mode]
 	if mode == "" {
@@ -577,7 +553,7 @@ func (f *facts) rows(zone *time.Location, offset string, notified []string, now 
 	}
 	conclusion := ""
 	if incident.Status == "false_positive" || incident.Status == "confirmed" || incident.Status == "closed" {
-		conclusion = "По карточке инцидента " + incident.Number + ": " + strings.ToLower(statusLabel[incident.Status])
+		conclusion = "По карточке инцидента " + incident.Number + ": " + strings.ToLower(core.IncidentStatusTitle(incident.Status))
 		if resolution := strings.TrimSpace(incident.Resolution); resolution != "" {
 			conclusion += ". " + core.Truncate(resolution, 600)
 		}
@@ -589,8 +565,8 @@ func (f *facts) rows(zone *time.Location, offset string, notified []string, now 
 	return [][2]string{
 		{"Номер события по журналу ДЦРИТ-Ж-12, идентификатор события в DLP-системе", known},
 		{"DLP-система: наименование, версия, сервер", "University DLP, версия " + core.Version + "\nСервер: " + serverName()},
-		{"Дата и время события; дата и время обнаружения", happened + "Обнаружение: " + moment(incident.CreatedAt, zone) + " (" + offset + ")"},
-		{"Сработавшее правило (политика) DLP-системы, уровень", "«" + f.policy + "»\nУровень: " + strings.ToLower(severityLabel[incident.Severity]) + "\nРежим: " + mode},
+		{"Дата и время события; дата и время обнаружения", happened + "Обнаружение: " + core.OfficialMoment(incident.CreatedAt, zone) + " (" + offset + ")"},
+		{"Сработавшее правило (политика) DLP-системы, уровень", "«" + f.policy + "»\nУровень: " + strings.ToLower(core.SeverityTitle(incident.Severity)) + "\nРежим: " + mode},
 		{"Канал передачи: корпоративная почта, веб-ресурс, облачное хранилище, мессенджер, съёмный носитель, печать, иное", f.transfer()},
 		{"Работник: Ф.И.О., должность, подразделение, учётная запись, рабочее место", "Ф.И.О.: ____________\nДолжность: ____________\n" +
 			"Подразделение: " + department + "\nУчётная запись: " + account + "\nРабочее место: " + hostname + address},
@@ -616,10 +592,10 @@ const exportRows = 30
 // write sets the act with the number of sheets of its first appendix written in (0: left to be written by hand) and
 // tells how many pages that appendix took.
 func write(f *facts, document *Document, settings Settings, now time.Time, notified []string, sheets int) ([]byte, int, error) {
-	zone := zoneOf(settings)
-	offset := fmt.Sprintf("UTC%+d", settings.UTCOffset)
+	zone := settings.Zone()
+	offset := settings.ZoneName()
 	incident := f.incident
-	title := "АКТ № " + document.Number + " от " + dated(now)
+	title := "АКТ № " + document.Number + " от " + core.OfficialDate(now)
 	doc := pdfdoc.NewOfficial(pdfdoc.Official{Form: formCode, Organization: settings.Organization, Unit: settings.Unit, City: settings.City,
 		Title: title, Subject: formSubject, Footer: "Акт № " + document.Number, Size: textSize})
 	doc.Form([3]string{"№", "Сведения", "Значение"}, f.rows(zone, offset, notified, now))
@@ -638,7 +614,7 @@ func write(f *facts, document *Document, settings Settings, now time.Time, notif
 
 	doc.NewPage()
 	first := doc.Page()
-	doc.Text("Приложение 1\nк акту № "+document.Number+"\nот "+dated(now), "R", false)
+	doc.Text("Приложение 1\nк акту № "+document.Number+"\nот "+core.OfficialDate(now), "R", false)
 	doc.Space(0.6)
 	doc.Text("ВЫГРУЗКА ИЗ DLP-СИСТЕМЫ", "C", true)
 	doc.Space(0.4)
@@ -656,9 +632,9 @@ func write(f *facts, document *Document, settings Settings, now time.Time, notif
 		if label == "" {
 			label = event.EventType
 		}
-		rows = append(rows, []string{strconv.Itoa(i + 1), moment(event.OccurredAt, zone), label, object(event), f.found(event), result(event)})
+		rows = append(rows, []string{strconv.Itoa(i + 1), core.OfficialMoment(event.OccurredAt, zone), label, object(event), f.found(event), result(event)})
 	}
-	doc.Table([]string{"№", "Дата и время", "Действие", "Объект", "Найдено", "Результат"}, []float64{9, 28, 32, 36, 36, 29}, rows)
+	doc.Table([]string{"№", "Дата и время", "Действие", "Объект", "Найдено", "Результат"}, []float64{9, 26, 30, 38, 32, 35}, rows)
 	if total > len(rows) {
 		doc.Note(fmt.Sprintf("Показаны первые %d событий из %d; остальные — в карточке инцидента %s в консоли DLP-системы.", len(rows), total, incident.Number))
 	}
@@ -689,7 +665,7 @@ func render(f *facts, document *Document, settings Settings, now time.Time, noti
 
 // letter is the covering letter of an act.
 func letter(document *Document, settings Settings) (string, []string) {
-	severity := severityLabel[document.Severity]
+	severity := core.SeverityTitle(document.Severity)
 	subject := fmt.Sprintf("[DLP] Акт № %s — инцидент %s: %s (%s)", document.Number, document.IncidentNumber, document.IncidentTitle, strings.ToLower(severity))
 	lines := []string{
 		"Уважаемый специалист по информационной безопасности!",

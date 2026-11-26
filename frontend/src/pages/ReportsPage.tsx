@@ -33,10 +33,12 @@ export function ReportsPage() {
                 {
                   title: tr("Документ PDF"),
                   items: [
-                    { key: 'pdf-operational', label: tr("Этот отчёт"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
-                    { key: 'pdf-events', label: tr("События"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },
-                    { key: 'pdf-incidents', label: tr("Инциденты"), onClick: () => window.location.assign(fileUrl('/reports/incidents.pdf')) },
-                    { key: 'pdf-endpoints', label: tr("Устройства"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.pdf')) },
+                    { key: 'pdf-operational', label: tr("Отчёт о работе системы"), onClick: () => window.location.assign(fileUrl('/reports/operational.pdf?days=' + days)) },
+                    { key: 'pdf-incidents', label: tr("Журнал инцидентов"), onClick: () => window.location.assign(fileUrl('/reports/incidents.pdf')) },
+                    { key: 'pdf-events', label: tr("Журнал событий"), onClick: () => window.location.assign(fileUrl('/reports/events.pdf')) },
+                    { key: 'pdf-acts', label: tr("Журнал актов"), onClick: () => window.location.assign(fileUrl('/incident-documents/journal.pdf')) },
+                    ...(can('audit') ? [{ key: 'pdf-audit', label: tr("Журнал аудита"), onClick: () => window.location.assign(fileUrl('/reports/audit.pdf')) }] : []),
+                    { key: 'pdf-endpoints', label: tr("Перечень компьютеров"), onClick: () => window.location.assign(fileUrl('/reports/endpoints.pdf')) },
                   ],
                 },
                 {

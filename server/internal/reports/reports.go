@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"universitydlp/internal/core"
-	"universitydlp/internal/pdfdoc"
 )
 
 func init() {
@@ -384,17 +383,21 @@ func adminActions(t *core.Tx, cutoff string) ([]core.M, error) {
 	return out, nil
 }
 
-// table is an export: its title, columns with their widths in the PDF, and rows (UI-05: CSV and PDF). total is how many
-// rows matched, more than the rows when the export holds only the newest of them.
+// table is an export (UI-05). As CSV it holds the values as the system keeps them, for a program to read. As PDF it is
+// an official document — an extract of a journal or a list: records says how it is headed and what its rows are in the
+// words and the time of the organisation. total is how many rows matched, more than the rows when the export holds
+// only the newest of them.
 type table struct {
-	name, title string
-	header      []string
-	widths      []float64
-	rows        [][]string
-	total       int64
+	name    string
+	header  []string
+	rows    [][]string
+	total   int64
+	issue   core.Issue
+	records func(p core.Paper) core.Records
 }
 
-// exported serves a table as CSV or PDF; the download is written to the audit log either way.
+// exported serves a table as CSV or PDF; the download is written to the audit log either way, and a document is
+// registered in the journal of issued documents.
 func exported(build func(c *core.Ctx) (*table, error), format string) core.Handler {
 	return func(c *core.Ctx) (any, error) {
 		out, err := build(c)
@@ -403,23 +406,29 @@ func exported(build func(c *core.Ctx) (*table, error), format string) core.Handl
 		}
 		total := max(out.total, int64(len(out.rows)))
 		file := out.name + "." + format
-		if err := c.Audit(c.User.Username, "report.exported", file, core.M{"rows": len(out.rows), "total": total}); err != nil {
-			return nil, err
-		}
+		details := core.M{"rows": len(out.rows), "total": total}
 		if format == "csv" {
+			if err := c.Audit(c.User.Username, "report.exported", file, details); err != nil {
+				return nil, err
+			}
 			return core.CutCSV(file, out.header, out.rows, total), nil
 		}
-		doc := pdfdoc.New(out.title, core.ExportRows(len(out.rows), total), true)
-		doc.Table(out.header, out.widths, out.rows)
-		if note := core.ExportCut(len(out.rows), total); note != "" {
-			doc.Paragraph(note)
-		}
-		data, err := doc.Bytes()
-		if err != nil {
-			return nil, err
-		}
-		return core.File(file, "application/pdf", data), nil
+		issue := out.issue
+		issue.Action, issue.Target, issue.Details = "report.exported", file, details
+		return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+			records := out.records(p)
+			records.Total = total
+			return p.Records(records)
+		})
 	}
+}
+
+// selection is the line of a document that says which records it holds: «Условия отбора: критичность — высокий».
+func selection(conditions []string) string {
+	if len(conditions) == 0 {
+		return "Условия отбора: все записи"
+	}
+	return "Условия отбора: " + strings.Join(conditions, "; ")
 }
 
 func incidentTable(c *core.Ctx) (*table, error) {
@@ -429,21 +438,30 @@ func incidentTable(c *core.Ctx) (*table, error) {
 		return nil, err
 	}
 	where, args := "WHERE 1=1", []any{}
+	conditions := []string{}
 	add := func(condition, value string) {
 		where += " AND " + condition
 		args = append(args, value)
 	}
 	if limited {
 		add("x.department=?", department)
+		conditions = append(conditions, "подразделение — "+department)
 	}
 	if severity := c.Query("severity"); severity != "" {
 		add("i.severity=?", severity)
+		conditions = append(conditions, "критичность — "+strings.ToLower(core.SeverityTitle(severity)))
 	}
 	if status := c.Query("status"); status != "" {
 		add("i.status=?", status)
+		conditions = append(conditions, "состояние — "+strings.ToLower(core.IncidentStatusTitle(status)))
 	}
 	if endpoint := c.Query("endpoint_id"); endpoint != "" {
 		add("i.endpoint_id=?", endpoint)
+		name, err := core.Scalar[string](t, "SELECT COALESCE(MAX(hostname), '') FROM endpoints WHERE id=?", endpoint)
+		if err != nil {
+			return nil, err
+		}
+		conditions = append(conditions, "компьютер — "+name)
 	}
 	restricted, restrictedArgs, err := core.RestrictedIncidents(t, "i")
 	if err != nil {
@@ -470,21 +488,38 @@ func incidentTable(c *core.Ctx) (*table, error) {
 	for _, policy := range policies {
 		names[policy.ID] = policy.Name
 	}
-	lines := make([][]string, 0, len(rows))
-	for _, row := range rows {
-		policy, known := names[row.PolicyID]
-		if !known {
-			policy = row.Title
+	policyOf := func(row *incidentRow) string {
+		if policy, known := names[row.PolicyID]; known {
+			return policy
 		}
-		lines = append(lines, []string{row.Number, row.CreatedAt, row.Hostname, row.Department, policy, row.Severity, row.Status,
+		return row.Title
+	}
+	lines := make([][]string, 0, len(rows))
+	for i := range rows {
+		row := &rows[i]
+		lines = append(lines, []string{row.Number, row.CreatedAt, row.Hostname, row.Department, policyOf(row), row.Severity, row.Status,
 			row.Assignee, row.Resolution, strconv.Itoa(len(row.EventIDs.List())), row.UpdatedAt})
 	}
-	return &table{name: "incidents", title: "Инциденты", header: []string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус",
-		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, widths: []float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, rows: lines, total: total}, nil
+	return &table{name: "incidents", header: []string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус",
+		"Ответственный", "Итог расследования", "Событий", "Обновлён UTC"}, rows: lines, total: total,
+		issue: core.Issue{Series: core.SeriesJournal, Kind: "journal.incidents", Title: "Выписка из журнала учёта инцидентов", File: "Журнал инцидентов"},
+		records: func(p core.Paper) core.Records {
+			// As a journal reads: the earliest record first (the list of the console shows the newest first).
+			written := make([][]string, 0, len(rows))
+			for i := len(rows) - 1; i >= 0; i-- {
+				row := &rows[i]
+				written = append(written, []string{row.Number, p.Moment(row.CreatedAt), row.Hostname + "\n" + row.Department, policyOf(row), core.SeverityTitle(row.Severity),
+					core.IncidentStatusTitle(row.Status), row.Assignee, row.Resolution, strconv.Itoa(len(row.EventIDs.List()))})
+			}
+			return core.Records{Title: "ЖУРНАЛ УЧЁТА ИНЦИДЕНТОВ DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала учёта инцидентов",
+				Lines:   []string{p.AsOf(), selection(conditions)},
+				Columns: []string{"Номер инцидента", "Дата регистрации", "Компьютер, подразделение", "Правило (политика)", "Критичность", "Состояние", "Ответственный", "Итог расследования", "Событий"},
+				Widths:  []float64{30, 26, 34, 35, 26, 28, 30, 30, 20}, Rows: written, Signer: "Выписка верна. Специалист по ИБ"}
+		}}, nil
 }
 
 func endpointTable(c *core.Ctx) (*table, error) {
-	endpoints, _, _, err := scopedEndpoints(c)
+	endpoints, department, limited, err := scopedEndpoints(c)
 	if err != nil {
 		return nil, err
 	}
@@ -497,39 +532,73 @@ func endpointTable(c *core.Ctx) (*table, error) {
 		return nil, err
 	}
 	sort.SliceStable(endpoints, func(i, j int) bool { return endpoints[i].Hostname < endpoints[j].Hostname })
+	groupsOf := func(endpoint *core.Endpoint) string {
+		groups := append([]string{}, endpoint.GroupNames()...)
+		sort.Strings(groups)
+		return strings.Join(groups, "; ")
+	}
+	stale := func(endpoint *core.Endpoint) string {
+		if core.CompareVersions(endpoint.AgentVersion, target) < 0 {
+			return "да"
+		}
+		return "нет"
+	}
+	// The unit of a computer and, under it, the groups it is in.
+	placed := func(endpoint *core.Endpoint) string {
+		if groups := groupsOf(endpoint); groups != "" {
+			return endpoint.Department + "\nГруппы: " + groups
+		}
+		return endpoint.Department
+	}
+	versioned := func(endpoint *core.Endpoint) string {
+		if stale(endpoint) == "да" {
+			return endpoint.AgentVersion + "\n(требует обновления)"
+		}
+		return endpoint.AgentVersion
+	}
 	lines := make([][]string, 0, len(endpoints))
 	for i := range endpoints {
 		endpoint := &endpoints[i]
-		groups := append([]string{}, endpoint.GroupNames()...)
-		sort.Strings(groups)
-		stale := "нет"
-		if core.CompareVersions(endpoint.AgentVersion, target) < 0 {
-			stale = "да"
-		}
-		lines = append(lines, []string{endpoint.Hostname, endpoint.Department, strings.Join(groups, "; "), core.EndpointStatus(endpoint, offlineSeconds),
-			endpoint.Username, endpoint.IP, endpoint.OS, endpoint.AgentVersion, stale, endpoint.EnrolledAt, endpoint.LastSeen})
+		lines = append(lines, []string{endpoint.Hostname, endpoint.Department, groupsOf(endpoint), core.EndpointStatus(endpoint, offlineSeconds),
+			endpoint.Username, endpoint.IP, endpoint.OS, endpoint.AgentVersion, stale(endpoint), endpoint.EnrolledAt, endpoint.LastSeen})
 	}
-	return &table{name: "endpoints", title: "Устройства", header: []string{"Компьютер", "Подразделение", "Группы", "Статус", "Пользователь", "IP", "ОС", "Версия агента",
-		"Устарела", "Зарегистрирован UTC", "Последняя связь UTC"}, widths: []float64{1.2, 1.2, 1.2, 0.9, 1, 0.9, 1.2, 0.8, 0.7, 1.4, 1.4}, rows: lines}, nil
+	conditions := []string{}
+	if limited {
+		conditions = append(conditions, "подразделение — "+department)
+	}
+	return &table{name: "endpoints", header: []string{"Компьютер", "Подразделение", "Группы", "Статус", "Пользователь", "IP", "ОС", "Версия агента",
+		"Устарела", "Зарегистрирован UTC", "Последняя связь UTC"}, rows: lines,
+		issue: core.Issue{Series: core.SeriesList, Kind: "list.endpoints", Title: "Перечень защищаемых компьютеров", File: "Перечень компьютеров"},
+		records: func(p core.Paper) core.Records {
+			written := make([][]string, 0, len(endpoints))
+			for i := range endpoints {
+				endpoint := &endpoints[i]
+				written = append(written, []string{endpoint.Hostname, placed(endpoint), core.EndpointStatusTitle(core.EndpointStatus(endpoint, offlineSeconds)),
+					endpoint.Username, endpoint.IP, endpoint.OS, versioned(endpoint), p.Moment(endpoint.EnrolledAt), p.Moment(endpoint.LastSeen)})
+			}
+			return core.Records{Title: p.Registered("ПЕРЕЧЕНЬ"), Subject: "защищаемых компьютеров", Footer: "Перечень защищаемых компьютеров",
+				Lines:   []string{p.AsOf(), selection(conditions)},
+				Columns: []string{"Компьютер", "Подразделение, группы", "Состояние", "Пользователь", "IP-адрес", "Операционная система", "Версия агента", "Дата регистрации", "Последняя связь"},
+				Widths:  []float64{28, 36, 28, 28, 28, 30, 28, 26, 24}, Rows: written, Signer: "Специалист по ИБ"}
+		}}, nil
 }
 
-var statusTitle = map[string]string{"new": "новый", "assigned": "назначен", "investigating": "расследуется", "waiting": "ожидает", "confirmed": "подтверждён",
-	"false_positive": "ложное срабатывание", "closed": "закрыт"}
-
-var severityTitle = map[string]string{"low": "низкая", "medium": "средняя", "high": "высокая", "critical": "критическая"}
-
-func counted(m map[string]int, titles map[string]string) [][]string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
+// counted are the rows of a breakdown: every name of the order given (also with no incidents), then the names the
+// order does not know, each with its count.
+func counted(m map[string]int, order []string, title func(string) string) [][]string {
+	rows, seen := [][]string{}, map[string]bool{}
+	for _, key := range order {
+		rows, seen[key] = append(rows, []string{title(key), strconv.Itoa(m[key])}), true
 	}
-	sort.Strings(keys)
-	rows := [][]string{}
-	for _, key := range keys {
-		name := key
-		if titles != nil && titles[key] != "" {
-			name = titles[key]
+	rest := make([]string, 0, len(m))
+	for key := range m {
+		if !seen[key] {
+			rest = append(rest, key)
 		}
+	}
+	sort.Strings(rest)
+	for _, key := range rest {
+		name := title(key)
 		if name == "" {
 			name = "—"
 		}
@@ -538,73 +607,92 @@ func counted(m map[string]int, titles map[string]string) [][]string {
 	return rows
 }
 
-// operationalPDF is the operational report as a document (UI-04, UI-05).
+// deliveryTitle is what an agent said about a policy, as a document writes it.
+func deliveryTitle(status any) string {
+	switch status {
+	case "failed":
+		return "ошибка применения"
+	case "unsupported":
+		return "не поддерживается агентом"
+	}
+	return fmt.Sprint(status)
+}
+
+// operationalPDF is the operational report as a document (UI-04, UI-05): «Отчёт о работе DLP-системы».
 func operationalPDF(c *core.Ctx) (any, error) {
 	answer, err := operational(c)
 	if err != nil {
 		return nil, err
 	}
 	report := answer.(core.M)
-	if err := c.Audit(c.User.Username, "report.exported", "operational.pdf", core.M{"days": report["days"]}); err != nil {
-		return nil, err
-	}
-	doc := pdfdoc.New("Операционный отчёт", fmt.Sprintf("%v · за %v дн.", report["scope"], report["days"]), true)
-	investigations := report["investigations"].(core.M)
-	// No incident closed in the period: there is no average, and Fields prints «—» for the empty value.
-	average := ""
-	if value, closed := investigations["average_hours_to_close"].(hours); closed {
-		average = strconv.FormatFloat(float64(value), 'f', 1, 64)
-	}
-	doc.Fields([][2]string{{"Инцидентов за период", strconv.Itoa(investigations["total"].(int))},
-		{"Среднее время до закрытия, ч", average}, {"Примечание", fmt.Sprint(report["note"])}})
-	doc.Heading("События по дням")
-	dayRows := [][]string{}
-	for _, day := range report["events_by_day"].([]core.M) {
-		dayRows = append(dayRows, []string{day["date"].(string), strconv.Itoa(day["events"].(int))})
-	}
-	doc.Table([]string{"Дата (UTC)", "События"}, []float64{1, 1}, dayRows)
-	doc.Heading("Инциденты по критичности")
-	doc.Table([]string{"Критичность", "Инциденты"}, []float64{1, 1}, counted(report["incidents_by_severity"].(map[string]int), severityTitle))
-	doc.Heading("Нарушения по подразделениям")
-	doc.Table([]string{"Подразделение", "Инциденты"}, []float64{2, 1}, counted(report["incidents_by_department"].(map[string]int), nil))
-	doc.Heading("Ход расследований")
-	doc.Table([]string{"Статус", "Инциденты"}, []float64{1, 1}, counted(investigations["by_status"].(map[string]int), statusTitle))
-	doc.Heading("Доля ложных срабатываний по политикам")
-	fpRows := [][]string{}
-	for _, row := range report["false_positives"].([]core.M) {
-		share := "—"
-		if value, ok := row["share_percent"].(float64); ok {
-			share = strconv.FormatFloat(value, 'f', 1, 64) + " %"
+	days := report["days"].(int)
+	issue := core.Issue{Series: core.SeriesReport, Kind: "report.operational", Title: fmt.Sprintf("Отчёт о работе DLP-системы за %d дн.", days),
+		File: "Отчёт о работе DLP-системы", Action: "report.exported", Target: "operational.pdf", Details: core.M{"days": days}}
+	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		doc := p.Open(p.Registered("ОТЧЁТ"), "о работе DLP-системы", "Отчёт о работе DLP-системы",
+			[]string{fmt.Sprintf("за период с %s по %s", p.At.AddDate(0, 0, -days).Format("02.01.2006"), p.At.Format("02.01.2006"))}, false)
+		investigations := report["investigations"].(core.M)
+		// No incident closed in the period: there is no average, and Fields prints «—» for the empty value.
+		average := ""
+		if value, closed := investigations["average_hours_to_close"].(hours); closed {
+			average = strings.Replace(strconv.FormatFloat(float64(value), 'f', 1, 64), ".", ",", 1)
 		}
-		fpRows = append(fpRows, []string{row["policy"].(string), strconv.Itoa(row["incidents"].(int)), strconv.Itoa(row["decided"].(int)),
-			strconv.Itoa(row["false_positive"].(int)), share})
-	}
-	doc.Table([]string{"Политика", "Инциденты", "Решено", "Ложные", "Доля ложных"}, []float64{3, 1, 1, 1, 1}, fpRows)
-	doc.Heading("Устройства без связи")
-	offlineRows := [][]string{}
-	for _, row := range report["offline"].([]core.M) {
-		offlineRows = append(offlineRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["department"]), fmt.Sprint(row["last_seen"])})
-	}
-	doc.Table([]string{"Компьютер", "Подразделение", "Последняя связь (UTC)"}, []float64{1.5, 1.5, 1.5}, offlineRows)
-	doc.Heading("Ошибки применения политик")
-	errorRows := [][]string{}
-	for _, row := range report["policy_errors"].([]core.M) {
-		errorRows = append(errorRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["policy"]), fmt.Sprint(row["expected_version"]), fmt.Sprint(row["reported_status"])})
-	}
-	doc.Table([]string{"Компьютер", "Политика", "Ожидается версия", "Ответ агента"}, []float64{1.4, 2, 1, 1.4}, errorRows)
-	doc.Heading("Действия администраторов")
-	adminRows := [][]string{}
-	for _, row := range report["admin_actions"].([]core.M) {
-		top := []string{}
-		for _, item := range row["top_actions"].([][]any) {
-			top = append(top, fmt.Sprintf("%v: %v", item[0], item[1]))
+		doc.Heading("1. Общие сведения")
+		doc.Fields([][2]string{{"Подразделения", fmt.Sprint(report["scope"])},
+			{"Инцидентов за период", strconv.Itoa(investigations["total"].(int))},
+			{"Среднее время до закрытия, ч", average},
+			{"Компьютеров без связи", strconv.Itoa(len(report["offline"].([]core.M)))},
+			{"Компьютеров с устаревшим агентом", strconv.Itoa(len(report["outdated"].([]core.M)))}})
+		doc.Heading("2. Инциденты по уровню критичности")
+		doc.Table([]string{"Критичность", "Инцидентов"}, []float64{2, 1},
+			counted(report["incidents_by_severity"].(map[string]int), []string{"critical", "high", "medium", "low"}, core.SeverityTitle))
+		doc.Heading("3. Инциденты по подразделениям")
+		doc.Table([]string{"Подразделение", "Инцидентов"}, []float64{2, 1}, counted(report["incidents_by_department"].(map[string]int), nil, func(name string) string { return name }))
+		doc.Heading("4. Состояние расследований")
+		doc.Table([]string{"Состояние", "Инцидентов"}, []float64{2, 1},
+			counted(investigations["by_status"].(map[string]int), []string{"new", "assigned", "investigating", "waiting", "confirmed", "false_positive", "closed"}, core.IncidentStatusTitle))
+		doc.Heading("5. События по дням")
+		dayRows := [][]string{}
+		for _, day := range report["events_by_day"].([]core.M) {
+			dayRows = append(dayRows, []string{p.Day(day["date"].(string)), strconv.Itoa(day["events"].(int))})
 		}
-		adminRows = append(adminRows, []string{fmt.Sprint(row["actor"]), strconv.Itoa(row["total"].(int)), strings.Join(top, ", ")})
-	}
-	doc.Table([]string{"Кто", "Действий", "Чаще всего"}, []float64{1, 0.6, 4}, adminRows)
-	data, err := doc.Bytes()
-	if err != nil {
-		return nil, err
-	}
-	return core.File("operational.pdf", "application/pdf", data), nil
+		doc.Table([]string{"Дата", "Событий"}, []float64{2, 1}, dayRows)
+		doc.Heading("6. Ложные срабатывания по политикам")
+		fpRows := [][]string{}
+		for _, row := range report["false_positives"].([]core.M) {
+			share := "—"
+			if value, ok := row["share_percent"].(float64); ok {
+				share = strings.Replace(strconv.FormatFloat(value, 'f', 1, 64), ".", ",", 1)
+			}
+			fpRows = append(fpRows, []string{row["policy"].(string), strconv.Itoa(row["incidents"].(int)), strconv.Itoa(row["decided"].(int)),
+				strconv.Itoa(row["false_positive"].(int)), share})
+		}
+		doc.Table([]string{"Политика", "Инцидентов", "Решено", "Ложных", "Доля ложных, %"}, []float64{3, 1, 1, 1, 1.1}, fpRows)
+		doc.Heading("7. Компьютеры без связи")
+		offlineRows := [][]string{}
+		for _, row := range report["offline"].([]core.M) {
+			offlineRows = append(offlineRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["department"]), p.Moment(fmt.Sprint(row["last_seen"]))})
+		}
+		doc.Table([]string{"Компьютер", "Подразделение", "Последняя связь"}, []float64{1.5, 1.5, 1.2}, offlineRows)
+		doc.Heading("8. Ошибки применения политик")
+		errorRows := [][]string{}
+		for _, row := range report["policy_errors"].([]core.M) {
+			errorRows = append(errorRows, []string{fmt.Sprint(row["hostname"]), fmt.Sprint(row["policy"]), fmt.Sprint(row["expected_version"]), deliveryTitle(row["reported_status"])})
+		}
+		doc.Table([]string{"Компьютер", "Политика", "Ожидаемая версия", "Ответ агента"}, []float64{1.3, 2, 0.9, 1.5}, errorRows)
+		doc.Heading("9. Действия администраторов")
+		adminRows := [][]string{}
+		for _, row := range report["admin_actions"].([]core.M) {
+			top := []string{}
+			for _, item := range row["top_actions"].([][]any) {
+				top = append(top, fmt.Sprintf("%s — %v", core.AuditTitle(fmt.Sprint(item[0])), item[1]))
+			}
+			adminRows = append(adminRows, []string{fmt.Sprint(row["actor"]), strconv.Itoa(row["total"].(int)), strings.Join(top, "; ")})
+		}
+		doc.Table([]string{"Учётная запись", "Действий", "Наиболее частые действия"}, []float64{1.1, 0.7, 3.6}, adminRows)
+		doc.Space(0.3)
+		doc.Paragraph("Примечание. " + fmt.Sprint(report["note"]))
+		p.Close(doc, [2]string{"Специалист по ИБ", p.Specialist}, [2]string{"Директор ЦИТ", p.Head})
+		return doc.Bytes()
+	})
 }

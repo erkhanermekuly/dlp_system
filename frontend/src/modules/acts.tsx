@@ -1,11 +1,13 @@
-// Official acts about incidents: the journal of acts (registration number, incident, to whom it was mailed),
-// the check of a file against the journal, and the requisites printed on the acts. Every new incident gets its act and
-// the act is mailed to the information security officer through the mail service connected in «Почтовые сервисы».
+// Official documents of the system. The journal of acts about incidents (registration number, incident, to whom the act
+// was mailed): every new incident gets its act, mailed to the information security officer through the mail service
+// connected in «Почтовые сервисы». The journal of issued documents: every report, extract of a journal and list the
+// system handed out as a file, by its registration number. The check of a file against both journals by its SHA-256.
+// And the requisites printed on every document: the organisation, the unit, the place, who signs.
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, fileUrl, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
-import { formatDateTime, severityLabel, type Tone } from '../services/labels';
+import { formatBytes, formatDateTime, severityLabel, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Actions,
@@ -51,14 +53,14 @@ function MailBadge({ act }: { act: Row }) {
   return <ToneBadge tone={mailStatusTone[act.mail_status] ?? 'subtle'}>{mailStatusLabel[act.mail_status] ?? act.mail_status}</ToneBadge>;
 }
 
-/** Checks a file of an act against the journal by its SHA-256. */
+/** Checks a file against the journals by its SHA-256: an act, or a report, an extract, a list the system issued. */
 function VerifyDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<Row | null>(null);
   const [error, setError] = useState('');
   return (
     <Modal
-      title={tr("Проверить подлинность акта")}
+      title={tr("Проверить подлинность документа")}
       onClose={onClose}
       onSubmit={async (form) => {
         setBusy(true);
@@ -78,17 +80,24 @@ function VerifyDialog({ onClose }: { onClose: () => void }) {
       }
     >
       <Stack>
-        <Muted>{tr("Выберите PDF акта, полученный по почте или скачанный из системы. Его контрольная сумма сравнивается с журналом: изменённый, пересохранённый или чужой файл не будет найден.")}</Muted>
-        <FileField label={tr("Файл акта")} name="file" accept=".pdf,application/pdf" required onSelect={() => setAnswer(null)} />
+        <Muted>{tr("Выберите PDF документа — акта, отчёта, выписки из журнала, — полученный по почте или скачанный из системы. Его контрольная сумма сравнивается с журналами: изменённый, пересохранённый или чужой файл не будет найден.")}</Muted>
+        <FileField label={tr("Файл документа")} name="file" accept=".pdf,application/pdf" required onSelect={() => setAnswer(null)} />
         <ErrorBar message={error} />
-        {answer &&
-          (answer.found ? (
-            <Note title={tr("Акт подлинный")}>
-              {tr("Акт № {0} по инциденту {1} от {2}, сформировал: {3}.", answer.document.number, answer.document.incident_number, formatDateTime(answer.document.created_at), answer.document.created_by === 'system' ? tr("система") : answer.document.created_by)}
-            </Note>
-          ) : (
-            <Note title={tr("Акт не найден в журнале")}>{tr("Файл изменён, пересохранён или выдан не этой системой.")}</Note>
-          ))}
+        {answer?.document && (
+          <Note intent="success" title={tr("Акт подлинный")}>
+            {tr("Акт № {0} по инциденту {1} от {2}, сформировал: {3}.", answer.document.number, answer.document.incident_number, formatDateTime(answer.document.created_at), answer.document.created_by === 'system' ? tr("система") : answer.document.created_by)}
+          </Note>
+        )}
+        {answer?.issued && (
+          <Note intent="success" title={tr("Документ подлинный")}>
+            {tr("{0} № {1} от {2}, сформировал: {3}.", answer.issued.title, answer.issued.number, formatDateTime(answer.issued.created_at), answer.issued.created_by)}
+          </Note>
+        )}
+        {answer && !answer.found && (
+          <Note intent="warning" title={tr("Документ не найден в журналах")}>
+            {tr("Файл изменён, пересохранён или выдан не этой системой.")}
+          </Note>
+        )}
       </Stack>
     </Modal>
   );
@@ -174,7 +183,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
           </Stack>
         </Note>
       )}
-      {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Реквизиты акта».")}</Note>}
+      {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Реквизиты документов».")}</Note>}
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Panel
         flush
@@ -183,6 +192,11 @@ function Journal({ onSetup }: { onSetup: () => void }) {
         actions={
           <Actions>
             <Search value={search} onChange={setSearch} placeholder={tr("Номер акта, инцидента или правило")} />
+            {can('export') && (
+              <Button as="a" href={fileUrl('/incident-documents/journal.pdf' + query({ q }))} icon={<Icon name="download" />}>
+                {tr("Журнал (PDF)")}
+              </Button>
+            )}
             <Button icon={<Icon name="verified_user" />} onClick={() => setVerifying(true)}>
               {tr("Проверить подлинность")}
             </Button>
@@ -205,6 +219,54 @@ function Journal({ onSetup }: { onSetup: () => void }) {
   );
 }
 
+/**
+ * The journal of issued documents: the reports, the extracts of journals and the lists the system handed out as files.
+ * A file itself is not kept — its number, who asked for it and its checksum are, and a file is checked against them.
+ */
+function Issued() {
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search);
+  const list = useLoader<Row>(() => api('/issued-documents' + query({ q })), [q], 30);
+  const [verifying, setVerifying] = useState(false);
+  const rows = (list.data?.items ?? []) as Row[];
+  const columns: Column<Row>[] = [
+    { key: 'number', title: tr("Номер"), render: (d) => <Cell nowrap primary={'№ ' + d.number} />, sort: (d) => d.created_at, width: '230px' },
+    { key: 'title', title: tr("Документ"), render: (d) => d.title },
+    { key: 'made', title: tr("Сформирован"), render: (d) => <Cell primary={formatDateTime(d.created_at)} secondary={d.created_by} />, sort: (d) => d.created_at, width: '210px' },
+    { key: 'size', title: tr("Размер"), render: (d) => formatBytes(d.size), width: '120px' },
+  ];
+  return (
+    <Stack>
+      <ErrorBar message={list.error} onRetry={list.reload} />
+      <Panel
+        flush
+        title={tr("Выданные документы")}
+        description={tr("Отчёты, выписки и перечни, выданные файлом; хранится их контрольная сумма.")}
+        count={rows.length}
+        actions={
+          <Actions>
+            <Search value={search} onChange={setSearch} placeholder={tr("Номер, документ или кто сформировал")} />
+            <Button icon={<Icon name="verified_user" />} onClick={() => setVerifying(true)}>
+              {tr("Проверить подлинность")}
+            </Button>
+            <RefreshButton onClick={list.reload} />
+          </Actions>
+        }
+      >
+        <DataTable
+          label={tr("Выданные документы")}
+          columns={columns}
+          rows={rows}
+          rowKey={(d) => d.id}
+          loading={list.loading && !list.data}
+          empty={<EmptyState icon={<Icon name="task" />} title={tr("Документов пока нет")} hint={tr("Документ появляется здесь, когда его выгружают в PDF: отчёт, журнал событий, инцидентов, аудита или актов, перечень компьютеров.")} />}
+        />
+      </Panel>
+      {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}
+    </Stack>
+  );
+}
+
 function ActSettings() {
   const { notify, can } = useApp();
   const saved = useLoader<Row>(() => api('/settings/incident-documents'), []);
@@ -216,8 +278,8 @@ function ActSettings() {
   const set = (key: string) => (_: unknown, data: { value: string }) => setForm((now) => ({ ...now, [key]: data.value }));
   return (
     <Panel
-      title={tr("Акт: реквизиты")}
-      description={tr("Что печатается в акте. Акт рассмотрения события DLP-системы (форма ДЦРИТ-Ф-16) формируется сразу при регистрации инцидента, получает регистрационный номер и уходит на почту специалиста ИБ вложением (PDF). Строки, которые система знает сама, заполнены; остальные заполняются от руки.")}
+      title={tr("Реквизиты документов")}
+      description={tr("Что печатается в шапке и в строках подписей каждого документа системы: акта, отчёта, выписки из журнала. Акт рассмотрения события DLP-системы (форма ДЦРИТ-Ф-16) формируется сразу при регистрации инцидента и уходит на почту специалиста ИБ вложением (PDF).")}
       actions={
         can('settings') && (
           <Button
@@ -254,22 +316,22 @@ function ActSettings() {
               ))}
             </Select>
           </Field>
-          <Field label={tr("Часовой пояс в акте, часов от UTC")} hint={tr("Казахстан — +5")}>
+          <Field label={tr("Часовой пояс в документах, часов от UTC")} hint={tr("Казахстан — +5")}>
             <Input type="number" min={-12} max={14} value={String(form.utc_offset_hours)} onChange={set('utc_offset_hours')} />
           </Field>
           <Field label={tr("Организация")}>
             <Input value={form.organization} maxLength={300} onChange={set('organization')} />
           </Field>
-          <Field label={tr("Подразделение, которое рассматривает акт")}>
+          <Field label={tr("Подразделение, которое выдаёт документы")}>
             <Input value={form.unit} maxLength={300} onChange={set('unit')} />
           </Field>
           <Field label={tr("Город")}>
             <Input value={form.city} maxLength={100} onChange={set('city')} />
           </Field>
-          <Field label={tr("Специалист по ИБ")} hint={tr("Фамилия и инициалы в строке подписи акта")}>
+          <Field label={tr("Специалист по ИБ")} hint={tr("Фамилия и инициалы в строке подписи")}>
             <Input value={form.specialist ?? ''} maxLength={200} onChange={set('specialist')} />
           </Field>
-          <Field label={tr("Директор ЦИТ")} hint={tr("Фамилия и инициалы в строке подписи акта")}>
+          <Field label={tr("Директор ЦИТ")} hint={tr("Фамилия и инициалы в строке подписи")}>
             <Input value={form.head} maxLength={200} onChange={set('head')} />
           </Field>
         </FormGrid>
@@ -336,15 +398,17 @@ export function IncidentActs({ incidentId, onClose }: { incidentId: string; onCl
 export function ActsPage() {
   const { can, navigate } = useApp();
   const [params] = useState(routeParams);
-  const tabs = ['journal', ...(can('settings') ? ['settings'] : [])];
+  const tabs = ['journal', 'issued', ...(can('settings') ? ['settings'] : [])];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'journal');
   return (
-    <Page title={tr("Акты об инцидентах")} description={tr("Официальный акт о каждом инциденте: регистрационный номер, отправка специалисту ИБ, проверка подлинности.")}>
+    <Page title={tr("Акты об инцидентах")} description={tr("Официальные документы системы: акт о каждом инциденте, журнал выданных отчётов и выписок, проверка подлинности, реквизиты.")}>
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
         <Tab value="journal">{tr("Журнал актов")}</Tab>
-        {can('settings') && <Tab value="settings">{tr("Реквизиты акта")}</Tab>}
+        <Tab value="issued">{tr("Выданные документы")}</Tab>
+        {can('settings') && <Tab value="settings">{tr("Реквизиты документов")}</Tab>}
       </TabList>
       {tab === 'journal' && <Journal onSetup={() => navigate('mailservices')} />}
+      {tab === 'issued' && <Issued />}
       {tab === 'settings' && (
         <Stack>
           <Note actions={<Button onClick={() => navigate('mailservices')}>{tr("Почтовые сервисы")}</Button>}>

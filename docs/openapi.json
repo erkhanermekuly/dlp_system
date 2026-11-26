@@ -7025,6 +7025,65 @@
         "x-permission": "read"
       }
     },
+    "/api/v1/incident-documents/journal.pdf": {
+      "get": {
+        "operationId": "get_api_v1_incident_documents_journal_pdf",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/incident-documents/journal.pdf",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.journalDocument",
+        "x-permission": "export"
+      }
+    },
     "/api/v1/incident-documents/verify": {
       "post": {
         "operationId": "post_api_v1_incident_documents_verify",
@@ -8246,6 +8305,65 @@
           "enterprise"
         ],
         "x-handler": "enterprise.integrationEvents"
+      }
+    },
+    "/api/v1/issued-documents": {
+      "get": {
+        "operationId": "get_api_v1_issued_documents",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/issued-documents",
+        "tags": [
+          "incidentdoc"
+        ],
+        "x-handler": "incidentdoc.issuedDocuments",
+        "x-permission": "read"
       }
     },
     "/api/v1/license": {
@@ -11955,6 +12073,65 @@
         ],
         "x-handler": "enterprise.liftRestriction",
         "x-permission": "settings"
+      }
+    },
+    "/api/v1/reports/audit.pdf": {
+      "get": {
+        "operationId": "get_api_v1_reports_audit_pdf",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/reports/audit.pdf",
+        "tags": [
+          "console"
+        ],
+        "x-handler": "console.auditJournal",
+        "x-permission": "audit"
       }
     },
     "/api/v1/reports/endpoints.csv": {

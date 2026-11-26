@@ -1,26 +1,20 @@
-// Package pdfdoc writes the PDF documents of the console (ТЗ UI-05): exports of events and incidents, the quarterly
-// report on privileged roles, the information for notifying the authorised body of a breach of personal data. Text
-// is set in Roboto (Apache License 2.0, embedded), which has every letter of Russian and Kazakh.
+// Package pdfdoc writes the documents of the system (ТЗ UI-05): the act about an incident, the reports, the extracts
+// of the journals, the lists, the information for notifying the authorised body of a breach of personal data. Every
+// one of them is an official document of the organisation, black on white: its head names who issues it, its title
+// carries the registration number and the date, its tables are ruled, it ends with the lines for the signatures and
+// every page says which page of how many it is. The text is set in Times New Roman (see serif.go).
 package pdfdoc
 
 import (
 	"bytes"
-	_ "embed"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/go-pdf/fpdf"
 )
 
-//go:embed fonts/Roboto-Regular.ttf
-var regular []byte
-
-//go:embed fonts/Roboto-Bold.ttf
-var bold []byte
-
-// Doc is a document being written: A4, portrait unless Landscape was asked for.
+// Doc is a document being written: A4, upright unless Landscape was asked for.
 type Doc struct {
 	pdf   *fpdf.Fpdf
 	width float64 // of the text area, mm
@@ -31,23 +25,15 @@ type Doc struct {
 
 // look is how a document is set: its font, the sizes of its parts (points) and the heights of their lines (mm).
 type look struct {
-	face                                                    string
-	heading, body, field, table, note                       float64
-	headingLine, bodyLine, tableLine, tableHeader, noteLine float64
-	// tinted: notes are grey and the header of a table is filled, as in the reports; an official document is black on white.
-	tinted bool
+	face                          string
+	body, table, note             float64
+	bodyLine, tableLine, noteLine float64
 }
 
-// The reports and exports of the console: small sans-serif text, many columns.
-var reportLook = look{face: "Roboto", heading: 11, body: 9.5, field: 9, table: 8, note: 8,
-	headingLine: 6, bodyLine: 5, tableLine: 4.5, tableHeader: 6, noteLine: 4.2, tinted: true}
-
-const margin = 15.0
-
-// printable is a text as the embedded fonts can set it. fpdf keeps the widths of a font in a table of the 65 536
-// characters of the Basic Multilingual Plane and indexes it with every character it measures or embeds, so one character
-// beyond it (an emoji in a resolution, a rare ideograph) crashed the whole export; it is printed as the replacement
-// character U+FFFD, which Roboto has. A carriage return is dropped, as MultiCell always did.
+// printable is a text as the fonts can set it. fpdf keeps the widths of a font in a table of the 65 536 characters of
+// the Basic Multilingual Plane and indexes it with every character it measures or embeds, so one character beyond it
+// (an emoji in a resolution, a rare ideograph) crashed the whole document; it is printed as the replacement character
+// U+FFFD. A carriage return is dropped, as MultiCell always did.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -60,63 +46,31 @@ func printable(text string) string {
 	}, text)
 }
 
-// New starts a document with a title line and the moment it was made.
-func New(title, subtitle string, landscape bool) *Doc {
-	title, subtitle = printable(title), printable(subtitle)
-	orientation := "P"
-	if landscape {
-		orientation = "L"
-	}
-	pdf := fpdf.New(orientation, "mm", "A4", "")
-	pdf.SetCompression(true)
-	pdf.AddUTF8FontFromBytes("Roboto", "", regular)
-	pdf.AddUTF8FontFromBytes("Roboto", "B", bold)
-	pdf.SetMargins(margin, margin, margin)
-	pdf.SetAutoPageBreak(true, margin)
-	pdf.SetTitle(title, true)
-	pdf.SetCreator("University DLP", true)
-	pageWidth, _ := pdf.GetPageSize()
-	d := &Doc{pdf: pdf, width: pageWidth - 2*margin, look: reportLook, top: margin, bottom: margin}
-	pdf.SetFooterFunc(func() {
-		pdf.SetY(-10)
-		pdf.SetFont("Roboto", "", 7)
-		pdf.SetTextColor(110, 110, 110)
-		pdf.CellFormat(0, 4, fmt.Sprintf("University DLP · %s · страница %d", title, pdf.PageNo()), "", 0, "C", false, 0, "")
-	})
-	pdf.AddPage()
-	pdf.SetFont("Roboto", "B", 14)
-	pdf.MultiCell(0, 7, title, "", "L", false)
-	pdf.SetFont("Roboto", "", 8.5)
-	pdf.SetTextColor(90, 90, 90)
-	line := "Сформировано " + time.Now().UTC().Format("02.01.2006 15:04") + " UTC"
-	if subtitle != "" {
-		line = subtitle + " · " + line
-	}
-	pdf.MultiCell(0, 5, line, "", "L", false)
-	pdf.SetTextColor(0, 0, 0)
-	pdf.Ln(2)
-	return d
-}
-
-// Official is the head of an official document of the university: the code of its form, who issues it, its title with
-// the number and the date, what it is about, and the place.
+// Official is the head of an official document: the code of its form, who issues it, its title with the number and
+// the date, what it is about, what it covers, and the place.
 type Official struct {
-	Form         string  // «Форма ДЦРИТ-Ф-16», in the upper right corner
-	Organization string  // «Казахский университет технологии и бизнеса»
-	Unit         string  // «Служба информационной безопасности»
-	Title        string  // «АКТ № DLP-А-2026/000001 от «25» ноября 2026 г.»
-	Subject      string  // «рассмотрения события DLP-системы»
-	City         string  // «г. Астана»
-	Footer       string  // at the bottom of every page, before «стр. N из M»
-	Size         float64 // of the text, points; 14 when not given
+	Form         string   // «Форма ДЦРИТ-Ф-16», in the upper right corner
+	Organization string   // «Казахский университет технологии и бизнеса»
+	Unit         string   // «Служба информационной безопасности»
+	Title        string   // «АКТ № DLP-А-2026/000001 от «25» ноября 2026 г.»
+	Subject      string   // «рассмотрения события DLP-системы»
+	Lines        []string // under the subject, not bold: the period, the selection of records
+	City         string   // «г. Астана»
+	Footer       string   // at the bottom of every page, before «стр. N из M»
+	Size         float64  // of the text, points; 14 when not given
+	TableSize    float64  // of the tables, points; 0.65 of the text and not less than 9 when not given
+	Landscape    bool     // a journal of many columns lies on its side
 }
 
-// The margins of an official document, mm: a wider left one for the binding.
+// The margins of an official document, mm: a wider one for the binding — the left edge of an upright sheet, the top
+// edge of one that lies on its side.
 const (
 	officialLeft   = 25.0
 	officialRight  = 15.0
 	officialTop    = 20.0
 	officialBottom = 22.0
+	sidewaysLeft   = 20.0
+	sidewaysTop    = 25.0
 )
 
 // lineOf is the height of a line of text of a size, mm: the size and a seventh of it between the lines.
@@ -131,24 +85,29 @@ func official(o Official, font face) *Doc {
 	if o.Size <= 0 {
 		o.Size = 14
 	}
+	if o.TableSize <= 0 {
+		o.TableSize = max(9, o.Size*0.65)
+	}
 	small := max(9, o.Size*0.6)
-	pdf := fpdf.New("P", "mm", "A4", "")
+	orientation, left, top := "P", officialLeft, officialTop
+	if o.Landscape {
+		orientation, left, top = "L", sidewaysLeft, sidewaysTop
+	}
+	pdf := fpdf.New(orientation, "mm", "A4", "")
 	pdf.SetCompression(true)
 	pdf.AddUTF8FontFromBytes(font.family, "", font.regular)
 	pdf.AddUTF8FontFromBytes(font.family, "B", font.bold)
-	pdf.SetMargins(officialLeft, officialTop, officialRight)
+	pdf.SetMargins(left, top, officialRight)
 	pdf.SetAutoPageBreak(true, officialBottom)
-	pdf.SetTitle(printable(o.Title+" "+o.Subject), true)
+	pdf.SetTitle(printable(strings.TrimSpace(o.Title+" "+o.Subject)), true)
 	pdf.SetCreator("University DLP", true)
 	pdf.SetSubject(printable(o.Footer), true)
 	pdf.SetDrawColor(0, 0, 0)
 	pdf.SetLineWidth(0.25)
 	pdf.AliasNbPages("{nb}")
 	pageWidth, _ := pdf.GetPageSize()
-	d := &Doc{pdf: pdf, width: pageWidth - officialLeft - officialRight, top: officialTop, bottom: officialBottom, look: look{face: font.family,
-		heading: o.Size, body: o.Size, field: o.Size, table: max(9, o.Size*0.65), note: small,
-		headingLine: lineOf(o.Size), bodyLine: lineOf(o.Size), tableLine: lineOf(max(9, o.Size*0.65)), tableHeader: lineOf(max(9, o.Size*0.65)) + 1.5,
-		noteLine: lineOf(small)}}
+	d := &Doc{pdf: pdf, width: pageWidth - left - officialRight, top: top, bottom: officialBottom, look: look{face: font.family,
+		body: o.Size, table: o.TableSize, note: small, bodyLine: lineOf(o.Size), tableLine: lineOf(o.TableSize), noteLine: lineOf(small)}}
 	footer := printable(o.Footer)
 	pdf.SetFooterFunc(func() {
 		pdf.SetY(-14)
@@ -171,7 +130,14 @@ func official(o Official, font face) *Doc {
 	}
 	pdf.Ln(line)
 	d.centred(o.Title, true)
-	d.centred(o.Subject, true)
+	if o.Subject != "" {
+		d.centred(o.Subject, true)
+	}
+	for _, text := range o.Lines {
+		if strings.TrimSpace(text) != "" {
+			d.centred(text, false)
+		}
+	}
 	pdf.Ln(line / 2)
 	return d
 }
@@ -196,14 +162,10 @@ func (d *Doc) centred(text string, bold bool) {
 	d.pdf.MultiCell(width, d.look.bodyLine, text, "", "C", false)
 }
 
-// Note is small grey text: what the document does not contain, how it was made.
+// Note is small text at the end of a document: what it does not contain, how it was made.
 func (d *Doc) Note(text string) {
 	d.pdf.SetFont(d.look.face, "", d.look.note)
-	if d.look.tinted {
-		d.pdf.SetTextColor(90, 90, 90)
-	}
 	d.pdf.MultiCell(0, d.look.noteLine, printable(text), "", "L", false)
-	d.pdf.SetTextColor(0, 0, 0)
 	d.pdf.Ln(1)
 }
 
@@ -309,8 +271,8 @@ func (d *Doc) Sign(role, name string) {
 	d.pdf.Ln(line / 3)
 }
 
-// Text is a paragraph in the size of the text, set to the left («L»), to the right («R») or in the middle («C»),
-// bold when asked.
+// Text is a paragraph in the size of the text, set to the left («L»), to the right («R»), in the middle («C») or to
+// both edges («J»), bold when asked.
 func (d *Doc) Text(text, align string, bold bool) {
 	style := ""
 	if bold {
@@ -329,43 +291,122 @@ func (d *Doc) NewPage() { d.pdf.AddPage() }
 // Page is the number of the page being written.
 func (d *Doc) Page() int { return d.pdf.PageNo() }
 
-// Heading is a section heading.
+// Heading is the heading of a section: «2. Инциденты по уровню критичности». It is not left alone at the foot of a
+// page: what follows it needs room for a few lines.
 func (d *Doc) Heading(text string) {
-	d.pdf.Ln(2)
-	d.pdf.SetFont(d.look.face, "B", d.look.heading)
-	d.pdf.MultiCell(0, d.look.headingLine, printable(text), "", "L", false)
-	d.pdf.Ln(1)
+	if d.pdf.GetY()+d.look.bodyLine*1.5+4*d.look.tableLine > d.pageBottom() {
+		d.pdf.AddPage()
+	} else {
+		d.pdf.Ln(d.look.bodyLine / 2)
+	}
+	d.pdf.SetFont(d.look.face, "B", d.look.body)
+	d.pdf.MultiCell(0, d.look.bodyLine, printable(text), "", "L", false)
+	d.pdf.Ln(d.look.bodyLine / 4)
 }
 
 // Paragraph is plain text, wrapped.
 func (d *Doc) Paragraph(text string) {
 	d.pdf.SetFont(d.look.face, "", d.look.body)
 	d.pdf.MultiCell(0, d.look.bodyLine, printable(text), "", "L", false)
-	d.pdf.Ln(1)
+	d.pdf.Ln(d.look.bodyLine / 4)
 }
 
-// Fields is a list of «name: value» lines with the names in a column.
+// Closing is the room the end of a document takes, mm: so many lines of text, so many lines for signatures, and the
+// note under them. KeepTogether with it keeps the signatures on the page of the text they sign.
+func (d *Doc) Closing(lines float64, signers int) float64 {
+	return lines*d.look.bodyLine + float64(signers)*(2.4*d.look.bodyLine+d.look.noteLine+2) + 5*d.look.noteLine
+}
+
+// KeepTogether starts a new page unless this much room is left on the page, mm.
+func (d *Doc) KeepTogether(height float64) {
+	if d.pdf.GetY()+height > d.pageBottom() {
+		d.pdf.AddPage()
+	}
+}
+
+// Fields is a list of «name: value» lines with the names in a column. A value may have several lines; an empty one is
+// a dash. A pair stays on one page.
 func (d *Doc) Fields(pairs [][2]string) {
-	label := d.width * 0.32
+	label, gap, line := d.width*0.44, 3.0, d.look.bodyLine
+	room := max(1, int((d.pageBottom()-d.top)/line))
 	for _, pair := range pairs {
 		name, value := printable(pair[0]), printable(pair[1])
 		if strings.TrimSpace(value) == "" {
 			value = "—"
 		}
-		d.pdf.SetFont(d.look.face, "B", d.look.field)
-		lines := d.pdf.SplitText(value, d.width-label)
-		height := 5 * float64(max(1, len(lines)))
+		d.pdf.SetFont(d.look.face, "", d.look.body)
+		names := d.wrap(name, label)
+		values := d.cut(d.wrap(value, d.width-label-gap), d.width-label-gap, room)
+		height := line * float64(max(len(names), len(values)))
 		if d.pdf.GetY()+height > d.pageBottom() {
 			d.pdf.AddPage()
 		}
 		x, y := d.pdf.GetX(), d.pdf.GetY()
-		d.pdf.MultiCell(label, 5, name, "", "L", false)
-		d.pdf.SetXY(x+label, y)
-		d.pdf.SetFont(d.look.face, "", d.look.field)
-		d.pdf.MultiCell(d.width-label, 5, value, "", "L", false)
-		d.pdf.SetY(max(d.pdf.GetY(), y+5))
+		d.pdf.SetAutoPageBreak(false, d.bottom)
+		for at, text := range names {
+			d.pdf.SetXY(x, y+float64(at)*line)
+			d.pdf.CellFormat(label, line, text, "", 0, "L", false, 0, "")
+		}
+		for at, text := range values {
+			d.pdf.SetXY(x+label+gap, y+float64(at)*line)
+			d.pdf.CellFormat(d.width-label-gap, line, text, "", 0, "L", false, 0, "")
+		}
+		d.pdf.SetAutoPageBreak(true, d.bottom)
+		d.pdf.SetXY(x, y+height+line/5)
 	}
-	d.pdf.Ln(1)
+	d.pdf.Ln(line / 4)
+}
+
+// wrap breaks a text into the lines of a width, at its spaces; a line break of the text starts a new line. A word
+// wider than a whole line is broken after a hyphen, a slash, a dot, an underscore or «@» when one of them is in the
+// part that fits, and where the line ends otherwise. The font of the text must be set.
+func (d *Doc) wrap(text string, width float64) []string {
+	lines := []string{}
+	for _, paragraph := range strings.Split(text, "\n") {
+		line, any := "", false
+		for _, word := range strings.Fields(paragraph) {
+			for word != "" {
+				candidate := word
+				if line != "" {
+					candidate = line + " " + word
+				}
+				if d.pdf.GetStringWidth(candidate) <= width {
+					line, word = candidate, ""
+					break
+				}
+				if line != "" {
+					// The word goes to the next line.
+					lines, line, any = append(lines, line), "", true
+					continue
+				}
+				head, rest := d.split(word, width)
+				lines, any, word = append(lines, head), true, rest
+			}
+		}
+		if line != "" || !any {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// split takes from a word what fits a line of this width, and gives the rest.
+func (d *Doc) split(word string, width float64) (head, rest string) {
+	runes := []rune(word)
+	fits := 1
+	for fits < len(runes) && d.pdf.GetStringWidth(string(runes[:fits+1])) <= width {
+		fits++
+	}
+	if fits == len(runes) {
+		return word, ""
+	}
+	for at := fits; at > 1; at-- {
+		if strings.ContainsRune("-/._@\\:", runes[at-1]) {
+			fits = at
+			break
+		}
+	}
+	return string(runes[:fits]), string(runes[fits:])
 }
 
 // pageBottom is where the text of a page must end.
@@ -374,10 +415,26 @@ func (d *Doc) pageBottom() float64 {
 	return height - d.bottom
 }
 
-// Table writes rows under a header; widths are shares of the text width (they need not add up to one). A row is never
-// split between pages: one that does not fit on this page starts the next, under the header again, and a cell too long
-// for a whole page is cut short with «…».
+// figures tells whether a text is a number, a date or a moment: such cells stand in the middle of their column.
+func figures(text string) bool {
+	if text == "" {
+		return true
+	}
+	for _, r := range text {
+		if !unicode.IsDigit(r) && !strings.ContainsRune(" .,:%—-+/", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// Table writes ruled rows under a header; widths are shares of the text width (they need not add up to one). The
+// header is bold, in the middle of its cells, and takes as many lines as its longest name needs. A column of numbers,
+// dates or moments stands in the middle, a column of words to the left. A row is never split between pages: one that
+// does not fit on this page starts the next, under the header again, and a cell too long for a whole page is cut
+// short with «…».
 func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
+	const pad = 1.0 // between a rule and the text, mm
 	total := 0.0
 	for _, w := range widths {
 		total += w
@@ -386,14 +443,33 @@ func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
 	for i, w := range widths {
 		columns[i] = d.width * w / total
 	}
-	headerHeight, lineHeight := d.look.tableHeader, d.look.tableLine
+	line := d.look.tableLine
+	d.pdf.SetFont(d.look.face, "B", d.look.table)
+	heads := make([][]string, len(columns))
+	headLines := 1
+	for i := range columns {
+		name := ""
+		if i < len(header) {
+			name = printable(header[i])
+		}
+		heads[i] = d.wrap(name, columns[i]-2*pad)
+		headLines = max(headLines, len(heads[i]))
+	}
+	headerHeight := float64(headLines)*line + 2*pad
+	left, _, _, _ := d.pdf.GetMargins()
 	drawHeader := func() {
 		d.pdf.SetFont(d.look.face, "B", d.look.table)
-		d.pdf.SetFillColor(232, 236, 242)
-		for i, name := range header {
-			d.pdf.CellFormat(columns[i], headerHeight, printable(name), "1", 0, "L", d.look.tinted, 0, "")
+		x, y := left, d.pdf.GetY()
+		for i, width := range columns {
+			d.pdf.Rect(x, y, width, headerHeight, "D")
+			first := y + (headerHeight-float64(len(heads[i]))*line)/2
+			for at, text := range heads[i] {
+				d.pdf.SetXY(x+pad, first+float64(at)*line)
+				d.pdf.CellFormat(width-2*pad, line, text, "", 0, "C", false, 0, "")
+			}
+			x += width
 		}
-		d.pdf.Ln(-1)
+		d.pdf.SetXY(left, y+headerHeight)
 		d.pdf.SetFont(d.look.face, "", d.look.table)
 	}
 	// start draws the header where rows of this height begin: on a new page when they would not fit under it here.
@@ -404,44 +480,60 @@ func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
 		drawHeader()
 	}
 	// The most lines a row may have: as many as fit on a page under the header.
-	room := max(1, int((d.pageBottom()-d.top-headerHeight)/lineHeight))
+	room := max(1, int((d.pageBottom()-d.top-headerHeight-2*pad)/line))
 	d.pdf.SetFont(d.look.face, "", d.look.table)
 	if len(rows) == 0 {
-		start(headerHeight)
-		d.pdf.CellFormat(d.width, headerHeight, "Нет записей", "1", 1, "L", false, 0, "")
+		start(line + 2*pad)
+		d.pdf.CellFormat(d.width, line+2*pad, "Записей нет", "1", 1, "C", false, 0, "")
+		d.pdf.Ln(line / 2)
 		return
+	}
+	// A column of figures stands in the middle.
+	centre := make([]bool, len(columns))
+	for i := range columns {
+		centre[i] = true
+		for _, row := range rows {
+			if i < len(row) && !figures(row[i]) {
+				centre[i] = false
+				break
+			}
+		}
 	}
 	for n, row := range rows {
 		// The lines are measured once and drawn as measured, so the row is exactly as tall as the space kept for it.
 		cells := make([][]string, len(columns))
-		height := lineHeight
+		lines := 1
 		for i := range columns {
 			cell := ""
 			if i < len(row) {
 				cell = printable(row[i])
 			}
-			cells[i] = d.cut(d.pdf.SplitText(cell, columns[i]-2), columns[i]-2, room)
-			height = max(height, float64(len(cells[i]))*lineHeight)
+			cells[i] = d.cut(d.wrap(cell, columns[i]-2*pad), columns[i]-2*pad, room)
+			lines = max(lines, len(cells[i]))
 		}
+		height := float64(lines)*line + 2*pad
 		if n == 0 || d.pdf.GetY()+height > d.pageBottom() {
 			start(height)
 		}
 		// The row fits where it starts: nothing may turn the page in its middle.
 		d.pdf.SetAutoPageBreak(false, d.bottom)
-		x, y := d.pdf.GetX(), d.pdf.GetY()
+		x, y := left, d.pdf.GetY()
 		for i, width := range columns {
 			d.pdf.Rect(x, y, width, height, "D")
-			for line, text := range cells[i] {
-				d.pdf.SetXY(x+1, y+float64(line)*lineHeight)
-				d.pdf.CellFormat(width-2, lineHeight, text, "", 0, "L", false, 0, "")
+			align := "L"
+			if centre[i] {
+				align = "C"
+			}
+			for at, text := range cells[i] {
+				d.pdf.SetXY(x+pad, y+pad+float64(at)*line)
+				d.pdf.CellFormat(width-2*pad, line, text, "", 0, align, false, 0, "")
 			}
 			x += width
 		}
 		d.pdf.SetAutoPageBreak(true, d.bottom)
-		left, _, _, _ := d.pdf.GetMargins()
 		d.pdf.SetXY(left, y+height)
 	}
-	d.pdf.Ln(2)
+	d.pdf.Ln(line / 2)
 }
 
 // cut keeps the first room lines of a cell of this width; when lines are left out, the last line kept ends with «…».

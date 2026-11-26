@@ -1,7 +1,9 @@
 """Reports (ТЗ 2.1): UI-04 the share of false positives of every policy and the breakdowns of the period; UI-05 every
-export as CSV and PDF, each download in the audit log."""
+export as CSV and PDF, each download in the audit log. A PDF is an official document of the organisation: its head, its
+registration number in the journal of issued documents, the words and the time of the organisation, the signatures."""
 
 import csv
+import hashlib
 import io
 import os
 import re
@@ -171,9 +173,9 @@ def test_an_export_says_when_it_holds_only_the_newest_rows(client):
         # A narrower period fits whole: no note, the total is the rows.
         r = client.get("/api/v1/reports/events.csv", params={"department": department, "since": events[2]["occurred_at"]})
         assert r.headers["x-total-count"] == "3" and [line[0] for line in csv_lines(r)[1:]] == [e["id"] for e in events[:3]]
-        # The document says the same in its subtitle and after the table.
+        # The document counts its records in figures and in words and says the same after the table.
         shown = " ".join(pdf_text(client.get("/api/v1/reports/events.pdf", params={"department": department}).content))
-        assert "строк: 2000 из 10001" in shown and "В выгрузку вошли 2000 самых новых строк из 10001 подходящих" in shown
+        assert "Всего записей: 2000 (две тысячи)." in shown and "В выгрузку вошли 2000 самых новых строк из 10001 подходящих" in shown
 
         with Session() as db:
             matching = db.scalar(select(func.count()).select_from(Incident).where(Incident.severity == "critical", Incident.status == "waiting"))
@@ -186,3 +188,59 @@ def test_an_export_says_when_it_holds_only_the_newest_rows(client):
             db.execute(delete(Incident).where(Incident.policy_id == policy["id"]))
             db.execute(delete(Event).where(Event.endpoint_id == identity["endpoint_id"]))
             db.commit()
+
+
+def test_a_document_is_official_registered_and_checked_by_its_file(client):
+    """Every PDF is an official document: the organisation in its head, a registration number of its series within the
+    year, the words and the time of the organisation instead of codes and UTC stamps, a line for the signature. It is
+    entered in the journal of issued documents with the SHA-256 of the file, by which the file is recognised later."""
+    before = {d["id"] for d in client.get("/api/v1/issued-documents").json()["items"]}
+    first = client.get("/api/v1/reports/incidents.pdf")
+    second = client.get("/api/v1/reports/incidents.pdf")
+    assert first.status_code == 200 and second.status_code == 200
+    issued = [d for d in client.get("/api/v1/issued-documents").json()["items"] if d["id"] not in before]
+    assert len(issued) == 2 and {d["kind"] for d in issued} == {"journal.incidents"}
+    newest, older = issued  # the newest first
+    assert re.fullmatch(r"DLP-Ж-\d{4}/\d{6}", older["number"]) and int(newest["number"][-6:]) == int(older["number"][-6:]) + 1
+    assert older["sha256"] == hashlib.sha256(first.content).hexdigest() and older["size"] == len(first.content) and older["created_by"] == "admin"
+    assert older["number"].replace("/", "-") in first.headers["content-disposition"]
+    record = next(a for a in client.get("/api/v1/audit-log", params={"q": "report.exported"}).json() if a["details"].get("number") == older["number"])
+    assert record["target"] == "incidents.pdf" and record["details"]["sha256"] == older["sha256"]
+
+    text_of = " ".join(pdf_text(first.content))
+    for words in ("КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "Служба информационной безопасности", "ЖУРНАЛ УЧЁТА ИНЦИДЕНТОВ DLP-СИСТЕМЫ",
+                  "Выписка № " + older["number"] + " от «", "Условия отбора: все записи", "Всего записей:", "Выписка верна. Специалист по ИБ",
+                  "зарегистрирован в журнале выданных документов под № " + older["number"], "стр. 1 из"):
+        assert words in text_of, words
+    # Words and the time of the organisation, not the codes and the stamps of the database.
+    assert not re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:", text_of) and not re.search(r"\b(critical|high|medium|low|false_positive|investigating)\b", text_of)
+    # A selection is named in words.
+    chosen = " ".join(pdf_text(client.get("/api/v1/reports/incidents.pdf", params={"severity": "critical", "status": "new"}).content))
+    assert "Условия отбора: критичность — критический; состояние — новый" in chosen
+
+    # The file is recognised by its checksum; a changed one is not.
+    found = client.post("/api/v1/incident-documents/verify", files={"file": ("journal.pdf", first.content, "application/pdf")}).json()
+    assert found["found"] is True and found["issued"]["number"] == older["number"] and "document" not in found
+    changed = client.post("/api/v1/incident-documents/verify", files={"file": ("journal.pdf", first.content + b"\n%x", "application/pdf")}).json()
+    assert changed["found"] is False
+
+    # Every kind of document has its series and its title.
+    kinds = {}
+    for path, params, series, title in (
+            ("/api/v1/reports/operational.pdf", {"days": 7}, "О", "ОТЧЁТ № "), ("/api/v1/reports/events.pdf", {"since": now()}, "Ж", "ЖУРНАЛ СОБЫТИЙ DLP-СИСТЕМЫ"),
+            ("/api/v1/reports/endpoints.pdf", {}, "П", "ПЕРЕЧЕНЬ № "), ("/api/v1/reports/audit.pdf", {"q": "report.exported"}, "Ж", "ЖУРНАЛ АУДИТА DLP-СИСТЕМЫ"),
+            ("/api/v1/incident-documents/journal.pdf", {}, "Ж", "ЖУРНАЛ РЕГИСТРАЦИИ АКТОВ РАССМОТРЕНИЯ СОБЫТИЙ DLP-СИСТЕМЫ"),
+            ("/api/v1/reports/privileged-roles", {"format": "pdf"}, "О", "ОТЧЁТ № ")):
+        r = client.get(path, params=params)
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf", path
+        shown = " ".join(pdf_text(r.content))
+        assert title in shown and re.search(r"№ DLP-" + series + r"-\d{4}/\d{6}", shown), (path, shown[:300])
+        kinds[path] = shown
+    # The audit journal names an action as the console does and a moment in the time of the organisation.
+    audit = kinds["/api/v1/reports/audit.pdf"]
+    assert "Выгружен отчёт" in audit, audit[:600]
+    assert "Условия отбора: поиск — «report.exported»" in audit
+    # The report has its sections and both lines for the signatures.
+    report = kinds["/api/v1/reports/operational.pdf"]
+    for words in ("о работе DLP-системы", "за период с ", "1. Общие сведения", "2. Инциденты по уровню критичности", "Специалист по ИБ", "Директор ЦИТ"):
+        assert words in report, words

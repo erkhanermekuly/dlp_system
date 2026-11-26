@@ -31,7 +31,4 @@ func TestCutCSV(t *testing.T) {
 	if got := records(t, whole); len(got) != 3 || whole.Headers["X-Total-Count"] != "2" || ExportCut(2, 2) != "" {
 		t.Fatalf("whole export: %q %v", got, whole.Headers)
 	}
-	if ExportRows(2, 5) != "строк: 2 из 5" || ExportRows(2, 2) != "строк: 2" {
-		t.Fatalf("subtitles: %q, %q", ExportRows(2, 5), ExportRows(2, 2))
-	}
 }

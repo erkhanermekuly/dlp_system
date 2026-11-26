@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"universitydlp/internal/core"
-	"universitydlp/internal/pdfdoc"
 )
 
 func init() {
@@ -200,14 +199,9 @@ func notice(c *core.Ctx) (any, error) {
 	if c.Query("format") != "pdf" {
 		return out, nil
 	}
-	if err := c.Audit(c.User.Username, "incident.breach_notice_exported", incident.ID, core.M{"number": incident.Number}); err != nil {
-		return nil, err
-	}
-	data, err := document(out)
-	if err != nil {
-		return nil, err
-	}
-	return core.File("breach-notice-"+incident.Number+".pdf", "application/pdf", data), nil
+	issue := core.Issue{Series: core.SeriesNotice, Kind: "notice.breach", Title: "Сведения о нарушении безопасности персональных данных: инцидент " + incident.Number,
+		File: "Сведения о нарушении " + incident.Number, Action: "incident.breach_notice_exported", Target: incident.ID, Details: core.M{"incident": incident.Number}}
+	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) { return document(p, out) })
 }
 
 func saveNotice(c *core.Ctx) (any, error) {
@@ -262,13 +256,18 @@ func section(m core.M, key string) core.M {
 	return inner
 }
 
-// document writes the information as PDF.
-func document(info core.M) ([]byte, error) {
+// document writes the information as an official document.
+func document(p core.Paper, info core.M) ([]byte, error) {
 	incident, what, when, volume, measures := section(info, "incident"), section(info, "what"), section(info, "when"), section(info, "volume"), section(info, "measures")
 	officer, _ := info["officer"].(Officer)
-	doc := pdfdoc.New("Сведения о нарушении безопасности персональных данных", "Инцидент "+field(incident, "number"), false)
-	doc.Fields([][2]string{{"Организация (оператор)", officer.Organization}, {"Инцидент", field(incident, "number") + " — " + field(incident, "title")},
-		{"Состояние расследования", field(incident, "status")}, {"Контактное лицо", officer.Contact}})
+	doc := p.Open(p.Registered("СВЕДЕНИЯ"), "о нарушении безопасности персональных данных", "Сведения о нарушении безопасности персональных данных",
+		[]string{"Инцидент " + field(incident, "number")}, false)
+	organization := officer.Organization
+	if organization == "" {
+		organization = p.Organization
+	}
+	doc.Fields([][2]string{{"Организация (оператор)", organization}, {"Инцидент", field(incident, "number") + " — " + field(incident, "title")},
+		{"Состояние расследования", core.IncidentStatusTitle(field(incident, "status"))}, {"Контактное лицо", officer.Contact}})
 	doc.Heading("1. Что произошло")
 	kinds := []string{}
 	for _, item := range anyMaps(what["personal_data"]) {
@@ -281,15 +280,15 @@ func document(info core.M) ([]byte, error) {
 		{"Каналы передачи", strings.Join(strings0(what["channels"]), "\n")}, {"Пользователи", strings.Join(strings0(what["users"]), ", ")},
 		{"Компьютеры", strings.Join(strings0(what["computers"]), ", ")}, {"Субъекты персональных данных", officer.Subjects}})
 	doc.Heading("2. Когда")
-	doc.Fields([][2]string{{"Первое событие (UTC)", field(when, "first_event")}, {"Последнее событие (UTC)", field(when, "last_event")},
-		{"Обнаружено системой (UTC)", field(when, "detected")}})
+	doc.Fields([][2]string{{"Первое событие", p.Moment(field(when, "first_event"))}, {"Последнее событие", p.Moment(field(when, "last_event"))},
+		{"Обнаружено системой", p.Moment(field(when, "detected"))}})
 	doc.Heading("3. Объём")
 	doc.Fields([][2]string{{"События", strconv.Itoa(intOf(volume["events"]))}, {"Файлы", strconv.Itoa(intOf(volume["files"]))},
 		{"Значения персональных данных", strconv.FormatInt(number(volume["personal_data_values"]), 10)}, {"Примечание", field(volume, "note")}})
 	doc.Heading("4. Последствия и принятые меры")
 	steps := []string{}
 	for _, step := range anyMaps(measures["history"]) {
-		line := field(step, "at") + " " + field(step, "actor") + ": " + field(step, "status")
+		line := p.Moment(field(step, "at")) + ", " + field(step, "actor") + ": " + strings.ToLower(core.IncidentStatusTitle(field(step, "status")))
 		if comment := field(step, "comment"); comment != "" {
 			line += " — " + comment
 		}
@@ -298,6 +297,7 @@ func document(info core.M) ([]byte, error) {
 	doc.Fields([][2]string{{"Последствия", officer.Consequences}, {"Принятые меры", officer.Measures},
 		{"Действия системы", strings.Join(strings0(measures["outcomes"]), "\n")}, {"Ход расследования", strings.Join(steps, "\n")},
 		{"Итог расследования", field(incident, "resolution")}})
+	p.Close(doc, [2]string{"Специалист по ИБ", p.Specialist}, [2]string{"Руководитель организации", ""})
 	return doc.Bytes()
 }
 
