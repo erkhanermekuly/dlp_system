@@ -54,7 +54,7 @@ function Users() {
       sort: (u) => u.role,
     },
     { key: 'department', title: tr("Подразделение"), render: (u) => u.department || '—', sort: (u) => u.department },
-    { key: 'mfa', title: 'MFA', render: (u) => <ToneBadge tone={u.mfa_enabled ? 'success' : u.mfa_required ? 'danger' : 'subtle'}>{u.mfa_enabled ? tr("Включена") : tr("Не настроена")}</ToneBadge>, width: '180px' },
+    { key: 'mfa', title: 'MFA', render: (u) => <ToneBadge tone={u.mfa_enabled ? 'success' : u.mfa_required ? 'danger' : 'subtle'}>{u.mfa_enabled ? tr("Включена") : tr("Не настроена")}</ToneBadge>, width: '170px' },
     {
       key: 'state',
       title: tr("Доступ"),

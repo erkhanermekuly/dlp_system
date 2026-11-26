@@ -10,6 +10,8 @@ import { theme as antd, type ThemeConfig } from 'antd';
  * - shape: its corner scale — 4 for fields and menus, 8 for chips, 12 and 16 for cards, 28 for dialogs, a full
  *   round for buttons, the search bar and the open item of the navigation;
  * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container»;
+ * - the navigation is a panel of the primary blue with light words (owner, 26.11.2026: «левый сайдбар сделай
+ *   голубым или синим»); the open section is a white pill on it;
  * - icons: Material Symbols, drawn by the console itself (components/icons.tsx).
  *
  * Colours live here and nowhere else; pages use components and the CSS variables that publishVariables() gives.
@@ -51,7 +53,16 @@ type Scheme = Record<
   | 'markRed'
   | 'markOrange'
   | 'markYellow'
-  | 'markGreen',
+  | 'markGreen'
+  // The panel of the navigation: its blue, the words on it (usual, strong, quiet), the pill of the open section and
+  // the sign that the server answers.
+  | 'nav'
+  | 'onNav'
+  | 'onNavStrong'
+  | 'onNavQuiet'
+  | 'navSelected'
+  | 'onNavSelected'
+  | 'navOk',
   string
 >;
 
@@ -89,6 +100,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#e8710a',
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
+    nav: '#0b57d0',
+    onNav: '#e4edfd',
+    onNavStrong: '#ffffff',
+    onNavQuiet: '#cfe0fc',
+    navSelected: '#ffffff',
+    onNavSelected: '#0b57d0',
+    navOk: '#8ee6a8',
   },
   dark: {
     primary: '#a8c7fa',
@@ -123,6 +141,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#fcad70',
     markYellow: '#fdd663',
     markGreen: '#81c995',
+    nav: '#0c2d66',
+    onNav: '#d3e3fd',
+    onNavStrong: '#ffffff',
+    onNavQuiet: '#9bb9ee',
+    navSelected: '#a8c7fa',
+    onNavSelected: '#062e6f',
+    navOk: '#6dd58c',
   },
 };
 
@@ -267,9 +292,16 @@ export function publishVariables(name: string, token: Tokens): void {
     // State layers: what lies under the pointer, and what is pressed.
     '--dlp-hover': over(c.onSurface, 8),
     '--dlp-pressed': over(c.onSurface, 12),
-    // The navigation is a part of the canvas, as the drawer of Google's own pages.
-    '--dlp-sidebar': c.surfaceContainer,
-    '--dlp-sidebar-text': c.onSurfaceVariant,
+    // The navigation is a blue panel; app.css gives the common variables these values inside it.
+    '--dlp-sidebar': c.nav,
+    '--dlp-sidebar-text': c.onNav,
+    '--dlp-nav-strong': c.onNavStrong,
+    '--dlp-nav-quiet': c.onNavQuiet,
+    '--dlp-nav-selected': c.navSelected,
+    '--dlp-on-nav-selected': c.onNavSelected,
+    '--dlp-nav-hover': over(c.onNavStrong, 12),
+    '--dlp-nav-line': over(c.onNavStrong, 20),
+    '--dlp-nav-ok': c.navOk,
     '--dlp-glow': over(c.primary, 30),
     '--dlp-radius-xs': corner.extraSmall + 'px',
     '--dlp-radius': corner.small + 'px',
