@@ -36,7 +36,7 @@ import {
 } from 'antd';
 import { Icon } from './icons';
 import qrcode from 'qrcode-generator';
-import { severityLabel, severityTone, type Tone } from '../services/labels';
+import { formatNumber, severityLabel, severityTone, type Tone } from '../services/labels';
 import { tr } from '../services/i18n';
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
@@ -258,10 +258,16 @@ interface SelectProps {
   onChange?: (event: undefined, data: { value: string }) => void;
   /** The choices, written as `<option value="...">` elements. */
   children: ReactNode;
+  /** What the closed field shows for the chosen option, when it is not the option's own text. */
+  display?: (option: Option) => ReactNode;
+  /** A long list (the computers) is narrowed by typing. */
+  searchable?: boolean;
+  /** A filter chip of a list: its arrow is a chevron, as on the chips of Material. */
+  chip?: boolean;
 }
 
 /** One choice out of a few. Without a default the first option is chosen, as in a native list. */
-export function Select({ id, name, value, defaultValue, required, disabled, size, className, style, onChange, children, ...aria }: SelectProps) {
+export function Select({ id, name, value, defaultValue, required, disabled, size, className, style, onChange, children, display, searchable, chip, ...aria }: SelectProps) {
   const options = optionsOf(children);
   const [inner, setInner] = useState(defaultValue ?? options[0]?.value ?? '');
   const current = value ?? inner;
@@ -277,6 +283,9 @@ export function Select({ id, name, value, defaultValue, required, disabled, size
         disabled={disabled}
         value={current}
         options={options}
+        labelRender={display ? (shown) => display({ value: String(shown.value ?? ''), label: String(shown.label ?? '') }) : undefined}
+        showSearch={searchable ? { optionFilterProp: 'label' } : undefined}
+        suffixIcon={chip ? <Icon name="expand_more" /> : undefined}
         popupMatchSelectWidth={false}
         onChange={(next: string) => {
           setInner(next);
@@ -370,11 +379,19 @@ export function ProgressBar({ value, 'aria-label': label, thickness }: { value: 
 }
 
 /** Button that opens a short list of actions. */
-export function MenuButton({ label, icon, items }: { label: string; icon?: ReactNode; items: Array<{ key: string; label: string; onClick: () => void }> }) {
+/** A button that opens a short menu. An item with an address is a link (a download), one without it runs `onClick`. */
+export function MenuButton({ label, icon, items }: { label: string; icon?: ReactNode; items: Array<{ key: string; label: string; onClick?: () => void; href?: string }> }) {
   return (
-    <Dropdown trigger={['click']} menu={{ items: items.map((item) => ({ key: item.key, label: item.label })), onClick: ({ key }) => items.find((item) => item.key === key)?.onClick() }}>
-      <AntButton icon={decor(icon)}>
-        {label} <Icon name="arrow_drop_down" />
+    <Dropdown
+      trigger={['click']}
+      placement="bottomRight"
+      menu={{
+        items: items.map((item) => ({ key: item.key, label: item.href ? <a href={item.href}>{item.label}</a> : item.label })),
+        onClick: ({ key }) => items.find((item) => item.key === key)?.onClick?.(),
+      }}
+    >
+      <AntButton icon={decor(icon)} aria-haspopup="menu">
+        {label} <Icon name="expand_more" aria-hidden />
       </AntButton>
     </Dropdown>
   );
@@ -583,19 +600,36 @@ interface DataTableProps<T> {
   activeKey?: string;
   /** Receives the rows in the order shown, for moving between records from an open card. */
   orderRef?: MutableRefObject<T[]>;
+  /** The order the rows come in (a server list is already ordered), shown by the arrow of its column. */
+  initialSort?: { key: string; descending: boolean };
+  /** Rows picked by their boxes for an action on several at once. `selectable` leaves a box out of a row. */
+  selection?: { keys: string[]; onChange: (keys: string[]) => void; selectable?: (row: T) => boolean };
 }
+
+/** Width of the box column and of the arrow column at the end of a row that opens. */
+const BOX = 56;
+const GO = 48;
 
 /** Narrowest table that still reads well: fixed columns keep their size, every flexible one gets room for a few words. */
 function readableWidth<T>(columns: Column<T>[]): number {
   return columns.reduce((sum, column) => sum + (column.width?.endsWith('px') ? parseInt(column.width, 10) : 160), 0);
 }
 
+/** The box of a row; its click picks the row and does not open it. */
+function RowBox({ checked, indeterminate, label, onChange }: { checked: boolean; indeterminate?: boolean; label: string; onChange: (checked: boolean) => void }) {
+  return (
+    <span className="dlp-row-box" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <AntCheckbox checked={checked} indeterminate={indeterminate} aria-label={label} onChange={(event) => onChange(event.target.checked)} />
+    </span>
+  );
+}
+
 /**
  * Sortable, paged table. Rows that open a detail are reachable by keyboard (Enter opens, the arrows walk the list).
  * Between a tablet and a laptop it scrolls sideways inside its panel; on a phone the rows turn into cards.
  */
-export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, pageSize = 25, total, offset = 0, onOffset, loading, activeKey, orderRef }: DataTableProps<T>) {
-  const [sort, setSort] = useState<{ key: string; descending: boolean } | null>(null);
+export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, pageSize = 25, total, offset = 0, onOffset, loading, activeKey, orderRef, initialSort, selection }: DataTableProps<T>) {
+  const [sort, setSort] = useState<{ key: string; descending: boolean } | null>(initialSort ?? null);
   const [page, setPage] = useState(0);
   const server = onOffset !== undefined;
 
@@ -617,15 +651,30 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
   const count = server ? (total ?? rows.length) : ordered.length;
   const first = server ? offset : current * pageSize;
   if (orderRef) orderRef.current = visible;
+  const pickable = selection ? visible.filter((row) => selection.selectable?.(row) ?? true).map(rowKey) : [];
+  const picked = selection ? pickable.filter((key) => selection.keys.includes(key)) : [];
+  const extra = (selection ? BOX : 0) + (onOpen ? GO : 0);
 
   if (loading && !rows.length) return <TableSkeleton />;
   if (!rows.length) return <>{empty ?? <EmptyState title={tr("Записей нет")} />}</>;
   return (
     <>
       <div className="dlp-table-wrap">
-        <table className="dlp-table" aria-label={label} style={{ '--dlp-table-min': readableWidth(columns) + 'px' } as CSSProperties}>
+        <table className="dlp-table" aria-label={label} style={{ '--dlp-table-min': readableWidth(columns) + extra + 'px' } as CSSProperties}>
           <thead>
             <tr>
+              {selection && (
+                <th scope="col" className="dlp-box-cell" style={{ width: BOX }}>
+                  {pickable.length > 0 && (
+                    <RowBox
+                      label={tr("Выбрать все на странице")}
+                      checked={picked.length === pickable.length}
+                      indeterminate={picked.length > 0 && picked.length < pickable.length}
+                      onChange={(all) => selection.onChange(all ? [...new Set([...selection.keys, ...pickable])] : selection.keys.filter((key) => !pickable.includes(key)))}
+                    />
+                  )}
+                </th>
+              )}
               {columns.map((column) => (
                 <th
                   key={column.key}
@@ -649,13 +698,14 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
                   )}
                 </th>
               ))}
+              {onOpen && <th scope="col" className="dlp-go-cell" style={{ width: GO }} aria-label={tr("Открыть")} />}
             </tr>
           </thead>
           <tbody>
             {visible.map((row) => (
               <tr
                 key={rowKey(row)}
-                className={cx(onOpen && 'is-clickable', activeKey === rowKey(row) && 'is-active')}
+                className={cx(onOpen && 'is-clickable', activeKey === rowKey(row) && 'is-active', selection?.keys.includes(rowKey(row)) && 'is-picked')}
                 tabIndex={onOpen ? 0 : undefined}
                 onClick={onOpen ? () => onOpen(row) : undefined}
                 onKeyDown={
@@ -672,21 +722,35 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
                     : undefined
                 }
               >
+                {selection && (
+                  <td className="dlp-box-cell">
+                    {(selection.selectable?.(row) ?? true) && (
+                      <RowBox
+                        label={tr("Выбрать строку")}
+                        checked={selection.keys.includes(rowKey(row))}
+                        onChange={(on) => selection.onChange(on ? [...selection.keys, rowKey(row)] : selection.keys.filter((key) => key !== rowKey(row)))}
+                      />
+                    )}
+                  </td>
+                )}
                 {columns.map((column) => (
                   <td key={column.key} data-label={column.title}>
                     {column.render(row)}
                   </td>
                 ))}
+                {onOpen && (
+                  <td className="dlp-go-cell" aria-hidden>
+                    <Icon name="chevron_right" />
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {count > visible.length && (
+      {(server || count > visible.length) && (
         <div className="dlp-pager">
-          <span>
-            {first + 1}–{first + visible.length} {tr("из")} {count}
-          </span>
+          <span>{visible.length < count ? tr("Показаны {0}–{1} из {2}", first + 1, first + visible.length, count) : tr("Показаны {0} из {1}", visible.length, count)}</span>
           <AntButton
             type="text"
             size="small"
@@ -709,10 +773,10 @@ export function DataTable<T>({ label, columns, rows, rowKey, onOpen, empty, page
   );
 }
 
-/** Two-line cell: main text and a quieter second line. */
-export function Cell({ primary, secondary, mono = false, truncate = false }: { primary: ReactNode; secondary?: ReactNode; mono?: boolean; truncate?: boolean }) {
+/** Two-line cell: main text and a quieter second line. `plain` keeps the main text at the weight of the text (a time). */
+export function Cell({ primary, secondary, mono = false, truncate = false, plain = false }: { primary: ReactNode; secondary?: ReactNode; mono?: boolean; truncate?: boolean; plain?: boolean }) {
   return (
-    <div className="dlp-cell">
+    <div className={cx('dlp-cell', plain && 'is-plain')}>
       <b className={mono ? 'dlp-mono' : undefined}>{primary}</b>
       {secondary !== undefined && secondary !== '' && (
         <small className={truncate ? 'is-truncated' : undefined} title={truncate && typeof secondary === 'string' ? secondary : undefined}>
@@ -1153,15 +1217,36 @@ export function Search({ value, onChange, placeholder, label }: { value: string;
   );
 }
 
-/** Filter of a list; marked while it narrows the list. */
-export function FilterSelect({ emphasize = true, className, ...props }: SelectProps & { emphasize?: boolean }) {
-  return <Select {...props} className={cx('dlp-filter', emphasize && props.value && 'is-on', className)} style={{ width: 'auto', minWidth: 150, ...props.style }} />;
+/**
+ * Filter of a list, a chip that opens its choices; marked while it narrows the list. With `prefix` the closed chip
+ * names what it filters: «Критичность: высокий», and `idle` (or the prefix alone) while it lets everything through.
+ */
+export function FilterSelect({ emphasize = true, className, prefix, idle, ...props }: SelectProps & { emphasize?: boolean; prefix?: string; idle?: string }) {
+  const display = prefix ? (option: Option) => (option.value ? `${prefix}: ${option.label}` : (idle ?? prefix)) : undefined;
+  return <Select display={display} chip {...props} className={cx('dlp-filter', emphasize && props.value && 'is-on', className)} style={{ width: 'auto', minWidth: 120, ...props.style }} />;
 }
 
 export interface QuickFilter {
   value: string;
   label: string;
   count?: number;
+  /** One line under the label of a card: what the view holds. */
+  hint?: string;
+}
+
+/** The views of a list as cards: the number in each, the chosen one filled. */
+export function ViewCards({ label, options, value, onChange }: { label: string; options: QuickFilter[]; value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="dlp-views" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.value} type="button" aria-pressed={option.value === value} className={cx('dlp-view', option.value === value && 'is-on')} onClick={() => onChange(option.value)}>
+          <b>{option.count === undefined ? '—' : formatNumber(option.count)}</b>
+          <span>{option.label}</span>
+          {option.hint && <small>{option.hint}</small>}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** One-click views of a list, with the number of records in each. */

@@ -35,7 +35,7 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                 onClick={() => setClosedGroups((isFolded ? folded.filter((title) => title !== group.title) : [...folded, group.title]).join('|'))}
               >
                 {group.title}
-                <Icon name={isFolded ? 'chevron_right' : 'expand_more'} />
+                <Icon name={isFolded ? 'expand_more' : 'expand_less'} />
               </button>
             )}
             {!isFolded &&
@@ -54,12 +54,12 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                     onClick={() => onNavigate(item.id)}
                   >
                     <span className="dlp-nav-icon">
-                      <Icon name={item.icon} filled={selected} />
+                      <Icon name={item.icon} />
                     </span>
                     {collapsed && !closed && count > 0 && <span className="dlp-nav-dot" />}
                     {!collapsed && <span className="dlp-nav-label">{item.label}</span>}
                     {!collapsed && closed && <Icon name="lock" />}
-                    {!collapsed && !closed && count > 0 && <span className={'dlp-nav-count' + (item.id === 'incidents' ? ' is-danger' : '')}>{count}</span>}
+                    {!collapsed && !closed && count > 0 && <span className={'dlp-nav-count' + (item.id === 'incidents' ? ' is-strong' : '')}>{count}</span>}
                   </button>
                 );
                 return collapsed ? (
@@ -80,7 +80,9 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
 function Brand({ collapsed }: { collapsed: boolean }) {
   return (
     <div className="dlp-brand">
-      <img src="/brand/kaztbu-logo.png" alt="" />
+      <span className="dlp-brand-mark">
+        <Icon name="verified_user" aria-hidden />
+      </span>
       {!collapsed && <span>{tr("DLP система")}</span>}
     </div>
   );
@@ -173,7 +175,7 @@ export function Shell({
                 className="dlp-only-wide"
                 aria-label={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}
                 aria-expanded={!collapsed}
-                icon={collapsed ? <Icon name="menu" /> : <Icon name="menu_open" />}
+                icon={<Icon name="menu" />}
                 onClick={() => setRail(collapsed ? 'open' : 'rail')}
               />
             </Tooltip>

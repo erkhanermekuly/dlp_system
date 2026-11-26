@@ -8,6 +8,7 @@ import {
   eventTypeName,
   formatBytes,
   formatDateTime,
+  formatMoment,
   formatNumber,
   incidentStatusLabel,
   incidentStatusTone,
@@ -35,7 +36,8 @@ import {
   Note,
   Page,
   Panel,
-  QuickFilters,
+  MenuButton,
+  ViewCards,
   Search,
   SectionTitle,
   SeverityBadge,
@@ -58,7 +60,6 @@ import {
   Select,
   Text,
   Textarea,
-  Tooltip,
 } from '../components/ui';
 import { tr } from '../services/i18n';
 
@@ -67,20 +68,73 @@ const isActive = (incident: Row) => !['closed', 'false_positive'].includes(incid
 /** Incidents on one page of the list; the server counts the rest. */
 const PAGE = 50;
 
-export const incidentColumns: Column<Row>[] = [
-  { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
-  { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '18%' },
-  { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '150px' },
-  {
-    key: 'status',
-    title: tr("Статус"),
-    render: (i) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />,
-    sort: (i) => statuses.indexOf(i.status),
-    width: '190px',
-  },
-  { key: 'assignee', title: tr("Ответственный"), render: (i) => i.assignee || '—', sort: (i) => i.assignee || '', width: '16%' },
-  { key: 'created', title: tr("Обнаружен"), render: (i) => formatDateTime(i.created_at, true), sort: (i) => i.created_at, width: '130px' },
-];
+/** Takes incidents into work: the person asking becomes the assignee, a new incident becomes assigned. */
+async function takeIncidents(incidents: Row[], name: string) {
+  for (const incident of incidents) {
+    await api('/incidents/' + incident.id + '/actions', 'POST', { status: incident.status === 'new' ? 'assigned' : incident.status, assignee: name, comment: tr("Взято в работу") });
+  }
+}
+
+/** The assignee of an incident, or «Взять себе» for an open one nobody has taken. */
+function Assignee({ incident, onChanged }: { incident: Row; onChanged?: () => void }) {
+  const { can, me, notify, refreshCounters } = useApp();
+  const [busy, setBusy] = useState(false);
+  if (incident.assignee) return <>{incident.assignee}</>;
+  if (!can('investigate') || !isActive(incident)) return <Muted>{tr("Не назначен")}</Muted>;
+  return (
+    <span className="dlp-take" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+      <Button
+        appearance="transparent"
+        size="small"
+        icon={<Icon name="person_add" />}
+        loading={busy}
+        aria-label={tr("Взять себе: {0}", incident.number)}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await takeIncidents([incident], me.name);
+            notify(tr("Инцидент назначен на вас"), 'success');
+            refreshCounters();
+            onChanged?.();
+          } catch (problem) {
+            notify((problem as Error).message, 'error');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {tr("Взять себе")}
+      </Button>
+    </span>
+  );
+}
+
+/** The columns of a list of incidents; `onChanged` reloads the list after an incident is taken from it. */
+export function incidentColumns(onChanged?: () => void): Column<Row>[] {
+  return [
+    { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
+    { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '17%' },
+    { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '168px' },
+    {
+      key: 'status',
+      title: tr("Статус"),
+      render: (i) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />,
+      sort: (i) => statuses.indexOf(i.status),
+      width: '196px',
+    },
+    { key: 'assignee', title: tr("Ответственный"), render: (i) => <Assignee incident={i} onChanged={onChanged} />, sort: (i) => i.assignee || '', width: '15%' },
+    {
+      key: 'created',
+      title: tr("Обнаружен"),
+      render: (i) => {
+        const moment = formatMoment(i.created_at);
+        return <Cell plain primary={moment.time} secondary={moment.day} />;
+      },
+      sort: (i) => i.created_at,
+      width: '130px',
+    },
+  ];
+}
 
 /** AC-04: a piece of evidence opens only with a reason, which the audit log keeps with the download. */
 function EvidenceReason({ item, onClose }: { item: Row; onClose: () => void }) {
@@ -433,96 +487,152 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
 }
 
 export function IncidentsPage() {
-  const { can } = useApp();
+  const { can, me, notify, refreshCounters } = useApp();
   // A link from the overview, the search or a notification may say what to show first.
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState(params.get('severity') ?? '');
   const [status, setStatus] = useState(params.get('status') ?? '');
+  const [device, setDevice] = useState(params.get('endpoint_id') ?? '');
   const [view, setView] = useState(params.get('view') ?? (params.get('open') ? 'all' : 'open'));
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [offset, setOffset] = useState(0);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [taking, setTaking] = useState(false);
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
-  useEffect(() => setOffset(0), [q, severity, status, view]);
+  useEffect(() => setOffset(0), [q, severity, status, device, view]);
+  // The boxes belong to the rows on screen: another page, view or filter starts with none picked.
+  useEffect(() => setPicked([]), [q, severity, status, device, view, offset]);
   // The server pages the list and counts every view itself: an open incident older than any page is still counted
   // and found, however many incidents there are.
-  const list = useLoader<Row>(() => api('/incidents' + query({ q, severity, status, view, offset, limit: PAGE })), [q, severity, status, view, offset], 60);
+  const list = useLoader<Row>(
+    () => api('/incidents' + query({ q, severity, status, endpoint_id: device, view, offset, limit: PAGE })),
+    [q, severity, status, device, view, offset],
+    60,
+  );
+  const devices = useLoader<Row[]>(() => api('/endpoints'), []);
   const counts: Row = list.data?.counts ?? {};
   const rows: Row[] = list.data?.items ?? [];
+  // Only an open incident nobody has taken can be taken; the box of any other row is left out.
+  const takeable = (incident: Row) => can('investigate') && isActive(incident) && !incident.assignee;
+  const columns = incidentColumns(list.reload);
+  const filters = { severity, status, endpoint_id: device };
   return (
     <Page
       title={tr("Инциденты")}
       description={tr("Срабатывания правил, требующие проверки, и ход расследований.")}
       actions={
         <>
-          {can('export') && (
-            <Tooltip content={tr("Все инциденты с учётом фильтров критичности и статуса")} relationship="description">
-              <Button as="a" href={fileUrl('/reports/incidents.csv' + query({ severity, status }))} icon={<Icon name="download" />}>
-                
-                {tr("Экспорт CSV")}
-              </Button>
-            </Tooltip>
-          )}
-          {can('export') && (
-            <Button as="a" href={fileUrl('/reports/incidents.pdf' + query({ severity, status }))} icon={<Icon name="download" />}>
-              {tr("Экспорт PDF")}
-            </Button>
-          )}
           <RefreshButton onClick={list.reload} />
+          {can('export') && (
+            <MenuButton
+              label={tr("Экспорт")}
+              icon={<Icon name="download" />}
+              items={[
+                { key: 'csv', label: tr("Таблица CSV"), href: fileUrl('/reports/incidents.csv' + query(filters)) },
+                { key: 'pdf', label: tr("Документ PDF"), href: fileUrl('/reports/incidents.pdf' + query(filters)) },
+              ]}
+            />
+          )}
         </>
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <ViewCards
+        label={tr("Вид списка")}
+        value={view}
+        onChange={(next) => {
+          setView(next);
+          setStatus('');
+        }}
+        options={[
+          { value: 'open', label: tr("Открытые"), count: counts.open, hint: tr("Требуют проверки") },
+          { value: 'unassigned', label: tr("Без ответственного"), count: counts.unassigned, hint: tr("Ждут назначения") },
+          { value: 'mine', label: tr("Мои"), count: counts.mine, hint: tr("Назначены вам") },
+          { value: 'all', label: tr("Все"), count: counts.all, hint: tr("Включая закрытые") },
+        ]}
+      />
       <Panel
         flush
         lead={
-          <QuickFilters
-            label={tr("Вид списка")}
-            value={view}
-            onChange={(next) => {
-              setView(next);
-              setStatus('');
-            }}
-            options={[
-              { value: 'open', label: tr("Открытые"), count: counts.open },
-              { value: 'unassigned', label: tr("Без ответственного"), count: counts.unassigned },
-              { value: 'mine', label: tr("Мои"), count: counts.mine },
-              { value: 'all', label: tr("Все"), count: counts.all },
-            ]}
-          />
-        }
-        actions={
-          <Filters>
-            <Search placeholder={tr("Номер или название")} value={search} onChange={setSearch} />
-            <FilterSelect aria-label={tr("Критичность")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
-              <option value="">{tr("Любая критичность")}</option>
-              {Object.entries(severityLabel).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </FilterSelect>
-            <FilterSelect aria-label={tr("Статус")} value={status}
-              onChange={(_, data) => {
-                setStatus(data.value);
-                // A chosen status may be a closed one: the view must not hide it.
-                if (data.value) setView('all');
-              }}
-            >
-              <option value="">{tr("Все статусы")}</option>
-              {statuses.map((value) => (
-                <option key={value} value={value}>
-                  {incidentStatusLabel[value]}
-                </option>
-              ))}
-            </FilterSelect>
-          </Filters>
+          picked.length > 0 ? (
+            <div className="dlp-bulk" role="status">
+              <b>{tr("Выбрано: {0}", picked.length)}</b>
+              <Button
+                appearance="primary"
+                icon={<Icon name="person_add" />}
+                loading={taking}
+                onClick={async () => {
+                  setTaking(true);
+                  try {
+                    await takeIncidents(
+                      rows.filter((row) => picked.includes(row.id)),
+                      me.name,
+                    );
+                    notify(tr("Назначено на вас: {0}", picked.length), 'success');
+                  } catch (problem) {
+                    notify((problem as Error).message, 'error');
+                  } finally {
+                    setTaking(false);
+                    setPicked([]);
+                    refreshCounters();
+                    await list.reload();
+                  }
+                }}
+              >
+                {tr("Взять себе")}
+              </Button>
+              <Button appearance="subtle" onClick={() => setPicked([])}>
+                {tr("Снять выбор")}
+              </Button>
+            </div>
+          ) : (
+            <Filters>
+              <Search placeholder={tr("Номер или название")} value={search} onChange={setSearch} />
+              <FilterSelect aria-label={tr("Критичность")} prefix={tr("Критичность")} idle={tr("Критичность: любая")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
+                <option value="">{tr("Любая критичность")}</option>
+                {Object.entries(severityLabel).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </FilterSelect>
+              <FilterSelect
+                aria-label={tr("Статус")}
+                prefix={tr("Статус")}
+                idle={tr("Статус: все")}
+                value={status}
+                onChange={(_, data) => {
+                  setStatus(data.value);
+                  // A chosen status may be a closed one: the view must not hide it.
+                  if (data.value) setView('all');
+                }}
+              >
+                <option value="">{tr("Все статусы")}</option>
+                {statuses.map((value) => (
+                  <option key={value} value={value}>
+                    {incidentStatusLabel[value]}
+                  </option>
+                ))}
+              </FilterSelect>
+              <FilterSelect aria-label={tr("Устройство")} prefix={tr("Устройство")} searchable value={device} onChange={(_, data) => setDevice(data.value)}>
+                <option value="">{tr("Все устройства")}</option>
+                {[...(devices.data ?? [])]
+                  .sort((a, b) => String(a.hostname).localeCompare(String(b.hostname)))
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.hostname}
+                    </option>
+                  ))}
+              </FilterSelect>
+            </Filters>
+          )
         }
       >
         <DataTable
           label={tr("Инциденты")}
-          columns={incidentColumns}
+          columns={columns}
           rows={rows}
           rowKey={(row) => row.id}
           onOpen={(row) => setOpen(row.id)}
@@ -533,6 +643,8 @@ export function IncidentsPage() {
           total={list.data?.total}
           offset={offset}
           onOffset={setOffset}
+          initialSort={{ key: 'created', descending: true }}
+          selection={rows.some(takeable) ? { keys: picked, onChange: setPicked, selectable: takeable } : undefined}
           empty={<EmptyState title={counts.all ? tr("В этом виде инцидентов нет") : tr("Инцидентов нет")} hint={counts.all ? tr("Выберите другой вид или измените фильтры.") : tr("Они появятся, когда событие совпадёт с опубликованной политикой.")} />}
         />
       </Panel>

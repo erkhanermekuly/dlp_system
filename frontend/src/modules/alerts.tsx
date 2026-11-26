@@ -126,7 +126,7 @@ function AlertList() {
   const list = useLoader<Row>(() => api('/operations/alerts' + query({ status, kind, severity, offset, limit: PAGE })), [status, kind, severity, offset], 60);
   const columns: Column<Row>[] = [
     { key: 'title', title: tr("Тревога"), render: (a) => <Cell primary={a.title} secondary={alertKindLabel[a.kind] ?? a.kind} /> },
-    { key: 'severity', title: tr("Важность"), render: (a) => <SeverityBadge value={a.severity} />, width: '150px' },
+    { key: 'severity', title: tr("Важность"), render: (a) => <SeverityBadge value={a.severity} />, width: '168px' },
     { key: 'status', title: tr("Состояние"), render: (a) => <StatusBadge value={a.status} labels={alertStatusLabel} tones={alertStatusTone} />, width: '170px' },
     { key: 'since', title: tr("Наблюдается с"), render: (a) => formatDateTime(a.first_seen, true), width: '140px' },
     { key: 'episodes', title: tr("Эпизодов"), render: (a) => a.episodes, width: '100px' },

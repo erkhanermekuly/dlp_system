@@ -138,7 +138,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
         />
       ),
     },
-    { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '150px' },
+    { key: 'severity', title: tr("Критичность"), render: (act) => (act.severity ? <SeverityBadge value={act.severity} /> : '—'), width: '168px' },
     { key: 'by', title: tr("Сформировал"), render: (act) => (act.created_by === 'system' ? tr("система, сразу") : act.created_by), width: '130px' },
     {
       key: 'mail',

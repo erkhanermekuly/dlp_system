@@ -25,7 +25,7 @@ export const navigation: NavGroup[] = [
   {
     title: tr("Расследование"),
     items: [
-      { id: 'incidents', label: tr("Инциденты"), icon: 'e911_emergency', permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
+      { id: 'incidents', label: tr("Инциденты"), icon: 'warning', permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: 'bolt', permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
       { id: 'notifications', label: tr("Уведомления"), icon: 'notifications', permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
       {
@@ -61,11 +61,11 @@ export const navigation: NavGroup[] = [
   {
     title: tr("Защита"),
     items: [
-      { id: 'policies', label: tr("Политики"), icon: 'policy', permission: 'read', description: tr("Правила обнаружения, область их действия и публикация.") },
+      { id: 'policies', label: tr("Политики"), icon: 'shield', permission: 'read', description: tr("Правила обнаружения, область их действия и публикация.") },
       {
         id: 'content',
         label: tr("Эталоны и выгрузки"),
-        icon: 'fingerprint',
+        icon: 'file_copy',
         permission: 'policies',
         description: tr("Эталонные документы и выгрузки студентов и сотрудников для точного сравнения. Хранятся только хеши."),
       },
@@ -81,7 +81,7 @@ export const navigation: NavGroup[] = [
       {
         id: 'discovery',
         label: tr("Данные в покое"),
-        icon: 'folder_open',
+        icon: 'folder',
         permission: 'read',
         description: tr("Поиск защищаемых данных на дисках компьютеров и в общих папках: где лежат, кто владелец, кому открыты."),
       },
@@ -90,7 +90,7 @@ export const navigation: NavGroup[] = [
   {
     title: tr("Мониторинг"),
     items: [
-      { id: 'alerts', label: tr("Оперативные тревоги"), icon: 'warning', permission: 'read', description: tr("Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.") },
+      { id: 'alerts', label: tr("Оперативные тревоги"), icon: 'e911_emergency', permission: 'read', description: tr("Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.") },
       { id: 'coverage', label: tr("Покрытие защиты"), icon: 'radar', permission: 'audit', description: tr("Проверяемый снимок: что назначено и что наблюдается по каждому каналу.") },
       { id: 'reports', label: tr("Отчёты"), icon: 'monitoring', permission: 'reports', description: tr("Показатели за период и выгрузки.") },
     ],

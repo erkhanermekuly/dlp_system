@@ -442,6 +442,9 @@ func incidentTable(c *core.Ctx) (*table, error) {
 	if status := c.Query("status"); status != "" {
 		add("i.status=?", status)
 	}
+	if endpoint := c.Query("endpoint_id"); endpoint != "" {
+		add("i.endpoint_id=?", endpoint)
+	}
 	restricted, restrictedArgs, err := core.RestrictedIncidents(t, "i")
 	if err != nil {
 		return nil, err

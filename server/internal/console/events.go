@@ -131,6 +131,10 @@ func listIncidents(c *core.Ctx) (any, error) {
 		where += " AND i.status=?"
 		args = append(args, status)
 	}
+	if endpoint := c.Query("endpoint_id"); endpoint != "" {
+		where += " AND i.endpoint_id=?"
+		args = append(args, endpoint)
+	}
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("i.title", q, &args) + " OR " + core.Like("i.number", q, &args) + ")"
 	}

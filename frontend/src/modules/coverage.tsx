@@ -81,7 +81,7 @@ export function CoveragePage() {
               pageSize={10}
               columns={[
                 { key: 'title', title: tr("Условие"), render: (f: Row) => f.title },
-                { key: 'severity', title: tr("Важность"), render: (f: Row) => <SeverityBadge value={f.severity} />, width: '150px' },
+                { key: 'severity', title: tr("Важность"), render: (f: Row) => <SeverityBadge value={f.severity} />, width: '168px' },
               ]}
               rows={data.operational_findings}
               rowKey={(row) => row.title + row.kind}

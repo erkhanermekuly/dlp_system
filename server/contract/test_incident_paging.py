@@ -58,6 +58,15 @@ def test_the_views_of_the_incident_list_are_paged_and_counted_by_the_server(clie
         narrow = client.get("/api/v1/incidents", params={"q": marker, "limit": 10, "offset": 510}).json()
         assert narrow["counts"]["all"] == 520 and narrow["counts"]["open"] == 0 and len(narrow["items"]) == 10, narrow["counts"]
 
+        # The filter «Устройство» of the console: the list of one computer holds its incidents only, and so does its export.
+        own = client.get("/api/v1/incidents", params={"q": marker, "endpoint_id": old["endpoint_id"], "limit": 10}).json()
+        assert own["counts"]["all"] == 520 and all(row["endpoint_id"] == old["endpoint_id"] for row in own["items"]), own["counts"]
+        stranger = str(uuid4())
+        other = client.get("/api/v1/incidents", params={"q": marker, "endpoint_id": stranger, "limit": 10}).json()
+        assert other["counts"]["all"] == 0 and other["items"] == [], other["counts"]
+        assert marker in client.get("/api/v1/reports/incidents.csv", params={"endpoint_id": old["endpoint_id"]}).text
+        assert marker not in client.get("/api/v1/reports/incidents.csv", params={"endpoint_id": stranger}).text
+
         # The incident the person takes moves from «without an assignee» to «mine».
         me = client.get("/api/v1/auth/me").json()
         taken = client.post(f"/api/v1/incidents/{old['id']}/actions", json={"status": "assigned", "assignee": me["name"], "comment": "Взято в работу"})

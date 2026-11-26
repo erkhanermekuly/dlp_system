@@ -193,7 +193,7 @@ export function DashboardPage() {
             >
               <DataTable
                 label={tr("Последние инциденты")}
-                columns={incidentColumns}
+                columns={incidentColumns(incidents.reload)}
                 rows={incidents.data?.recent ?? []}
                 rowKey={(row) => row.id}
                 onOpen={(row) => setOpen(row.id)}

@@ -22,8 +22,9 @@ export const incidentStatusLabel: Record<string, string> = {
   closed: tr("Закрыт"),
 };
 export const incidentStatusTone: Record<string, Tone> = {
-  new: 'danger',
-  assigned: 'brand',
+  // The severity beside it carries the alarm; a new incident is marked calmly, as the picture of the console has it.
+  new: 'brand',
+  assigned: 'important',
   investigating: 'informative',
   waiting: 'warning',
   confirmed: 'severe',
@@ -569,6 +570,20 @@ export function formatDateTime(value?: string | number | null, short = false): s
   if (value === undefined || value === null || value === '') return '—';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '—' : (short ? shortDateTime : dateTime).format(date);
+}
+
+const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
+const dayOfYear = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' });
+const fullDay = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/** A moment as two lines of a table: the time, and the day as «Сегодня», «Вчера» or its date. */
+export function formatMoment(value?: string | number | null): { time: string; day: string } {
+  const date = new Date(value ?? '');
+  if (value === undefined || value === null || value === '' || Number.isNaN(date.getTime())) return { time: '—', day: '' };
+  const midnight = (moment: Date) => new Date(moment.getFullYear(), moment.getMonth(), moment.getDate()).getTime();
+  const days = Math.round((midnight(new Date()) - midnight(date)) / 86400000);
+  const day = days === 0 ? tr("Сегодня") : days === 1 ? tr("Вчера") : (date.getFullYear() === new Date().getFullYear() ? dayOfYear : fullDay).format(date);
+  return { time: clock.format(date), day };
 }
 
 export const formatNumber = (value?: number | null) => (value ?? 0).toLocaleString(locale);

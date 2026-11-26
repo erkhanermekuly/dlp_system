@@ -688,7 +688,7 @@ const columns: Column<Row>[] = [
   { key: 'name', title: tr("Политика"), render: (p) => <Cell primary={p.name} secondary={p.description} truncate />, sort: (p) => p.name },
   { key: 'channel', title: tr("Канал"), render: (p) => channelLabel[p.channel], sort: (p) => p.channel, width: '190px' },
   { key: 'scope', title: tr("Область"), render: scope, width: '24%' },
-  { key: 'severity', title: tr("Критичность"), render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '150px' },
+  { key: 'severity', title: tr("Критичность"), render: (p) => <SeverityBadge value={p.severity} />, sort: (p) => severityOrder[p.severity] ?? 9, width: '168px' },
   { key: 'mode', title: tr("Режим"), render: (p) => <ToneBadge tone={p.mode === 'block' ? 'danger' : 'subtle'}>{String(p.mode).toUpperCase()}</ToneBadge>, sort: (p) => p.mode, width: '110px' },
   {
     key: 'status',

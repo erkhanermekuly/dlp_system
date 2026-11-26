@@ -12,6 +12,7 @@ import {
   Filters,
   Json,
   KeyValues,
+  MenuButton,
   Mono,
   Muted,
   Page,
@@ -28,7 +29,6 @@ import {
   type SheetStepper,
   FilterSelect,
   RefreshButton,
-  Button,
   Input,
 } from '../components/ui';
 import { tr } from '../services/i18n';
@@ -48,7 +48,7 @@ const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (e) => formatDateTime(e.occurred_at, true), width: '130px' },
   { key: 'event', title: tr("Событие"), render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details)} /> },
   { key: 'device', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} />, width: '190px' },
-  { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '150px' },
+  { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '168px' },
   { key: 'outcome', title: tr("Результат"), render: (e) => <StatusBadge value={e.outcome} labels={outcomeLabel} tones={outcomeTone} />, width: '230px' },
 ];
 
@@ -139,18 +139,17 @@ export function EventsPage() {
       description={tr("Наблюдаемые действия и результаты проверки политик.")}
       actions={
         <>
-          {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.csv' + query(filter))} icon={<Icon name="download" />}>
-              
-              {tr("Экспорт CSV")}
-            </Button>
-          )}
-          {can('export') && (
-            <Button as="a" href={fileUrl('/reports/events.pdf' + query(filter))} icon={<Icon name="download" />}>
-              {tr("Экспорт PDF")}
-            </Button>
-          )}
           <RefreshButton onClick={list.reload} />
+          {can('export') && (
+            <MenuButton
+              label={tr("Экспорт")}
+              icon={<Icon name="download" />}
+              items={[
+                { key: 'csv', label: tr("Таблица CSV"), href: fileUrl('/reports/events.csv' + query(filter)) },
+                { key: 'pdf', label: tr("Документ PDF"), href: fileUrl('/reports/events.pdf' + query(filter)) },
+              ]}
+            />
+          )}
         </>
       }
     >
