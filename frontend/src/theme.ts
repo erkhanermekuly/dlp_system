@@ -2,14 +2,14 @@ import { theme as antd, type ThemeConfig } from 'antd';
 
 /**
  * Look of the console: a strict, neutral one (decision of the owner of 27.11.2026, after the Material look of
- * 25.11.2026 — «сайдбар и стили не то»: the owner chose a graphite panel, said the colours were wrong and the pages
- * too round and too large). What it is made of:
+ * 25.11.2026 — «сайдбар и стили не то»: the owner said the colours were wrong and the pages too round and too
+ * large). What it is made of:
  *
  * - colour: white cards on a light grey canvas, grey lines, one accent — blue — for what is pressed and what is
  *   chosen; a hue appears only where it says something (a severity, a state, a failure). No tinted canvas and no
  *   pastel tiles. The names of the roles are still those of a Material scheme: the pages and components read them;
- * - the navigation: a panel of graphite, nearly black and without a hue, with words of the usual weight; the open
- *   section is marked by a thin blue bar on the left and a light veil, not by a pill;
+ * - the navigation: a panel of emerald green with white words of the usual weight (the only field of colour in the
+ *   console); the open section is marked by a thin white bar on the left and a light veil, not by a pill;
  * - shape: small corners — 4 for marks, 6 for fields and chips, 8 for buttons and tiles, 10 for cards, 12 for
  *   dialogs; nothing is a pill;
  * - density: controls 36 high, rows of a table 40, the top bar 56, headings in the sizes of an application, not of
@@ -62,10 +62,11 @@ type Scheme = Record<
   | 'markGreen'
   // The canvas the cards of a page lie on: a light neutral grey.
   | 'canvas'
-  // The panel of the navigation: graphite (owner, 27.11.2026, from a list: «чёрный графит»; before it a bright blue —
-  // «детский совсем», a deep blue, a light blue and a dark teal were turned down). The words on it (usual, strong,
-  // quiet), the veil of the open section, the bar that marks it, the colour of the mark of the system and of a
-  // counter, and the sign that the server answers.
+  // The panel of the navigation: a saturated emerald (owner, 27.11.2026: «зеленый сделай панель», and from a list —
+  // the left panel, «изумрудный, насыщенный»; before it a bright blue — «детский совсем», a deep blue, a light blue, a
+  // dark teal and, for an hour, graphite were turned down). The words on it (usual, strong, quiet — all nearly white:
+  // on this green nothing darker reads), the bar that marks the open section, the darker green of the mark of the
+  // system and of a counter, and the sign that the server answers.
   | 'nav'
   | 'onNav'
   | 'onNavStrong'
@@ -113,14 +114,14 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
     canvas: '#f3f4f6',
-    nav: '#16181b',
-    onNav: '#c7cbd1',
+    nav: '#047857',
+    onNav: '#eaf8f2',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#8b919a',
-    navSelected: '#1f6feb',
+    onNavQuiet: '#d5f1e5',
+    navSelected: '#065f46',
     onNavSelected: '#ffffff',
-    navAccent: '#58a6ff',
-    navOk: '#57c97b',
+    navAccent: '#ffffff',
+    navOk: '#b9f6d5',
   },
   dark: {
     primary: '#8ab4f8',
@@ -157,14 +158,14 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markYellow: '#fdd663',
     markGreen: '#81c995',
     canvas: '#111214',
-    nav: '#0b0c0e',
-    onNav: '#c7cbd1',
+    nav: '#064e3b',
+    onNav: '#e2f5ec',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#868c95',
-    navSelected: '#1f6feb',
+    onNavQuiet: '#b5dccb',
+    navSelected: '#047857',
     onNavSelected: '#ffffff',
-    navAccent: '#6ea4ff',
-    navOk: '#6dd58c',
+    navAccent: '#ffffff',
+    navOk: '#86efac',
   },
 };
 
@@ -311,7 +312,7 @@ export function publishVariables(name: string, token: Tokens): void {
     // What lies under the pointer, and what is pressed.
     '--dlp-hover': over(c.onSurface, 6),
     '--dlp-pressed': over(c.onSurface, 10),
-    // The navigation is a panel of graphite; app.css gives the common variables these values inside it.
+    // The navigation is a panel of emerald green; app.css gives the common variables these values inside it.
     '--dlp-sidebar': c.nav,
     '--dlp-sidebar-text': c.onNav,
     '--dlp-nav-strong': c.onNavStrong,
@@ -319,9 +320,9 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-nav-selected': c.navSelected,
     '--dlp-on-nav-selected': c.onNavSelected,
     '--dlp-nav-accent': c.navAccent,
-    '--dlp-nav-current': over(c.onNavStrong, 9),
-    '--dlp-nav-hover': over(c.onNavStrong, 6),
-    '--dlp-nav-line': over(c.onNavStrong, 12),
+    '--dlp-nav-current': over(c.onNavStrong, 16),
+    '--dlp-nav-hover': over(c.onNavStrong, 9),
+    '--dlp-nav-line': over(c.onNavStrong, 20),
     '--dlp-nav-ok': c.navOk,
     '--dlp-glow': over(c.primary, 30),
     '--dlp-radius-xs': corner.extraSmall + 'px',

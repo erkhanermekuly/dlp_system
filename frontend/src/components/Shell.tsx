@@ -1,4 +1,4 @@
-/** Application frame: a graphite panel of the navigation, a white top bar with the search bar and commands, the page on the canvas. */
+/** Application frame: an emerald panel of the navigation, a white top bar with the search bar and commands, the page on the canvas. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { Icon } from './icons';
