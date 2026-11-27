@@ -66,5 +66,9 @@
   сроком `hours` (1–720); отзыв — `POST …/{request_id}/revoke` (право `investigate`).
 - Карантин агентов: `GET /api/v1/quarantine` (`view`: kept, waiting, released, all), решение вернуть файл —
   `POST /api/v1/quarantine/{item_id}/release` с `reason`, отмена до выполнения — `POST …/{item_id}/cancel` (право
-  `devices`).
+  `devices`). У файла, убранного из папки облачного диска, `cloud_provider` называет программу (`onedrive`,
+  `google_drive`, `dropbox`, `yandex_disk`, `mailru_cloud`, `icloud`, `cloud`), `serial` пуст.
+- Папки облачных дисков: место действия файловой политики `location: "cloud"`; события агента `file.cloud_write`
+  (запись в папку) и `file.inspected` несут `cloud_sync: true` и `cloud_provider`, перечень найденных папок —
+  `agent.cloud_folders`; возможность агента — `file.cloud`.
 - Поток в SIEM без опроса — получатели «Пользователи и роли → Внешние системы» (syslog CEF/JSON, веб-хук, Telegram).
