@@ -68,6 +68,13 @@
   `POST /api/v1/quarantine/{item_id}/release` с `reason`, отмена до выполнения — `POST …/{item_id}/cancel` (право
   `devices`). У файла, убранного из папки облачного диска, `cloud_provider` называет программу (`onedrive`,
   `google_drive`, `dropbox`, `yandex_disk`, `mailru_cloud`, `icloud`, `cloud`), `serial` пуст.
+- Журнал учёта событий и инцидентов (шаблон университета): запись инцидента — `GET /api/v1/incidents/{incident_id}/journal`
+  (`number`, `year`, `code`: пусто, `violation`, `incident` или `false_positive` по статусу; `letter`: Л, Н, И), итог
+  рассмотрения — `PUT` туда же с `code` (`violation`, `incident` или пусто) и, для `incident`, `notice_date`
+  (`ГГГГ-ММ-ДД`) и `notice_number` (право `investigate`); журнал за год документом —
+  `GET /api/v1/incident-journal.pdf?year=2026` (право `export`). Реквизиты документов
+  (`/api/v1/settings/incident-documents`) дополнены полями `regulation_number`, `regulation_date`, `journal_index`,
+  `journal_retention`.
 - Папки облачных дисков: место действия файловой политики `location: "cloud"`; события агента `file.cloud_write`
   (запись в папку) и `file.inspected` несут `cloud_sync: true` и `cloud_provider`, перечень найденных папок —
   `agent.cloud_folders`; возможность агента — `file.cloud`.

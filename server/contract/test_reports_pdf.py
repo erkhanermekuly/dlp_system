@@ -185,6 +185,8 @@ def test_an_export_says_when_it_holds_only_the_newest_rows(client):
         assert len(lines) == 1 + 10000 + 1 and lines[-1][0].startswith(f"В выгрузку вошли 10000 самых новых строк из {matching} подходящих")
     finally:
         with Session() as db:
+            # Every incident may have a line in the journal of events and incidents: the lines go first.
+            db.execute(text("DELETE FROM incident_journal WHERE incident_id IN (SELECT id FROM incidents WHERE policy_id = :policy)"), {"policy": policy["id"]})
             db.execute(delete(Incident).where(Incident.policy_id == policy["id"]))
             db.execute(delete(Event).where(Event.endpoint_id == identity["endpoint_id"]))
             db.commit()

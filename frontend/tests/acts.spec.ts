@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { capture, open, signIn, watchErrors } from './helpers';
+import { capture, choose, open, signIn, watchErrors } from './helpers';
 
 const toast = (page: Page, text: string): Locator => page.locator('.ant-notification-notice').filter({ hasText: text });
 
@@ -8,7 +8,9 @@ const toast = (page: Page, text: string): Locator => page.locator('.ant-notifica
  * number, downloaded as PDF and recognised as authentic by its file; a changed file is not. The requisites of every
  * document are set on the tab «Реквизиты документов»; without a mail service the journal says so and leads to
  * «Почтовые сервисы». The journal itself is handed out as an official document — an extract with a registration
- * number — which appears among the issued documents and is recognised by its file too.
+ * number — which appears among the issued documents and is recognised by its file too. Every incident is a line of
+ * the journal of events and incidents: its card tells the number of the line and takes the code of the review, and the
+ * journal of the year is handed out on the form of the university.
  */
 test('acts: an incident gets its official act, the journal lists it and checks a file for authenticity', async ({ page }) => {
   const errors = watchErrors(page);
@@ -25,6 +27,8 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   await expect(page.getByText('Почта, через которую уходят акты, и их получатели задаются в разделе «Почтовые сервисы».')).toBeVisible();
   await page.getByLabel('Специалист по ИБ').fill('Ахметова Д. К.');
   await page.getByLabel('Директор ЦИТ').fill('Сериков А. Б.');
+  await page.getByLabel('Приказ Ректора о Положении о применении DLP-системы: номер').fill('214-ОД');
+  await page.getByLabel('Журнал учёта событий и инцидентов: индекс дела по номенклатуре').fill('05-17');
   await page.locator('section.dlp-panel').filter({ hasText: 'Что печатается в шапке' }).getByRole('button', { name: 'Сохранить' }).click();
   await expect(toast(page, 'Настройки актов сохранены')).toBeVisible();
   await capture(page, 'acts-settings');
@@ -33,6 +37,15 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   await open(page, 'Инциденты');
   await page.locator('tbody tr').first().click();
   const card = page.getByRole('dialog');
+  // The incident is a line of the journal of events and incidents; the officer tells the code of its review, and
+  // with «И» — an incident, the information went out — the notification of the authorised body.
+  await expect(card.getByText(/Запись № \d+ журнала учёта событий и инцидентов за \d{4} год\./)).toBeVisible();
+  await choose(card.getByLabel('Код итога рассмотрения'), 'И — инцидент: информация передана третьим лицам');
+  await card.getByLabel('Уведомление уполномоченного органа: дата').fill('2026-11-27');
+  await card.getByLabel('Исходящий номер уведомления').fill('01-15/342');
+  await card.getByRole('button', { name: 'Записать в журнал' }).click();
+  await expect(toast(page, 'Код итога записан в журнал')).toBeVisible();
+  await capture(page, 'incident-journal-line');
   await card.getByRole('button', { name: 'Акт об инциденте…' }).click();
   const acts = page.getByRole('dialog', { name: 'Акт об инциденте' });
   await acts.getByText('Сразу отправить на почту специалистам ИБ').click();
@@ -80,6 +93,16 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   await verify.getByRole('button', { name: 'Проверить' }).click();
   await expect(verify.getByText('Документ подлинный')).toBeVisible();
   await expect(verify).toContainText('Выписка из журнала регистрации актов № DLP-Ж-');
+
+  await verify.getByRole('button', { name: 'Отмена' }).click();
+
+  // The journal of events and incidents of the year, on the form of the university: a registered document too.
+  await page.getByRole('tab', { name: 'Журнал актов' }).click();
+  const yearly = await page.request.get((await page.getByRole('link', { name: 'Журнал учёта (PDF)' }).getAttribute('href')) ?? '');
+  expect(yearly.headers()['content-type']).toBe('application/pdf');
+  expect((await yearly.body()).subarray(0, 4).toString()).toBe('%PDF');
+  await page.getByRole('tab', { name: 'Выданные документы' }).click();
+  await expect(page.getByRole('table', { name: 'Выданные документы' }).locator('tbody tr').first()).toContainText('Журнал учёта событий и инцидентов DLP-системы за');
 
   expect((await page.request.put('/api/v1/settings/incident-documents', { data: saved })).ok()).toBe(true);
   expect(errors).toEqual([]);

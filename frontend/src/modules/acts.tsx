@@ -2,10 +2,12 @@
 // was mailed): every new incident gets its act, mailed to the information security officer through the mail service
 // connected in «Почтовые сервисы». The journal of issued documents: every report, extract of a journal and list the
 // system handed out as a file, by its registration number. The check of a file against both journals by its SHA-256.
-// And the requisites printed on every document: the organisation, the unit, the place, who signs.
+// And the requisites printed on every document: the organisation, the unit, the place, who signs. The journal of events
+// and incidents on the form of the university is downloaded here by its year; the code of the review of an incident
+// (Л, Н, И) is set in the card of the incident (JournalLine).
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, fileUrl, query, type Row } from '../services/api';
+import { api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
 import { formatBytes, formatDateTime, severityLabel, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
@@ -110,6 +112,9 @@ function Journal({ onSetup }: { onSetup: () => void }) {
   const list = useLoader<Row>(() => api('/incident-documents' + query({ q })), [q], 30);
   const [verifying, setVerifying] = useState(false);
   const [open, setOpen] = useState('');
+  // The journal of events and incidents is kept by the year: this year's, or one of the two before.
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(String(thisYear));
   const rows = (list.data?.items ?? []) as Row[];
   const mail = (list.data?.mail ?? {}) as Row;
   const settings = (list.data?.settings ?? {}) as Row;
@@ -197,6 +202,22 @@ function Journal({ onSetup }: { onSetup: () => void }) {
                 {tr("Журнал (PDF)")}
               </Button>
             )}
+            {can('export') && (
+              <Select value={year} onChange={(_, data) => setYear(data.value)} style={{ width: 120 }} aria-label={tr("Год журнала учёта")}>
+                {[0, 1, 2].map((back) => (
+                  <option key={back} value={String(thisYear - back)}>
+                    {tr("{0} год", thisYear - back)}
+                  </option>
+                ))}
+              </Select>
+            )}
+            {can('export') && (
+              <Tooltip content={tr("Журнал учёта событий и инцидентов DLP-системы за {0} год по форме университета: запись о каждом инциденте, код итога, акт, уведомление", year)} relationship="description">
+                <Button as="a" href={fileUrl('/incident-journal.pdf' + query({ year }))} icon={<Icon name="download" />}>
+                  {tr("Журнал учёта (PDF)")}
+                </Button>
+              </Tooltip>
+            )}
             <Button icon={<Icon name="verified_user" />} onClick={() => setVerifying(true)}>
               {tr("Проверить подлинность")}
             </Button>
@@ -279,7 +300,7 @@ function ActSettings() {
   return (
     <Panel
       title={tr("Реквизиты документов")}
-      description={tr("Что печатается в шапке и в строках подписей каждого документа системы: акта, отчёта, выписки из журнала. Акт рассмотрения события DLP-системы (форма ДЦРИТ-Ф-16) формируется сразу при регистрации инцидента и уходит на почту специалиста ИБ вложением (PDF).")}
+      description={tr("Что печатается в шапке и в строках подписей каждого документа системы: акта, отчёта, выписки из журнала. Акт о выявлении и рассмотрении события DLP-системы формируется сразу при регистрации инцидента и уходит на почту специалиста ИБ вложением (PDF).")}
       actions={
         can('settings') && (
           <Button
@@ -334,9 +355,97 @@ function ActSettings() {
           <Field label={tr("Директор ЦИТ")} hint={tr("Фамилия и инициалы в строке подписи")}>
             <Input value={form.head} maxLength={200} onChange={set('head')} />
           </Field>
+          <Field label={tr("Приказ Ректора о Положении о применении DLP-системы: номер")} hint={tr("Пишется в основании акта; пустое поле в акте заполняют от руки")}>
+            <Input value={form.regulation_number ?? ''} maxLength={50} onChange={set('regulation_number')} />
+          </Field>
+          <Field label={tr("Дата этого приказа")} hint={tr("Как пишется в документах: 12.09.2026 г.")}>
+            <Input value={form.regulation_date ?? ''} maxLength={50} onChange={set('regulation_date')} />
+          </Field>
+          <Field label={tr("Журнал учёта событий и инцидентов: индекс дела по номенклатуре")}>
+            <Input value={form.journal_index ?? ''} maxLength={100} onChange={set('journal_index')} />
+          </Field>
+          <Field label={tr("Срок хранения журнала учёта")} hint={tr("Например: 5 лет")}>
+            <Input value={form.journal_retention ?? ''} maxLength={100} onChange={set('journal_retention')} />
+          </Field>
         </FormGrid>
       </Stack>
     </Panel>
+  );
+}
+
+/**
+ * The line of an incident in the journal of events and incidents: its number within the year and the code of its
+ * review. «Л», a false positive, follows from the state of the incident; «Н» and «И» are told here by the officer, and
+ * with «И» the notification of the authorised body.
+ */
+export function JournalLine({ incidentId, status }: { incidentId: string; status: string }) {
+  const { notify, can } = useApp();
+  const line = useLoader<Row>(() => api('/incidents/' + incidentId + '/journal'), [incidentId, status]);
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState('');
+  useEffect(() => {
+    if (line.data) setCode(line.data.code === 'false_positive' ? '' : String(line.data.code ?? ''));
+  }, [line.data]);
+  const data = line.data?.incident_id === incidentId ? line.data : undefined;
+  if (!data) return <ErrorBar message={line.error} onRetry={line.reload} />;
+  const codeLabel: Record<string, string> = {
+    '': tr("Не рассмотрен"),
+    violation: tr("Н — нарушение без передачи третьим лицам"),
+    incident: tr("И — инцидент: информация передана третьим лицам"),
+  };
+  return (
+    <form
+      className="dlp-form"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const values = formValues(event.currentTarget);
+        setBusy(true);
+        try {
+          const sent = code === 'incident';
+          await api('/incidents/' + incidentId + '/journal', 'PUT', { code, notice_date: sent ? values.notice_date : '', notice_number: sent ? values.notice_number : '' });
+          await line.reload();
+          notify(tr("Код итога записан в журнал"), 'success');
+        } catch (problem) {
+          notify((problem as Error).message, 'error');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Muted>{tr("Запись № {0} журнала учёта событий и инцидентов за {1} год.", data.number, data.year)}</Muted>
+      {data.code === 'false_positive' ? (
+        <Note>{tr("Код итога — «Л», ложное срабатывание: он следует из статуса инцидента. Акт по такому событию не составляется.")}</Note>
+      ) : can('investigate') ? (
+        <>
+          <Field label={tr("Код итога рассмотрения")} hint={tr("Акт составляется по событиям с кодом «Н» или «И».")}>
+            <Select value={code} onChange={(_, chosen) => setCode(chosen.value)}>
+              {Object.entries(codeLabel).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {code === 'incident' && (
+            <>
+              <Field label={tr("Уведомление уполномоченного органа: дата")} hint={tr("Направляется, если переданы персональные данные.")}>
+                <Input type="date" name="notice_date" defaultValue={data.notice_date} />
+              </Field>
+              <Field label={tr("Исходящий номер уведомления")}>
+                <Input name="notice_number" defaultValue={data.notice_number} maxLength={100} />
+              </Field>
+            </>
+          )}
+          <div>
+            <Button type="submit" disabled={busy}>
+              {tr("Записать в журнал")}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Muted>{tr("Код итога рассмотрения: {0}", codeLabel[String(data.code ?? '')] ?? data.code)}</Muted>
+      )}
+    </form>
   );
 }
 

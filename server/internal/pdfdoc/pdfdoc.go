@@ -171,11 +171,15 @@ func (d *Doc) Note(text string) {
 
 // Form is the table of a form: a number, what is asked and the answer in every row, all in the size of the text. A
 // row is never split between pages: one that does not fit starts the next page, under the header again. An answer may
-// have several paragraphs (line breaks); an empty one leaves the cell to be filled in by hand.
+// have several paragraphs (line breaks); an empty one leaves the cell to be filled in by hand. A form whose first
+// header is empty has no column of numbers.
 func (d *Doc) Form(header [3]string, rows [][2]string) {
 	const pad = 1.6
 	line := d.look.bodyLine
 	number := max(11, d.pdf.GetStringWidth("00")+2*pad+3)
+	if header[0] == "" {
+		number = 0
+	}
 	asked := (d.width - number) * 0.52
 	columns := []float64{number, asked, d.width - number - asked}
 	// wrap breaks a text into the lines of a column; the size of the text must be set.
@@ -194,6 +198,9 @@ func (d *Doc) Form(header [3]string, rows [][2]string) {
 		d.pdf.SetFont(d.look.face, "B", d.look.body)
 		x, y := d.pdf.GetX(), d.pdf.GetY()
 		for i, name := range header {
+			if columns[i] == 0 {
+				continue
+			}
 			d.pdf.Rect(x, y, columns[i], line+2*pad, "D")
 			d.pdf.SetXY(x, y+pad)
 			d.pdf.CellFormat(columns[i], line, printable(name), "", 0, "C", false, 0, "")
@@ -222,6 +229,9 @@ func (d *Doc) Form(header [3]string, rows [][2]string) {
 		d.pdf.SetAutoPageBreak(false, d.bottom)
 		x, y := d.pdf.GetX(), d.pdf.GetY()
 		for i, width := range columns {
+			if width == 0 {
+				continue
+			}
 			d.pdf.Rect(x, y, width, height, "D")
 			align := "L"
 			if i == 0 {
@@ -280,6 +290,44 @@ func (d *Doc) Text(text, align string, bold bool) {
 	}
 	d.pdf.SetFont(d.look.face, style, d.look.body)
 	d.pdf.MultiCell(0, d.look.bodyLine, printable(text), "", align, false)
+}
+
+// Sides is a line with a text at each edge: the place on the left, the date on the right.
+func (d *Doc) Sides(left, right string) {
+	d.pdf.SetFont(d.look.face, "", d.look.body)
+	d.pdf.CellFormat(d.width/2, d.look.bodyLine, printable(left), "", 0, "L", false, 0, "")
+	d.pdf.CellFormat(d.width/2, d.look.bodyLine, printable(right), "", 1, "R", false, 0, "")
+}
+
+// Blanks are ruled lines left empty, to be written on by hand.
+func (d *Doc) Blanks(lines int) {
+	height := d.look.bodyLine * 1.3
+	for i := 0; i < lines; i++ {
+		if d.pdf.GetY()+height > d.pageBottom() {
+			d.pdf.AddPage()
+		}
+		d.pdf.CellFormat(d.width, height, "", "B", 1, "L", false, 0, "")
+	}
+	d.pdf.Ln(d.look.bodyLine / 3)
+}
+
+// Check is a line with a box to tick before it. The line stays on one page.
+func (d *Doc) Check(text string) {
+	const gap = 2.5
+	line := d.look.bodyLine
+	side := line * 0.62
+	d.pdf.SetFont(d.look.face, "", d.look.body)
+	lines := d.wrap(printable(text), d.width-side-gap)
+	if d.pdf.GetY()+float64(len(lines))*line > d.pageBottom() {
+		d.pdf.AddPage()
+	}
+	x, y := d.pdf.GetX(), d.pdf.GetY()
+	d.pdf.Rect(x, y+(line-side)/2, side, side, "D")
+	for at, row := range lines {
+		d.pdf.SetXY(x+side+gap, y+float64(at)*line)
+		d.pdf.CellFormat(d.width-side-gap, line, row, "", 0, "L", false, 0, "")
+	}
+	d.pdf.SetXY(x, y+float64(len(lines))*line+line/5)
 }
 
 // Space leaves a part of a line of text empty.

@@ -5,6 +5,8 @@ the counter of the navigation."""
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from sqlalchemy import text
+
 from app.database import Incident, Session
 from test_enterprise import incident
 from test_system import client  # noqa: F401
@@ -80,6 +82,9 @@ def test_the_views_of_the_incident_list_are_paged_and_counted_by_the_server(clie
         assert client.get("/api/v1/incidents", params={"limit": "many"}).status_code == 422
     finally:
         with Session() as session:
+            # Every incident may have a line in the journal of events and incidents: the lines go first.
+            session.execute(text("DELETE FROM incident_journal WHERE incident_id IN (SELECT id FROM incidents WHERE number LIKE :number)"),
+                            {"number": f"PG-{marker}-%"})
             session.query(Incident).filter(Incident.number.like(f"PG-{marker}-%")).delete(synchronize_session=False)
             session.get(Incident, old["id"]).created_at = before
             session.commit()

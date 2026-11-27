@@ -1,11 +1,11 @@
-// Package incidentdoc makes the official act about every incident and mails it to the information security officer at
-// once: «Акт № DLP-А-2026/000001 рассмотрения события DLP-системы» on the form ДЦРИТ-Ф-16 of the university — nineteen
-// lines, of which the system fills those its records answer (who, where, when, by which rule, what was found and what
-// the system did — never the content) and leaves the rest to be written by hand, the export of the events as an
-// appendix, and the lines for the signatures. Every act is registered in the journal of documents with its number
-// within the year and its SHA-256 and kept exactly as issued (encrypted with the key of the evidence), so a printed or
-// mailed copy can be checked against the journal. The mail server can be set in the console when the deployment names
-// none.
+// Package incidentdoc keeps the journal of events and incidents of the DLP system and makes the official act about
+// every incident, both on the forms of the university of 27.11.2026, and mails the act to the information security
+// officer at once: «Акт № DLP-А-2026/000001 о выявлении и рассмотрении события DLP-системы». The system fills what its
+// records answer (who, where, when, by which rule, what was found and what the system did — never the content) and
+// leaves the rest to the commission: its members, what it established, the explanation of the worker, the measures.
+// The export of the events is an appendix. Every act is registered in the journal of documents with its number within
+// the year and its SHA-256 and kept exactly as issued (encrypted with the key of the evidence), so a printed or mailed
+// copy can be checked against the journal. The mail server can be set in the console when the deployment names none.
 package incidentdoc
 
 import (
@@ -117,6 +117,12 @@ func (s *Settings) validate() error {
 	v.That(known, "minimum_severity", "Критичность: low, medium, high или critical")
 	s.Organization, s.Unit, s.City, s.Head = strings.TrimSpace(s.Organization), strings.TrimSpace(s.Unit), strings.TrimSpace(s.City), strings.TrimSpace(s.Head)
 	s.Specialist = strings.TrimSpace(s.Specialist)
+	s.RegulationNumber, s.RegulationDate = strings.TrimSpace(s.RegulationNumber), strings.TrimSpace(s.RegulationDate)
+	s.JournalIndex, s.JournalRetention = strings.TrimSpace(s.JournalIndex), strings.TrimSpace(s.JournalRetention)
+	v.Len("regulation_number", s.RegulationNumber, 0, 50)
+	v.Len("regulation_date", s.RegulationDate, 0, 50)
+	v.Len("journal_index", s.JournalIndex, 0, 100)
+	v.Len("journal_retention", s.JournalRetention, 0, 100)
 	v.Len("organization", s.Organization, 2, 300)
 	v.Len("unit", s.Unit, 0, 300)
 	v.Len("city", s.City, 0, 100)
@@ -139,6 +145,9 @@ func register(app *core.App) {
 	app.Route("POST /api/v1/incident-documents/{document_id}/send", core.Permission("investigate"), resend)
 	app.Route("POST /api/v1/incident-documents/verify", core.Permission("read"), verify)
 	app.Route("POST /api/v1/incidents/{incident_id}/documents", core.Permission("investigate"), issueByOfficer)
+	app.Route("GET /api/v1/incidents/{incident_id}/journal", core.Permission("read"), journalEntry)
+	app.Route("PUT /api/v1/incidents/{incident_id}/journal", core.Permission("investigate"), review)
+	app.Route("GET /api/v1/incident-journal.pdf", core.Permission("export"), journalOfEvents)
 }
 
 // background keeps the settings of this server in step with the database: at the start and every minute (another
@@ -214,26 +223,48 @@ func recipients(settings Settings) []string {
 	return core.MailRecipients()
 }
 
-// opened issues the act of every new incident of the severity asked for, in the background, and mails it. The letter
-// with the act replaces the plain warning about the incident whenever it can be sent.
+// opened writes every new incident into the journal and issues the act of those of the severity asked for, in the
+// background, and mails it. The letter with the act replaces the plain warning about the incident whenever it can be
+// sent.
 func opened(app *core.App, incidents []core.OpenedIncident) map[string]bool {
 	settings := settingsNow()
 	handled := map[string]bool{}
-	if !settings.Enabled {
-		return handled
-	}
 	wanted := []core.OpenedIncident{}
 	mailing := core.MailCanSend() && len(recipients(settings)) > 0
 	for _, incident := range incidents {
-		if severities[incident.Severity] >= severities[settings.Minimum] {
+		if settings.Enabled && severities[incident.Severity] >= severities[settings.Minimum] {
 			wanted = append(wanted, incident)
 			handled[incident.ID] = mailing
 		}
 	}
-	if len(wanted) == 0 {
+	if len(incidents) == 0 {
 		return handled
 	}
 	app.Go(func() {
+		// The line of the journal does not wait for an act: an incident without one is in the journal too. The lines
+		// are written in passes, each a transaction of its own; then the lines of the new incidents get the exact
+		// words of their events (the act of an incident does the same for its line).
+		zone := settings.Zone()
+		for written, err := 1, error(nil); written > 0; {
+			if err = app.DB.InTx(func(t *core.Tx) error {
+				written, err = registerSome(t, zone)
+				return err
+			}); err != nil {
+				slog.Warn("incidents were not written into the journal", "error", fmt.Sprintf("%T", err))
+				break
+			}
+		}
+		for _, incident := range incidents {
+			if _, makesAct := handled[incident.ID]; makesAct {
+				continue
+			}
+			if err := app.DB.InTx(func(t *core.Tx) error {
+				_, _, err := refresh(t, incident.ID, zone)
+				return err
+			}); err != nil {
+				slog.Warn("the line of an incident in the journal was not refreshed", "incident", incident.Number, "error", fmt.Sprintf("%T", err))
+			}
+		}
 		for _, incident := range wanted {
 			var document *Document
 			var data []byte
@@ -282,7 +313,8 @@ func issueByOfficer(c *core.Ctx) (any, error) {
 
 // issue registers and writes an act; the caller's transaction holds the number.
 func issue(t *core.Tx, incidentID, by string, settings Settings, mailed bool) (*Document, []byte, error) {
-	facts, err := gather(t, incidentID)
+	// The act names its line of the journal; the line says what the records say now, as the act does.
+	entry, facts, err := refresh(t, incidentID, settings.Zone())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -307,7 +339,7 @@ func issue(t *core.Tx, incidentID, by string, settings Settings, mailed bool) (*
 		if mailed {
 			notified = recipients(settings)
 		}
-		data, err := render(facts, candidate, settings, now, notified)
+		data, err := render(facts, candidate, settings, entry, now, notified)
 		if err != nil {
 			return nil, nil, err
 		}

@@ -1,5 +1,6 @@
 """The official act about an incident: made at once, registered with its number and SHA-256, mailed to the information
-security officer as a PDF attachment, checked for authenticity by its file; the mail server set in the console."""
+security officer as a PDF attachment, checked for authenticity by its file; the mail server set in the console. The
+journal of events and incidents: a line per incident, the code of its review, the journal as a document."""
 
 import email
 import email.policy
@@ -76,6 +77,7 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
                                                                                      "organization": "Казахский университет технологии и бизнеса",
                                                                                      "unit": "Служба информационной безопасности", "city": "г. Астана",
                                                                                      "head": "Сериков А. Б.", "specialist": "Ахметова Д. К.",
+                                                                                     "regulation_number": "214-ОД", "regulation_date": "12.09.2026 г.",
                                                                                      "utc_offset_hours": 5})
         assert r.status_code == 200, r.text
 
@@ -102,18 +104,23 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
         assert len(files) == 1 and files[0].get_content_type() == "application/pdf" and files[0].get_filename().endswith(".pdf")
         data = files[0].get_content()
         assert data.startswith(b"%PDF")
-        # The form of the university «ДЦРИТ-Ф-16 Акт рассмотрения события DLP-системы»: its head, its nineteen lines
-        # (the first and the last here), what the system wrote into them, the appendices and the signatures.
+        # The form of the university «Акт о выявлении и рассмотрении события DLP-системы»: its head, its parts, what
+        # the system wrote into them (the line of the journal the act stands on among it), the appendices and the
+        # signatures.
         text = " ".join(pdf_text(data).split())
-        for expected in ("Форма ДЦРИТ-Ф-16", "КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "г. Астана", "АКТ № " + document["number"] + " от «",
-                         "рассмотрения события DLP-системы", "№ Сведения Значение", "Номер события по журналу ДЦРИТ-Ж-12",
-                         "Предложения: обучение работника", "Инцидент в DLP-системе: " + incident["number"], "«Носители в " + dept + "»",
-                         "Уровень: средний", "Съёмный носитель", "Подразделение: " + dept,
-                         "Специалист по ИБ: ib.specialist@kaztbu.edu.kz", "Приложения: выгрузка из DLP-системы на 1 л.; объяснение работника на ___ л.",
-                         "Специалист по ИБ", "Ахметова Д. К.", "Директор ЦИТ", "Сериков А. Б.", "Руководитель подразделения",
-                         "С актом ознакомлен(а), экземпляр получил(а):", "Работник", "Приложение 1", "ВЫГРУЗКА ИЗ DLP-СИСТЕМЫ",
-                         "Подключён съёмный носитель", "SHA-256"):
+        line = client.get(f"/api/v1/incidents/{incident['id']}/journal").json()
+        for expected in ("КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "г. Астана", "АКТ № " + document["number"],
+                         "о выявлении и рассмотрении события DLP-системы", "1. Основание",
+                         f"в Журнале учёта событий и инцидентов DLP-системы под № {line['number']} от ", "приказом Ректора № 214-ОД от 12.09.2026 г.",
+                         "2. Состав комиссии", "Роль в комиссии ФИО Должность, подразделение", "Председатель (руководитель подразделения работника)",
+                         "3. Сведения о событии", "Реквизит Значение", "Инцидент " + incident["number"], "«Носители в " + dept + "»",
+                         "Уровень: средний", "Съёмный носитель", "Подразделение: " + dept, "4. Установленные обстоятельства",
+                         "5. Объяснение работника", "6. Принятые и предлагаемые меры", "Мера Исполнитель Дата исполнения",
+                         "Приложения: 1. Выгрузка из DLP-системы на 1 л. 2. Объяснение работника на ___ л.", "Председатель комиссии",
+                         "Ахметова Д. К.", "С актом ознакомлен(а), экземпляр получил(а):", "Работник", "Приложение 1", "ВЫГРУЗКА ИЗ DLP-СИСТЕМЫ",
+                         "Подключён съёмный носитель", "Акт направлен специалисту по ИБ электронной почтой: ib.specialist@kaztbu.edu.kz", "SHA-256"):
             assert expected in text, expected
+        assert "ДЦРИТ" not in text
         # The medium is named by its serial number (a long one is carried over to the next line of its cell).
         assert "серийныйномер" + secret_serial in "".join(text.split())
         # Set in Times New Roman, or in Tinos where the server has none; not in the font of the reports.
@@ -165,10 +172,72 @@ def test_every_incident_gets_its_official_act_mailed_to_the_officer(client):
     assert saved_mail["environment"] is False
 
 
+def test_every_incident_is_a_line_of_the_journal_and_its_review_gives_the_code(client):
+    def incident_of(serial):
+        dept = department()
+        _, headers, _ = make_agent(client, dept)
+        policy = publish(client, channel="usb", condition="any", department=dept, severity="medium", name="Журнал " + dept)
+        send(client, headers, "usb.volume_connected", {"serial": serial + dept, "path": "E:\\"})
+        return next(x for x in client.get("/api/v1/incidents").json() if x["policy_id"] == policy["id"])
+
+    def line_of(incident):
+        r = client.get(f"/api/v1/incidents/{incident['id']}/journal")
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    # A line per incident, numbered within the year in the order the incidents were registered.
+    first, second, third = incident_of("J1-"), incident_of("J2-"), incident_of("J3-")
+    lines = [line_of(first), line_of(second), line_of(third)]
+    assert lines[0]["number"] >= 1 and lines[0]["year"] >= 2026 and lines[0]["code"] == "" and lines[0]["letter"] == ""
+    assert lines[0]["number"] < lines[1]["number"] < lines[2]["number"]
+    assert line_of(first)["number"] == lines[0]["number"], "the number of a line does not change"
+    assert client.get("/api/v1/incidents/no-such-incident/journal").status_code == 404
+
+    # The review: people tell the code; the notification of the authorised body goes with an incident only.
+    address = f"/api/v1/incidents/{first['id']}/journal"
+    for wrong in ({"code": "false"}, {"code": "violation", "notice_date": "2026-11-27"}, {"code": "incident", "notice_date": "27.11.2026"},
+                  {"code": "", "notice_number": "01-15/342"}):
+        assert client.put(address, json=wrong).status_code == 422, wrong
+    r = client.put(address, json={"code": "incident", "notice_date": "2026-11-27", "notice_number": "01-15/342"})
+    assert r.status_code == 200, r.text
+    assert r.json()["letter"] == "И" and r.json()["code"] == "incident" and r.json()["notice_number"] == "01-15/342"
+    assert audited("incident.review_recorded", first["id"]) == 1
+    r = client.put(f"/api/v1/incidents/{second['id']}/journal", json={"code": "violation"})
+    assert r.status_code == 200 and r.json()["letter"] == "Н", r.text
+
+    # A false positive is «Л» by the state of the incident, and takes no other code.
+    r = client.post(f"/api/v1/incidents/{third['id']}/actions", json={"status": "false_positive", "comment": "Учебный носитель кафедры"})
+    assert r.status_code == 200, r.text
+    assert line_of(third)["letter"] == "Л" and line_of(third)["code"] == "false_positive"
+    assert client.put(f"/api/v1/incidents/{third['id']}/journal", json={"code": "incident"}).status_code == 422
+
+    # An act made now stands on the line of the journal and names the code of the review.
+    act = client.post(f"/api/v1/incidents/{third['id']}/documents", json={"send": False})
+    assert act.status_code == 201, act.text
+    data = client.get(f"/api/v1/incident-documents/{act.json()['id']}/file").content
+    text = " ".join(pdf_text(data).split())
+    assert f"под № {lines[2]['number']} от " in text and "код итога рассмотрения по журналу — «Л»" in text, text[:600]
+
+    # The journal of the year as a document on the form of the university: its requisites, its lines, its codes.
+    r = client.get("/api/v1/incident-journal.pdf")
+    assert r.status_code == 200 and r.content.startswith(b"%PDF") and r.headers["content-type"].startswith("application/pdf"), r.text[:200]
+    text = " ".join(pdf_text(r.content).split())
+    for expected in ("КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "ЖУРНАЛ", "учёта событий и инцидентов DLP-системы", "Выписка № DLP-Ж-",
+                     "Реквизит Значение", "Начат", "Окончен", "Ответственный за ведение (ФИО, должность)", "Индекс дела по номенклатуре", "Срок хранения",
+                     "Таблица регистрации", "Коды итога рассмотрения", "Ложное срабатывание", "Инцидент: информация фактически передана третьим лицам",
+                     first["number"], second["number"], third["number"], "27.11.2026", "01-15/342", "не составляется", "не направляется", "Всего записей:"):
+        assert expected in text, expected
+    assert audited("report.exported", "incident-journal.pdf") >= 1
+    found = client.post("/api/v1/incident-documents/verify", files={"file": ("journal.pdf", r.content, "application/pdf")}).json()
+    assert found["found"] is True and found["issued"]["number"].startswith("DLP-Ж-"), found
+    assert client.get("/api/v1/incident-journal.pdf", params={"year": 1999}).status_code == 422
+
+
 def test_settings_of_the_acts_are_checked(client):
     base = client.get("/api/v1/settings/incident-documents").json()
     assert base["enabled"] is True and base["minimum_severity"] == "low" and base["utc_offset_hours"] == 5
-    for wrong in ({"recipients": ["not an address"]}, {"minimum_severity": "urgent"}, {"organization": ""}, {"utc_offset_hours": 20}):
+    for wrong in ({"recipients": ["not an address"]}, {"minimum_severity": "urgent"}, {"organization": ""}, {"utc_offset_hours": 20},
+                  {"regulation_number": "№" * 51}, {"journal_retention": "x" * 101}):
         assert client.put("/api/v1/settings/incident-documents", json=base | wrong).status_code == 422, wrong
     for wrong in ({"host": "mail server!", "from": "dlp@kaztbu.edu.kz"}, {"host": "mail.kaztbu.edu.kz", "from": "nobody"}, {"host": "mail.kaztbu.edu.kz", "from": "dlp@kaztbu.edu.kz", "port": 0}):
         body = {"port": 587, "starttls": True, "recipients": [], "minimum_severity": "high"} | wrong

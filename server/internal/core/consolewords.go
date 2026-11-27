@@ -185,6 +185,7 @@ var consoleAudit = worded(
 	"incident.document_issued", "Сформирован акт об инциденте",
 	"incident.document_sent", "Акт об инциденте поставлен на отправку",
 	"incident.document_verified", "Проверена подлинность акта",
+	"incident.review_recorded", "Код итога рассмотрения записан в журнал учёта",
 	"integration.changed", "Изменён источник событий",
 	"integration.created", "Подключён источник событий",
 	"license.installed", "Установлена лицензия",

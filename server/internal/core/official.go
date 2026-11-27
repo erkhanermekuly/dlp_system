@@ -27,6 +27,13 @@ type Requisites struct {
 	// The names written into the lines for the signatures: the director of the IT centre and the specialist.
 	Head       string `json:"head"`
 	Specialist string `json:"specialist"`
+	// The order of the Rector that approved the regulation on the use of the DLP system, as the act about an incident
+	// names it: its number and its date as they are written («12.09.2026»). Empty ones are left to be written by hand.
+	RegulationNumber string `json:"regulation_number"`
+	RegulationDate   string `json:"regulation_date"`
+	// The journal of events and incidents: its index in the nomenclature of files and how long it is kept.
+	JournalIndex     string `json:"journal_index"`
+	JournalRetention string `json:"journal_retention"`
 }
 
 // RequisitesKey is the setting the requisites are kept in.
@@ -34,7 +41,7 @@ const RequisitesKey = "incident_documents"
 
 // DefaultRequisites are those of the university the system was made for.
 func DefaultRequisites() Requisites {
-	return Requisites{Organization: "Казахский университет технологии и бизнеса", Unit: "Служба информационной безопасности", City: "г. Астана", UTCOffset: 5}
+	return Requisites{Organization: "Казахский университет технологии и бизнеса имени К. Кулажанова", Unit: "Служба информационной безопасности", City: "г. Астана", UTCOffset: 5}
 }
 
 // ReadRequisites are the requisites in force.

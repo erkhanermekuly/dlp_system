@@ -20,7 +20,7 @@ import {
 import { useApp } from '../components/app-context';
 import { PlaceWatchDialog } from '../modules/watch-place';
 import { BreachNotice } from '../modules/breach';
-import { IncidentActs } from '../modules/acts';
+import { IncidentActs, JournalLine } from '../modules/acts';
 import {
   Actions,
   Busy,
@@ -429,6 +429,8 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                   </form>
                 </>
               )}
+              <SectionTitle>{tr("Журнал учёта: итог рассмотрения")}</SectionTitle>
+              <JournalLine incidentId={data.id} status={data.status} />
               {can('evidence') && (
                 <>
                   <SectionTitle>{tr("Защищённые доказательства")}</SectionTitle>

@@ -200,6 +200,12 @@ def test_a_held_letter_is_let_go_through_the_relay_and_passes_the_check_once_sen
     r = client.post("/api/v1/mail/held/" + held["id"] + "/decision", json={"decision": "release", "reason": "Смета согласована с проректором"})
     assert r.status_code == 200 and r.json()["status"] == "released", r.text
     harness.hook("mail-run")
+    # The decision starts a pass of its own, and the pass that took the letter is the one that sends it: the pass
+    # asked for here may find the letter taken and end while the other is still talking to the relay.
+    for _ in range(100):
+        if any(h["id"] == held["id"] and h["delivery"] in ("sent", "passed") for h in client.get("/api/v1/mail/held?status=released").json()):
+            break
+        time.sleep(0.05)
     assert len(relay.letters) == 1, relay.letters
     sent = relay.letters[0]
     assert sent["from"] == "aigerim@kaztbu.edu.kz" and sent["to"] == ["partner@gmail.com", "dean@kaztbu.edu.kz"]

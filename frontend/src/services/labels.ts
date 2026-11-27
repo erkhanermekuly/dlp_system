@@ -489,6 +489,7 @@ export const auditActionLabel: Record<string, string> = {
   'discovery.run_requested': tr("Запрошен внеочередной поиск данных в покое"),
   'discovery.findings_exported': tr("Выгружены находки поиска данных в покое"),
   'incident.document_issued': tr("Сформирован акт об инциденте"),
+  'incident.review_recorded': tr("Код итога рассмотрения записан в журнал учёта"),
   'incident.document_downloaded': tr("Скачан акт об инциденте"),
   'incident.document_sent': tr("Акт об инциденте поставлен на отправку"),
   'incident.document_verified': tr("Проверена подлинность акта"),
