@@ -1,4 +1,4 @@
-/** Application frame after Material Design 3: a navigation drawer on the canvas, a top bar with the search bar and commands, the page as a sheet. */
+/** Application frame: a graphite panel of the navigation, a white top bar with the search bar and commands, the page on the canvas. */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { Icon } from './icons';
@@ -235,7 +235,7 @@ export function Shell({
               }}
             >
               <Button type="text" shape="circle" aria-label={tr("Учётная запись: {0}", me.name)} style={{ padding: 0 }}>
-                <Avatar size={32} style={{ background: 'var(--dlp-primary)', color: 'var(--dlp-on-primary)', fontWeight: 500 }}>
+                <Avatar size={30} style={{ background: 'var(--dlp-primary)', color: 'var(--dlp-on-primary)', fontWeight: 500 }}>
                   {String(me.name ?? '?').slice(0, 1).toUpperCase()}
                 </Avatar>
               </Button>

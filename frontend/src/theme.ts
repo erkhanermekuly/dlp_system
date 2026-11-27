@@ -1,17 +1,20 @@
 import { theme as antd, type ThemeConfig } from 'antd';
 
 /**
- * Look of the console: Google's design system, Material Design 3 (https://m3.material.io), laid over Ant Design
- * (decision of the owner of 25.11.2026: «возьми дизайн систему от Google»). What is taken from it:
+ * Look of the console: a strict, neutral one (decision of the owner of 27.11.2026, after the Material look of
+ * 25.11.2026 — «сайдбар и стили не то»: the owner chose a graphite panel, said the colours were wrong and the pages
+ * too round and too large). What it is made of:
  *
- * - colour: the roles of a Material 3 scheme (primary, secondary container, surface containers, outline…), in
- *   the values Google's own products use, light and dark;
- * - type: the sizes of its type scale, in Poppins with Montserrat for the Cyrillic letters (owner, 26.11.2026);
- * - shape: its corner scale — 4 for fields and menus, 8 for chips, 12 and 16 for cards, 28 for dialogs, a full
- *   round for buttons, the search bar and the open item of the navigation;
- * - surfaces instead of lines: the page is a sheet of «surface» on a canvas of «surface container»;
- * - the navigation is a panel of the primary blue with light words (owner, 26.11.2026: «левый сайдбар сделай
- *   голубым или синим»); the open section is a white pill on it;
+ * - colour: white cards on a light grey canvas, grey lines, one accent — blue — for what is pressed and what is
+ *   chosen; a hue appears only where it says something (a severity, a state, a failure). No tinted canvas and no
+ *   pastel tiles. The names of the roles are still those of a Material scheme: the pages and components read them;
+ * - the navigation: a panel of graphite, nearly black and without a hue, with words of the usual weight; the open
+ *   section is marked by a thin blue bar on the left and a light veil, not by a pill;
+ * - shape: small corners — 4 for marks, 6 for fields and chips, 8 for buttons and tiles, 10 for cards, 12 for
+ *   dialogs; nothing is a pill;
+ * - density: controls 36 high, rows of a table 40, the top bar 56, headings in the sizes of an application, not of
+ *   a poster;
+ * - type: Poppins with Montserrat for the Cyrillic letters (owner, 26.11.2026) — unchanged;
  * - icons: Material Symbols, drawn by the console itself (components/icons.tsx).
  *
  * Colours live here and nowhere else; pages use components and the CSS variables that publishVariables() gives.
@@ -38,35 +41,38 @@ type Scheme = Record<
   | 'surfaceContainer'
   | 'surfaceContainerHigh'
   | 'surfaceContainerHighest'
+  // The colour of quiet words (a caption, a hint): the lightest grey that still reads on white.
   | 'outline'
+  // The edge of what is pressed: a button, a chip.
   | 'outlineVariant'
-  // The line that only divides: the edge of a card, the rows of a table. Lighter than «outline variant», which stays
-  // on what is pressed (a button, a chip); the value is the one of the owner's pictures of 26.11.2026.
+  // The edge of a field one types into: a tone darker, so an empty field is seen on a white card.
+  | 'fieldLine'
+  // The line that only divides: the edge of a card, the rows of a table.
   | 'hairline'
   | 'inverseSurface'
   | 'inverseOnSurface'
-  // Hues of meaning the scheme has no role for: a warning, a severe finding, a note.
+  // Hues of meaning: a warning, a severe finding, a note.
   | 'warning'
   | 'severe'
   | 'note'
-  // The same meanings as marks: a dot, a bar, a part of a chart. Brighter than text may be, in Google's own hues.
+  // The same meanings as marks: a dot, a bar, a part of a chart. Brighter than text may be.
   | 'markRed'
   | 'markOrange'
   | 'markYellow'
   | 'markGreen'
-  // The canvas the sheet of a page lies on: a light blue that goes with the panel of the navigation (owner,
-  // 26.11.2026: «фон тоже измени»). The fills of fields and chips stay the neutral «surface container».
+  // The canvas the cards of a page lie on: a light neutral grey.
   | 'canvas'
-  // The panel of the navigation: a dark teal with light words (owner, 26.11.2026: after a bright blue — «детский
-  // совсем», a deep blue and a light blue — «другой сделай», the owner chose «тёмно-зелёный, бирюзовый» from a list);
-  // the words on it (usual, strong, quiet), the pill of the open section — a lighter tone of the panel — and the
-  // sign that the server answers.
+  // The panel of the navigation: graphite (owner, 27.11.2026, from a list: «чёрный графит»; before it a bright blue —
+  // «детский совсем», a deep blue, a light blue and a dark teal were turned down). The words on it (usual, strong,
+  // quiet), the veil of the open section, the bar that marks it, the colour of the mark of the system and of a
+  // counter, and the sign that the server answers.
   | 'nav'
   | 'onNav'
   | 'onNavStrong'
   | 'onNavQuiet'
   | 'navSelected'
   | 'onNavSelected'
+  | 'navAccent'
   | 'navOk',
   string
 >;
@@ -75,71 +81,74 @@ const schemes: Record<'light' | 'dark', Scheme> = {
   light: {
     primary: '#0b57d0',
     onPrimary: '#ffffff',
-    primaryContainer: '#d3e3fd',
-    onPrimaryContainer: '#041e49',
-    secondaryContainer: '#c2e7ff',
-    onSecondaryContainer: '#001d35',
+    primaryContainer: '#eaf1fc',
+    onPrimaryContainer: '#0a2f6e',
+    secondaryContainer: '#e6eefb',
+    onSecondaryContainer: '#0b3f96',
     tertiary: '#146c2e',
-    tertiaryContainer: '#c4eed0',
-    onTertiaryContainer: '#072711',
+    tertiaryContainer: '#e4f3e8',
+    onTertiaryContainer: '#0b3d1b',
     error: '#b3261e',
     onError: '#ffffff',
-    errorContainer: '#f9dedc',
-    onErrorContainer: '#410e0b',
+    errorContainer: '#fbeae8',
+    onErrorContainer: '#5c1410',
     surface: '#ffffff',
-    onSurface: '#1f1f1f',
-    onSurfaceVariant: '#444746',
-    surfaceContainerLow: '#f8fafd',
-    surfaceContainer: '#f0f4f9',
-    surfaceContainerHigh: '#e9eef6',
-    surfaceContainerHighest: '#dde3ea',
-    outline: '#747775',
-    outlineVariant: '#c4c7c5',
-    hairline: '#dde3ea',
-    inverseSurface: '#303030',
-    inverseOnSurface: '#f2f2f2',
-    warning: '#a56a00',
-    severe: '#c4480c',
-    note: '#7b3fc4',
+    onSurface: '#17191c',
+    onSurfaceVariant: '#4e545c',
+    surfaceContainerLow: '#fafafb',
+    surfaceContainer: '#f3f4f6',
+    surfaceContainerHigh: '#eceef1',
+    surfaceContainerHighest: '#e1e4e8',
+    outline: '#6b717b',
+    outlineVariant: '#d0d4da',
+    fieldLine: '#b3b9c1',
+    hairline: '#e5e7eb',
+    inverseSurface: '#24272b',
+    inverseOnSurface: '#f2f3f5',
+    warning: '#8f5b00',
+    severe: '#b5430c',
+    note: '#6d3fc0',
     markRed: '#d93025',
     markOrange: '#e8710a',
     markYellow: '#f9ab00',
     markGreen: '#1e8e3e',
-    canvas: '#e3ecfb',
-    nav: '#0b3f45',
-    onNav: '#d5eaea',
+    canvas: '#f3f4f6',
+    nav: '#16181b',
+    onNav: '#c7cbd1',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#93bdbf',
-    navSelected: '#1f7c85',
+    onNavQuiet: '#8b919a',
+    navSelected: '#1f6feb',
     onNavSelected: '#ffffff',
-    navOk: '#7ddc9a',
+    navAccent: '#58a6ff',
+    navOk: '#57c97b',
   },
   dark: {
-    primary: '#a8c7fa',
-    onPrimary: '#062e6f',
-    primaryContainer: '#0842a0',
-    onPrimaryContainer: '#d3e3fd',
-    secondaryContainer: '#004a77',
-    onSecondaryContainer: '#c2e7ff',
+    primary: '#8ab4f8',
+    onPrimary: '#0a2a5e',
+    primaryContainer: '#1b2a44',
+    onPrimaryContainer: '#d6e4ff',
+    secondaryContainer: '#1f2b40',
+    onSecondaryContainer: '#cfe0ff',
     tertiary: '#6dd58c',
-    tertiaryContainer: '#0f5223',
+    tertiaryContainer: '#143522',
     onTertiaryContainer: '#c4eed0',
     error: '#f2b8b5',
     onError: '#601410',
-    errorContainer: '#8c1d18',
+    errorContainer: '#4a1f1c',
     onErrorContainer: '#f9dedc',
-    surface: '#131314',
-    onSurface: '#e3e3e3',
-    onSurfaceVariant: '#c4c7c5',
-    surfaceContainerLow: '#1b1b1b',
-    surfaceContainer: '#1e1f20',
-    surfaceContainerHigh: '#282a2c',
-    surfaceContainerHighest: '#333537',
-    outline: '#8e918f',
-    outlineVariant: '#444746',
-    hairline: '#2d2f31',
-    inverseSurface: '#e3e3e3',
-    inverseOnSurface: '#303030',
+    surface: '#1a1c1f',
+    onSurface: '#e6e7e9',
+    onSurfaceVariant: '#b4b9c0',
+    surfaceContainerLow: '#1e2024',
+    surfaceContainer: '#23262a',
+    surfaceContainerHigh: '#2a2d32',
+    surfaceContainerHighest: '#34383e',
+    outline: '#8d939c',
+    outlineVariant: '#3d4148',
+    fieldLine: '#555b64',
+    hairline: '#2c2f34',
+    inverseSurface: '#e6e7e9',
+    inverseOnSurface: '#24272b',
     warning: '#fdd663',
     severe: '#ffa26b',
     note: '#d7aefb',
@@ -147,34 +156,39 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#fcad70',
     markYellow: '#fdd663',
     markGreen: '#81c995',
-    canvas: '#131a27',
-    nav: '#0b2e33',
-    onNav: '#cfe6e6',
+    canvas: '#111214',
+    nav: '#0b0c0e',
+    onNav: '#c7cbd1',
     onNavStrong: '#ffffff',
-    onNavQuiet: '#8fb6b8',
-    navSelected: '#1f7c85',
+    onNavQuiet: '#868c95',
+    navSelected: '#1f6feb',
     onNavSelected: '#ffffff',
+    navAccent: '#6ea4ff',
     navOk: '#6dd58c',
   },
 };
 
 const face = "'Poppins', 'Montserrat', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif";
 
-/** The corner scale of Material 3. */
-const corner = { extraSmall: 4, small: 8, medium: 12, large: 16, extraLarge: 28 };
+/** The corner scale: small, so a card reads as a card and a button as a button, and nothing as a toy. */
+const corner = { extraSmall: 4, small: 6, medium: 8, large: 10, extraLarge: 12 };
 
-/** A colour laid over what is under it: the state layers of Material (8 % under the pointer, 12 % when pressed). */
+/** A colour laid over what is under it: what lies under the pointer, what is pressed, a light tint of a hue. */
 const over = (colour: string, share: number, under = 'transparent') => `color-mix(in srgb, ${colour} ${share}%, ${under})`;
 
 function config(name: 'light' | 'dark'): ThemeConfig {
   const c = schemes[name];
+  const dark = name === 'dark';
+  // What floats over the page (a menu, a dialog, a notice): white with a shadow in the light scheme, a tone lighter
+  // than the cards in the dark one.
+  const raised = dark ? c.surfaceContainerHigh : c.surface;
   return {
-    algorithm: name === 'dark' ? antd.darkAlgorithm : antd.defaultAlgorithm,
+    algorithm: dark ? antd.darkAlgorithm : antd.defaultAlgorithm,
     token: {
-      borderRadius: corner.extraSmall,
+      borderRadius: corner.small,
       fontFamily: face,
       fontSize: 14,
-      controlHeight: 40,
+      controlHeight: 36,
       wireframe: false,
       colorPrimary: c.primary,
       colorLink: c.primary,
@@ -185,8 +199,8 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       colorBgBase: c.surface,
       colorBgLayout: c.canvas,
       colorBgContainer: c.surface,
-      colorBgElevated: c.surfaceContainer,
-      colorBorder: c.outline,
+      colorBgElevated: raised,
+      colorBorder: c.fieldLine,
       colorBorderSecondary: c.hairline,
       colorSplit: c.hairline,
       colorTextBase: c.onSurface,
@@ -194,60 +208,58 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       colorTextSecondary: c.onSurfaceVariant,
       colorTextTertiary: c.outline,
       colorTextLightSolid: c.onPrimary,
-      // What is chosen in a list wears the secondary container, as in a menu of Material.
+      // What is chosen in a list wears a light tint of the accent.
       controlItemBgActive: c.secondaryContainer,
       controlItemBgActiveHover: c.secondaryContainer,
-      controlItemBgHover: over(c.onSurface, 8),
+      controlItemBgHover: over(c.onSurface, 6),
     },
     components: {
-      // Buttons are fully round: filled for the action of the page, outlined beside it with the label in primary.
-      // The outline is «outline variant», as Material draws an outlined button now: the label names the button.
+      // The action of the page is filled with the accent; a button beside it is white with a grey edge and dark words.
       Button: {
-        borderRadius: 20,
-        borderRadiusLG: 24,
-        borderRadiusSM: 16,
+        borderRadius: corner.medium,
+        borderRadiusLG: corner.medium,
+        borderRadiusSM: corner.small,
         fontWeight: 500,
         primaryShadow: 'none',
         defaultShadow: 'none',
         dangerShadow: 'none',
         colorPrimary: c.primary,
-        colorPrimaryHover: over(c.primary, 92, c.onPrimary),
-        colorPrimaryActive: over(c.primary, 88, c.onPrimary),
+        colorPrimaryHover: over(c.primary, 90, c.onPrimary),
+        colorPrimaryActive: over(c.primary, 84, c.onPrimary),
         primaryColor: c.onPrimary,
-        defaultColor: c.primary,
-        defaultBg: 'transparent',
+        defaultColor: c.onSurface,
+        defaultBg: c.surface,
         defaultBorderColor: c.outlineVariant,
-        defaultHoverColor: c.primary,
-        defaultHoverBorderColor: c.outlineVariant,
-        defaultHoverBg: over(c.primary, 8),
-        defaultActiveColor: c.primary,
-        defaultActiveBorderColor: c.outlineVariant,
-        defaultActiveBg: over(c.primary, 12),
+        defaultHoverColor: c.onSurface,
+        defaultHoverBorderColor: c.fieldLine,
+        defaultHoverBg: c.surfaceContainer,
+        defaultActiveColor: c.onSurface,
+        defaultActiveBorderColor: c.fieldLine,
+        defaultActiveBg: c.surfaceContainerHigh,
       },
-      Input: { activeBorderColor: c.primary, hoverBorderColor: c.onSurface, activeShadow: `0 0 0 1px ${c.primary}` },
-      Select: { activeBorderColor: c.primary, hoverBorderColor: c.onSurface, activeOutlineColor: 'transparent', optionSelectedBg: c.secondaryContainer, optionSelectedColor: c.onSecondaryContainer },
-      Checkbox: { borderRadiusSM: 2, colorPrimary: c.primary, colorPrimaryHover: c.primary, colorWhite: c.onPrimary },
+      Input: { activeBorderColor: c.primary, hoverBorderColor: c.outline, activeShadow: `0 0 0 1px ${c.primary}` },
+      Select: { activeBorderColor: c.primary, hoverBorderColor: c.outline, activeOutlineColor: 'transparent', optionSelectedBg: c.secondaryContainer, optionSelectedColor: c.onSecondaryContainer },
+      Checkbox: { borderRadiusSM: 3, colorPrimary: c.primary, colorPrimaryHover: c.primary, colorWhite: c.onPrimary },
       Switch: { colorPrimary: c.primary, colorPrimaryHover: c.primary },
-      Tabs: { inkBarColor: c.primary, itemSelectedColor: c.primary, itemHoverColor: c.onSurface, itemActiveColor: c.primary, itemColor: c.onSurfaceVariant },
-      Modal: { borderRadiusLG: corner.extraLarge, contentBg: c.surfaceContainerHigh, headerBg: c.surfaceContainerHigh, footerBg: c.surfaceContainerHigh, titleFontSize: 22 },
-      Drawer: { colorBgElevated: c.surfaceContainerLow },
-      Dropdown: { borderRadiusLG: corner.extraSmall },
-      Popover: { borderRadiusLG: corner.medium },
-      Tooltip: { colorBgSpotlight: c.inverseSurface, colorTextLightSolid: c.inverseOnSurface },
-      // A message on the page lies on a clean, light tint of its hue and has no frame: its sign and its words say
-      // what it is. (What Ant Design derives from a dark amber is a dull beige.)
+      Tabs: { inkBarColor: c.primary, itemSelectedColor: c.primary, itemHoverColor: c.onSurface, itemActiveColor: c.primary, itemColor: c.onSurfaceVariant, horizontalItemPadding: '10px 0', horizontalItemGutter: 24 },
+      Modal: { borderRadiusLG: corner.extraLarge, contentBg: raised, headerBg: raised, footerBg: raised, titleFontSize: 18 },
+      Drawer: { colorBgElevated: raised },
+      Dropdown: { borderRadiusLG: corner.medium },
+      Popover: { borderRadiusLG: corner.large },
+      Tooltip: { colorBgSpotlight: c.inverseSurface, colorTextLightSolid: c.inverseOnSurface, borderRadius: corner.small },
+      // A message on the page lies on a light tint of its hue and has no frame: its sign and its words say what it is.
       Alert: {
-        borderRadiusLG: corner.large,
+        borderRadiusLG: corner.medium,
         colorInfoBg: over(c.primary, 6, c.surface),
         colorInfoBorder: 'transparent',
-        colorSuccessBg: over(c.markGreen, 10, c.surface),
+        colorSuccessBg: over(c.markGreen, 9, c.surface),
         colorSuccessBorder: 'transparent',
-        colorWarningBg: over(c.markYellow, 14, c.surface),
+        colorWarningBg: over(c.markYellow, 13, c.surface),
         colorWarningBorder: 'transparent',
-        colorErrorBg: over(c.markRed, 8, c.surface),
+        colorErrorBg: over(c.markRed, 7, c.surface),
         colorErrorBorder: 'transparent',
       },
-      Notification: { borderRadiusLG: corner.medium, colorBgElevated: c.surfaceContainerHigh },
+      Notification: { borderRadiusLG: corner.large, colorBgElevated: raised },
       Progress: { defaultColor: c.primary, remainingColor: c.surfaceContainerHighest },
     },
   };
@@ -269,8 +281,8 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-surface-2': c.surfaceContainer,
     '--dlp-surface-3': c.surfaceContainerHigh,
     '--dlp-surface-4': c.surfaceContainerHighest,
-    '--dlp-elevated': c.surfaceContainerHigh,
-    '--dlp-border': c.outline,
+    '--dlp-elevated': dark ? c.surfaceContainerHigh : c.surface,
+    '--dlp-border': c.fieldLine,
     '--dlp-border-soft': c.outlineVariant,
     '--dlp-line': c.hairline,
     '--dlp-text': c.onSurface,
@@ -296,18 +308,20 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-mark-severe': c.markOrange,
     '--dlp-mark-warning': c.markYellow,
     '--dlp-mark-success': c.markGreen,
-    // State layers: what lies under the pointer, and what is pressed.
-    '--dlp-hover': over(c.onSurface, 8),
-    '--dlp-pressed': over(c.onSurface, 12),
-    // The navigation is a blue panel; app.css gives the common variables these values inside it.
+    // What lies under the pointer, and what is pressed.
+    '--dlp-hover': over(c.onSurface, 6),
+    '--dlp-pressed': over(c.onSurface, 10),
+    // The navigation is a panel of graphite; app.css gives the common variables these values inside it.
     '--dlp-sidebar': c.nav,
     '--dlp-sidebar-text': c.onNav,
     '--dlp-nav-strong': c.onNavStrong,
     '--dlp-nav-quiet': c.onNavQuiet,
     '--dlp-nav-selected': c.navSelected,
     '--dlp-on-nav-selected': c.onNavSelected,
-    '--dlp-nav-hover': over(c.onNavStrong, 12),
-    '--dlp-nav-line': over(c.onNavStrong, 20),
+    '--dlp-nav-accent': c.navAccent,
+    '--dlp-nav-current': over(c.onNavStrong, 9),
+    '--dlp-nav-hover': over(c.onNavStrong, 6),
+    '--dlp-nav-line': over(c.onNavStrong, 12),
     '--dlp-nav-ok': c.navOk,
     '--dlp-glow': over(c.primary, 30),
     '--dlp-radius-xs': corner.extraSmall + 'px',
@@ -317,24 +331,24 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-radius-xl': corner.extraLarge + 'px',
     '--dlp-font': token.fontFamily,
     '--dlp-mono': "'Roboto Mono', 'JetBrains Mono', 'Cascadia Mono', 'Consolas', ui-monospace, monospace",
-    '--dlp-shadow': dark ? '0 1px 3px rgba(0, 0, 0, 0.5), 0 4px 8px 3px rgba(0, 0, 0, 0.3)' : '0 1px 2px rgba(0, 0, 0, 0.18), 0 2px 6px 2px rgba(0, 0, 0, 0.1)',
-    // The sign-in page: a panel of the darkest blue of the palette, the same in both schemes, with the mark of the
-    // system in primary and the channels as chips in the two light containers.
-    '--dlp-hero': schemes.light.onPrimaryContainer,
-    '--dlp-on-hero': schemes.light.onPrimary,
-    '--dlp-on-hero-2': schemes.dark.primary,
-    '--dlp-hero-mark': schemes.light.primary,
-    '--dlp-hero-chip': schemes.light.secondaryContainer,
-    '--dlp-hero-chip-2': schemes.light.primaryContainer,
-    '--dlp-on-hero-chip': schemes.light.onPrimaryContainer,
-    '--dlp-hero-line': over(schemes.light.onPrimary, 16),
+    '--dlp-shadow': dark ? '0 1px 2px rgba(0, 0, 0, 0.5), 0 6px 16px rgba(0, 0, 0, 0.35)' : '0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 12px rgba(16, 24, 40, 0.08)',
+    // The sign-in page (built after the owner's picture of 25.11.2026): a panel of a dark blue, the same in both
+    // schemes, with the mark of the system and the channels as chips.
+    '--dlp-hero': '#041e49',
+    '--dlp-on-hero': '#ffffff',
+    '--dlp-on-hero-2': '#a8c7fa',
+    '--dlp-hero-mark': '#0b57d0',
+    '--dlp-hero-chip': '#c2e7ff',
+    '--dlp-hero-chip-2': '#d3e3fd',
+    '--dlp-on-hero-chip': '#041e49',
+    '--dlp-hero-line': over('#ffffff', 16),
   };
   const root = document.documentElement;
   for (const [key, value] of Object.entries(values)) root.style.setProperty(key, value);
   root.dataset.theme = dark ? 'dark' : 'light';
   root.style.colorScheme = root.dataset.theme;
-  // The bar of a phone's browser takes the colour of the canvas.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.canvas);
+  // The bar of a phone's browser takes the colour of the top bar.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', c.surface);
 }
 
 /** Chart colours follow the theme through the CSS variables; severity keeps its fixed hues. */

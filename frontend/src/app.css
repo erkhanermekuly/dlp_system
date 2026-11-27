@@ -1,9 +1,9 @@
 /*
- * Layout and the few custom blocks of the console, after Material Design 3: a canvas of «surface container» with the
- * navigation drawer and the top bar on it, the page as a sheet of «surface» with round upper corners, cards, chips and
- * a search bar in the shapes of its corner scale, text in the sizes of its type scale. Components come from Ant
- * Design; colours come from the CSS variables published by theme.ts (--dlp-*). No colour literals here except the QR
- * code and the dark ground of the player.
+ * Layout and the few custom blocks of the console. The look is strict and neutral (owner, 27.11.2026): a graphite
+ * panel of the navigation, a white top bar, white cards with a grey edge on a light grey canvas, small corners,
+ * rows and controls close to one another, and colour only where it says something. Components come from Ant Design;
+ * colours come from the CSS variables published by theme.ts (--dlp-*). No colour literals here except the QR code
+ * and the dark ground of the player.
  */
 /* The face of the console (owner, 26.11.2026): Poppins for Latin, figures and signs; Poppins has no Cyrillic, so the
    Russian and Kazakh letters are Montserrat, the geometric face nearest to it. Both are served by the console itself
@@ -125,20 +125,20 @@ body {
 .dlp-side {
   display: flex;
   flex-direction: column;
-  width: 256px;
+  width: 240px;
   min-height: 0;
   background: var(--dlp-sidebar);
   color: var(--dlp-sidebar-text);
   transition: width 0.2s cubic-bezier(0.2, 0, 0, 1);
-  /* The navigation is a panel of its own colour (a dark teal). Inside it the common variables take the values of
-     the panel, so every rule of the navigation below reads them as it stands: a title is quiet, the open section is a
-     pill of a lighter tone of the panel, a line and the thumb of the scroll bar are a veil of the colour of the words,
-     the mark of the system is a tile of the colour of the pill with a white shield. */
+  /* The navigation is a panel of graphite. Inside it the common variables take the values of the panel, so every rule
+     of the navigation below reads them as it stands: a title is quiet, the open section lies under a light veil, a
+     line and the thumb of the scroll bar are a veil of the colour of the words, the mark of the system and a counter
+     are the blue of the panel. */
   --dlp-text: var(--dlp-nav-strong);
   --dlp-text-2: var(--dlp-nav-quiet);
   --dlp-text-3: var(--dlp-nav-quiet);
   --dlp-hover: var(--dlp-nav-hover);
-  --dlp-selected: var(--dlp-nav-selected);
+  --dlp-selected: var(--dlp-nav-current);
   --dlp-on-selected: var(--dlp-on-nav-selected);
   --dlp-line: var(--dlp-nav-line);
   --dlp-border-soft: var(--dlp-nav-line);
@@ -148,18 +148,18 @@ body {
 }
 
 .dlp-side.is-rail {
-  width: 72px;
+  width: 60px;
 }
 
 .dlp-brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  height: 72px;
-  padding: 0 20px;
+  gap: 10px;
+  height: 56px;
+  padding: 0 16px;
   flex-shrink: 0;
   color: var(--dlp-text);
-  font: 500 20px/28px var(--dlp-font);
+  font: 600 15px/20px var(--dlp-font);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -168,16 +168,16 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-  border-radius: var(--dlp-radius-md);
+  border-radius: var(--dlp-radius);
   background: var(--dlp-primary);
   color: var(--dlp-on-primary);
 }
 
 .dlp-brand-mark .dlp-icon {
-  font-size: 22px;
+  font-size: 18px;
 }
 
 .dlp-brand small {
@@ -196,7 +196,7 @@ body {
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
-  padding: 4px 0 12px 12px;
+  padding: 0 0 12px 8px;
 }
 
 .dlp-nav:hover {
@@ -206,7 +206,7 @@ body {
 .dlp-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .dlp-nav-title {
@@ -214,13 +214,13 @@ body {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  margin-top: 12px;
-  padding: 8px 16px 6px;
+  margin-top: 14px;
+  padding: 6px 8px 4px 12px;
   border: 0;
   background: none;
   color: var(--dlp-text-2);
-  font: 500 12px/16px var(--dlp-font);
-  letter-spacing: 0.8px;
+  font: 600 11px/16px var(--dlp-font);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
 }
@@ -229,8 +229,12 @@ body {
   color: var(--dlp-text);
 }
 
+.dlp-nav-title .dlp-icon {
+  font-size: 16px;
+}
+
 .dlp-nav-divider {
-  margin: 8px 16px;
+  margin: 6px 12px 6px 4px;
   border-top: 1px solid var(--dlp-line);
 }
 
@@ -238,16 +242,15 @@ body {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 42px;
-  padding: 0 16px;
+  min-height: 34px;
+  padding: 0 8px 0 12px;
   border: 0;
-  border-radius: 21px;
+  border-radius: var(--dlp-radius);
   background: none;
   color: var(--dlp-sidebar-text);
-  font: 500 14px/20px var(--dlp-font);
-  letter-spacing: 0.1px;
+  font: 400 14px/20px var(--dlp-font);
   text-align: left;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
@@ -261,10 +264,18 @@ body {
 .dlp-nav-item.is-current {
   background: var(--dlp-selected);
   color: var(--dlp-on-selected);
+  font-weight: 500;
 }
 
 .dlp-nav-item.is-current::before {
-  content: none;
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--dlp-nav-accent);
 }
 
 .dlp-nav-item.is-current .dlp-nav-icon {
@@ -300,7 +311,7 @@ body {
 .dlp-nav-icon {
   display: flex;
   flex-shrink: 0;
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .dlp-nav-label {
@@ -311,46 +322,43 @@ body {
 }
 
 .dlp-nav-count {
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  color: inherit;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  color: var(--dlp-text-2);
   font: 500 12px/18px var(--dlp-font);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-nav-count.is-strong {
-  min-width: 24px;
-  border-radius: 12px;
+  min-width: 22px;
   background: var(--dlp-primary);
   color: var(--dlp-on-primary);
-  line-height: 24px;
+  font-weight: 600;
 }
 
-/* On the pill of the open section the counter is the colour of the panel. */
-.dlp-nav-item.is-current .dlp-nav-count.is-strong {
-  background: var(--dlp-sidebar);
-  color: var(--dlp-nav-strong);
+.dlp-nav-item.is-current .dlp-nav-count {
+  color: inherit;
 }
 
 .dlp-nav-dot {
   position: absolute;
-  top: 8px;
-  left: 28px;
-  width: 8px;
-  height: 8px;
+  top: 6px;
+  left: 32px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--dlp-danger);
+  background: var(--dlp-mark-danger);
   box-shadow: 0 0 0 2px var(--dlp-sidebar);
 }
 
 .dlp-side-foot {
-  margin: 0 12px;
-  padding: 12px 16px 16px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--dlp-line);
   color: var(--dlp-text-2);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
 .dlp-side-foot > div:first-child {
@@ -360,34 +368,35 @@ body {
 
 .dlp-live {
   display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   margin-right: 8px;
   border-radius: 50%;
   background: var(--dlp-success);
-  box-shadow: 0 0 8px var(--dlp-success);
+  vertical-align: 1px;
 }
 
 .dlp-body {
   display: grid;
-  grid-template-rows: 72px minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 }
 
 .dlp-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 560px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 480px) minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   padding: 0 16px 0 8px;
-  background: var(--dlp-bg);
+  border-bottom: 1px solid var(--dlp-line);
+  background: var(--dlp-surface);
 }
 
 .dlp-top-side {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -398,36 +407,41 @@ body {
 .dlp-crumb {
   overflow: hidden;
   color: var(--dlp-text-2);
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 14px;
+  line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .dlp-crumb b {
   color: var(--dlp-text);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .dlp-search-button {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  height: 46px;
-  padding: 0 12px 0 16px;
-  border: 0;
-  border-radius: 23px;
-  background: transparent;
+  height: 34px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-2);
   color: var(--dlp-text-2);
-  font: 400 16px var(--dlp-font);
+  font: 400 14px var(--dlp-font);
   cursor: pointer;
-  transition: background 0.15s, box-shadow 0.15s;
+  transition: background 0.15s, border-color 0.15s;
 }
 
 .dlp-search-button:hover {
+  border-color: var(--dlp-border-soft);
   background: var(--dlp-surface-3);
   color: var(--dlp-text);
+}
+
+.dlp-search-button > .dlp-icon {
+  font-size: 18px;
 }
 
 .dlp-search-button > span:not(.dlp-icon) {
@@ -439,28 +453,26 @@ body {
 }
 
 .dlp-kbd {
-  padding: 1px 8px;
+  padding: 0 6px;
   border: 1px solid var(--dlp-border-soft);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface-low);
+  border-radius: 5px;
+  background: var(--dlp-surface);
   color: var(--dlp-text-2);
   font: 500 11px/18px var(--dlp-mono);
   white-space: nowrap;
 }
 
-/* The sheet stands free of the blue panel: the canvas shows on every side of it. */
+/* The page is the canvas itself: its cards and panels lie on it. */
 .dlp-main {
   min-width: 0;
-  margin: 0 16px 16px;
   overflow-y: auto;
-  border-radius: var(--dlp-radius-xl);
-  background: var(--dlp-surface);
+  background: var(--dlp-bg);
 }
 
 .dlp-content {
   max-width: 1640px;
   margin: 0 auto;
-  padding: 28px 32px 32px;
+  padding: 20px 24px 28px;
 }
 
 .dlp-only-narrow,
@@ -472,7 +484,7 @@ body {
 .dlp-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -486,14 +498,15 @@ body {
 
 .dlp-page-head h1 {
   margin: 0;
-  font: 400 32px/40px var(--dlp-font);
+  font: 600 22px/30px var(--dlp-font);
+  letter-spacing: -0.01em;
 }
 
 .dlp-page-head p {
-  margin: 6px 0 0;
+  margin: 2px 0 0;
   color: var(--dlp-text-2);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .dlp-actions {
@@ -507,7 +520,7 @@ body {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface);
 }
 
@@ -517,8 +530,8 @@ body {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 12px;
-  min-height: 64px;
-  padding: 12px 20px;
+  min-height: 52px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--dlp-line);
 }
 
@@ -530,8 +543,7 @@ body {
 
 .dlp-panel-title h2 {
   margin: 0;
-  font: 500 16px/24px var(--dlp-font);
-  letter-spacing: 0.15px;
+  font: 600 15px/22px var(--dlp-font);
 }
 
 .dlp-panel-title small {
@@ -542,8 +554,8 @@ body {
 
 .dlp-count {
   margin-left: 8px;
-  padding: 1px 8px;
-  border-radius: 10px;
+  padding: 1px 7px;
+  border-radius: var(--dlp-radius);
   background: var(--dlp-surface-3);
   color: var(--dlp-text-2);
   font: 500 12px/18px var(--dlp-font);
@@ -552,7 +564,7 @@ body {
 
 .dlp-panel-body {
   min-width: 0;
-  padding: 16px 20px;
+  padding: 14px 16px;
 }
 
 .dlp-panel-body.is-flush {
@@ -578,9 +590,8 @@ body {
 }
 
 .dlp-section-title {
-  margin: 12px 0 0;
-  font: 500 16px/24px var(--dlp-font);
-  letter-spacing: 0.15px;
+  margin: 8px 0 0;
+  font: 600 15px/22px var(--dlp-font);
 }
 
 .dlp-empty {
@@ -588,7 +599,7 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 36px 16px;
+  padding: 28px 16px;
   color: var(--dlp-text-3);
   text-align: center;
 }
@@ -597,13 +608,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
-  margin-bottom: 8px;
-  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface-2);
   color: var(--dlp-text-2);
-  font-size: 24px;
+  font-size: 22px;
 }
 
 .dlp-empty b {
@@ -630,20 +641,19 @@ body {
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 48px;
-  padding: 0 16px;
+  height: 38px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--dlp-line);
-  background: var(--dlp-surface-2);
+  background: var(--dlp-surface-low);
   color: var(--dlp-text-2);
-  font: 500 14px/20px var(--dlp-font);
-  letter-spacing: 0.1px;
+  font: 500 13px/18px var(--dlp-font);
   text-align: left;
   white-space: nowrap;
 }
 
 .dlp-table th:first-child,
 .dlp-table td:first-child {
-  padding-left: 24px;
+  padding-left: 16px;
 }
 
 .dlp-table th button {
@@ -666,7 +676,7 @@ body {
 }
 
 .dlp-table td {
-  padding: 14px 16px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--dlp-line);
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -681,7 +691,7 @@ body {
 }
 
 .dlp-table tbody tr.is-clickable:hover td {
-  background: var(--dlp-surface-2);
+  background: var(--dlp-surface-low);
 }
 
 .dlp-table tbody tr.is-active td {
@@ -705,13 +715,13 @@ body {
 }
 
 .dlp-table .dlp-go-cell {
-  padding: 0 16px 0 0;
-  color: var(--dlp-text-2);
+  padding: 0 12px 0 0;
+  color: var(--dlp-text-3);
   text-align: right;
 }
 
 .dlp-table .dlp-go-cell .dlp-icon {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .dlp-table tbody tr:focus-visible {
@@ -724,11 +734,11 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  min-height: 56px;
-  padding: 8px 16px 8px 24px;
+  min-height: 46px;
+  padding: 6px 12px 6px 16px;
   border-top: 1px solid var(--dlp-line);
   color: var(--dlp-text-2);
-  font-size: 14px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -754,7 +764,7 @@ body {
   display: block;
   color: var(--dlp-text-3);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 17px;
 }
 
 .dlp-cell small.is-truncated {
@@ -768,12 +778,12 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px 0 8px;
+  height: 24px;
+  padding: 0 8px 0 7px;
   border-radius: var(--dlp-radius);
-  background: color-mix(in srgb, var(--tone) 15%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--tone) 50%, var(--dlp-text));
-  font-size: 14px;
+  background: color-mix(in srgb, var(--tone) 12%, var(--dlp-surface));
+  color: color-mix(in srgb, var(--tone) 55%, var(--dlp-text));
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -815,26 +825,25 @@ body {
 .dlp-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 16px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
   border: 1px solid var(--dlp-border-soft);
   border-radius: var(--dlp-radius);
-  background: none;
+  background: var(--dlp-surface);
   color: var(--dlp-text-2);
-  font: 500 14px var(--dlp-font);
-  letter-spacing: 0.1px;
+  font: 500 13px var(--dlp-font);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .dlp-chip:hover {
-  background: var(--dlp-hover);
+  background: var(--dlp-surface-2);
   color: var(--dlp-text);
 }
 
 .dlp-chip.is-on {
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--dlp-primary) 35%, transparent);
   background: var(--dlp-selected);
   color: var(--dlp-on-selected);
 }
@@ -854,11 +863,11 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
 }
 
 .dlp-search {
-  width: 300px;
+  width: 280px;
   max-width: 100%;
   flex-shrink: 0;
 }
@@ -871,19 +880,19 @@ body {
 
 .dlp-views {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
 }
 
 .dlp-view {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
-  padding: 14px 24px 16px;
+  padding: 12px 16px 13px;
   border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface);
   color: var(--dlp-text);
   text-align: left;
@@ -892,33 +901,31 @@ body {
 }
 
 .dlp-view:hover {
-  background: var(--dlp-surface-low);
+  border-color: var(--dlp-border-soft);
 }
 
 .dlp-view.is-on {
-  border-color: transparent;
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-on-primary-soft);
+  border-color: var(--dlp-primary);
+  box-shadow: inset 0 0 0 1px var(--dlp-primary);
 }
 
 .dlp-view b {
-  font: 400 40px/48px var(--dlp-font);
+  font: 600 26px/34px var(--dlp-font);
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-view span {
-  font: 500 16px/24px var(--dlp-font);
+  font: 500 14px/20px var(--dlp-font);
 }
 
 .dlp-view small {
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
-.dlp-view.is-on small {
-  color: inherit;
-  opacity: 0.85;
+.dlp-view.is-on span {
+  color: var(--dlp-primary);
 }
 
 .dlp-view:focus-visible {
@@ -931,28 +938,28 @@ body {
    chosen view of a list is. The tile carries letters or a picture of the console, never the logo of another company. */
 .dlp-services {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
 }
 
 .dlp-service {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
-  padding: 20px 22px 18px;
+  padding: 14px 16px;
   border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface);
   color: var(--dlp-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .dlp-service:hover {
-  background: var(--dlp-surface-low);
+  border-color: var(--dlp-border-soft);
   box-shadow: var(--dlp-shadow);
 }
 
@@ -962,22 +969,21 @@ body {
 }
 
 .dlp-service.is-on {
-  border-color: transparent;
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-on-primary-soft);
+  border-color: var(--dlp-primary);
+  box-shadow: inset 0 0 0 1px var(--dlp-primary);
 }
 
 .dlp-service-head,
 .dlp-service-now {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
 .dlp-service-head b {
   min-width: 0;
-  font: 600 16px/22px var(--dlp-font);
+  font: 600 15px/22px var(--dlp-font);
 }
 
 .dlp-service-mark {
@@ -985,16 +991,16 @@ body {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--dlp-radius-md);
   background: var(--dlp-surface-3);
   color: var(--dlp-text-2);
-  font: 600 16px/1 var(--dlp-font);
+  font: 600 14px/1 var(--dlp-font);
 }
 
 .dlp-service-mark .dlp-icon {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .dlp-service.is-on .dlp-service-mark,
@@ -1003,20 +1009,11 @@ body {
   color: var(--dlp-primary);
 }
 
-.dlp-service.is-on .dlp-service-mark {
-  background: var(--dlp-surface);
-}
-
 .dlp-service small {
   flex: 1;
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 21px;
-}
-
-.dlp-service.is-on small {
-  color: inherit;
-  opacity: 0.85;
+  font-size: 13px;
+  line-height: 19px;
 }
 
 .dlp-service-foot {
@@ -1035,10 +1032,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dlp-service.is-on .dlp-service-foot {
-  color: inherit;
 }
 
 .dlp-service-go {
@@ -1064,7 +1057,7 @@ body {
 }
 
 .dlp-service-now b {
-  font: 600 18px/26px var(--dlp-font);
+  font: 600 16px/24px var(--dlp-font);
 }
 
 .dlp-service-now .dlp-muted {
@@ -1126,19 +1119,18 @@ body {
 .dlp-filters > .ant-input[type='date'] {
   width: auto;
   height: 32px;
-  padding-inline: 12px;
-  border-color: var(--dlp-border);
-  border-radius: var(--dlp-radius);
-  font-weight: 500;
+  padding-inline: 10px;
+  border-color: var(--dlp-border-soft);
+  border-radius: var(--dlp-radius-md);
 }
 
 /* In a narrow column the mark of a state wraps between its words rather than reach into the next column. */
 .dlp-table td .dlp-tone {
   max-width: 100%;
   height: auto;
-  min-height: 28px;
-  padding-block: 4px;
-  line-height: 20px;
+  min-height: 24px;
+  padding-block: 3px;
+  line-height: 18px;
   overflow-wrap: normal;
   white-space: normal;
 }
@@ -1235,11 +1227,11 @@ body {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
-  padding: 20px 22px 22px;
+  padding: 14px 16px 15px;
   border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface);
   color: var(--dlp-text);
   font: inherit;
@@ -1249,11 +1241,11 @@ body {
 
 .dlp-stat.is-link {
   cursor: pointer;
-  transition: background 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .dlp-stat.is-link:hover {
-  background: var(--dlp-surface-low);
+  border-color: var(--dlp-border-soft);
   box-shadow: var(--dlp-shadow);
 }
 
@@ -1263,11 +1255,12 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 44px;
+  min-height: 32px;
 }
 
 .dlp-stat-title {
-  font: 500 15px/22px var(--dlp-font);
+  color: var(--dlp-text-2);
+  font: 500 13px/18px var(--dlp-font);
 }
 
 .dlp-stat-icon {
@@ -1275,35 +1268,35 @@ body {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--dlp-radius-md);
-  background: var(--dlp-surface-3);
+  background: var(--dlp-surface-2);
   color: var(--dlp-text-2);
 }
 
 .dlp-stat-icon .dlp-icon {
-  font-size: 22px;
+  font-size: 18px;
 }
 
 .dlp-stat-icon.is-danger {
-  background: color-mix(in srgb, var(--dlp-mark-danger) 18%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-danger) 60%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-danger) 10%, var(--dlp-surface));
+  color: var(--dlp-danger);
 }
 
 .dlp-stat-icon.is-severe {
-  background: color-mix(in srgb, var(--dlp-mark-severe) 22%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-severe) 60%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-severe) 12%, var(--dlp-surface));
+  color: var(--dlp-severe);
 }
 
 .dlp-stat-icon.is-brand {
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary);
+  background: var(--dlp-surface-2);
+  color: var(--dlp-text-2);
 }
 
 .dlp-stat-value {
-  font: 600 44px/52px var(--dlp-font);
-  letter-spacing: -0.5px;
+  font: 600 28px/36px var(--dlp-font);
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1311,24 +1304,24 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 16px;
+  gap: 2px 14px;
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 /* A point with its words stays one piece when the line wraps. */
 .dlp-stat-hint > span {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   white-space: nowrap;
 }
 
 /* The point before a number of a line: green for what works, grey for what is silent. */
 .dlp-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--dlp-text-3);
@@ -1342,18 +1335,18 @@ body {
 .dlp-minibars {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 40px;
+  gap: 3px;
+  height: 30px;
 }
 
 .dlp-minibars i {
-  width: 6px;
-  border-radius: 2px;
+  width: 5px;
+  border-radius: 1px;
   background: var(--dlp-primary);
 }
 
 .dlp-minibars i.is-empty {
-  height: 3px;
+  height: 2px;
   background: var(--dlp-border-soft);
 }
 
@@ -1361,19 +1354,20 @@ body {
 .dlp-segmented {
   display: inline-flex;
   gap: 2px;
-  padding: 4px;
-  border-radius: 24px;
-  background: var(--dlp-surface-2);
+  padding: 3px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-3);
 }
 
 .dlp-segmented button {
-  height: 36px;
-  padding: 0 16px;
+  height: 28px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 18px;
+  border-radius: 5px;
   background: none;
   color: var(--dlp-text-2);
-  font: 500 14px var(--dlp-font);
+  font: 500 13px var(--dlp-font);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1385,7 +1379,7 @@ body {
 .dlp-segmented button.is-on {
   background: var(--dlp-surface);
   color: var(--dlp-text);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 14%);
 }
 
 .dlp-segmented button:focus-visible {
@@ -1397,26 +1391,27 @@ body {
 .dlp-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .dlp-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   align-items: start;
-  gap: 14px 16px;
+  gap: 12px 16px;
 }
 
 .dlp-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
 }
 
 .dlp-field > label {
   color: var(--dlp-text-2);
   font-size: 13px;
+  font-weight: 500;
   line-height: 18px;
 }
 
@@ -1505,11 +1500,11 @@ body {
 .dlp-palette-field {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--dlp-line);
   color: var(--dlp-text-3);
-  font-size: 16px;
+  font-size: 15px;
 }
 
 .dlp-palette-field input {
@@ -1519,7 +1514,7 @@ body {
   outline: 0;
   background: none;
   color: var(--dlp-text);
-  font: 400 16px/24px var(--dlp-font);
+  font: 400 15px/22px var(--dlp-font);
 }
 
 .dlp-palette-list {
@@ -1538,20 +1533,20 @@ body {
 .dlp-palette-option {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 40px;
+  gap: 10px;
+  min-height: 36px;
   padding: 4px 10px;
-  border-radius: 8px;
+  border-radius: var(--dlp-radius);
   cursor: pointer;
 }
 
 .dlp-palette-option.is-active {
-  background: var(--dlp-primary-soft);
+  background: var(--dlp-surface-3);
 }
 
 .dlp-palette-option > .dlp-icon {
   color: var(--dlp-text-3);
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .dlp-palette-option div {
@@ -1588,14 +1583,14 @@ body {
 
 .dlp-bell-count {
   position: absolute;
-  top: -2px;
-  right: -4px;
-  min-width: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
+  top: -1px;
+  right: -3px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
   background: var(--dlp-danger);
   color: var(--dlp-on-danger);
-  font: 600 11px/18px var(--dlp-font);
+  font: 600 10px/16px var(--dlp-font);
   text-align: center;
   pointer-events: none;
 }
@@ -1708,19 +1703,19 @@ body {
 .dlp-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 16px;
+  gap: 12px;
 }
 
 .dlp-grid-two {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: 12px;
 }
 
 .dlp-grid-halves {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 12px;
 }
 
 .dlp-rows {
@@ -1767,7 +1762,7 @@ body {
   display: flex;
   flex-direction: column;
   padding: 6px 10px;
-  border: 1px solid var(--dlp-border);
+  border: 1px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   background: var(--dlp-elevated);
   box-shadow: var(--dlp-shadow);
@@ -1829,22 +1824,12 @@ body {
 .dlp-ov-card {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
   min-width: 0;
-  padding: 24px 28px 28px;
+  padding: 16px 18px 18px;
   border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-surface);
-}
-
-.dlp-ov-card.is-filled {
-  padding-inline: 20px;
-  border-color: transparent;
-  background: var(--dlp-surface-2);
-}
-
-.dlp-ov-card.is-filled > .dlp-ov-head {
-  padding-inline: 8px;
 }
 
 .dlp-ov-head {
@@ -1861,29 +1846,29 @@ body {
 
 .dlp-ov-head h2 {
   margin: 0;
-  font: 600 20px/28px var(--dlp-font);
+  font: 600 16px/24px var(--dlp-font);
 }
 
 .dlp-ov-head small {
   display: block;
-  margin-top: 2px;
+  margin-top: 1px;
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .dlp-ov-note {
   min-width: 0;
-  padding-top: 4px;
+  padding-top: 3px;
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: 13px;
+  line-height: 18px;
   text-align: right;
 }
 
 .dlp-ov-figures {
   display: flex;
-  gap: 32px;
+  gap: 24px;
 }
 
 .dlp-ov-figures span {
@@ -1897,49 +1882,50 @@ body {
 }
 
 .dlp-ov-figures b {
-  font: 600 24px/32px var(--dlp-font);
+  font: 600 20px/26px var(--dlp-font);
   font-variant-numeric: tabular-nums;
 }
 
-/* What needs a decision: white cards on the filled card, the most urgent on the left. */
+/* What needs a decision: tiles with an edge, the most urgent on the left. */
 .dlp-tasks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
+  gap: 10px;
 }
 
 .dlp-task {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
-  padding: 20px 18px 22px;
-  border: 0;
-  border-radius: var(--dlp-radius-xl);
-  background: var(--dlp-surface);
+  padding: 14px 14px 14px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-low);
   color: var(--dlp-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: box-shadow 0.15s;
+  transition: border-color 0.15s, background 0.15s;
 }
 
 .dlp-task:hover {
-  box-shadow: var(--dlp-shadow);
+  border-color: var(--dlp-border-soft);
+  background: var(--dlp-surface);
 }
 
 .dlp-task-head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 /* A long word goes to the next line whole; only a word longer than the line is broken, with a hyphen. */
 .dlp-task-head b {
   min-width: 0;
-  font: 600 16px/22px var(--dlp-font);
+  font: 600 14px/19px var(--dlp-font);
   overflow-wrap: break-word;
   hyphens: auto;
 }
@@ -1949,31 +1935,31 @@ body {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  min-width: 48px;
-  height: 48px;
-  padding: 0 8px;
-  border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary);
-  font: 600 22px/28px var(--dlp-font);
+  min-width: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-3);
+  color: var(--dlp-text);
+  font: 600 16px/22px var(--dlp-font);
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-task-count.is-danger {
-  background: color-mix(in srgb, var(--dlp-mark-danger) 16%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-danger) 55%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-danger) 11%, var(--dlp-surface));
+  color: var(--dlp-danger);
 }
 
 .dlp-task-count.is-severe {
-  background: color-mix(in srgb, var(--dlp-mark-severe) 22%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-severe) 55%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-severe) 13%, var(--dlp-surface));
+  color: var(--dlp-severe);
 }
 
 .dlp-task-hint {
   flex: 1;
   color: var(--dlp-text-2);
-  font-size: 14px;
-  line-height: 21px;
+  font-size: 13px;
+  line-height: 19px;
 }
 
 /* The tasks beyond the first three: a line of links under the cards. */
@@ -1982,47 +1968,46 @@ body {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding-inline: 8px;
   color: var(--dlp-text-2);
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .dlp-tasks-more button {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 12px 0 6px;
-  border: 0;
-  border-radius: 18px;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius);
   background: var(--dlp-surface);
   color: var(--dlp-text);
-  font: 500 14px var(--dlp-font);
+  font: 500 13px var(--dlp-font);
   cursor: pointer;
 }
 
 .dlp-tasks-more button:hover {
-  box-shadow: var(--dlp-shadow);
+  border-color: var(--dlp-border-soft);
 }
 
 .dlp-tasks-more b {
-  min-width: 26px;
-  padding: 0 6px;
-  border-radius: 13px;
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary);
-  font: 600 13px/26px var(--dlp-font);
+  min-width: 22px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--dlp-surface-3);
+  color: var(--dlp-text);
+  font: 600 12px/22px var(--dlp-font);
   text-align: center;
 }
 
 .dlp-tasks-more b.is-danger {
-  background: color-mix(in srgb, var(--dlp-mark-danger) 16%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-danger) 55%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-danger) 11%, var(--dlp-surface));
+  color: var(--dlp-danger);
 }
 
 .dlp-tasks-more b.is-severe {
-  background: color-mix(in srgb, var(--dlp-mark-severe) 22%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--dlp-mark-severe) 55%, var(--dlp-text));
+  background: color-mix(in srgb, var(--dlp-mark-severe) 13%, var(--dlp-surface));
+  color: var(--dlp-severe);
 }
 
 .dlp-tasks-more .dlp-icon {
@@ -2033,45 +2018,46 @@ body {
 .dlp-task-go {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--dlp-primary);
-  font: 600 15px/22px var(--dlp-font);
+  font: 500 13px/18px var(--dlp-font);
 }
 
 .dlp-task-go .dlp-icon {
-  font-size: 18px;
+  font-size: 16px;
 }
 
 /* Severity: the number, one bar of the shares, a tile for every severity. */
 .dlp-sev {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 14px;
 }
 
 .dlp-sev-total {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 8px;
 }
 
 .dlp-sev-total b {
-  font: 600 52px/56px var(--dlp-font);
+  font: 600 32px/38px var(--dlp-font);
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-sev-total span {
   color: var(--dlp-text-2);
-  font-size: 16px;
+  font-size: 13px;
 }
 
 .dlp-sev-bar {
   display: flex;
-  gap: 3px;
-  height: 12px;
+  gap: 2px;
+  height: 8px;
   overflow: hidden;
-  border-radius: 6px;
-  background: var(--dlp-surface-2);
+  border-radius: 4px;
+  background: var(--dlp-surface-3);
 }
 
 .dlp-sev-bar i {
@@ -2082,20 +2068,20 @@ body {
 .dlp-sev-tiles {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 8px;
 }
 
 .dlp-sev-tile {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  padding: 12px 16px 14px;
-  border: 0;
-  border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-surface-low);
-  color: var(--dlp-text-2);
+  padding: 9px 12px 10px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface);
+  color: var(--dlp-text-3);
   font: inherit;
   text-align: left;
 }
@@ -2105,30 +2091,29 @@ button.dlp-sev-tile {
 }
 
 button.dlp-sev-tile:hover {
-  box-shadow: inset 0 0 0 1px var(--dlp-line);
+  border-color: var(--dlp-border-soft);
 }
 
 .dlp-sev-tile.is-on {
-  background: color-mix(in srgb, var(--tone) 14%, var(--dlp-surface));
   color: var(--dlp-text);
 }
 
 .dlp-sev-tile span {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: 7px;
+  font-size: 13px;
 }
 
 .dlp-sev-tile span i {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--tone);
 }
 
 .dlp-sev-tile b {
-  font: 600 24px/30px var(--dlp-font);
+  font: 600 20px/26px var(--dlp-font);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2142,7 +2127,7 @@ button.dlp-sev-tile:hover {
 
 .dlp-days-plot {
   position: relative;
-  height: 260px;
+  height: 220px;
   margin: 12px 0 0 var(--dlp-days-axis);
 }
 
@@ -2155,10 +2140,10 @@ button.dlp-sev-tile:hover {
 
 .dlp-days-line span {
   position: absolute;
-  right: calc(100% + 12px);
+  right: calc(100% + 10px);
   transform: translateY(-50%);
-  color: var(--dlp-text-2);
-  font-size: 13px;
+  color: var(--dlp-text-3);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2183,10 +2168,10 @@ button.dlp-sev-tile:hover {
 
 .dlp-days-bar {
   position: relative;
-  width: min(64px, 72%);
-  min-height: 4px;
-  border-radius: 14px 14px 4px 4px;
-  background: color-mix(in srgb, var(--dlp-primary) 50%, var(--dlp-surface));
+  width: min(48px, 64%);
+  min-height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--dlp-primary) 38%, var(--dlp-surface));
 }
 
 .dlp-days-bar.is-peak {
@@ -2195,23 +2180,23 @@ button.dlp-sev-tile:hover {
 
 .dlp-days-bar em {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
   left: 50%;
-  padding: 2px 10px;
+  padding: 1px 7px;
   transform: translateX(-50%);
-  border-radius: 10px;
+  border-radius: 4px;
   background: var(--dlp-text);
   color: var(--dlp-surface);
-  font: 600 13px/18px var(--dlp-font);
+  font: 600 12px/18px var(--dlp-font);
   font-style: normal;
   white-space: nowrap;
 }
 
 .dlp-days-stub {
-  width: min(64px, 72%);
-  height: 4px;
-  border-radius: 2px;
-  background: var(--dlp-surface-3);
+  width: min(48px, 64%);
+  height: 3px;
+  border-radius: 1px;
+  background: var(--dlp-surface-4);
 }
 
 .dlp-days-dates {
@@ -2224,8 +2209,8 @@ button.dlp-sev-tile:hover {
   flex: 1;
   justify-content: center;
   min-width: 0;
-  color: var(--dlp-text-2);
-  font-size: 14px;
+  color: var(--dlp-text-3);
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -2238,15 +2223,15 @@ button.dlp-sev-tile:hover {
 .dlp-channels {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 .dlp-channel {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
-  padding: 8px 0;
+  padding: 7px 0;
   border: 0;
   border-radius: var(--dlp-radius-md);
   background: none;
@@ -2268,25 +2253,24 @@ button.dlp-channel:hover .dlp-channel-line span {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary);
-  font: 600 14px var(--dlp-font);
+  width: 44px;
+  height: 34px;
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface-2);
+  color: var(--dlp-text);
+  font: 600 13px var(--dlp-font);
   font-variant-numeric: tabular-nums;
 }
 
 .dlp-channel-share.is-rest {
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-2);
+  color: var(--dlp-text-3);
 }
 
 .dlp-channel-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -2295,7 +2279,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  font-size: 16px;
+  font-size: 14px;
 }
 
 .dlp-channel-line span {
@@ -2310,16 +2294,16 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 .dlp-channel-bar {
-  height: 6px;
+  height: 4px;
   overflow: hidden;
-  border-radius: 3px;
-  background: var(--dlp-surface-2);
+  border-radius: 2px;
+  background: var(--dlp-surface-3);
 }
 
 .dlp-channel-bar i {
   display: block;
   height: 100%;
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--dlp-primary);
 }
 
@@ -2342,10 +2326,10 @@ button.dlp-channel:hover .dlp-channel-line span {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   margin-bottom: 6px;
-  border-radius: 50%;
+  border-radius: var(--dlp-radius-lg);
   background: var(--dlp-success-soft);
   color: var(--dlp-success);
   font-size: 20px;
@@ -2375,8 +2359,8 @@ button.dlp-channel:hover .dlp-channel-line span {
   position: sticky;
   top: 0;
   z-index: 2;
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-bg);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface);
   box-shadow: var(--dlp-shadow);
 }
 
@@ -2410,6 +2394,11 @@ button.dlp-channel:hover .dlp-channel-line span {
   min-height: 100vh;
   padding: 16px;
   background: var(--dlp-bg);
+  /* The page was built after a picture of the owner and keeps the shapes of that picture. */
+  --dlp-radius: 8px;
+  --dlp-radius-md: 12px;
+  --dlp-radius-lg: 16px;
+  --dlp-radius-xl: 28px;
 }
 
 .dlp-login-hero {
@@ -3137,28 +3126,12 @@ button.dlp-channel:hover .dlp-channel-line span {
   }
 
   .dlp-stat {
-    gap: 4px;
-    padding: 14px 14px 16px;
-    border-radius: var(--dlp-radius-lg);
-  }
-
-  .dlp-stat-title {
-    font-size: 13px;
-    line-height: 18px;
-  }
-
-  .dlp-stat-icon {
-    width: 32px;
-    height: 32px;
-  }
-
-  .dlp-stat-icon .dlp-icon {
-    font-size: 18px;
+    padding: 12px 12px 13px;
   }
 
   .dlp-minibars {
     gap: 2px;
-    height: 28px;
+    height: 26px;
   }
 
   .dlp-minibars i {
@@ -3166,8 +3139,8 @@ button.dlp-channel:hover .dlp-channel-line span {
   }
 
   .dlp-stat-value {
-    font-size: 32px;
-    line-height: 40px;
+    font-size: 24px;
+    line-height: 32px;
   }
 
   .dlp-stat-hint {
@@ -3176,8 +3149,7 @@ button.dlp-channel:hover .dlp-channel-line span {
   }
 
   .dlp-ov-card {
-    padding: 18px 16px 20px;
-    border-radius: var(--dlp-radius-lg);
+    padding: 14px 14px 16px;
   }
 
   .dlp-days-dates small span {
@@ -3191,18 +3163,12 @@ button.dlp-channel:hover .dlp-channel-line span {
   }
 
   .dlp-view {
-    padding: 10px 16px 12px;
-    border-radius: var(--dlp-radius-lg);
+    padding: 10px 12px 11px;
   }
 
   .dlp-view b {
-    font-size: 28px;
-    line-height: 36px;
-  }
-
-  .dlp-view span {
-    font-size: 14px;
-    line-height: 20px;
+    font-size: 22px;
+    line-height: 30px;
   }
 
   .dlp-view small {
@@ -3312,33 +3278,29 @@ button.dlp-channel:hover .dlp-channel-line span {
   background: #05070b;
 }
 
-/* ---------- Material Design 3 on what Ant Design draws ---------- */
-.ant-btn {
-  letter-spacing: 0.1px;
-}
-
-/* The line under the open tab: three points high, round at the top. */
+/* ---------- the strict look on what Ant Design draws ---------- */
+/* The line under the open tab is two points high and square. */
 .ant-tabs .ant-tabs-ink-bar {
-  height: 3px;
-  border-radius: 3px 3px 0 0;
+  height: 2px;
 }
 
-/* A side sheet is round on the side it comes from. */
-.ant-drawer-right .ant-drawer-content-wrapper,
-.ant-drawer-right .ant-drawer-section {
-  overflow: hidden;
-  border-radius: var(--dlp-radius-lg) 0 0 var(--dlp-radius-lg);
-}
-
-.ant-drawer-left .ant-drawer-content-wrapper,
-.ant-drawer-left .ant-drawer-section {
-  overflow: hidden;
-  border-radius: 0 var(--dlp-radius-lg) var(--dlp-radius-lg) 0;
+.ant-tabs .ant-tabs-tab {
+  font-weight: 500;
 }
 
 .ant-modal-title,
 .dlp-sheet-title h2 {
-  font-weight: 400;
+  font-weight: 600;
+}
+
+/* The buttons of the top bar are squares of the height of the search bar. */
+.dlp-top .ant-btn.ant-btn-icon-only {
+  width: 34px;
+  height: 34px;
+}
+
+.dlp-top .ant-btn.ant-btn-icon-only .dlp-icon {
+  font-size: 20px;
 }
 
 /* The navigation as a rail: the signs alone, each in the middle of its round. */
@@ -3350,14 +3312,6 @@ button.dlp-channel:hover .dlp-channel-line span {
 .dlp-side.is-rail .dlp-brand {
   justify-content: center;
   padding: 0;
-}
-
-/* Where the navigation is hidden the sheet takes the whole width. */
-@media (max-width: 900px) {
-  .dlp-main {
-    margin: 0;
-    border-radius: 0;
-  }
 }
 
 /* ---------- Material Symbols ---------- */
@@ -3430,10 +3384,6 @@ button.dlp-channel:hover .dlp-channel-line span {
   font-size: 18px;
 }
 
-.dlp-topbar .ant-btn.ant-btn-icon-only .dlp-icon {
-  font-size: 22px;
-}
-
 .dlp-nav-item > .dlp-icon {
   color: var(--dlp-text-3);
   font-size: 18px;
@@ -3461,23 +3411,22 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 /* ---------- the fields of a list ---------- */
-/* The search of a list and its filters sort what is shown; they are not the fields of a form. They are filled and
-   round, as the search bar of the top bar, and carry no outline until they are worked with. */
+/* The search of a list and its filters sort what is shown: white fields with a grey edge, of one height. */
 .ant-input-affix-wrapper.dlp-search {
-  height: 40px;
-  padding-inline: 16px;
-  border-color: transparent;
-  border-radius: 20px;
-  background: var(--dlp-surface-2);
+  height: 32px;
+  padding-inline: 10px;
+  border-color: var(--dlp-border-soft);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface);
   box-shadow: none;
 }
 
 .ant-select.dlp-filter {
   height: 32px;
-  padding-inline: 14px 8px;
-  border-color: var(--dlp-border);
-  border-radius: var(--dlp-radius);
-  background: transparent;
+  padding-inline: 10px 6px;
+  border-color: var(--dlp-border-soft);
+  border-radius: var(--dlp-radius-md);
+  background: var(--dlp-surface);
   box-shadow: none;
   color: var(--dlp-text);
   font-weight: 500;
@@ -3487,14 +3436,9 @@ button.dlp-channel:hover .dlp-channel-line span {
   color: var(--dlp-text);
 }
 
-.ant-input-affix-wrapper.dlp-search:hover {
-  border-color: transparent;
-  background: var(--dlp-surface-3);
-}
-
+.ant-input-affix-wrapper.dlp-search:hover,
 .ant-select.dlp-filter:hover {
   border-color: var(--dlp-border);
-  background: var(--dlp-hover);
 }
 
 .ant-input-affix-wrapper.dlp-search:focus-within,
@@ -3510,7 +3454,7 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 .ant-select.dlp-filter.is-on {
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--dlp-primary) 35%, transparent);
   background: var(--dlp-selected);
   color: var(--dlp-on-selected);
 }
@@ -3532,7 +3476,7 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 .ant-btn.ant-btn-sm:not(.ant-btn-icon-only) {
-  padding-inline: 12px;
+  padding-inline: 10px;
 }
 
 .dlp-table td:last-child:has(.ant-btn) {
