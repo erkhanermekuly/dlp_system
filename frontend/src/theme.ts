@@ -74,7 +74,11 @@ type Scheme = Record<
   | 'navSelected'
   | 'onNavSelected'
   | 'navAccent'
-  | 'navOk',
+  | 'navOk'
+  // The mark of the system at the top of the panel: a red tile with a white shield (owner, 27.11.2026, of the mark:
+  // «пусть будет красным»).
+  | 'navMark'
+  | 'onNavMark',
   string
 >;
 
@@ -122,6 +126,8 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onNavSelected: '#ffffff',
     navAccent: '#ffffff',
     navOk: '#b9f6d5',
+    navMark: '#d92d20',
+    onNavMark: '#ffffff',
   },
   dark: {
     primary: '#8ab4f8',
@@ -166,6 +172,8 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onNavSelected: '#ffffff',
     navAccent: '#ffffff',
     navOk: '#86efac',
+    navMark: '#d92d20',
+    onNavMark: '#ffffff',
   },
 };
 
@@ -324,6 +332,8 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-nav-hover': over(c.onNavStrong, 9),
     '--dlp-nav-line': over(c.onNavStrong, 20),
     '--dlp-nav-ok': c.navOk,
+    '--dlp-nav-mark': c.navMark,
+    '--dlp-on-nav-mark': c.onNavMark,
     '--dlp-glow': over(c.primary, 30),
     '--dlp-radius-xs': corner.extraSmall + 'px',
     '--dlp-radius': corner.small + 'px',

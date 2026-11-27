@@ -172,8 +172,8 @@ body {
   height: 28px;
   flex-shrink: 0;
   border-radius: var(--dlp-radius);
-  background: var(--dlp-primary);
-  color: var(--dlp-on-primary);
+  background: var(--dlp-nav-mark);
+  color: var(--dlp-on-nav-mark);
 }
 
 .dlp-brand-mark .dlp-icon {
