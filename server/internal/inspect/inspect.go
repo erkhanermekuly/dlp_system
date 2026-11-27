@@ -48,8 +48,8 @@ type Result struct {
 	UnreadDamaged   int      `json:"unread_damaged,omitempty"`
 	UnreadLimit     int      `json:"unread_limit,omitempty"`
 	// UnreadPictures: pictures of the file no reader could read, or left unread when the time ran out.
-	UnreadPictures int `json:"unread_pictures,omitempty"`
-	Limit           string   `json:"limit,omitempty"`
+	UnreadPictures int    `json:"unread_pictures,omitempty"`
+	Limit          string `json:"limit,omitempty"`
 }
 
 const (
@@ -58,8 +58,8 @@ const (
 	maxUnpacked      = 160 << 20
 	maxMembers       = 2000
 	// An archive in an archive: a .tar.gz is two levels, a ZIP inside it a third.
-	maxDepth       = 5
-	maxText        = 400000
+	maxDepth = 5
+	maxText  = 400000
 	// The most pictures (pages of scans among them) read in one file; the time allowed usually ends first.
 	maxPictures = 100
 	// How many pictures of one document are with the readers at once: every reader is a process of its own, so a
@@ -87,21 +87,21 @@ const maxDocumentRunes = core.MaxTallyRunes
 const MaxRequestBytes = MaxDocumentBytes/3*4 + 1<<20
 
 type reader struct {
-	tally                                                              *core.Tally
-	text                                                               strings.Builder
-	textRunes                                                          int
-	keys                                                               []string
+	tally                                                        *core.Tally
+	text                                                         strings.Builder
+	textRunes                                                    int
+	keys                                                         []string
 	documents, encrypted, damaged, unsupported, skipped, members int
 	// pictures: how many were given to the readers; unreadPictures: how many were not read — no reader could open
 	// them, their compression is not unpacked here, or the time or the number allowed ran out before them.
 	pictures, unreadPictures int
-	unpacked                                                           int64
-	limit                                                              string
-	ocr, ocrMissing                                                    bool
-	format                                                             string
-	started                                                            time.Time
-	limits                                                             Limits
-	engine                                                             *ocrEngine
+	unpacked                 int64
+	limit                    string
+	ocr, ocrMissing          bool
+	format                   string
+	started                  time.Time
+	limits                   Limits
+	engine                   *ocrEngine
 	// progress, when set, is told after every document what the answer would be if the reading stopped there.
 	progress func(Result)
 }

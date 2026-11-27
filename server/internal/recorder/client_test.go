@@ -91,7 +91,9 @@ func TestHeartbeatAndPolicy(t *testing.T) {
 	if err != nil || got == nil || got.Scope != "all" || !got.ShowIndicator {
 		t.Fatalf("%v %+v", err, got)
 	}
-	s.set(func(s *stub) { s.sessions = `{"scope":"privileged","accounts":["a.ivanov"],"interval_seconds":5,"show_indicator":false,"exclusions":{"processes":["keepass.exe"],"titles":[]}}` })
+	s.set(func(s *stub) {
+		s.sessions = `{"scope":"privileged","accounts":["a.ivanov"],"interval_seconds":5,"show_indicator":false,"exclusions":{"processes":["keepass.exe"],"titles":[]}}`
+	})
 	if got, err := c.Policy(ctx); err != nil || got.Scope != "privileged" || !slices.Equal(got.Accounts, []string{"a.ivanov"}) {
 		t.Fatalf("%v %+v", err, got)
 	}

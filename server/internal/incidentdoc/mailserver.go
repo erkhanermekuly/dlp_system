@@ -10,12 +10,12 @@ import (
 // mailServer is the mail server set in the console. The password is kept encrypted with the key of the evidence and
 // never given back: the console only learns whether one is set.
 type mailServer struct {
-	Host           string   `json:"host"`
-	Port           int      `json:"port"`
-	From           string   `json:"from"`
-	Username       string   `json:"username"`
-	PasswordSealed string   `json:"password_sealed"`
-	StartTLS       bool     `json:"starttls"`
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	From           string `json:"from"`
+	Username       string `json:"username"`
+	PasswordSealed string `json:"password_sealed"`
+	StartTLS       bool   `json:"starttls"`
 	// How the connection is encrypted: starttls, tls (from the first byte) or none. A setting saved before the choice
 	// existed has none and is read by StartTLS and the port.
 	Security string `json:"security"`

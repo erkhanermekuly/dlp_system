@@ -129,7 +129,7 @@ func TestUTF8SplitAcrossReads(t *testing.T) {
 func TestUTF8SplitAcrossPartBoundary(t *testing.T) {
 	b := NewBuilder(80, 24)
 	b.Output(t0, bytes.Repeat([]byte("x"), MaxPartOutput-1))
-	b.Output(t0, []byte("ж")) // two bytes; one byte of room left in the part
+	b.Output(t0, []byte("ж"))     // two bytes; one byte of room left in the part
 	b.Output(t0, []byte("я\xd0")) // and a character cut off at the end of a read
 	b.Output(t0, []byte("\xb9"))
 	b.Flush(t0.Add(time.Second))

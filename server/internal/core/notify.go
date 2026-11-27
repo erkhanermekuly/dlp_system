@@ -202,7 +202,7 @@ func MailStatus() M {
 	}
 	return M{"enabled": config.enabled(), "source": source, "minimum_severity": config.minimum, "recipients": len(config.recipients), "starttls": config.startTLS,
 		"security": config.security,
-		"queued": len(mail.queue), "sent": mail.sent, "failed": mail.failed, "dropped": mail.dropped, "last_error": mail.lastError, "last_sent_at": mail.lastSentAt}
+		"queued":   len(mail.queue), "sent": mail.sent, "failed": mail.failed, "dropped": mail.dropped, "last_error": mail.lastError, "last_sent_at": mail.lastSentAt}
 }
 
 func field(incident M, key string) string {
