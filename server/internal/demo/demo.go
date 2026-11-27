@@ -145,7 +145,7 @@ func seed(t *core.Tx) (bool, error) {
 			}
 			incident := core.Incident{ID: core.UID(), Number: "DEMO-" + strings.ToUpper(core.UID()[:8]), Title: item.name, EndpointID: endpoint.ID, PolicyID: item.id,
 				Severity: item.severity, Status: status, Assignee: assignee, CreatedAt: at, UpdatedAt: core.Now(), Resolution: resolution,
-				EventIDs: core.ToJSON([]string{event.ID}), History: core.ToJSON([]core.M{{"at": at, "actor": author, "status": status, "comment": demoScenario}})}
+				Username: core.AccountName(event.Username), EventIDs: core.ToJSON([]string{event.ID}), History: core.ToJSON([]core.M{{"at": at, "actor": author, "status": status, "comment": demoScenario}})}
 			if err := core.Insert(t, "incidents", &incident); err != nil {
 				return false, err
 			}

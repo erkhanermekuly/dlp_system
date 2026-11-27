@@ -27,6 +27,13 @@ export const navigation: NavGroup[] = [
     items: [
       { id: 'incidents', label: tr("Инциденты"), icon: 'warning', permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: 'bolt', permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
+      {
+        id: 'people',
+        label: tr("Сотрудники"),
+        icon: 'person',
+        permission: 'read',
+        description: tr("Люди, которых называют события: срабатывания правил, инциденты и уровень риска за период."),
+      },
       { id: 'notifications', label: tr("Уведомления"), icon: 'notifications', permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
       {
         id: 'acts',

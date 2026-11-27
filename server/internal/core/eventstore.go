@@ -32,6 +32,9 @@ type EventStore interface {
 	// CountBy groups the events that match q by key and counts them. By policy, an event counts once for every
 	// policy among its matches.
 	CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, error)
+	// People groups the events that match q by the account of their user (AccountName) and tells of every account
+	// what PersonActivity holds, ordered by account. Events without a user are left out.
+	People(t *Tx, q EventQuery) ([]PersonActivity, error)
 	// Newest is the latest receiving time among the events that match q, "" when there are none.
 	Newest(t *Tx, q EventQuery) (string, error)
 	// Moments gives the moment and the receiving time of the events that match q, latest received first, at most
@@ -72,6 +75,20 @@ type EventQuery struct {
 	Order EventOrder
 	// Limit 0 means no limit.
 	Limit, Offset int
+}
+
+// PersonActivity is what the events of a query tell of one account: «DOMAIN\user», «user@domain» and «user» are one.
+type PersonActivity struct {
+	Account string
+	// Events counts every event of the account, Matched those that matched at least one rule, Blocked those in which
+	// the operation was refused.
+	Events, Matched, Blocked int
+	// BySeverity counts the matched events by their severity.
+	BySeverity map[string]int
+	// Last is the moment of the latest event.
+	Last string
+	// Computers counts the events by the computer they came from (endpoint identifier).
+	Computers map[string]int
 }
 
 // EventMoments is when an event happened on a computer and when the server received it.

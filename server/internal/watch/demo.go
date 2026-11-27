@@ -141,7 +141,7 @@ func seedDemo(t *core.Tx, app *core.App) error {
 		}
 		comment := "Совпадение с правилом у пользователя под особым контролем (" + active.Number + "); требует проверки"
 		incident := core.Incident{ID: core.UID(), Number: "DEMO-OK000001", Title: policy.Name, EndpointID: watched.ID, PolicyID: policy.ID, Severity: "high", Status: "new",
-			CreatedAt: core.Stamp(plugged), UpdatedAt: core.Stamp(copied), EventIDs: core.ToJSON(ids),
+			CreatedAt: core.Stamp(plugged), UpdatedAt: core.Stamp(copied), Username: core.AccountName(watched.Username), EventIDs: core.ToJSON(ids),
 			History: core.ToJSON([]core.M{{"at": core.Stamp(plugged), "actor": "system", "status": "new", "comment": comment}})}
 		if err := core.Insert(t, "incidents", &incident); err != nil {
 			return err

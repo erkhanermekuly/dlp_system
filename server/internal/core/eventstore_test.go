@@ -156,6 +156,22 @@ func TestSQLEventStore(t *testing.T) {
 	if err != nil || byComputer["pc-1"] != 2 || byComputer["pc-2"] != 2 {
 		t.Errorf("count by computer: %v %v", byComputer, err)
 	}
+	// By person: «KAZTBU\Ivanov» and «ivanov@kaztbu.edu.kz» are one account.
+	people, err := store.People(tx, EventQuery{})
+	if err != nil || len(people) != 2 || people[0].Account != "ivanov" || people[1].Account != "petrov" {
+		t.Fatalf("people: %+v %v", people, err)
+	}
+	ivanov, petrov := people[0], people[1]
+	if ivanov.Events != 2 || ivanov.Matched != 1 || ivanov.Blocked != 1 || ivanov.BySeverity["high"] != 1 || len(ivanov.BySeverity) != 1 ||
+		ivanov.Last != day(11, 9) || ivanov.Computers["pc-1"] != 2 || len(ivanov.Computers) != 1 {
+		t.Errorf("ivanov: %+v", ivanov)
+	}
+	if petrov.Events != 2 || petrov.Matched != 1 || petrov.Blocked != 0 || petrov.BySeverity["high"] != 1 || petrov.Last != day(13, 9) || petrov.Computers["pc-2"] != 2 {
+		t.Errorf("petrov: %+v", petrov)
+	}
+	if recent, err := store.People(tx, EventQuery{OccurredFrom: day(12, 0)}); err != nil || len(recent) != 1 || recent[0].Account != "petrov" || recent[0].Events != 2 {
+		t.Errorf("people of a period: %+v %v", recent, err)
+	}
 	if newest, err := store.Newest(tx, EventQuery{Channel: "web"}); err != nil || newest != day(11, 10) {
 		t.Errorf("newest: %q %v", newest, err)
 	}

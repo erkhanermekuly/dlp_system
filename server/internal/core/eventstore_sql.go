@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -264,6 +265,72 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 		out[name] = count
 	}
 	return out, rows.Err()
+}
+
+func (s SQLEvents) People(t *Tx, q EventQuery) ([]PersonActivity, error) {
+	where, args := s.where(q)
+	if where == "" {
+		where = " WHERE username<>''"
+	} else {
+		where += " AND username<>''"
+	}
+	// One row per stored name, computer, severity, outcome and «matched a rule»: a handful per person, however many
+	// events there are. The names are folded into accounts here, as everywhere (see accountTable).
+	rows, err := t.Query("SELECT username, endpoint_id, severity, outcome, CASE WHEN CAST(matches AS TEXT) <> '[]' THEN 1 ELSE 0 END, count(*), max(occurred_at) FROM "+
+		eventTable+where+" GROUP BY 1, 2, 3, 4, 5", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	people := map[string]*PersonActivity{}
+	for rows.Next() {
+		var name, computer, severity, outcome, last string
+		var matched, count int
+		if err := rows.Scan(&name, &computer, &severity, &outcome, &matched, &count, &last); err != nil {
+			return nil, err
+		}
+		account := AccountName(name)
+		if account == "" {
+			continue
+		}
+		person := people[account]
+		if person == nil {
+			person = &PersonActivity{Account: account, BySeverity: map[string]int{}, Computers: map[string]int{}}
+			people[account] = person
+		}
+		person.Events += count
+		person.Computers[computer] += count
+		if matched == 1 {
+			person.Matched += count
+			person.BySeverity[severity] += count
+		}
+		if outcome == "blocked" {
+			person.Blocked += count
+		}
+		// Moments are stored with and without a fraction of a second (see startBound): compared as moments, not as text.
+		if person.Last == "" || laterMoment(last, person.Last) {
+			person.Last = last
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]PersonActivity, 0, len(people))
+	for _, person := range people {
+		out = append(out, *person)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
+	return out, nil
+}
+
+// laterMoment tells whether moment a is after moment b; moments that cannot be read compare as text.
+func laterMoment(a, b string) bool {
+	first, errA := ParseTime(a)
+	second, errB := ParseTime(b)
+	if errA != nil || errB != nil {
+		return a > b
+	}
+	return first.After(second)
 }
 
 func (s SQLEvents) Newest(t *Tx, q EventQuery) (string, error) {

@@ -61,6 +61,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   dashboard: section(async () => ({ DashboardPage: (await import('./pages/DashboardPage')).DashboardPage }), 'DashboardPage'),
   incidents: section(async () => ({ IncidentsPage: (await import('./pages/IncidentsPage')).IncidentsPage }), 'IncidentsPage'),
   events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
+  people: section(async () => ({ PeoplePage: (await import('./modules/people')).PeoplePage }), 'PeoplePage'),
   notifications: section(async () => ({ NotificationsPage: (await import('./modules/notifications')).NotificationsPage }), 'NotificationsPage'),
   acts: section(async () => ({ ActsPage: (await import('./modules/acts')).ActsPage }), 'ActsPage'),
   watch: section(async () => ({ WatchPage: (await import('./modules/watch')).WatchPage }), 'WatchPage'),
