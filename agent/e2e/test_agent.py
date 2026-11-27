@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import httpx
+import pytest
 
 from conftest import DEPARTMENT, TLS, harness, wait_for
 
@@ -341,6 +342,11 @@ def test_protected_data_at_rest_are_found_with_their_owner(agent_factory, consol
 def test_the_officer_watches_the_screen_live_and_records_it(agent, console):
     """«Контроль»: the officer puts the computer under control, watches its screen and records it. The live
     channel of the agent is a connection of its own: it must carry the token of the registration too."""
+    # A recording keeps the pictures that differ from the one before. Behind the lock screen of Windows nothing on
+    # the screen changes, so there is nothing to record: the scenario needs somebody signed in at this computer.
+    listed = subprocess.run(["tasklist", "/FI", "IMAGENAME eq LogonUI.exe", "/NH"], capture_output=True, text=True, check=False).stdout
+    if "LogonUI.exe" in listed:
+        pytest.skip("the lock screen of Windows is shown: the screen does not change, a recording has nothing to keep")
     reason = "Сквозная проверка трансляции и записи экрана"
     wait_for(lambda: "live.screen" in ((console.endpoint(agent.endpoint_id) or {}).get("capabilities") or []), what="the capability live.screen")
     assert console.http.put(f"/api/v1/control/endpoints/{agent.endpoint_id}", json={"reason": reason}).status_code == 200

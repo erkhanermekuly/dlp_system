@@ -57,4 +57,14 @@
   событий или инцидентов содержит не больше 10 000 самых новых строк (PDF событий — 2000); если подходящих больше,
   последняя строка файла говорит, сколько из скольких выгружено. Заголовок ответа CSV `X-Total-Count` — число всех
   подходящих строк.
+- Сотрудники: `GET /api/v1/people` — учётные записи событий с числом срабатываний, отказов, инцидентов и уровнем
+  риска (`score`, `level`: critical, high, medium, low, none) за `days` дней (1–365, по умолчанию 30); фильтры `q`,
+  `level`, `department`, страницы `limit`/`offset`; в ответе `model` — веса, из которых складывается уровень.
+  `GET /api/v1/people/{account}` — карточка: каналы, дни, политики, инциденты и последние срабатывания (право `read`).
+- Согласования отправки через браузер (PL-04): `GET /api/v1/web-approvals` (`view`: pending, approved, rejected, all),
+  решение — `POST /api/v1/web-approvals/{request_id}/decision` с `decision` (approved или rejected), `comment` и
+  сроком `hours` (1–720); отзыв — `POST …/{request_id}/revoke` (право `investigate`).
+- Карантин агентов: `GET /api/v1/quarantine` (`view`: kept, waiting, released, all), решение вернуть файл —
+  `POST /api/v1/quarantine/{item_id}/release` с `reason`, отмена до выполнения — `POST …/{item_id}/cancel` (право
+  `devices`).
 - Поток в SIEM без опроса — получатели «Пользователи и роли → Внешние системы» (syslog CEF/JSON, веб-хук, Telegram).
