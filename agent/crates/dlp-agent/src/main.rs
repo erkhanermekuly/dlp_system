@@ -28,6 +28,7 @@ mod extension_watch;
 mod fileetw;
 mod files;
 mod printing;
+mod releases;
 mod selftest;
 mod service;
 mod settings;

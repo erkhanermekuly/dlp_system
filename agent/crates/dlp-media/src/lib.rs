@@ -38,7 +38,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use dlp_core::intercept::{RemovableStorage, Taken, Timing, VolumeWatch, WriteControl};
+use dlp_core::intercept::{Kept, RemovableStorage, Returned, Taken, Timing, VolumeWatch, WriteControl};
 use serde_json::{Map, Value};
 
 /// Control of removable storage by the standard mechanisms of Windows: the removable-storage policy of the
@@ -111,6 +111,14 @@ impl WriteControl for StandardWrites {
 
     fn purge(&self, data_root: &Path, keep_days: u32) -> usize {
         quarantine::purge(data_root, Duration::from_secs(u64::from(keep_days) * 24 * 60 * 60), SystemTime::now())
+    }
+
+    fn kept(&self, id: &str, data_root: &Path) -> Option<Kept> {
+        quarantine::kept(data_root, id)
+    }
+
+    fn give_back(&self, id: &str, data_root: &Path) -> Returned {
+        quarantine::give_back(data_root, id)
     }
 }
 

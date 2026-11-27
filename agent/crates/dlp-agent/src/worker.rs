@@ -204,6 +204,8 @@ struct Agent {
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
+    /// The decisions of the officer to give files back from quarantine that were carried out.
+    releases: crate::releases::Releases,
     /// WB-01: a browser running without its extension is told as an attempt to get round the protection.
     extension_watch: crate::extension_watch::ExtensionWatch,
     reported_drops: i64,
@@ -308,6 +310,12 @@ impl Agent {
         }
         // Access opened or run out, a rule published or withdrawn: the media connected now are looked at again.
         self.channels.enforce_media();
+        // Files the officer decided to give back from quarantine: each decision once, its outcome is an event.
+        for (request, file) in crate::releases::parse(&answer) {
+            if self.releases.begin(&request) {
+                self.channels.release(&request, &file);
+            }
+        }
         // An order that is no longer in the answer stops being recorded; a server without special control sends none.
         let now = clock::now();
         let orders = answer.get("watch").map(dlp_watch::parse_orders).unwrap_or_default();
@@ -446,7 +454,7 @@ impl Agent {
         if notice::enabled() {
             capabilities.push("user.notice".into());
         }
-        capabilities.extend(["removable.write.audit".to_string(), "file.quarantine".to_string(), "media.eject".to_string()]);
+        capabilities.extend(["removable.write.audit".to_string(), "file.quarantine".to_string(), "file.quarantine.release".to_string(), "media.eject".to_string()]);
         // US-08 and PV-07: phones, Bluetooth and disc drives; commands of privileged accounts.
         if cfg!(windows) {
             capabilities.extend(["device.audit".to_string(), "command.audit".to_string()]);
@@ -723,6 +731,7 @@ pub fn run(stop: StopToken) -> u32 {
 
     let mut agent = Agent {
         exchange: Exchange::new(client.clone(), &root),
+        releases: crate::releases::Releases::load(&root),
         root,
         install_dir,
         queue: queue.clone(),

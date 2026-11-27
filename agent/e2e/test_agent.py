@@ -84,6 +84,40 @@ def test_a_file_with_personal_data_is_taken_off_the_flash_drive_and_a_clean_one_
     console.retire(policy)
 
 
+def test_the_officer_gives_a_quarantined_file_back_and_the_rule_does_not_take_it_again(agent, console):
+    policy = console.policy(name="ИИН на носителях " + os.urandom(2).hex(), mode="block", location="removable", severity="high")
+    assert delivered(agent, policy)["status"] == "quarantine"
+    wait_for(lambda: "file.quarantine.release" in (console.endpoint(agent.endpoint_id) or {}).get("capabilities", []), what="the agent to say it can give files back")
+    secret, text = agent.stick / "ведомость.txt", f"Сидоров С. С. — ИИН {IIN}"
+    secret.write_text(text, encoding="utf-8")
+    event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("ведомость.txt") and e["details"].get("enforcement_status") == "quarantined")
+    kept = event["details"]["quarantine_id"]
+    assert not secret.exists()
+
+    def listed(view="kept"):
+        items = console.http.get("/api/v1/quarantine", params={"endpoint_id": agent.endpoint_id, "view": view}).json()["items"]
+        return next((item for item in items if item["id"] == kept), None)
+
+    # The officer sees the file in the list of the quarantine and decides, with a reason, that it may be on the medium.
+    item = wait_for(listed, what="the file in the list of the quarantine")
+    assert item["can_release"] and item["path"].endswith("ведомость.txt") and item["policies"] == policy["name"], item
+    r = console.http.post(f"/api/v1/quarantine/{kept}/release", json={"reason": "Ложное срабатывание: учебный пример"})
+    assert r.status_code == 200, r.text
+    released = agent.wait_event("file.quarantine_released", lambda e: e["details"].get("quarantine_id") == kept)
+    assert released["details"]["enforcement_status"] == "restored", released
+    assert secret.read_text(encoding="utf-8") == text, "the file is back as it was taken"
+    assert not list((agent.data / "quarantine").glob(kept + ".*")), "nothing of it stays in quarantine"
+    wait_for(lambda: (listed("all") or {}).get("state") == "released", what="the list to say the file is back")
+    # The rule is still in force: what was given back stays on the medium, what the person writes now is taken.
+    other = agent.stick / "ещё один.txt"
+    other.write_text(f"ИИН {IIN}", encoding="utf-8")
+    agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("ещё один.txt") and e["details"].get("enforcement_status") == "quarantined")
+    assert secret.exists() and not other.exists()
+    # The decision is carried out once: the agent reported it once.
+    assert len([e for e in agent.events("file.quarantine_released") if e["details"].get("quarantine_id") == kept]) == 1
+    console.retire(policy)
+
+
 def gate(agent, path, **request):
     return httpx.post(f"http://127.0.0.1:{agent.gate_port}{path}", timeout=60, **request)
 

@@ -81,6 +81,25 @@ func RunIncidentOpened(app *App, opened []OpenedIncident) map[string]bool {
 	return handled
 }
 
+var storedHooks []func(t *Tx, endpoint *Endpoint, event *Event) error
+
+// RegisterEventStored lets a module keep something of its own about the events of agents (a file taken into
+// quarantine, a request of a person): the hook runs for every event the intake stores, in its transaction, so what the
+// module writes is committed with the event or not at all. It must be quick and must not fail on events it does not
+// know: an error refuses the whole batch of the agent.
+func RegisterEventStored(hook func(t *Tx, endpoint *Endpoint, event *Event) error) {
+	storedHooks = append(storedHooks, hook)
+}
+
+func runEventStored(t *Tx, endpoint *Endpoint, event *Event) error {
+	for _, hook := range storedHooks {
+		if err := hook(t, endpoint, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // AgentPolicyPart adds what a module tells an agent to the answer of GET /api/v1/agents/policy (tasks of the search
 // for data at rest, for example). It must not fail on a computer the module has nothing for.
 type AgentPolicyPart func(t *Tx, endpoint *Endpoint, answer M) error

@@ -44,6 +44,25 @@ pub struct Taken {
     pub reason: String,
 }
 
+/// A file kept in quarantine: where it was taken from and the medium it was on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub path: PathBuf,
+    /// The serial number of the medium; "" when it had none.
+    pub serial: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// What became of a kept file the officer decided to give back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Returned {
+    /// «restored» when the file is back where it was taken from; «failed» otherwise.
+    pub status: String,
+    /// Why it failed («gone», «medium_absent», «exists»…); empty on success.
+    pub reason: String,
+}
+
 /// Control of removable storage as a whole (US-02, US-04) and of one medium.
 pub trait RemovableStorage: Send + Sync {
     /// The name of the mechanism in events («windows.removable_storage.deny_write»…).
@@ -89,6 +108,17 @@ pub trait WriteControl: Send + Sync {
 
     /// Removes files kept longer than `keep_days`; returns how many.
     fn purge(&self, data_root: &Path, keep_days: u32) -> usize;
+
+    /// What is kept under an identifier [`WriteControl::take`] gave; `None` when nothing is.
+    fn kept(&self, _id: &str, _data_root: &Path) -> Option<Kept> {
+        None
+    }
+
+    /// Gives a kept file back to where it was taken from, when the officer decided so. Nothing is overwritten: a
+    /// file that stands there now stays, and the kept one stays kept.
+    fn give_back(&self, _id: &str, _data_root: &Path) -> Returned {
+        Returned { status: "failed".into(), reason: "unsupported".into() }
+    }
 }
 
 /// What a sweep of the running programs found and did.

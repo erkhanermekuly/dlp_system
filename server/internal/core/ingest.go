@@ -359,6 +359,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 			return nil, err
 		}
+		if err := runEventStored(t, endpoint, &event); err != nil {
+			return nil, err
+		}
 		if tamper {
 			incident, isNew, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)
 			if err != nil {

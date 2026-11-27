@@ -87,6 +87,11 @@ const TABLE: &[(&str, &str, &str)] = &[
         "The file «{0}» was taken off the removable medium by the policy «{1}» and kept in quarantine on this computer. Please contact the information security service.",
     ),
     (
+        "Файл «{0}» возвращён на съёмный носитель по решению службы информационной безопасности.",
+        "«{0}» файлы ақпараттық қауіпсіздік қызметінің шешімі бойынша алынбалы тасымалдағышқа қайтарылды.",
+        "The file «{0}» was given back to the removable medium by decision of the information security service.",
+    ),
+    (
         "Съёмный носитель {0} заблокирован политикой защиты данных. У носителя нет серийного номера, поэтому доступ к нему открыть нельзя. Обратитесь в службу информационной безопасности.",
         "{0} алынбалы тасымалдағышы деректерді қорғау саясатымен бұғатталды. Тасымалдағыштың сериялық нөмірі жоқ, сондықтан оған қатынауды ашу мүмкін емес. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
         "The removable medium {0} is blocked by the data protection policy. It has no serial number, so access to it cannot be opened. Please contact the information security service.",

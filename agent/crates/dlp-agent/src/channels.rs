@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
-use dlp_core::intercept::{FileChange, Interception, VolumeWatch};
+use dlp_core::intercept::{FileChange, Interception, Returned, VolumeWatch};
 use dlp_core::policy::{self, Policies};
 use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
@@ -186,6 +186,9 @@ pub struct Channels {
     /// The watches of folders of the installation running now.
     folders_watched: AtomicUsize,
     limit_reported: Mutex<BTreeSet<String>>,
+    /// Files the agent itself put back on a medium at the officer's decision, by path in lower case, with the hash of
+    /// what was put there: the watch of the volume must not take them for written by the person.
+    given_back: Mutex<HashMap<String, String>>,
     /// FL-02: the processes behind file operations, from the events of the kernel; unset without them.
     attribution: OnceLock<Arc<fileetw::Attribution>>,
 }
@@ -229,6 +232,7 @@ impl Channels {
             ask_nobody: std::env::var("DLP_MEDIA_REQUEST").is_ok_and(|value| value == "auto"),
             folders_watched: AtomicUsize::new(0),
             limit_reported: Mutex::new(BTreeSet::new()),
+            given_back: Mutex::new(HashMap::new()),
             attribution: OnceLock::new(),
         };
         (Arc::new(channels), queue)
@@ -620,6 +624,57 @@ impl Channels {
         }
     }
 
+    // ---- a file the officer gives back ----
+
+    /// Gives a quarantined file back to the medium it was taken from: the security officer looked at what the rule
+    /// took and decided it may be there (`request` names that decision on the server). The event says what really
+    /// happened — «restored», or «failed» with the reason: the medium is not in, another one stands in its place, a
+    /// file of that name is there already. A file that is not given back stays in quarantine.
+    pub fn release(&self, request: &str, id: &str) {
+        let mut details = object(json!({"request_id": request, "quarantine_id": id, "enforcement_mechanism": dlp_media::quarantine::MECHANISM}));
+        let failed = |reason: &str| Returned { status: "failed".into(), reason: reason.into() };
+        let returned = match self.interception.writes.kept(id, &self.root) {
+            None => failed("gone"),
+            Some(kept) => {
+                let path = kept.path.to_string_lossy().into_owned();
+                details.insert("path".into(), path.clone().into());
+                details.insert("size".into(), kept.size.into());
+                details.insert("sha256".into(), kept.sha256.clone().into());
+                match self.volume_of(&path) {
+                    None => failed("medium_absent"),
+                    // Another medium stands at the letter of the one the file was taken from.
+                    Some(device) if !kept.serial.is_empty() && dlp_media::serial(&device) != kept.serial => failed("other_medium"),
+                    Some(device) => {
+                        dlp_media::add_medium(&mut details, &device);
+                        let key = path.to_lowercase();
+                        // Before the file is there: the look at the volume may come at any moment.
+                        self.given_back.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), kept.sha256.clone());
+                        let returned = self.interception.writes.give_back(id, &self.root);
+                        if returned.status != "restored" {
+                            self.given_back.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                        }
+                        returned
+                    }
+                }
+            }
+        };
+        details.insert("enforcement_status".into(), returned.status.clone().into());
+        if returned.status == "restored" {
+            let name = details.get("path").and_then(Value::as_str).and_then(|path| Path::new(path).file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            notice::show(NOTICE_TITLE, &texts::say("Файл «{0}» возвращён на съёмный носитель по решению службы информационной безопасности.", &[&name]), 30);
+        } else {
+            details.insert("enforcement_reason".into(), returned.reason.into());
+        }
+        (self.emit)("file.quarantine_released", Value::Object(details), Some(2));
+    }
+
+    /// Whether a file the look at a volume found is one the agent itself has just put back there ([`Channels::release`]):
+    /// the same path with the same content. Asked once per file: what the person writes there afterwards is theirs.
+    fn was_given_back(&self, path: &Path) -> bool {
+        let Some(expected) = self.given_back.lock().unwrap_or_else(|e| e.into_inner()).remove(&path.to_string_lossy().to_lowercase()) else { return false };
+        dlp_core::fsx::sha256_hex(path).is_some_and(|hash| hash == expected)
+    }
+
     /// Queues a file for the content check. When the queue is full a file of a removable medium waits for room in
     /// it — it must not stay on the medium unread because others came first — and beyond the limit of those that may
     /// wait it is decided at once as content not inspected; a file of a folder is not read. The burst is told once.
@@ -802,6 +857,10 @@ impl Channels {
             }
             let serial = dlp_media::serial(&device).to_string();
             for change in self.take_changes(&root, changes) {
+                // Put back by the agent at the officer's decision: not a write of the person, and not taken again.
+                if change.operation != "deleted" && self.was_given_back(&change.path) {
+                    continue;
+                }
                 let path = change.path.to_string_lossy().into_owned();
                 let mut written = Self::written(&change, &device);
                 // The copy for an order of special control is taken before a rule may move the file off the medium.
@@ -1210,6 +1269,79 @@ mod tests {
         assert_eq!(kept["enforcement_status"], "audit");
         assert!(stand.stick.join("меню.txt").exists());
         assert_eq!(*stand.frames.lock().unwrap(), vec!["policy".to_string()]);
+    }
+
+    #[test]
+    fn a_file_the_officer_gives_back_returns_to_the_medium_and_is_not_taken_again() {
+        let mut stand = Stand::new();
+        stand.policies.set(vec![json!({"id": "p1", "version": 1, "name": "ИИН на носителях", "channel": "file", "mode": "block", "location": "removable",
+            "condition": "classifier", "value": "kz_iin", "inspect_content": true, "minimum_matches": 1})]);
+        stand.settle();
+        let file = stand.stick.join("список.txt");
+        std::fs::write(&file, "Иванов, ИИН 900515300018").unwrap();
+        stand.settle();
+        let taken = stand.of("file.inspected").into_iter().find(|event| event["enforcement_status"] == "quarantined").unwrap();
+        let id = taken["quarantine_id"].as_str().unwrap().to_string();
+        assert!(!file.exists());
+
+        stand.channels.release("request-1", &id);
+        let released = stand.of("file.quarantine_released");
+        assert_eq!(released.len(), 1);
+        assert_eq!(released[0]["enforcement_status"], "restored");
+        assert_eq!((released[0]["request_id"].as_str(), released[0]["quarantine_id"].as_str()), (Some("request-1"), Some(id.as_str())));
+        assert_eq!((released[0]["serial"].as_str(), released[0]["sha256"].as_str()), (Some("LAB-1"), taken["sha256"].as_str()));
+        assert!(released[0]["path"].as_str().unwrap().ends_with("список.txt") && released[0].get("enforcement_reason").is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "Иванов, ИИН 900515300018");
+        assert!(std::fs::read_dir(dlp_media::quarantine::folder(&stand.root)).unwrap().next().is_none());
+
+        // The looks that follow do not take the file for written by the person: it stays, and nothing new is reported.
+        let (written, inspected) = (stand.of("file.removable_write").len(), stand.of("file.inspected").len());
+        stand.settle();
+        stand.settle();
+        assert!(file.exists());
+        assert_eq!((stand.of("file.removable_write").len(), stand.of("file.inspected").len()), (written, inspected));
+
+        // What the person writes there afterwards is judged as before.
+        std::fs::write(stand.stick.join("ещё.txt"), "ИИН 900515300018").unwrap();
+        stand.settle();
+        assert!(!stand.stick.join("ещё.txt").exists() && file.exists());
+
+        // Asked again, or about a file that is not kept: the event says it failed and why.
+        stand.channels.release("request-2", &id);
+        stand.channels.release("request-3", "not-an-identifier");
+        let failures: Vec<(String, String)> = stand.of("file.quarantine_released")[1..]
+            .iter()
+            .map(|event| (event["enforcement_status"].as_str().unwrap().to_string(), event["enforcement_reason"].as_str().unwrap().to_string()))
+            .collect();
+        assert_eq!(failures, vec![("failed".to_string(), "gone".to_string()), ("failed".to_string(), "gone".to_string())]);
+    }
+
+    #[test]
+    fn a_file_is_not_given_back_to_another_medium_or_while_its_medium_is_away() {
+        let mut stand = Stand::new();
+        stand.policies.set(vec![json!({"id": "p2", "version": 1, "name": "Архивы на носителях", "channel": "file", "mode": "block", "location": "removable",
+            "condition": "extension", "value": "zip"})]);
+        stand.settle();
+        let file = stand.stick.join("архив.zip");
+        std::fs::write(&file, "synthetic archive").unwrap();
+        stand.settle();
+        let id = stand.of("file.removable_write")[0]["quarantine_id"].as_str().unwrap().to_string();
+
+        // Another medium stands where the first one was.
+        stand.channels.untrack_volume(&volume_key(&stand.stick.to_string_lossy()));
+        stand.channels.track_lab_volumes(&format!("{}=LAB-2", stand.stick.display()));
+        stand.channels.release("request-1", &id);
+        // The medium is away.
+        stand.channels.untrack_volume(&volume_key(&stand.stick.to_string_lossy()));
+        stand.channels.release("request-2", &id);
+        let reasons: Vec<String> = stand.of("file.quarantine_released").iter().map(|event| event["enforcement_reason"].as_str().unwrap().to_string()).collect();
+        assert_eq!(reasons, vec!["other_medium".to_string(), "medium_absent".to_string()]);
+        assert!(!file.exists());
+        // The file stays kept: back when its own medium is in again.
+        stand.channels.track_lab_volumes(&format!("{}=LAB-1", stand.stick.display()));
+        stand.channels.release("request-3", &id);
+        assert_eq!(stand.of("file.quarantine_released")[2]["enforcement_status"], "restored");
+        assert!(file.exists());
     }
 
     #[test]

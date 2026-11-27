@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use dlp_core::clock;
-use dlp_core::intercept::Taken;
+use dlp_core::intercept::{Kept, Returned, Taken};
 use ring::digest;
 use serde_json::{json, Value};
 
@@ -325,6 +325,98 @@ pub fn take(file: &Path, data_root: &Path, about: &Value) -> Taken {
     take_within(file, data_root, about, &Limits { file: MAX_FILE_BYTES, folder: MAX_FOLDER_BYTES })
 }
 
+/// An identifier as [`take`] makes them: 32 hexadecimal digits. Anything else names no file of the quarantine — an
+/// identifier comes from the server, and must never be read as a path.
+fn is_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What is kept under an identifier: where the file was taken from, the medium, its size and hash, as the record
+/// beside it says. `None` when the file or its record is not there (never kept, given back, purged).
+pub fn kept(data_root: &Path, id: &str) -> Option<Kept> {
+    if !is_id(id) {
+        return None;
+    }
+    let folder = folder(data_root);
+    if !folder.join(format!("{id}.bin")).is_file() {
+        return None;
+    }
+    let record: Value = serde_json::from_str(&fs::read_to_string(folder.join(format!("{id}.json"))).ok()?).ok()?;
+    let path = record.get("original_path").and_then(Value::as_str).filter(|path| !path.is_empty())?;
+    Some(Kept {
+        path: PathBuf::from(path),
+        serial: record.pointer("/details/serial").and_then(Value::as_str).unwrap_or("").to_string(),
+        size: record.get("size").and_then(Value::as_u64).unwrap_or(0),
+        sha256: record.get("sha256").and_then(Value::as_str).unwrap_or("").to_string(),
+    })
+}
+
+fn not_returned(reason: &str) -> Returned {
+    Returned { status: "failed".into(), reason: reason.into() }
+}
+
+fn sha256_of(file: &Path) -> io::Result<String> {
+    let mut reading = OpenOptions::new();
+    reading.read(true);
+    system::shared_for_reading(&mut reading);
+    let mut from = open_patiently(file, &reading)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0u8; BLOCK];
+    loop {
+        let read = from.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn put_back(data_root: &Path, id: &str) -> io::Result<Returned> {
+    let Some(record) = kept(data_root, id) else { return Ok(not_returned("gone")) };
+    let folder = folder(data_root);
+    let (bin, note) = (folder.join(format!("{id}.bin")), folder.join(format!("{id}.json")));
+    // The folder the file stood in must be there: the medium put in again, with its folders as they were.
+    if !record.path.parent().is_some_and(Path::is_dir) {
+        return Ok(not_returned("medium_absent"));
+    }
+    if fs::symlink_metadata(&record.path).is_ok() {
+        // The very file is there already (a request repeated after the answer was lost): nothing more to do.
+        if record.path.is_file() && sha256_of(&record.path)? == record.sha256 {
+            fs::remove_file(&bin)?;
+            let _ = fs::remove_file(&note);
+            return Ok(Returned { status: "restored".into(), reason: String::new() });
+        }
+        return Ok(not_returned("exists"));
+    }
+    // Written under its own name at once: a part under another name would be a new file on the medium to the watch.
+    let written = match copy_hashed(&bin, &record.path) {
+        Ok(written) => written,
+        Err(error) => {
+            let _ = fs::remove_file(&record.path);
+            return Ok(not_returned(if refused_by_system(&error) { "medium_read_only" } else { failure_name(&error) }));
+        }
+    };
+    if written != record.sha256 {
+        // What was kept is not what was taken: it stays kept for the officer, and nothing is put on the medium.
+        let _ = fs::remove_file(&record.path);
+        return Ok(not_returned("hash_mismatch"));
+    }
+    fs::remove_file(&bin)?;
+    let _ = fs::remove_file(&note);
+    Ok(Returned { status: "restored".into(), reason: String::new() })
+}
+
+/// Puts a quarantined file back where it was taken from and removes it from the quarantine. A file that stands there
+/// now is never overwritten; when the medium is not in, or the file cannot be written, the kept one stays kept and the
+/// reason is told.
+pub fn give_back(data_root: &Path, id: &str) -> Returned {
+    if !is_id(id) {
+        return not_returned("unknown");
+    }
+    put_back(data_root, id).unwrap_or_else(|error| not_returned(failure_name(&error)))
+}
+
 /// Deletes quarantined files kept for `retention` or longer, with their records, and parts of copies that were
 /// never finished; returns how many files were deleted.
 pub fn purge(data_root: &Path, retention: Duration, now: SystemTime) -> usize {
@@ -500,6 +592,65 @@ mod tests {
         assert!(scratch.kept().is_empty());
         // Nothing to purge where nothing was ever quarantined.
         assert_eq!(purge(&scratch.root().join("nowhere"), month, now), 0);
+    }
+
+    #[test]
+    fn a_kept_file_is_given_back_intact_where_it_was_taken_from_and_leaves_the_quarantine() {
+        let scratch = Scratch::new("back");
+        let file = scratch.on_stick("ведомость.txt", "synthetic document the officer lets through");
+        let expected = sha256(&fs::read(&file).unwrap());
+        let size = fs::metadata(&file).unwrap().len();
+        let taken = take(&file, scratch.root(), &json!({"policies": ["ИИН"], "user": "student", "serial": "STICK-1"}));
+        assert_eq!(taken.status, "quarantined");
+        let record = kept(scratch.root(), &taken.id).expect("the file is kept");
+        assert_eq!((record.path.as_path(), record.serial.as_str(), record.size, record.sha256.as_str()), (file.as_path(), "STICK-1", size, expected.as_str()));
+
+        assert_eq!(give_back(scratch.root(), &taken.id), Returned { status: "restored".into(), reason: String::new() });
+        assert_eq!(sha256(&fs::read(&file).unwrap()), expected);
+        assert!(scratch.kept().is_empty(), "nothing of the file stays in quarantine");
+        assert_eq!(kept(scratch.root(), &taken.id), None);
+        // Asked again (the answer was lost on the way): there is nothing kept to give back any more.
+        assert_eq!(give_back(scratch.root(), &taken.id).reason, "gone");
+    }
+
+    #[test]
+    fn a_file_that_stands_there_now_is_never_overwritten_and_a_missing_medium_keeps_the_file_kept() {
+        let scratch = Scratch::new("refuse");
+        let file = scratch.on_stick("отчёт.txt", "the one that was taken");
+        let taken = take(&file, scratch.root(), &json!({"serial": "STICK-1"}));
+        // Another file took the name meanwhile.
+        fs::write(&file, "a newer one of the same name").unwrap();
+        assert_eq!(give_back(scratch.root(), &taken.id), Returned { status: "failed".into(), reason: "exists".into() });
+        assert_eq!(fs::read_to_string(&file).unwrap(), "a newer one of the same name");
+        assert_eq!(scratch.kept().len(), 2);
+        // The same file already back (a repeated request that finds the work done) is a success, and the copy goes.
+        fs::write(&file, "the one that was taken").unwrap();
+        assert_eq!(give_back(scratch.root(), &taken.id).status, "restored");
+        assert!(scratch.kept().is_empty());
+
+        // The medium is not in: the folder the file stood in is not there.
+        let other = scratch.on_stick("план.txt", "kept while the stick is away");
+        let away = take(&other, scratch.root(), &json!({}));
+        fs::remove_dir_all(scratch.root().join("stick")).unwrap();
+        assert_eq!(give_back(scratch.root(), &away.id), Returned { status: "failed".into(), reason: "medium_absent".into() });
+        assert_eq!(scratch.kept().len(), 2, "the file stays kept until the medium is back");
+    }
+
+    #[test]
+    fn an_identifier_is_never_read_as_a_path_and_a_changed_copy_is_not_put_on_the_medium() {
+        let scratch = Scratch::new("ids");
+        let file = scratch.on_stick("a.txt", "content");
+        let taken = take(&file, scratch.root(), &json!({}));
+        let strange = ["".to_string(), "..".into(), r"..\stick\a".into(), "../../etc/passwd".into(), taken.id[..31].to_string(), format!("{}0", taken.id), format!("{}/", &taken.id[..31])];
+        for id in &strange {
+            assert_eq!(give_back(scratch.root(), id).reason, "unknown", "{id:?}");
+            assert_eq!(kept(scratch.root(), id), None, "{id:?}");
+        }
+        // The kept copy was altered: it is not what was taken, and does not go back to the medium.
+        fs::write(folder(scratch.root()).join(format!("{}.bin", taken.id)), "altered").unwrap();
+        assert_eq!(give_back(scratch.root(), &taken.id), Returned { status: "failed".into(), reason: "hash_mismatch".into() });
+        assert!(!file.exists());
+        assert_eq!(scratch.kept().len(), 2);
     }
 
     #[test]

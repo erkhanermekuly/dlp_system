@@ -6,6 +6,7 @@ import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Cell, DataTable, EmptyState, ErrorBar, Filters, FormGrid, Modal, Mono, Note, Page, Panel, Search, Stack, ToneBadge, type Column, FilterSelect, Button, Field, Input, Select, Tab, TabList, Textarea } from '../components/ui';
 import { tr } from '../services/i18n';
+import { Quarantine } from './quarantine';
 
 /** Form shared by "add a trusted medium" and "trust a medium seen by an agent". */
 function TrustDialog({ serial = '', name = '', onClose, onSaved }: { serial?: string; name?: string; onClose: () => void; onSaved: () => void }) {
@@ -540,11 +541,13 @@ export function MediaPage() {
     <Page title={tr("Съёмные носители")} description={tr("Доступ к носителям на компьютерах, доверенные носители, обнаруженные подключения.")}>
       <TabList selectedValue={tab} onTabSelect={(_, data) => setTab(String(data.value))}>
         <Tab value="access">{tr("Доступ к носителям")}</Tab>
+        <Tab value="quarantine">{tr("Карантин")}</Tab>
         <Tab value="trusted">{tr("Доверенные")}</Tab>
         <Tab value="inventory">{tr("Обнаруженные")}</Tab>
         <Tab value="approvals">{tr("Согласования")}</Tab>
       </TabList>
       {tab === 'access' && <Access />}
+      {tab === 'quarantine' && <Quarantine />}
       {tab === 'trusted' && <Trusted />}
       {tab === 'inventory' && <Inventory />}
       {tab === 'approvals' && <Approvals />}
