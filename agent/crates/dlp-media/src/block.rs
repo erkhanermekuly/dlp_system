@@ -16,6 +16,35 @@ pub fn blocks(policy: &Value) -> bool {
     json::text(policy, "channel") == "file" && json::text(policy, "mode") == "block" && matches!(json::text(policy, "location"), "removable" | "untrusted_removable")
 }
 
+/// A published file policy that asks to block in the folders of cloud storage (OneDrive, Google Drive, Dropbox…):
+/// a file written there leaves the computer without a browser and without a medium.
+pub fn blocks_in_cloud(policy: &Value) -> bool {
+    json::text(policy, "channel") == "file" && json::text(policy, "mode") == "block" && json::text(policy, "location") == "cloud"
+}
+
+/// Decides the rule for a file in a folder of cloud storage, as [`matches`] does for a file on a medium: the
+/// exceptions, then the condition. There is no medium, so the condition «untrusted» never matches.
+pub fn matches_in_cloud(policy: &Value, path: &str, provider: &str, counts: Option<&Counts>, content: Option<&str>, unread: Option<&str>) -> bool {
+    if !blocks_in_cloud(policy) {
+        return false;
+    }
+    let haystack = rules::lower(&format!("{path} {} {provider} cloud_storage", file_name(path)));
+    if rules::excepted(policy, &haystack) {
+        return false;
+    }
+    let rule = json::text(policy, "value");
+    match json::text(policy, "condition") {
+        "any" => true,
+        "extension" => rules::extension_listed(rule, path),
+        "classifier" => counts.is_some_and(|counts| rules::classifier_found(policy, counts)),
+        "uninspected" => content.is_none() && self::unread(rule, unread),
+        "fingerprint" | "edm" => found_in_set(policy, counts),
+        "keyword" => rules::keyword_found(rule, &haystack, content),
+        "regex" => rules::expression_found(rule, &haystack, content),
+        _ => false,
+    }
+}
+
 /// The rule can be decided only after the content has been read.
 pub fn needs_content(policy: &Value) -> bool {
     matches!(json::text(policy, "condition"), "classifier" | "keyword" | "regex" | "uninspected" | "fingerprint" | "edm")

@@ -109,6 +109,16 @@ const TABLE: &[(&str, &str, &str)] = &[
         "The file «{0}» was taken off the removable medium by the policy «{1}» and kept in quarantine on this computer. Please contact the information security service.",
     ),
     (
+        "Файл «{0}» убран из папки облачного диска по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности.",
+        "«{0}» файлы «{1}» саясаты бойынша бұлтты диск қалтасынан алынып, осы компьютердегі карантинге сақталды. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
+        "The file «{0}» was taken out of the cloud storage folder by the policy «{1}» and kept in quarantine on this computer. Please contact the information security service.",
+    ),
+    (
+        "Файл «{0}» возвращён в папку облачного диска по решению службы информационной безопасности.",
+        "«{0}» файлы ақпараттық қауіпсіздік қызметінің шешімі бойынша бұлтты диск қалтасына қайтарылды.",
+        "The file «{0}» was given back to the cloud storage folder by decision of the information security service.",
+    ),
+    (
         "Файл «{0}» возвращён на съёмный носитель по решению службы информационной безопасности.",
         "«{0}» файлы ақпараттық қауіпсіздік қызметінің шешімі бойынша алынбалы тасымалдағышқа қайтарылды.",
         "The file «{0}» was given back to the removable medium by decision of the information security service.",

@@ -22,6 +22,7 @@
 //! removable-storage policy, the quarantine folder and the record beside each quarantined file.
 
 pub mod block;
+pub mod cloud;
 pub mod debounce;
 pub mod devices;
 pub mod feedback;

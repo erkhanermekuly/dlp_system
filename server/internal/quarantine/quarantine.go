@@ -1,5 +1,5 @@
-// Package quarantine is the list of files the agents took off removable media (US-05) and the decision of the security
-// officer to give one back.
+// Package quarantine is the list of files the agents took off removable media (US-05), or out of the folders of cloud
+// storage, and the decision of the security officer to give one back.
 //
 // A file a blocking rule does not allow on a medium is moved by the agent into its quarantine on that computer; the
 // event about it is the only thing the server gets. This package keeps a line per such file, so the officer sees what
@@ -53,6 +53,7 @@ type Item struct {
 	Policies      string `db:"policies" json:"policies"`
 	Username      string `db:"username" json:"username"`
 	Serial        string `db:"serial" json:"serial"`
+	CloudProvider string `db:"cloud_provider" json:"cloud_provider"`
 	QuarantinedAt string `db:"quarantined_at" json:"quarantined_at"`
 	State         string `db:"state" json:"state"`
 	RequestID     string `db:"request_id" json:"request_id"`
@@ -104,9 +105,16 @@ func stored(t *core.Tx, endpoint *core.Endpoint, event *core.Event) error {
 		}
 	}
 	size, _ := details["size"].(float64)
+	// A file taken out of a folder of cloud storage names the client of that storage instead of a medium.
+	provider := ""
+	if inCloud, _ := details["cloud_sync"].(bool); inCloud {
+		if provider = core.Truncate(word(details, "cloud_provider"), 40); provider == "" {
+			provider = "cloud"
+		}
+	}
 	item := Item{ID: id, EndpointID: endpoint.ID, EventID: event.ID, Path: core.Truncate(word(details, "path"), 1000), Size: int64(size),
 		SHA256: core.Truncate(word(details, "sha256"), 64), Policies: core.Truncate(strings.Join(names, "; "), 1000), Username: core.Truncate(event.Username, 200),
-		Serial: core.Truncate(word(details, "serial"), 200), QuarantinedAt: event.OccurredAt, State: held}
+		Serial: core.Truncate(word(details, "serial"), 200), CloudProvider: provider, QuarantinedAt: event.OccurredAt, State: held}
 	// One line per file: the same file reported again (by the event of the write and by the event of the content check)
 	// stays one.
 	if known, err := core.Scalar[string](t, "SELECT id FROM quarantine_items WHERE id=?", id); err != nil || known != "" {
@@ -176,7 +184,7 @@ func (r *row) canRelease() bool {
 
 func public(r *row) core.M {
 	return core.M{"id": r.ID, "endpoint_id": r.EndpointID, "hostname": r.Hostname, "department": r.Department, "event_id": r.EventID, "path": r.Path, "size": r.Size,
-		"sha256": r.SHA256, "policies": r.Policies, "username": r.Username, "serial": r.Serial, "quarantined_at": r.QuarantinedAt, "state": r.State,
+		"sha256": r.SHA256, "policies": r.Policies, "username": r.Username, "serial": r.Serial, "cloud_provider": r.CloudProvider, "quarantined_at": r.QuarantinedAt, "state": r.State,
 		"requested_by": r.RequestedBy, "requested_at": r.RequestedAt, "reason": r.Reason, "resolved_at": r.ResolvedAt, "result": r.Result,
 		"can_release": (r.State == held || r.State == failed) && r.canRelease(), "agent_can_release": r.canRelease()}
 }
@@ -246,7 +254,8 @@ func find(c *core.Ctx) (*row, error) {
 	return found, nil
 }
 
-// release is the decision of the officer to give a file back to the medium it was taken from.
+// release is the decision of the officer to give a file back to the medium, or the folder of cloud storage, it was
+// taken from.
 func release(c *core.Ctx) (any, error) {
 	var body struct {
 		Reason string `json:"reason"`

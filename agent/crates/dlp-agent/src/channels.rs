@@ -20,6 +20,7 @@ use dlp_core::policy::{self, Policies};
 use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
 use dlp_core::{clock, json, notice, texts, Emit};
+use dlp_media::cloud::{self, CloudFolder};
 use dlp_media::debounce::ChangeDebouncer;
 use dlp_media::{block, media_lock, rules, scanner};
 use serde_json::{json, Map, Value};
@@ -64,6 +65,14 @@ enum Taken {
 #[cfg(windows)]
 const INSTALL_POLICY_EVERY: Duration = Duration::from_secs(5);
 
+/// How the mechanism that takes a file out of a folder of cloud storage is named in events (`CloudMechanism` on the
+/// server): the quarantine of the agent, as on a removable medium.
+const CLOUD_MECHANISM: &str = "agent.cloud.quarantine";
+/// How long a file the agent put back at the officer's decision is known as such to the watches.
+const GIVEN_BACK_FOR: Duration = Duration::from_secs(60);
+/// How often the folders of cloud storage of the person at the computer are looked for.
+const CLOUD_LOOK: Duration = Duration::from_secs(30);
+
 /// How long a reported file operation waits for the event of the kernel that names its process (FL-02): they come in
 /// batches, about a second apart when the computer is idle.
 const ATTRIBUTION_WAIT: Duration = Duration::from_millis(1500);
@@ -95,6 +104,16 @@ fn volume_key(volume: &str) -> String {
 /// «E:\» → «E:»: how a volume is named in the events about volumes.
 fn volume_name(key: &str) -> &str {
     key.trim_end_matches('\\')
+}
+
+/// A folder as paths are compared with it: in lower case, without the separator at its end.
+fn folder_key(folder: &Path) -> String {
+    folder.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
+/// Whether a path (in lower case) is the folder itself or lies inside it.
+fn inside(path: &str, folder: &str) -> bool {
+    path == folder || (path.starts_with(folder) && path[folder.len()..].starts_with(['\\', '/']))
 }
 
 fn content_rule(policy: &Value) -> bool {
@@ -187,8 +206,14 @@ pub struct Channels {
     folders_watched: AtomicUsize,
     limit_reported: Mutex<BTreeSet<String>>,
     /// Files the agent itself put back on a medium at the officer's decision, by path in lower case, with the hash of
-    /// what was put there: the watch of the volume must not take them for written by the person.
-    given_back: Mutex<HashMap<String, String>>,
+    /// what was put there and when: the watch of the volume must not take them for written by the person.
+    given_back: Mutex<HashMap<String, (String, Instant)>>,
+    /// The folders the clients of cloud storage synchronise, as found for the person at the computer now; empty
+    /// while no rule about cloud folders is in force.
+    cloud: RwLock<Vec<CloudFolder>>,
+    /// The cloud folders that got a watch of their own (in lower case): they lie in no folder chosen at installation
+    /// and are watched for the rules on cloud folders only.
+    cloud_watches: RwLock<Vec<String>>,
     /// FL-02: the processes behind file operations, from the events of the kernel; unset without them.
     attribution: OnceLock<Arc<fileetw::Attribution>>,
 }
@@ -233,6 +258,8 @@ impl Channels {
             folders_watched: AtomicUsize::new(0),
             limit_reported: Mutex::new(BTreeSet::new()),
             given_back: Mutex::new(HashMap::new()),
+            cloud: RwLock::new(Vec::new()),
+            cloud_watches: RwLock::new(Vec::new()),
             attribution: OnceLock::new(),
         };
         (Arc::new(channels), queue)
@@ -591,28 +618,30 @@ impl Channels {
 
     // ---- files a rule does not allow on a medium ----
 
-    /// Takes a file off the medium; the event says what really happened to it («quarantined», or «failed» with
-    /// the reason).
+    /// Takes a file off the medium, or out of a folder of cloud storage; the event says what really happened to it
+    /// («quarantined», or «failed» with the reason).
     fn block(&self, details: &mut Map<String, Value>, path: &Path, matched: &[Value]) {
         let names: Vec<&str> = matched.iter().map(|policy| json::text(policy, "name")).collect();
-        let about = json!({"policies": names, "user": self.session_user(), "serial": details.get("serial").cloned().unwrap_or(Value::Null)});
+        let in_cloud = details.get("cloud_sync").and_then(Value::as_bool) == Some(true);
+        let mut about = json!({"policies": names, "user": self.session_user(), "serial": details.get("serial").cloned().unwrap_or(Value::Null)});
+        if let Some(provider) = details.get("cloud_provider").filter(|_| in_cloud) {
+            about["cloud_provider"] = provider.clone();
+        }
         let taken = self.interception.writes.take(path, &self.root, &about);
         details.insert("enforcement_status".into(), taken.status.clone().into());
-        details.insert("enforcement_mechanism".into(), dlp_media::quarantine::MECHANISM.into());
+        details.insert("enforcement_mechanism".into(), if in_cloud { CLOUD_MECHANISM } else { dlp_media::quarantine::MECHANISM }.into());
         details.insert("blocked_by".into(), Value::Array(matched.iter().map(policy::reference).collect()));
         if taken.status == "quarantined" {
             details.insert("quarantine_id".into(), taken.id.into());
             details.insert("sha256".into(), taken.sha256.into());
             // The person is told at once where the file went (shown only where notices were switched on).
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            notice::show(
-                NOTICE_TITLE,
-                &texts::say(
-                    "Файл «{0}» убран со съёмного носителя по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности.",
-                    &[&name, names.first().copied().unwrap_or("")],
-                ),
-                30,
-            );
+            let told = if in_cloud {
+                "Файл «{0}» убран из папки облачного диска по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+            } else {
+                "Файл «{0}» убран со съёмного носителя по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+            };
+            notice::show(NOTICE_TITLE, &texts::say(told, &[&name, names.first().copied().unwrap_or("")]), 30);
             (self.hooks.frame)("policy");
         } else {
             details.insert("enforcement_reason".into(), taken.reason.into());
@@ -640,15 +669,35 @@ impl Channels {
                 details.insert("path".into(), path.clone().into());
                 details.insert("size".into(), kept.size.into());
                 details.insert("sha256".into(), kept.sha256.clone().into());
-                match self.volume_of(&path) {
-                    None => failed("medium_absent"),
+                // Where the file goes back to: its medium, when that very medium is in; or the folder of cloud storage
+                // it was taken out of.
+                let place = match (self.volume_of(&path), self.cloud_of(&path)) {
                     // Another medium stands at the letter of the one the file was taken from.
-                    Some(device) if !kept.serial.is_empty() && dlp_media::serial(&device) != kept.serial => failed("other_medium"),
-                    Some(device) => {
+                    (Some(device), _) if !kept.serial.is_empty() && dlp_media::serial(&device) != kept.serial => Err("other_medium"),
+                    (Some(device), _) => {
                         dlp_media::add_medium(&mut details, &device);
+                        Ok(())
+                    }
+                    (None, Some(folder)) => {
+                        Self::add_cloud(&mut details, &folder);
+                        details.insert("enforcement_mechanism".into(), CLOUD_MECHANISM.into());
+                        Ok(())
+                    }
+                    // Taken out of a folder of cloud storage that is not watched now — the rule about such folders was
+                    // withdrawn since: the file goes back to where it stood all the same (if that folder is still there).
+                    (None, None) if !kept.cloud_provider.is_empty() => {
+                        Self::add_cloud(&mut details, &CloudFolder { path: kept.path.clone(), provider: kept.cloud_provider.clone() });
+                        details.insert("enforcement_mechanism".into(), CLOUD_MECHANISM.into());
+                        Ok(())
+                    }
+                    (None, None) => Err("medium_absent"),
+                };
+                match place {
+                    Err(reason) => failed(reason),
+                    Ok(()) => {
                         let key = path.to_lowercase();
-                        // Before the file is there: the look at the volume may come at any moment.
-                        self.given_back.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), kept.sha256.clone());
+                        // Before the file is there: the look at the volume, or the watch of the folder, may come at any moment.
+                        self.given_back.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), (kept.sha256.clone(), Instant::now()));
                         let returned = self.interception.writes.give_back(id, &self.root);
                         if returned.status != "restored" {
                             self.given_back.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
@@ -661,18 +710,127 @@ impl Channels {
         details.insert("enforcement_status".into(), returned.status.clone().into());
         if returned.status == "restored" {
             let name = details.get("path").and_then(Value::as_str).and_then(|path| Path::new(path).file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            notice::show(NOTICE_TITLE, &texts::say("Файл «{0}» возвращён на съёмный носитель по решению службы информационной безопасности.", &[&name]), 30);
+            let told = if details.contains_key("cloud_sync") {
+                "Файл «{0}» возвращён в папку облачного диска по решению службы информационной безопасности."
+            } else {
+                "Файл «{0}» возвращён на съёмный носитель по решению службы информационной безопасности."
+            };
+            notice::show(NOTICE_TITLE, &texts::say(told, &[&name]), 30);
         } else {
             details.insert("enforcement_reason".into(), returned.reason.into());
         }
         (self.emit)("file.quarantine_released", Value::Object(details), Some(2));
     }
 
-    /// Whether a file the look at a volume found is one the agent itself has just put back there ([`Channels::release`]):
-    /// the same path with the same content. Asked once per file: what the person writes there afterwards is theirs.
+    /// Whether the agent put a file back at this path within the last minute, whatever stands there now.
+    fn given_back_lately(&self, path: &Path) -> bool {
+        let mut given = self.given_back.lock().unwrap_or_else(|e| e.into_inner());
+        given.retain(|_, (_, since)| since.elapsed() < GIVEN_BACK_FOR);
+        given.contains_key(&path.to_string_lossy().to_lowercase())
+    }
+
+    /// Whether a file the look at a volume or the watch of a folder found is one the agent itself has just put back
+    /// there ([`Channels::release`]): the same path with the same content. It holds for a minute — the watch tells of
+    /// one write several times — and what the person writes there afterwards, or instead, is theirs. To be asked once
+    /// the write has settled: a file still being written does not have its content yet.
     fn was_given_back(&self, path: &Path) -> bool {
-        let Some(expected) = self.given_back.lock().unwrap_or_else(|e| e.into_inner()).remove(&path.to_string_lossy().to_lowercase()) else { return false };
+        let key = path.to_string_lossy().to_lowercase();
+        let expected = {
+            let mut given = self.given_back.lock().unwrap_or_else(|e| e.into_inner());
+            given.retain(|_, (_, since)| since.elapsed() < GIVEN_BACK_FOR);
+            match given.get(&key) {
+                Some((expected, _)) => expected.clone(),
+                None => return false,
+            }
+        };
         dlp_core::fsx::sha256_hex(path).is_some_and(|hash| hash == expected)
+    }
+
+    // ---- folders of cloud storage ----
+
+    /// The folders the clients of cloud storage keep in step with the cloud, as found for the person at the computer
+    /// now. True when the list changed.
+    pub fn set_cloud_folders(&self, folders: Vec<CloudFolder>) -> bool {
+        let mut current = self.cloud.write().unwrap_or_else(|e| e.into_inner());
+        if *current == folders {
+            return false;
+        }
+        *current = folders;
+        true
+    }
+
+    /// The folder of cloud storage a file lies in.
+    fn cloud_of(&self, path: &str) -> Option<CloudFolder> {
+        cloud::folder_of(&self.cloud.read().unwrap_or_else(|e| e.into_inner()), path).cloned()
+    }
+
+    /// Whether a path lies in a cloud folder that has a watch of its own and in no folder chosen at installation.
+    fn only_cloud_watched(&self, path: &str) -> bool {
+        let path = path.to_lowercase();
+        self.cloud_watches.read().unwrap_or_else(|e| e.into_inner()).iter().any(|root| inside(&path, root)) && !self.approved_roots.iter().any(|root| inside(&path, &folder_key(root)))
+    }
+
+    /// Marks the details of an event as being about a file in a folder of cloud storage and names the client: the
+    /// server decides by these fields which rules on cloud folders apply.
+    fn add_cloud(details: &mut Map<String, Value>, folder: &CloudFolder) {
+        details.insert("cloud_sync".into(), true.into());
+        details.insert("cloud_provider".into(), folder.provider.clone().into());
+    }
+
+    /// Keeps the folders of cloud storage watched until the agent stops. They are looked for at the start and every
+    /// half a minute after — a person signs in, a client is installed, a folder is moved — and a folder that lies in
+    /// none of the folders watched already (`watched`: those chosen at installation) gets a watch of its own. A change
+    /// of the list is told to the server, so the officer sees which folders are covered.
+    pub fn run_cloud_watch(self: &Arc<Self>, watched: &[PathBuf], stop: &StopToken) {
+        let covered: Vec<String> = watched.iter().map(|folder| folder_key(folder)).collect();
+        let mut followed: Vec<String> = Vec::new();
+        let mut watches = Vec::new();
+        loop {
+            // The folders are looked for, and watched, only while the officer has a rule about them in force: an agent
+            // never widens what it watches by itself. Without such a rule the list is empty and nothing of these
+            // folders is reported.
+            let found = if self.policies.get().iter().any(cloud::rule) { cloud::found() } else { Vec::new() };
+            if self.set_cloud_folders(found.clone()) {
+                let listed: Vec<Value> = found.iter().map(|folder| json!({"path": folder.path.to_string_lossy(), "provider": folder.provider})).collect();
+                (self.emit)("agent.cloud_folders", json!({"folders": listed, "count": found.len()}), None);
+            }
+            for folder in &found {
+                let key = folder_key(&folder.path);
+                if followed.contains(&key) || covered.iter().any(|root| inside(&key, root)) {
+                    continue;
+                }
+                followed.push(key.clone());
+                self.cloud_watches.write().unwrap_or_else(|e| e.into_inner()).push(key);
+                let (channels, stop, path) = (self.clone(), stop.clone(), folder.path.clone());
+                match std::thread::Builder::new().name("cloud-folder".into()).spawn(move || channels.run_folder_watch(&path, &stop)) {
+                    Ok(watch) => watches.push(watch),
+                    Err(error) => log::warn!("A folder of cloud storage is not watched: its thread did not start ({})", error.kind()),
+                }
+            }
+            if stop.wait(CLOUD_LOOK) {
+                break;
+            }
+        }
+        for watch in watches {
+            let _ = watch.join();
+        }
+    }
+
+    /// A file settled in a folder of cloud storage: reported as written there («file.cloud_write») and, when a rule
+    /// that needs no content forbids it there, taken into quarantine at once. True when it was taken: nothing is left
+    /// to inspect.
+    fn written_to_cloud(&self, path: &Path, name: &str, folder: &CloudFolder, policies: &[Value]) -> bool {
+        let size = std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
+        let mut details = object(json!({"path": name, "size": size, "inspection_status": "not_inspected", "enforcement_status": "audit"}));
+        Self::add_cloud(&mut details, folder);
+        let blocking: Vec<Value> =
+            policies.iter().filter(|policy| !block::needs_content(policy) && block::matches_in_cloud(policy, name, &folder.provider, None, None, None)).cloned().collect();
+        if !blocking.is_empty() {
+            self.block(&mut details, path, &blocking);
+        }
+        let quarantined = details.get("enforcement_status").and_then(Value::as_str) == Some("quarantined");
+        (self.emit)("file.cloud_write", Value::Object(details), Some(2));
+        quarantined
     }
 
     /// Queues a file for the content check. When the queue is full a file of a removable medium waits for room in
@@ -926,8 +1084,26 @@ impl Channels {
             return;
         }
         let name = path.to_string_lossy();
-        // A save raises several notifications: the burst is reported once and the file inspected once.
-        if self.debouncer.should_report(event_type, &name, clock::ticks()) {
+        let in_cloud = self.cloud_of(&name).is_some();
+        // A cloud folder that lies in no folder chosen at installation is watched for the rules on cloud folders only:
+        // its files are reported as written to the cloud, never as operations in a watched folder — and not at all
+        // once the rule that asked for the watch is withdrawn.
+        let cloud_only = self.only_cloud_watched(&name);
+        if cloud_only && !in_cloud {
+            return;
+        }
+        // What a client of cloud storage keeps in its folder for itself is not a document.
+        if in_cloud && cloud::client_file(path) {
+            return;
+        }
+        // A file the agent is putting back at the officer's decision is not a write of the person. Whether it is that
+        // very file is told by its content once the write has settled (see `inspect`): the watch tells of the write
+        // while it still goes on.
+        let own = event_type != "file.deleted" && self.given_back_lately(path);
+        // A save raises several notifications: the burst is reported once and the file inspected once. The moment of
+        // each one is kept also where nothing is reported — the inspection waits until the writer has gone quiet.
+        let first = self.debouncer.should_report(event_type, &name, clock::ticks());
+        if first && !cloud_only && !own {
             let mut details = json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit", "network_share": network_share(&name)});
             let change = match event_type {
                 "file.created" => fileetw::Change::Created,
@@ -1000,7 +1176,11 @@ impl Channels {
     fn inspect(&self, path: &Path, stop: &StopToken) {
         let name = path.to_string_lossy().into_owned();
         let policies = self.policies.get();
-        if !policies.iter().any(content_rule) {
+        let in_cloud = self.cloud_of(&name);
+        let content_rules = policies.iter().any(content_rule);
+        // Without a rule that reads content only a file in a folder of cloud storage is looked at: it is reported as
+        // written there, and a rule may forbid it there by its name alone.
+        if !content_rules && in_cloud.is_none() {
             self.debouncer.end_inspection(&name);
             return;
         }
@@ -1011,13 +1191,31 @@ impl Channels {
             }
         }
         self.debouncer.end_inspection(&name);
-        // Content is read only inside the folders chosen at installation and on attached removable volumes.
+        // The write has settled: a file the agent itself put back at the officer's decision — the same path, the same
+        // content — is not judged again.
+        if self.was_given_back(path) {
+            return;
+        }
+        // Content is read only inside the folders chosen at installation, on attached removable volumes and in the
+        // folders of cloud storage.
+        // In a folder of cloud storage a file that is in the cloud only is not on this computer — opening it would make
+        // the client download it — and a file that is gone again (a temporary one of an editor, one a rule has just
+        // taken) leaves nothing to report.
+        if in_cloud.is_some() && (cloud::online_only(path) || !path.is_file()) {
+            return;
+        }
         let mut roots = self.approved_roots.clone();
         roots.extend(self.removable_roots());
+        roots.extend(self.cloud.read().unwrap_or_else(|e| e.into_inner()).iter().map(|folder| folder.path.clone()));
         match files::approved_path(path, &roots) {
             Ok(true) => {}
             Ok(false) => return self.inspection_failed(&name, "outside_scope_or_reparse_point"),
             Err(error) => return self.inspection_failed(&name, failure_name(&error)),
+        }
+        if let Some(folder) = &in_cloud {
+            if self.written_to_cloud(path, &name, folder, &policies) || !content_rules {
+                return;
+            }
         }
         let inspection = match self.analysis.inspect(path, false, stop) {
             Ok(inspection) => inspection,
@@ -1082,6 +1280,17 @@ impl Channels {
                 let serial = dlp_media::serial(&device).to_string();
                 let blocking: Vec<Value> =
                     policies.iter().filter(|policy| block::matches(policy, &name, &serial, Some(&counts), content, unread)).cloned().collect();
+                if !blocking.is_empty() {
+                    self.block(&mut details, path, &blocking);
+                }
+            }
+        } else if let Some(folder) = &in_cloud {
+            Self::add_cloud(&mut details, folder);
+            if rule_errors.is_empty() {
+                let content = inspection.inspected().then_some(inspection.text.as_str());
+                let unread = (!inspection.inspected()).then_some(inspection.reason.as_str());
+                let blocking: Vec<Value> =
+                    policies.iter().filter(|policy| block::matches_in_cloud(policy, &name, &folder.provider, Some(&counts), content, unread)).cloned().collect();
                 if !blocking.is_empty() {
                     self.block(&mut details, path, &blocking);
                 }
@@ -1314,6 +1523,99 @@ mod tests {
             .map(|event| (event["enforcement_status"].as_str().unwrap().to_string(), event["enforcement_reason"].as_str().unwrap().to_string()))
             .collect();
         assert_eq!(failures, vec![("failed".to_string(), "gone".to_string()), ("failed".to_string(), "gone".to_string())]);
+    }
+
+    #[test]
+    fn a_file_in_a_folder_of_cloud_storage_is_reported_taken_by_a_rule_for_such_folders_and_given_back() {
+        let mut stand = Stand::new();
+        let cloud = stand.root.join("OneDrive - KazUTB");
+        std::fs::create_dir_all(&cloud).unwrap();
+        let folders = vec![CloudFolder { path: cloud.clone(), provider: "onedrive".into() }];
+        assert!(stand.channels.set_cloud_folders(folders.clone()));
+        assert!(!stand.channels.set_cloud_folders(folders.clone()), "the same list is no change");
+        // The folder lies in no folder chosen at installation: it has a watch of its own, for the rules on cloud folders.
+        stand.channels.cloud_watches.write().unwrap().push(folder_key(&cloud));
+        stand.policies.set(vec![
+            json!({"id": "c1", "version": 2, "name": "ИИН в облаке", "channel": "file", "mode": "block", "location": "cloud",
+                "condition": "classifier", "value": "kz_iin", "inspect_content": true, "minimum_matches": 1}),
+            // A rule about removable media says nothing of a folder of cloud storage.
+            json!({"id": "p2", "version": 1, "name": "Текст на носителях", "channel": "file", "mode": "block", "location": "removable", "condition": "extension", "value": "txt"}),
+        ]);
+        let (secret, clean, own) = (cloud.join("список.txt"), cloud.join("план.txt"), cloud.join("desktop.ini"));
+        std::fs::write(&secret, "Иванов, ИИН 900515300018").unwrap();
+        std::fs::write(&clean, "План работы кафедры").unwrap();
+        std::fs::write(&own, "[.ShellClassInfo]").unwrap();
+        for file in [&secret, &clean, &own] {
+            stand.channels.on_file_event(FileEvent::Created(file.clone()));
+        }
+        // The watch tells of a write while it still goes on. The moment of the notification is kept also here, where
+        // nothing is reported as an operation in a watched folder: the inspection waits until the writer is quiet and
+        // reads the file whole.
+        assert!(stand.channels.debouncer.quiet_for(&secret.to_string_lossy(), clock::ticks()) < 60_000);
+        stand.inspect_queued();
+
+        // Both documents are reported as written to a cloud folder; what the client keeps for itself is not.
+        let written = stand.of("file.cloud_write");
+        assert_eq!(written.len(), 2, "{written:?}");
+        assert!(written.iter().all(|event| event["cloud_sync"] == true && event["cloud_provider"] == "onedrive" && event["enforcement_status"] == "audit" && event.get("removable").is_none()));
+        let inspected = stand.of("file.inspected");
+        let taken = inspected.iter().find(|event| event["path"].as_str().unwrap().ends_with("список.txt")).unwrap();
+        assert_eq!((taken["enforcement_status"].as_str(), taken["enforcement_mechanism"].as_str()), (Some("quarantined"), Some("agent.cloud.quarantine")));
+        assert_eq!((taken["blocked_by"].clone(), taken["cloud_sync"].clone(), taken["cloud_provider"].clone()), (json!([{"policy_id": "c1", "version": 2}]), json!(true), json!("onedrive")));
+        let kept = inspected.iter().find(|event| event["path"].as_str().unwrap().ends_with("план.txt")).unwrap();
+        assert_eq!((kept["enforcement_status"].as_str(), kept["cloud_sync"].as_bool()), (Some("audit"), Some(true)));
+        assert!(!secret.exists() && clean.exists() && own.exists());
+
+        // The officer gives the file back: it returns to the cloud folder, and the watch of the folder — which tells
+        // of the write more than once — does not make the agent take it again.
+        let id = taken["quarantine_id"].as_str().unwrap().to_string();
+        stand.channels.release("request-1", &id);
+        let released = stand.of("file.quarantine_released");
+        assert_eq!((released[0]["enforcement_status"].as_str(), released[0]["cloud_sync"].as_bool(), released[0]["enforcement_mechanism"].as_str()), (Some("restored"), Some(true), Some("agent.cloud.quarantine")));
+        let before = (stand.of("file.cloud_write").len(), stand.of("file.inspected").len());
+        stand.channels.on_file_event(FileEvent::Created(secret.clone()));
+        stand.channels.on_file_event(FileEvent::Modified(secret.clone()));
+        stand.inspect_queued();
+        assert!(secret.exists());
+        assert_eq!((stand.of("file.cloud_write").len(), stand.of("file.inspected").len()), before);
+
+        // A rule that needs no content acts on the name alone, and nothing is read.
+        stand.policies.set(vec![json!({"id": "c2", "version": 1, "name": "Архивы в облаке", "channel": "file", "mode": "block", "location": "cloud", "condition": "extension", "value": "zip"})]);
+        let archive = cloud.join("выгрузка.zip");
+        std::fs::write(&archive, "synthetic archive").unwrap();
+        stand.channels.on_file_event(FileEvent::Created(archive.clone()));
+        stand.inspect_queued();
+        let last = stand.of("file.cloud_write").pop().unwrap();
+        assert_eq!((last["enforcement_status"].as_str(), last["blocked_by"].clone()), (Some("quarantined"), json!([{"policy_id": "c2", "version": 1}])));
+        assert!(!archive.exists());
+        assert_eq!(stand.of("file.inspected").len(), before.1, "a file taken by its name is not read");
+        // The same file outside the cloud folders is none of these rules' business.
+        let elsewhere = stand.root.join("выгрузка.zip");
+        std::fs::write(&elsewhere, "synthetic archive").unwrap();
+        stand.channels.on_file_event(FileEvent::Created(elsewhere.clone()));
+        stand.inspect_queued();
+        assert!(elsewhere.exists());
+        // A cloud folder watched for these rules only is never reported as a watched folder of the installation…
+        let ordinary: Vec<String> = stand.of("file.created").iter().map(|event| event["path"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ordinary, vec![elsewhere.to_string_lossy().into_owned()]);
+        // …and once the rule about cloud folders is withdrawn (the list is empty again), nothing of it is reported at all.
+        assert!(stand.channels.set_cloud_folders(Vec::new()));
+        let before = stand.events.lock().unwrap().len();
+        std::fs::write(&archive, "another archive, written after the rule was withdrawn").unwrap();
+        stand.channels.on_file_event(FileEvent::Created(archive.clone()));
+        stand.inspect_queued();
+        assert!(archive.exists());
+        assert_eq!(stand.events.lock().unwrap().len(), before);
+        // What was taken while the rule was in force may still be given back after it: the file returns to the folder
+        // it stood in — unless a file of that name stands there by now.
+        let id = last["quarantine_id"].as_str().unwrap().to_string();
+        stand.channels.release("request-2", &id);
+        std::fs::remove_file(&archive).unwrap();
+        stand.channels.release("request-3", &id);
+        let released = stand.of("file.quarantine_released");
+        assert_eq!((released[1]["enforcement_status"].as_str(), released[1]["enforcement_reason"].as_str()), (Some("failed"), Some("exists")));
+        assert_eq!((released[2]["enforcement_status"].as_str(), released[2]["cloud_sync"].as_bool(), released[2]["cloud_provider"].as_str()), (Some("restored"), Some(true), Some("onedrive")));
+        assert_eq!(std::fs::read_to_string(&archive).unwrap(), "synthetic archive");
     }
 
     #[test]

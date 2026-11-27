@@ -481,6 +481,8 @@ impl Agent {
             capabilities.push("user.notice".into());
         }
         capabilities.extend(["removable.write.audit".to_string(), "file.quarantine".to_string(), "file.quarantine.release".to_string(), "media.eject".to_string()]);
+        // Files written into the folders of cloud storage are reported, read and, when a rule says so, taken away.
+        capabilities.push("file.cloud".into());
         // US-08 and PV-07: phones, Bluetooth and disc drives; commands of privileged accounts.
         if cfg!(windows) {
             capabilities.extend(["device.audit".to_string(), "command.audit".to_string()]);
@@ -640,6 +642,12 @@ pub fn run(stop: StopToken) -> u32 {
     if attributed {
         let (emit, stop) = (emit.clone(), stop.clone());
         start("application-files", Box::new(move || crate::fileetw::run_openings(openings, emit, &stop)));
+    }
+    // The folders the clients of cloud storage keep in step with the cloud (OneDrive, Google Drive, Dropbox, Yandex
+    // Disk…): a file written there leaves the computer without a browser and without a medium.
+    {
+        let (channels, stop, watched) = (channels.clone(), stop.clone(), folders.clone());
+        start("cloud-folders", Box::new(move || channels.run_cloud_watch(&watched, &stop)));
     }
     for folder in folders {
         let (channels, stop) = (channels.clone(), stop.clone());

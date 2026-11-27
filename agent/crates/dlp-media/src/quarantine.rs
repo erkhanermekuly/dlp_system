@@ -346,6 +346,7 @@ pub fn kept(data_root: &Path, id: &str) -> Option<Kept> {
     Some(Kept {
         path: PathBuf::from(path),
         serial: record.pointer("/details/serial").and_then(Value::as_str).unwrap_or("").to_string(),
+        cloud_provider: record.pointer("/details/cloud_provider").and_then(Value::as_str).unwrap_or("").to_string(),
         size: record.get("size").and_then(Value::as_u64).unwrap_or(0),
         sha256: record.get("sha256").and_then(Value::as_str).unwrap_or("").to_string(),
     })

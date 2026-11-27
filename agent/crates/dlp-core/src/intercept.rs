@@ -50,6 +50,8 @@ pub struct Kept {
     pub path: PathBuf,
     /// The serial number of the medium; "" when it had none.
     pub serial: String,
+    /// The client of cloud storage whose folder the file was taken out of («onedrive»…); "" for a file of a medium.
+    pub cloud_provider: String,
     pub size: u64,
     pub sha256: String,
 }

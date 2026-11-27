@@ -30,8 +30,8 @@ pub fn status(policy: &Value, storage_state: &str, browser_extension: bool) -> S
     if channel == "usb" && mode == "block" {
         return storage_state.into();
     }
-    // A file rule that blocks on removable media is carried out by the agent itself.
-    if block::blocks(policy) {
+    // A file rule that blocks on removable media or in the folders of cloud storage is carried out by the agent itself.
+    if block::blocks(policy) || block::blocks_in_cloud(policy) {
         return "quarantine".into();
     }
     // A rule that blocks files sent through a browser is carried out by the browser extension; without the

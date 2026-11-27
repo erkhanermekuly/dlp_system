@@ -119,6 +119,40 @@ def test_the_officer_gives_a_quarantined_file_back_and_the_rule_does_not_take_it
     console.retire(policy)
 
 
+def test_a_file_written_into_a_cloud_folder_is_taken_by_a_rule_for_such_folders_and_given_back(agent, console):
+    """A file written into a folder a client of cloud storage synchronises leaves the computer without a browser and
+    without a medium. The agent looks for such folders only while a rule about them is in force."""
+    policy = console.policy(name="ИИН в облачных папках " + os.urandom(2).hex(), mode="block", location="cloud", severity="high")
+    assert delivered(agent, policy)["status"] == "quarantine"
+    found = agent.wait_event("agent.cloud_folders", lambda e: e["details"].get("count") == 1, timeout=90)
+    assert found["details"]["folders"] == [{"path": str(agent.cloud), "provider": "onedrive"}], found
+    secret, clean, text = agent.cloud / "ведомость.txt", agent.cloud / "план.txt", f"Ахметов А. А. — ИИН {IIN}"
+    clean.write_text("План работы кафедры на семестр.", encoding="utf-8")
+    secret.write_text(text, encoding="utf-8")
+    event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("ведомость.txt") and e["details"].get("cloud_sync")
+                             and e["details"].get("enforcement_status") == "quarantined")
+    assert event["outcome"] == "blocked", event
+    assert event["details"]["cloud_provider"] == "onedrive" and event["details"]["enforcement_mechanism"] == "agent.cloud.quarantine", event["details"]
+    assert not secret.exists(), "the file is still in the cloud folder"
+    assert clean.exists()
+    noted = agent.wait_event("file.cloud_write", lambda e: e["details"].get("path", "").endswith("план.txt"))
+    assert noted["details"]["cloud_sync"] is True and policy["id"] not in [match["id"] for match in noted["matches"]], noted
+    # The folder is no folder chosen at installation: its files are never reported as operations in a watched folder.
+    assert not [e for e in agent.events("file.created") + agent.events("file.modified") if str(agent.cloud) in e["details"].get("path", "")]
+
+    # The officer gives the file back; the watch of the folder does not make the agent take it again.
+    kept = event["details"]["quarantine_id"]
+    r = console.http.post(f"/api/v1/quarantine/{kept}/release", json={"reason": "Согласовано: рабочая папка подразделения"})
+    assert r.status_code == 200, r.text
+    released = agent.wait_event("file.quarantine_released", lambda e: e["details"].get("quarantine_id") == kept)
+    assert released["details"]["enforcement_status"] == "restored" and released["details"].get("cloud_sync") is True, released
+    time.sleep(6)
+    about = [(e["event_type"], e["details"].get("enforcement_status", ""), e["details"].get("reason", "")) for e in agent.events() if "ведомость" in e["details"].get("path", "")]
+    assert secret.exists(), f"taken again: {about}\n{agent.output()}"
+    assert secret.read_text(encoding="utf-8") == text
+    console.retire(policy)
+
+
 def gate(agent, path, **request):
     return httpx.post(f"http://127.0.0.1:{agent.gate_port}{path}", timeout=60, **request)
 

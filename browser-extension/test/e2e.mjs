@@ -210,6 +210,8 @@ try {
     // reads a setting from the registry only when its environment does not name it.
     DLP_USB_ENFORCEMENT_ENABLED: 'false',
     DLP_USER_NOTICES_ENABLED: 'false',
+    // The cloud folders of the person who runs the check are never looked for.
+    DLP_CLOUD_DISCOVERY: 'off',
   };
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;

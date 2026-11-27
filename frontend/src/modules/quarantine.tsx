@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, formValues, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
-import { formatBytes, formatDateTime, type Tone } from '../services/labels';
+import { cloudProviderName, formatBytes, formatDateTime, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Button, Cell, DataTable, EmptyState, ErrorBar, Field, Filters, KeyValues, Modal, Mono, Note, Panel, QuickFilters, Search, Stack, Textarea, ToneBadge, type Column } from '../components/ui';
 import { tr } from '../services/i18n';
@@ -11,7 +11,7 @@ const PAGE = 50;
 const stateLabel: Record<string, string> = {
   held: tr("В карантине"),
   release_requested: tr("Возврат ждёт агента"),
-  released: tr("Возвращён на носитель"),
+  released: tr("Возвращён"),
   failed: tr("Не возвращён"),
   purged: tr("Удалён по сроку хранения"),
 };
@@ -27,11 +27,20 @@ const failureLabel: Record<string, string> = {
   medium_read_only: tr("носитель защищён от записи"),
 };
 
+/** The same reasons for a file that was taken out of a folder of cloud storage: there is no medium to speak of. */
+const cloudFailureLabel: Record<string, string> = {
+  medium_absent: tr("папки, где лежал файл, на компьютере нет"),
+  exists: tr("в папке уже есть файл с таким именем"),
+};
+
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+/** Where the file was taken from, in a few words: the medium by its serial number, or the client of cloud storage. */
+const takenFrom = (item: Row) => (item.cloud_provider ? tr("папка {0}", cloudProviderName(item.cloud_provider)) : item.serial ? tr("носитель {0}", item.serial) : '');
 
 /**
- * The files the agents took off removable media. A file stays on the computer of the person, in the quarantine of the
- * agent; here the security officer sees what is kept where and may decide that a file goes back to its medium.
+ * The files the agents took off removable media and out of the folders of cloud storage. A file stays on the computer
+ * of the person, in the quarantine of the agent; here the security officer sees what is kept where and may decide that
+ * a file goes back to where it was taken from.
  */
 export function Quarantine() {
   const { can, notify } = useApp();
@@ -63,7 +72,7 @@ export function Quarantine() {
     {
       key: 'computer',
       title: tr("Компьютер"),
-      render: (item) => <Cell primary={item.hostname} secondary={[item.username || item.department, item.serial ? tr("носитель {0}", item.serial) : ''].filter(Boolean).join(' · ')} />,
+      render: (item) => <Cell primary={item.hostname} secondary={[item.username || item.department, takenFrom(item)].filter(Boolean).join(' · ')} />,
       width: '190px',
     },
     {
@@ -83,7 +92,7 @@ export function Quarantine() {
           primary={<ToneBadge tone={stateTone[item.state] ?? 'subtle'}>{stateLabel[item.state] ?? item.state}</ToneBadge>}
           secondary={
             item.state === 'failed'
-              ? (failureLabel[item.result] ?? item.result)
+              ? ((item.cloud_provider ? cloudFailureLabel[item.result] : undefined) ?? failureLabel[item.result] ?? item.result)
               : item.state === 'release_requested' || item.state === 'released'
                 ? `${item.requested_by}: ${item.reason}`
                 : item.state === 'held' && !item.agent_can_release
@@ -118,7 +127,7 @@ export function Quarantine() {
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note>
-        {tr("Файл, который правило не пускает на съёмный носитель, агент убирает в карантин на том же компьютере и хранит там до конца срока. Если проверка показала, что файл можно отдать, верните его: агент положит файл на тот же носитель, когда тот вставлен в компьютер.")}
+        {tr("Файл, который правило не пускает на съёмный носитель или в папку облачного диска, агент убирает в карантин на том же компьютере и хранит там до конца срока. Если проверка показала, что файл можно отдать, верните его: агент положит файл туда, откуда убрал, — на тот же носитель, когда тот вставлен в компьютер, или в ту же папку.")}
       </Note>
       <Panel
         flush
@@ -151,12 +160,12 @@ export function Quarantine() {
           total={list.data?.total}
           offset={offset}
           onOffset={setOffset}
-          empty={<EmptyState title={counts.all ? tr("В этом виде файлов нет") : tr("Карантин пуст")} hint={counts.all ? '' : tr("Файл появится здесь, когда блокирующее правило уберёт его со съёмного носителя.")} />}
+          empty={<EmptyState title={counts.all ? tr("В этом виде файлов нет") : tr("Карантин пуст")} hint={counts.all ? '' : tr("Файл появится здесь, когда блокирующее правило уберёт его со съёмного носителя или из папки облачного диска.")} />}
         />
       </Panel>
       {give && (
         <Modal
-          title={tr("Вернуть файл на носитель")}
+          title={give.cloud_provider ? tr("Вернуть файл в папку облачного диска") : tr("Вернуть файл на носитель")}
           onClose={() => setGive(null)}
           onSubmit={(target) => {
             void act(() => api('/quarantine/' + give.id + '/release', 'POST', { reason: formValues(target).reason }), tr("Решение принято: агент вернёт файл, когда выйдет на связь"), () => setGive(null));
@@ -173,10 +182,14 @@ export function Quarantine() {
                 [tr("Файл"), give.path],
                 [tr("Компьютер"), `${give.hostname}${give.username ? ' · ' + give.username : ''}`],
                 [tr("Правило"), give.policies || '—'],
-                [tr("Носитель"), give.serial ? <Mono key="serial">{give.serial}</Mono> : '—'],
+                give.cloud_provider ? [tr("Облачный диск"), cloudProviderName(give.cloud_provider)] : [tr("Носитель"), give.serial ? <Mono key="serial">{give.serial}</Mono> : '—'],
               ]}
             />
-            <Note intent="warning">{tr("Файл вернётся на носитель таким, каким был убран, и правило не уберёт его снова. Решение и основание записываются в журнал аудита.")}</Note>
+            <Note intent="warning">
+              {give.cloud_provider
+                ? tr("Файл вернётся в папку таким, каким был убран, правило не уберёт его снова, и программа облачного диска отправит его в облако. Решение и основание записываются в журнал аудита.")
+                : tr("Файл вернётся на носитель таким, каким был убран, и правило не уберёт его снова. Решение и основание записываются в журнал аудита.")}
+            </Note>
             <Field label={tr("Основание")} required>
               <Textarea name="reason" required minLength={3} maxLength={500} resize="vertical" />
             </Field>

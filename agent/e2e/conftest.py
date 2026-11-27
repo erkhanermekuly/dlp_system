@@ -138,7 +138,8 @@ class Agent:
         self.data = self.base / "data"
         self.documents = self.base / "documents"
         self.stick = self.base / "stick"
-        for folder in (self.data, self.documents, self.stick):
+        self.cloud = self.base / "cloud"
+        for folder in (self.data, self.documents, self.stick, self.cloud):
             folder.mkdir(parents=True, exist_ok=True)
         self.serial = "E2E-" + os.urandom(4).hex().upper()
         self.gate_port = free_port()
@@ -150,6 +151,10 @@ class Agent:
             "DLP_WATCH_DIRECTORIES": str(self.documents),
             "DLP_LAB_REMOVABLE_ROOTS": f"{self.stick}={self.serial}",
             "DLP_MEDIA_REQUEST": "auto",
+            # A folder stands in for the folder of a cloud client. The folders of the person who runs the checks (their
+            # OneDrive, their Dropbox) are never looked for: a rule of a scenario must not reach their files.
+            "DLP_CLOUD_FOLDERS": f"{self.cloud}=onedrive",
+            "DLP_CLOUD_DISCOVERY": "off",
             "DLP_BROWSER_PORT": str(self.gate_port),
             "DLP_AGENT_KEY_STORAGE": "software",
             "DLP_NOTICE_LANGUAGE": "ru",

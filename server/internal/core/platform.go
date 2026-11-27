@@ -426,6 +426,15 @@ func (p *PolicyConfig) BlocksOnRemovable() bool {
 	return p.Channel == "file" && p.Mode == "block" && (p.Location == "removable" || p.Location == "untrusted_removable")
 }
 
+// CloudMechanism is the block of a file in a folder a client of cloud storage synchronises: the agent moves the file
+// that matched out of the folder into its quarantine, as it does on a removable medium.
+const CloudMechanism = "agent.cloud.quarantine"
+
+// BlocksInCloud tells whether the rule asks the agent to take matching files out of the folders of cloud storage.
+func (p *PolicyConfig) BlocksInCloud() bool {
+	return p.Channel == "file" && p.Mode == "block" && p.Location == "cloud"
+}
+
 // BrowserMechanism is the block of a file on its way to a site: the browser extension holds the file, the agent
 // inspects it and refuses it before the page ever receives it.
 const BrowserMechanism = "browser.extension"
@@ -481,7 +490,7 @@ func (p *PolicyConfig) HoldsInMail() bool { return p.Channel == "email" && p.Mod
 // of removable storage, which is admitted by the protocol of a physical test.
 func AgentReceipt(config *PolicyConfig) string {
 	switch {
-	case config.BlocksOnRemovable():
+	case config.BlocksOnRemovable() || config.BlocksInCloud():
 		return "quarantine"
 	case config.BlocksInBrowser() || config.HoldsInBrowser():
 		return "browser"
@@ -503,6 +512,9 @@ func AgentReceipt(config *PolicyConfig) string {
 func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksOnRemovable() {
 		return QuarantineMechanism
+	}
+	if config.BlocksInCloud() {
+		return CloudMechanism
 	}
 	if config.BlocksInBrowser() || config.HoldsInBrowser() {
 		return BrowserMechanism
@@ -560,8 +572,8 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		// The agent carries this block out itself and says for every file whether it worked, so no protocol of a
 		// physical test is asked for. It works only where the file can be taken away: on removable media.
 		switch {
-		case !config.BlocksOnRemovable():
-			return "Block для файлов действует только на съёмных носителях: выберите «Только запись на съёмный носитель» или «Только запись на недоверенный носитель». Файл, записанный на носитель, перемещается в карантин на компьютере.", nil
+		case !config.BlocksOnRemovable() && !config.BlocksInCloud():
+			return "Block для файлов действует только на съёмных носителях и в папках облачных дисков: выберите «Только запись на съёмный носитель», «Только запись на недоверенный носитель» или «Только папки облачных дисков». Файл, записанный туда, перемещается в карантин на компьютере.", nil
 		case (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent:
 			return "Чтобы блокировать по содержимому, разрешите агенту проверять содержимое файлов этой политикой.", nil
 		}

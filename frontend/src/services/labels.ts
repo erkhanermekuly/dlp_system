@@ -245,7 +245,24 @@ export const locationLabel: Record<string, string> = {
   any: tr("Везде в наблюдаемых каталогах и на носителях"),
   removable: tr("Только запись на съёмный носитель"),
   untrusted_removable: tr("Только запись на недоверенный носитель"),
+  cloud: tr("Только папки облачных дисков (OneDrive, Google Диск, Dropbox, Яндекс Диск)"),
 };
+
+/** The clients of cloud storage whose folders the agent knows, as it names them in events. */
+export const cloudProviderLabel: Record<string, string> = {
+  onedrive: 'OneDrive',
+  google_drive: tr("Google Диск"),
+  dropbox: 'Dropbox',
+  yandex_disk: tr("Яндекс Диск"),
+  mailru_cloud: tr("Облако Mail.ru"),
+  icloud: 'iCloud Drive',
+};
+
+/** The client of cloud storage a file was in; '' for a file that was in no folder of cloud storage. */
+export function cloudProviderName(provider: unknown): string {
+  if (typeof provider !== 'string' || !provider) return '';
+  return cloudProviderLabel[provider] ?? tr("облачный диск");
+}
 
 export const usbActionLabel: Record<string, string> = {
   observe: tr("Наблюдать"),
@@ -265,6 +282,8 @@ export const eventTypeLabel: Record<string, string> = {
   'file.inspection_failed': tr("Содержимое не проверено"),
   'file.removable_write': tr("Запись на съёмный носитель"),
   'file.quarantine_released': tr("Возврат файла из карантина"),
+  'file.cloud_write': tr("Запись в папку облачного диска"),
+  'agent.cloud_folders': tr("Агент нашёл папки облачных дисков"),
   'web.request_observed': tr("Веб-запрос (журнал прокси)"),
   'web.upload': tr("Отправка файла через браузер"),
   'web.message': tr("Отправка письма или текста через браузер"),
@@ -423,7 +442,7 @@ export const auditActionLabel: Record<string, string> = {
   'web.approval_revoked': tr("Разрешение на отправку через браузер отозвано"),
   'quarantine.release_requested': tr("Решено вернуть файл из карантина"),
   'quarantine.release_cancelled': tr("Решение о возврате файла из карантина отменено"),
-  'quarantine.released': tr("Файл возвращён из карантина на носитель"),
+  'quarantine.released': tr("Файл возвращён из карантина"),
   'quarantine.release_failed': tr("Файл не удалось вернуть из карантина"),
   'license.installed': tr("Установлена лицензия"),
   'auth.confirmed': tr("Действие подтверждено паролем"),

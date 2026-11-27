@@ -3,9 +3,9 @@ import { expect, test } from '@playwright/test';
 import { capture, open, signIn, watchErrors } from './helpers';
 
 /**
- * The quarantine of the agents in «Съёмные носители»: a file taken off a medium is listed, the officer decides with a
- * reason to give it back, the decision waits for the agent and the list says what the agent did. The file runs late
- * (zx): it registers a computer, and other scenarios assert exact lists of devices.
+ * The quarantine of the agents in «Съёмные носители»: a file taken off a medium, or out of a folder of cloud storage, is
+ * listed, the officer decides with a reason to give it back, the decision waits for the agent and the list says what
+ * the agent did. The file runs late (zx): it registers a computer, and other scenarios assert exact lists of devices.
  */
 test('quarantine: a file taken off a medium is given back by a decision with a reason, and the list follows the agent', async ({ page }) => {
   const errors = watchErrors(page);
@@ -14,7 +14,7 @@ test('quarantine: a file taken off a medium is given back by a decision with a r
   const hostname = 'QUARANTINE-' + suffix;
   const notice = (text: string) => page.locator('.ant-notification-notice').filter({ hasText: text });
 
-  // A synthetic agent that can give files back took two files off a medium.
+  // A synthetic agent that can give files back took two files off a medium and one out of a folder of OneDrive.
   const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Карантин ' + suffix } });
   expect(token.ok()).toBe(true);
   const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.9.10' } });
@@ -22,7 +22,7 @@ test('quarantine: a file taken off a medium is given back by a decision with a r
   const agent = { Authorization: 'Bearer ' + (await enrollment.json()).agent_token };
   const beat = await page.request.post('/api/v1/agents/heartbeat', { headers: agent, data: { username: 'LAB\\student', capabilities: ['usb.audit', 'file.quarantine', 'file.quarantine.release'] } });
   expect(beat.ok()).toBe(true);
-  const [first, second] = [randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '')];
+  const [first, second, third] = [randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', ''), randomUUID().replaceAll('-', '')];
   const taken = (id: string, name: string) => ({
     event_id: randomUUID(),
     event_type: 'file.inspected',
@@ -30,14 +30,29 @@ test('quarantine: a file taken off a medium is given back by a decision with a r
     username: 'LAB\\student',
     details: { path: 'E:\\' + name, size: 20480, sha256: 'a'.repeat(64), removable: true, serial: 'STICK-' + suffix, enforcement_status: 'quarantined', enforcement_mechanism: 'agent.removable.quarantine', quarantine_id: id },
   });
-  const sent = await page.request.post('/api/v1/agents/events:batch', { headers: agent, data: { events: [taken(first, 'список группы.xlsx'), taken(second, 'ведомость.docx')] } });
+  const inCloud = {
+    event_id: randomUUID(),
+    event_type: 'file.inspected',
+    occurred_at: new Date().toISOString(),
+    username: 'LAB\\student',
+    details: { path: 'C:\\Users\\student\\OneDrive\\приказ.pdf', size: 51200, sha256: 'b'.repeat(64), cloud_sync: true, cloud_provider: 'onedrive', enforcement_status: 'quarantined', enforcement_mechanism: 'agent.cloud.quarantine', quarantine_id: third },
+  };
+  const sent = await page.request.post('/api/v1/agents/events:batch', { headers: agent, data: { events: [taken(first, 'список группы.xlsx'), taken(second, 'ведомость.docx'), inCloud] } });
   expect(sent.ok()).toBe(true);
 
   await open(page, 'Съёмные носители');
   await page.getByRole('tab', { name: 'Карантин' }).click();
   const files = page.getByRole('table', { name: 'Файлы в карантине' });
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
-  await expect(files.locator('tbody tr')).toHaveCount(2);
+  await expect(files.locator('tbody tr')).toHaveCount(3);
+  // A file of a cloud folder is named by the client of the storage, and its dialog speaks of the folder, not of a medium.
+  const cloudRow = files.locator('tbody tr').filter({ hasText: 'приказ.pdf' });
+  await expect(cloudRow).toContainText('папка OneDrive');
+  await cloudRow.getByRole('button', { name: 'Вернуть файл…' }).click();
+  const cloudDialog = page.getByRole('dialog', { name: 'Вернуть файл в папку облачного диска' });
+  await expect(cloudDialog.getByText('программа облачного диска отправит его в облако')).toBeVisible();
+  await cloudDialog.getByRole('button', { name: 'Отмена' }).click();
+  await expect(cloudDialog).toHaveCount(0);
   const row = files.locator('tbody tr').filter({ hasText: 'список группы.xlsx' });
   await expect(row).toContainText(hostname);
   await expect(row).toContainText('STICK-' + suffix);
@@ -84,14 +99,14 @@ test('quarantine: a file taken off a medium is given back by a decision with a r
   expect(answered.ok()).toBe(true);
   await views.getByRole('button', { name: /Возвращены/ }).click();
   await expect(files.locator('tbody tr')).toHaveCount(1);
-  await expect(row).toContainText('Возвращён на носитель');
+  await expect(row).toContainText('Возвращён');
   await views.getByRole('button', { name: /^\d* ?В карантине/ }).click();
-  await expect(files.locator('tbody tr')).toHaveCount(1);
-  await expect(files.locator('tbody tr').first()).toContainText('ведомость.docx');
+  await expect(files.locator('tbody tr')).toHaveCount(2);
+  await expect(files.locator('tbody tr').filter({ hasText: 'ведомость.docx' })).toHaveCount(1);
 
   // The decision and what the agent did are in the audit log, in words.
   await open(page, 'Журнал аудита');
-  await expect(page.getByText('Файл возвращён из карантина на носитель').first()).toBeVisible();
+  await expect(page.getByText('Файл возвращён из карантина').first()).toBeVisible();
   await expect(page.getByText('Решено вернуть файл из карантина').first()).toBeVisible();
 
   expect(errors).toEqual([]);

@@ -282,7 +282,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		case requested == "quarantined":
 			outcome = "unverified"
 			for _, policy := range matching {
-				if policy.Config.BlocksOnRemovable() {
+				if policy.Config.BlocksOnRemovable() || policy.Config.BlocksInCloud() {
 					outcome = "blocked"
 				}
 			}

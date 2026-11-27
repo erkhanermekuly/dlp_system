@@ -602,7 +602,7 @@ class Agent:
             "DLP_MEDIA_REQUEST": "auto", "DLP_BROWSER_PORT": str(self.gate_port), "DLP_AGENT_KEY_STORAGE": "software",
             "DLP_NOTICE_LANGUAGE": "ru", "DLP_REMOVABLE_SCAN_SECONDS": "2", "DLP_CLIPBOARD_GUARD": "off", "COMPUTERNAME": self.hostname,
             # not the group policy of this computer: the agent reads the registry only for what its environment does not name
-            "DLP_USB_ENFORCEMENT_ENABLED": "false", "DLP_USER_NOTICES_ENABLED": "false"}
+            "DLP_USB_ENFORCEMENT_ENABLED": "false", "DLP_USER_NOTICES_ENABLED": "false", "DLP_CLOUD_DISCOVERY": "off"}
         if token:
             settings["DLP_ENROLLMENT_TOKEN"] = token
         return clean_environment() | settings | (extra or {})

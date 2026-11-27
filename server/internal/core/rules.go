@@ -116,7 +116,7 @@ func (p *PolicyConfig) Validate() error {
 	v.OneOf("mode", p.Mode, "audit", "alert", "block", "approval")
 	v.Range("minimum_matches", p.MinimumMatches, 1, 1000)
 	v.OneOf("usb_action", p.USBAction, "observe", "deny_write", "deny_all")
-	v.OneOf("location", p.Location, "any", "removable", "untrusted_removable")
+	v.OneOf("location", p.Location, "any", "removable", "untrusted_removable", "cloud")
 	v.Len("effective_from", p.EffectiveFrom, 0, 40)
 	if err := v.Err(); err != nil {
 		return err
@@ -135,7 +135,7 @@ func (p *PolicyConfig) Validate() error {
 	}
 	switch {
 	case p.Location != "any" && p.Channel != "file":
-		return Invalid("", "Ограничение «съёмный носитель» применимо только к файловому каналу")
+		return Invalid("", "Ограничение «съёмный носитель» или «папка облачного диска» применимо только к файловому каналу")
 	case p.Channel == "screen" && (p.Condition == "extension" || p.Condition == "untrusted" || p.Condition == "uninspected"):
 		return Invalid("condition", "Снимок экрана проверяется по тексту на нём: выберите классификатор, ключевые слова, выражение, эталон или выгрузку — или «любой снимок»")
 	case p.Channel == "app" && p.Condition != "application":
@@ -400,7 +400,13 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 	if strings.SplitN(eventType, ".", 2)[0] != config.Channel {
 		return false, nil
 	}
-	if config.Location != "any" && config.Location != "" {
+	if config.Location == "cloud" {
+		// The agent marks files written into a folder a client of cloud storage keeps in step with the cloud
+		// (OneDrive, Google Drive, Dropbox, Yandex Disk): such a file leaves the computer without a browser.
+		if cloud, _ := details["cloud_sync"].(bool); !cloud {
+			return false, nil
+		}
+	} else if config.Location != "any" && config.Location != "" {
 		// The agent marks files written to removable media; whether the medium is trusted is decided by the server.
 		if removable, _ := details["removable"].(bool); !removable {
 			return false, nil
