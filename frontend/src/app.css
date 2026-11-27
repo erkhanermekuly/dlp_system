@@ -3358,7 +3358,7 @@ button.dlp-channel:hover .dlp-channel-line span {
 }
 
 .dlp-icon.is-info {
-  color: var(--dlp-primary);
+  color: var(--dlp-blue);
 }
 
 .dlp-icon.is-warning {

@@ -495,7 +495,8 @@ const toneColor: Record<Tone, string> = {
   severe: 'var(--dlp-mark-severe)',
   important: 'var(--dlp-text)',
   informative: 'var(--dlp-info)',
-  brand: 'var(--dlp-primary)',
+  // A state that is new or going on: blue, a meaning of its own — the accent is the green of what is pressed.
+  brand: 'var(--dlp-blue)',
   subtle: 'var(--dlp-text-3)',
 };
 

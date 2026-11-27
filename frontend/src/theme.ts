@@ -5,9 +5,11 @@ import { theme as antd, type ThemeConfig } from 'antd';
  * 25.11.2026 — «сайдбар и стили не то»: the owner said the colours were wrong and the pages too round and too
  * large). What it is made of:
  *
- * - colour: white cards on a light grey canvas, grey lines, one accent — blue — for what is pressed and what is
- *   chosen; a hue appears only where it says something (a severity, a state, a failure). No tinted canvas and no
- *   pastel tiles. The names of the roles are still those of a Material scheme: the pages and components read them;
+ * - colour: white cards on a light grey canvas, grey lines, one accent — the emerald green of the navigation — for
+ *   what is pressed and what is chosen (owner, 27.11.2026: «кнопки пусть будет тоже зеленым, а не синий»); a hue
+ *   appears only where it says something (a severity, a state, a failure) — a state that is «new» or «going on» keeps
+ *   its blue, so it is not taken for «done». No tinted canvas and no pastel tiles. The names of the roles are still
+ *   those of a Material scheme: the pages and components read them;
  * - the navigation: a panel of emerald green with white words of the usual weight (the only field of colour in the
  *   console); the open section is marked by a thin white bar on the left and a light veil, not by a pill;
  * - shape: small corners — 4 for marks, 6 for fields and chips, 8 for buttons and tiles, 10 for cards, 12 for
@@ -34,6 +36,8 @@ type Scheme = Record<
   | 'onError'
   | 'errorContainer'
   | 'onErrorContainer'
+  // The blue of a state that is new or going on, and of a note that only informs: a meaning, not the accent.
+  | 'info'
   | 'surface'
   | 'onSurface'
   | 'onSurfaceVariant'
@@ -84,12 +88,12 @@ type Scheme = Record<
 
 const schemes: Record<'light' | 'dark', Scheme> = {
   light: {
-    primary: '#0b57d0',
+    primary: '#047857',
     onPrimary: '#ffffff',
-    primaryContainer: '#eaf1fc',
-    onPrimaryContainer: '#0a2f6e',
-    secondaryContainer: '#e6eefb',
-    onSecondaryContainer: '#0b3f96',
+    primaryContainer: '#e6f4ee',
+    onPrimaryContainer: '#064e3b',
+    secondaryContainer: '#e1f2ea',
+    onSecondaryContainer: '#065f46',
     tertiary: '#146c2e',
     tertiaryContainer: '#e4f3e8',
     onTertiaryContainer: '#0b3d1b',
@@ -97,6 +101,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onError: '#ffffff',
     errorContainer: '#fbeae8',
     onErrorContainer: '#5c1410',
+    info: '#0b57d0',
     surface: '#ffffff',
     onSurface: '#17191c',
     onSurfaceVariant: '#4e545c',
@@ -130,12 +135,12 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onNavMark: '#ffffff',
   },
   dark: {
-    primary: '#8ab4f8',
-    onPrimary: '#0a2a5e',
-    primaryContainer: '#1b2a44',
-    onPrimaryContainer: '#d6e4ff',
-    secondaryContainer: '#1f2b40',
-    onSecondaryContainer: '#cfe0ff',
+    primary: '#6ee7b7',
+    onPrimary: '#06382b',
+    primaryContainer: '#143a2f',
+    onPrimaryContainer: '#c9f3e1',
+    secondaryContainer: '#17382e',
+    onSecondaryContainer: '#bfeeda',
     tertiary: '#6dd58c',
     tertiaryContainer: '#143522',
     onTertiaryContainer: '#c4eed0',
@@ -143,6 +148,7 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onError: '#601410',
     errorContainer: '#4a1f1c',
     onErrorContainer: '#f9dedc',
+    info: '#8ab4f8',
     surface: '#1a1c1f',
     onSurface: '#e6e7e9',
     onSurfaceVariant: '#b4b9c0',
@@ -201,7 +207,7 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       wireframe: false,
       colorPrimary: c.primary,
       colorLink: c.primary,
-      colorInfo: c.primary,
+      colorInfo: c.info,
       colorSuccess: c.tertiary,
       colorWarning: c.warning,
       colorError: c.error,
@@ -259,7 +265,7 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       // A message on the page lies on a light tint of its hue and has no frame: its sign and its words say what it is.
       Alert: {
         borderRadiusLG: corner.medium,
-        colorInfoBg: over(c.primary, 6, c.surface),
+        colorInfoBg: over(c.info, 6, c.surface),
         colorInfoBorder: 'transparent',
         colorSuccessBg: over(c.markGreen, 9, c.surface),
         colorSuccessBorder: 'transparent',
@@ -298,6 +304,7 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-text-2': c.onSurfaceVariant,
     '--dlp-text-3': c.outline,
     '--dlp-primary': c.primary,
+    '--dlp-blue': c.info,
     '--dlp-on-primary': c.onPrimary,
     '--dlp-primary-text': c.primary,
     '--dlp-primary-soft': c.primaryContainer,
