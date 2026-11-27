@@ -132,6 +132,7 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await details.getByRole('button', { name: 'Закрыть' }).click();
   await open(page, 'Инциденты');
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(policyName);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.locator('tbody tr').first().click();
   await expect(page.getByRole('dialog').getByText(/Что сделал агент: Программа закрыта/)).toBeVisible();
   // IN-06: marked as a false positive, the incident offers an exception in its rule, made a draft of the rule
@@ -219,6 +220,7 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   await open(page, 'Устройства');
   await page.getByRole('tab', { name: 'Компьютеры' }).click();
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  await expect(computers.locator('tbody tr')).toHaveCount(1);
   await computers.locator('tbody tr').first().click();
   await expect(page.getByRole('dialog').getByText(new RegExp(version.replaceAll('.', '\\.') + ': новая версия не запустилась, возвращена прежняя'))).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();

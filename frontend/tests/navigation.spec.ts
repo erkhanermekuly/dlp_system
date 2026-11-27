@@ -27,10 +27,18 @@ test('navigation: search, links that carry filters, moving between records, navi
   await expect(page.locator('tbody tr').first()).toContainText('Критический');
   await choose(page.getByLabel('Критичность'), 'Любая критичность');
 
-  // Quick views of a list, then the next record straight from the card
+  // Quick views of a list, then the next record straight from the card. The rows of the view before stay on screen
+  // until the list of the chosen one arrives: the first row is clicked when it is the first of that list.
   const views = page.getByRole('group', { name: 'Вид списка' });
+  const everything = page.waitForResponse((reply) => {
+    const asked = new URL(reply.url());
+    return asked.pathname === '/api/v1/incidents' && asked.searchParams.get('view') === 'all' && !asked.searchParams.has('severity');
+  });
   await views.getByRole('button', { name: /Все/ }).click();
   await expect(views.getByRole('button', { name: /Все/ })).toHaveAttribute('aria-pressed', 'true');
+  const { items } = (await (await everything).json()) as { items: Array<{ number: string }> };
+  await expect(page.locator('tbody tr')).toHaveCount(items.length);
+  await expect(page.locator('tbody tr').first()).toContainText(items[0].number);
   await page.locator('tbody tr').first().click();
   const incident = page.getByRole('dialog');
   await expect(incident.getByText(/^1 из \d+$/)).toBeVisible();

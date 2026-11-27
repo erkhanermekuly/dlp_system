@@ -55,6 +55,7 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
 
   // The interrupted recording says so
   await views.getByRole('button', { name: /Запись прервана/ }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
   await page.locator('tbody tr').first().click();
   await expect(card.getByText('Сервер перестал сообщать о сеансе')).toBeVisible();
   await card.getByRole('button', { name: 'Закрыть' }).click();

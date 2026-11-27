@@ -102,6 +102,8 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   // Registration of the synthetic computer is revoked from its card
   await open(page, 'Устройства');
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  // The search asks the server: the row is clicked when the list holds that computer alone.
+  await expect(page.getByRole('table', { name: 'Устройства' }).locator('tbody tr')).toHaveCount(1);
   await page.locator('tbody tr').first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'Отозвать регистрацию' }).click();
   const revoke = page.getByRole('dialog').filter({ hasText: 'Учётные данные агента' });
