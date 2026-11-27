@@ -34,6 +34,13 @@ export const navigation: NavGroup[] = [
         permission: 'read',
         description: tr("Люди, которых называют события: срабатывания правил, инциденты и уровень риска за период."),
       },
+      {
+        id: 'approvals',
+        label: tr("Согласования"),
+        icon: 'check_circle',
+        permission: 'read',
+        description: tr("Запросы сотрудников на отправку через браузер того, что задержала политика: разрешить на срок или отклонить."),
+      },
       { id: 'notifications', label: tr("Уведомления"), icon: 'notifications', permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
       {
         id: 'acts',

@@ -44,7 +44,13 @@ pub struct Releases {
 impl Releases {
     /// Reads what an earlier run carried out; a file that is not there or cannot be read is an empty list.
     pub fn load(data_root: &Path) -> Releases {
-        let file = data_root.join(FILE);
+        Releases::kept_in(data_root, FILE)
+    }
+
+    /// The same memory of things done once, kept in another file: the decisions on requests for approval the person
+    /// was told about.
+    pub fn kept_in(data_root: &Path, name: &str) -> Releases {
+        let file = data_root.join(name);
         let done = std::fs::read_to_string(&file).map(|text| text.lines().map(str::trim).filter(|line| plain(line)).map(str::to_string).collect()).unwrap_or_default();
         Releases { file, done }
     }

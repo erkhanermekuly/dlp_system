@@ -103,6 +103,7 @@ var consoleEvent = worded(
 	"usb.volume_connected", "Подключён съёмный носитель",
 	"usb.volume_removed", "Носитель отключён",
 	"watch.shadow_failed", "Особый контроль: копия отправленного файла не сохранена",
+	"web.approval_requested", "Запрошено разрешение на отправку через браузер",
 	"web.extension_restored", "Расширение DLP снова работает в браузере",
 	"web.message", "Отправка письма или текста через браузер",
 	"web.request_observed", "Веб-запрос (журнал прокси)",
@@ -286,6 +287,10 @@ var consoleAudit = worded(
 	"watch.session_unrecorded", "Вход на сервер мимо записи",
 	"watch.sessions_settings_updated", "Сеансы на серверах: изменены правила",
 	"watch.shadow_copy_downloaded", "Особый контроль: скачана копия отправленного файла",
+	"web.approval_approved", "Отправка через браузер разрешена",
+	"web.approval_rejected", "В отправке через браузер отказано",
+	"web.approval_requested", "Запрошено разрешение на отправку через браузер",
+	"web.approval_revoked", "Разрешение на отправку через браузер отозвано",
 )
 
 // worded makes the map of a list of «code, word» pairs.

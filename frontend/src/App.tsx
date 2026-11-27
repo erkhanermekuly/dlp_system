@@ -62,6 +62,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   incidents: section(async () => ({ IncidentsPage: (await import('./pages/IncidentsPage')).IncidentsPage }), 'IncidentsPage'),
   events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
   people: section(async () => ({ PeoplePage: (await import('./modules/people')).PeoplePage }), 'PeoplePage'),
+  approvals: section(async () => ({ ApprovalsPage: (await import('./modules/approvals')).ApprovalsPage }), 'ApprovalsPage'),
   notifications: section(async () => ({ NotificationsPage: (await import('./modules/notifications')).NotificationsPage }), 'NotificationsPage'),
   acts: section(async () => ({ ActsPage: (await import('./modules/acts')).ActsPage }), 'ActsPage'),
   watch: section(async () => ({ WatchPage: (await import('./modules/watch')).WatchPage }), 'WatchPage'),
@@ -98,7 +99,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0, mail: 0 });
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0, mail: 0, approvals: 0 });
   // The server serves a newer build of the console than the one this page runs (restarted after an update).
   const [newerConsole, setNewerConsole] = useState(false);
   // Requests for access to a medium this console has already told the officer about.
@@ -176,6 +177,11 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       // Letters the mail server holds until the officer decides.
       api<Row>('/mail/status', 'GET', undefined, background)
         .then((status) => setCounters((now) => ({ ...now, mail: Number(status.waiting ?? 0) })))
+        .catch(() => undefined);
+    if (holds('read'))
+      // People who wait for a decision on what a rule held in their browser.
+      api<Row>('/web-approvals/attention', 'GET', undefined, background)
+        .then((attention) => setCounters((now) => ({ ...now, approvals: Number(attention.pending ?? 0) })))
         .catch(() => undefined);
     // Special control: orders of a colleague that wait for this officer's decision, and own orders about to end.
     if (holds('watch') || holds('watch_approve'))

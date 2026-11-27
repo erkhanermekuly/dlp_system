@@ -171,6 +171,29 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
+// PL-04: the person asks the security officer for what a rule holds, from the window that told of it. The agent knows
+// what it held by the number of the refusal, so nothing else can be asked for; the words of the person go with it.
+chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+  if (!message || message.kind !== 'approval' || !Array.isArray(message.references)) return false;
+  (async () => {
+    let requested = 0;
+    for (const reference of message.references.slice(0, 20)) {
+      try {
+        const response = await fetch(AGENT + '/v1/approval', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference: String(reference).slice(0, 40), justification: String(message.justification || '').slice(0, 1000) }),
+        });
+        if (response.ok && (await response.json()).requested) requested += 1;
+      } catch {
+        // the agent does not answer: the window says the request was not sent
+      }
+    }
+    respond({ requested });
+  })();
+  return true; // the answer comes when the agent has taken the requests
+});
+
 // Special control (WT-04): the address of a page opened in a tab, without its query, goes to the agent. The agent
 // writes it down only while the person of this computer is under special control; otherwise it is dropped there.
 const lastVisit = new Map();

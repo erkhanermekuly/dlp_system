@@ -20,7 +20,7 @@ use dlp_core::policy::Policies;
 use dlp_core::queue::{self, DurableQueue};
 use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
-use dlp_core::{clock, fsx, json, logging, notice, session, Emit};
+use dlp_core::{clock, fsx, json, logging, notice, session, texts, Emit};
 use dlp_identity::{update, AgentCertificate};
 use dlp_protect::TamperWatch;
 use serde_json::{json, Map, Value};
@@ -51,6 +51,12 @@ pub fn standard_interception(install_dir: &Path) -> Interception {
 /// when the restriction is not in force for another cause (a conflict with a group policy, values left to restore).
 fn enforcement_reason(storage: &dyn RemovableStorage, state: &str) -> String {
     storage.last_failure().unwrap_or(state).to_string()
+}
+
+/// A moment as the person at this computer reads it: «27.11.2026, 15:58».
+fn local_moment(moment: time::OffsetDateTime) -> String {
+    let local = moment.to_offset(time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
+    format!("{:02}.{:02}.{}, {:02}:{:02}", local.day(), u8::from(local.month()), local.year(), local.hour(), local.minute())
 }
 
 fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> String {
@@ -206,6 +212,8 @@ struct Agent {
     last_purge: Option<time::OffsetDateTime>,
     /// The decisions of the officer to give files back from quarantine that were carried out.
     releases: crate::releases::Releases,
+    /// PL-04: the decisions of the officer on requests for approval the person was told about.
+    told_decisions: crate::releases::Releases,
     /// WB-01: a browser running without its extension is told as an attempt to get round the protection.
     extension_watch: crate::extension_watch::ExtensionWatch,
     reported_drops: i64,
@@ -310,6 +318,24 @@ impl Agent {
         }
         // Access opened or run out, a rule published or withdrawn: the media connected now are looked at again.
         self.channels.enforce_media();
+        // PL-04: what the officer approved although a rule holds it in the browser, and the decisions the person who
+        // asked has not heard of yet.
+        if let Some(gate) = &self.gate {
+            if let Err(error) = gate.approve(&answer) {
+                log::warn!("The approvals of the officer were not kept ({})", error.kind());
+            }
+        }
+        for decision in dlp_core::approvals::decisions(&answer) {
+            if self.told_decisions.begin(&decision.id) {
+                let text = if decision.status == "approved" {
+                    let until = clock::parse(&decision.valid_until).map(local_moment).unwrap_or_default();
+                    texts::say("Отправка «{0}» на {1} разрешена службой информационной безопасности до {2}. Повторите отправку.", &[&decision.name, &decision.site, &until])
+                } else {
+                    texts::say("В отправке «{0}» на {1} служба информационной безопасности отказала: {2}", &[&decision.name, &decision.site, &decision.comment])
+                };
+                notice::show(&texts::say("University DLP: решение по запросу", &[]), &text, 30);
+            }
+        }
         // Files the officer decided to give back from quarantine: each decision once, its outcome is an event.
         for (request, file) in crate::releases::parse(&answer) {
             if self.releases.begin(&request) {
@@ -732,6 +758,7 @@ pub fn run(stop: StopToken) -> u32 {
     let mut agent = Agent {
         exchange: Exchange::new(client.clone(), &root),
         releases: crate::releases::Releases::load(&root),
+        told_decisions: crate::releases::Releases::kept_in(&root, "approval-notices.txt"),
         root,
         install_dir,
         queue: queue.clone(),

@@ -27,6 +27,11 @@ pub fn sha256_hex(path: &std::path::Path) -> Option<String> {
     Some(context.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// The SHA-256 of bytes in hex: how a text is named where its words must not be kept.
+pub fn sha256_hex_of(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 use crate::dpapi;
 
 /// The folder of the agent's data: `DLP_AGENT_DATA`, otherwise [`standard_root`].

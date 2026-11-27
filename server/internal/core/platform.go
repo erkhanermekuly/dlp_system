@@ -439,6 +439,11 @@ const ClipboardMechanism = "agent.clipboard"
 // same rule, pasted into the desktop application of the service.
 func (p *PolicyConfig) BlocksInBrowser() bool { return p.Channel == "web" && p.Mode == "block" }
 
+// HoldsInBrowser tells whether the rule holds matching files and text sent through a browser until the officer lets
+// them through (the mode «approval» of the channel «web», PL-04): what matched does not leave the browser, and the
+// person may ask for it from the window that says so.
+func (p *PolicyConfig) HoldsInBrowser() bool { return p.Channel == "web" && p.Mode == "approval" }
+
 // ScreenMechanism is the block of a screenshot: the agent reads the text of a picture that reached the clipboard
 // (PrintScreen, Win+Shift+S, the snipping tool, any program) or of a file in the screenshot folder, and takes a
 // refused one away — off the clipboard for good, the file deleted.
@@ -478,7 +483,7 @@ func AgentReceipt(config *PolicyConfig) string {
 	switch {
 	case config.BlocksOnRemovable():
 		return "quarantine"
-	case config.BlocksInBrowser():
+	case config.BlocksInBrowser() || config.HoldsInBrowser():
 		return "browser"
 	case config.BlocksScreenshots():
 		return "screen"
@@ -499,7 +504,7 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	if config.BlocksOnRemovable() {
 		return QuarantineMechanism
 	}
-	if config.BlocksInBrowser() {
+	if config.BlocksInBrowser() || config.HoldsInBrowser() {
 		return BrowserMechanism
 	}
 	if config.BlocksPrograms() {
@@ -534,8 +539,19 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		}
 		return "", nil
 	}
+	if config.HoldsInBrowser() {
+		// Carried out like a block in the browser — by the extension together with the agent — with the difference that
+		// the person may ask the officer to let the held file or text through (Согласования отправки).
+		if (config.Condition == "keyword" || config.Condition == "regex" || config.Condition == "classifier") && !config.InspectContent {
+			return "Чтобы задерживать по содержимому, разрешите агенту проверять содержимое файлов этой политикой.", nil
+		}
+		if config.Condition == "untrusted" {
+			return "Условие «носитель не в списке доверенных» не относится к отправке через браузер.", nil
+		}
+		return "", nil
+	}
 	if config.Mode == "approval" {
-		return "Approval задерживает письма на почтовом сервере (канал «Электронная почта»); носители согласуются по запросу с компьютера. Для других каналов этот режим нельзя публиковать как блокировку.", nil
+		return "Approval задерживает письма на почтовом сервере (канал «Электронная почта») и отправку через браузер (канал «Веб и облака»); носители согласуются по запросу с компьютера. Для других каналов этот режим нельзя публиковать как блокировку.", nil
 	}
 	if config.Mode != "block" {
 		return "", nil

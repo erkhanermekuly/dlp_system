@@ -615,6 +615,70 @@ try {
   );
   const incidents = (await api('GET', '/incidents')).filter((i) => i.endpoint_id === endpoint.id);
   check(incidents.length >= 3, `incidents were opened (${incidents.length})`);
+
+  console.log('A file a rule holds until the security officer approves it (PL-04):');
+  {
+    // A rule in the mode «approval» about words no ready-made rule knows.
+    const rule = await api('POST', '/policies', {
+      name: 'Проект «Сатурн»: согласование',
+      channel: 'web',
+      condition: 'keyword',
+      value: 'проект-сатурн',
+      mode: 'approval',
+      inspect_content: true,
+      severity: 'medium',
+      department: 'Браузер',
+      create_incident: true,
+    });
+    await api('POST', `/policies/${rule.id}/review`, { version: rule.version, comment: 'Условие и область действия проверены' });
+    const published = await api('POST', `/policies/${rule.id}/status`, { status: 'active' });
+    check(published.status === 'active', `a rule of the browser is published in the mode «approval» (${JSON.stringify(published).slice(0, 200)})`);
+    writeFileSync(path('сатурн.txt'), 'План работ: проект-сатурн, этап 2.\n', 'utf8');
+    await sleep(9000); // the agent fetches the rule
+    await clearNotices();
+    await got();
+
+    await page.setInputFiles('#attached', path('сатурн.txt'));
+    await sleep(3500);
+    const heldLabel = (await page.locator('[role=alert]').first().getAttribute('aria-label').catch(() => '')) ?? '';
+    check((await got()).length === 0 && heldLabel.startsWith('Нужно разрешение · Рұқсат қажет') && /DLP-[0-9A-F]{8}/.test(heldLabel), `the held file did not reach the page and the window says an approval is needed (${heldLabel})`);
+    // The person writes why and asks: the field of the window has the focus, the button follows it.
+    await page.keyboard.type('Отправляю подрядчику по договору № 15');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    let request;
+    for (let attempt = 0; attempt < 40 && !request; attempt++) {
+      await sleep(500);
+      request = (await api('GET', '/web-approvals?view=pending')).items.find((item) => item.endpoint_id === endpoint.id);
+    }
+    check(Boolean(request), 'the request of the person reached the security officer');
+    if (request) {
+      check(
+        request.name === 'сатурн.txt' && request.site === 'localhost' && request.kind === 'file' && request.justification === 'Отправляю подрядчику по договору № 15' && request.policies.includes('Сатурн'),
+        `it names the file, the site, the rule and the words of the person (${JSON.stringify({ name: request.name, site: request.site, why: request.justification, policies: request.policies })})`,
+      );
+      check(/^[0-9a-f]{64}$/.test(request.sha256) && !JSON.stringify(request).includes('этап 2'), 'the content is named by its hash only');
+      const decided = await api('POST', `/web-approvals/${request.id}/decision`, { decision: 'approved', comment: 'Согласовано: договор проверен', hours: 1 });
+      check(decided.status === 'approved', 'the officer approves it for an hour');
+      await sleep(9000); // the approval travels to the agent with the policies
+      await clearNotices();
+      await got();
+      await page.setInputFiles('#attached', path('сатурн.txt'));
+      await expectPassed('the approved file', 'attached', 'сатурн.txt');
+      // Another file with the same words is not the approved one.
+      writeFileSync(path('сатурн-2.txt'), 'Смета: проект-сатурн, этап 3.\n', 'utf8');
+      await page.setInputFiles('#attached', path('сатурн-2.txt'));
+      await sleep(3500);
+      check((await got()).length === 0 && (await refusedNotice()), 'another file the rule holds is held');
+      await clearNotices();
+      await sleep(8000);
+      const sent = (await api('GET', `/events?endpoint_id=${endpoint.id}`)).items.filter((e) => e.event_type === 'web.upload' && e.details.filename === 'сатурн.txt');
+      check(sent.some((e) => e.outcome === 'held' && e.enforcement_status === 'approval_pending'), `the held file is recorded as waiting for approval (${sent.map((e) => e.outcome).join(', ')})`);
+      check(sent.some((e) => e.details.approval_id === request.id && e.details.enforcement_status === 'allowed'), 'the file that passed names the approval');
+      const used = (await api('GET', '/web-approvals?view=approved')).items.find((item) => item.id === request.id);
+      check(Boolean(used) && used.uses === 1, `the approval counts its use (${used && used.uses})`);
+    }
+  }
 } catch (error) {
   failures.push(String(error && error.stack ? error.stack : error));
   console.log('  FAIL ' + error);

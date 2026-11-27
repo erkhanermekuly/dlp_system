@@ -143,7 +143,7 @@ export const modeLabel: Record<string, string> = {
   audit: tr("Audit — только регистрация"),
   alert: tr("Alert — регистрация и предупреждение"),
   block: tr("Block — запрет (носители: карантин; браузер: расширение; программы: закрытие; USB: после испытания)"),
-  approval: tr("Approval — задержка письма до решения ИБ (почта)"),
+  approval: tr("Approval — задержка до решения ИБ (почта, браузер)"),
 };
 
 export const conditionLabel: Record<string, string> = {
@@ -268,6 +268,7 @@ export const eventTypeLabel: Record<string, string> = {
   'web.request_observed': tr("Веб-запрос (журнал прокси)"),
   'web.upload': tr("Отправка файла через браузер"),
   'web.message': tr("Отправка письма или текста через браузер"),
+  'web.approval_requested': tr("Запрошено разрешение на отправку через браузер"),
   'agent.tamper.browser_extension': tr("Браузер работает без расширения DLP"),
   'web.extension_restored': tr("Расширение DLP снова работает в браузере"),
   'usb.media_blocked': tr("Съёмный носитель заблокирован"),
@@ -416,6 +417,10 @@ export const auditActionLabel: Record<string, string> = {
   'rbac.single_role': tr("Роли сведены к одной: Администратор"),
   'privileged.account_added': tr("Учётная запись внесена в перечень привилегированных"),
   'privacy.restricted': tr("Ограничена обработка данных человека"),
+  'web.approval_requested': tr("Запрошено разрешение на отправку через браузер"),
+  'web.approval_approved': tr("Отправка через браузер разрешена"),
+  'web.approval_rejected': tr("В отправке через браузер отказано"),
+  'web.approval_revoked': tr("Разрешение на отправку через браузер отозвано"),
   'quarantine.release_requested': tr("Решено вернуть файл из карантина"),
   'quarantine.release_cancelled': tr("Решение о возврате файла из карантина отменено"),
   'quarantine.released': tr("Файл возвращён из карантина на носитель"),

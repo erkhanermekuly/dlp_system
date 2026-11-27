@@ -18,6 +18,12 @@ pub fn blocks(policy: &Value) -> bool {
     for_web(policy) && json::text(policy, "mode") == "block"
 }
 
+/// A policy that holds what is sent through a browser until the security officer lets it through (PL-04): what it
+/// matches does not leave the browser, and the person may ask for it.
+pub fn holds(policy: &Value) -> bool {
+    for_web(policy) && json::text(policy, "mode") == "approval"
+}
+
 /// A policy of the channel «screen»: screenshots — a picture that reaches the clipboard, a file the screenshot tools
 /// of Windows save.
 pub fn for_screen(policy: &Value) -> bool {

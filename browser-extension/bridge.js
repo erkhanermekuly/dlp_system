@@ -180,12 +180,17 @@
     const categories = [...new Set(verdicts.flatMap((verdict) => (verdict && verdict.notice && Array.isArray(verdict.notice.categories) ? verdict.notice.categories : [])))];
     const references = verdicts.map((verdict) => verdict && verdict.notice && text(verdict.notice.reference)).filter(Boolean);
     const seconds = Math.min(Math.max(Number(notice.seconds) || 15, 3), 120);
+    // What a rule holds until the security officer approves it (the agent names it «approval» with the number of the
+    // refusal): the window then lets the person ask for it. When nothing was refused outright, the window says «held».
+    const asking = verdicts.map((verdict) => verdict && verdict.approval && text(verdict.approval.reference)).filter(Boolean);
+    const heldOnly = asking.length > 0 && asking.length === verdicts.length;
 
     const host = document.createElement('div');
     host.setAttribute('role', 'alert');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647';
     // What a screen reader names first: the title and the number of the refusal.
-    host.setAttribute('aria-label', [pair(notice.title_ru, notice.title_kk, ' · '), ...references].filter(Boolean).join(' · '));
+    const heading = heldOnly ? 'Нужно разрешение · Рұқсат қажет' : pair(notice.title_ru, notice.title_kk, ' · ');
+    host.setAttribute('aria-label', [heading, ...references].filter(Boolean).join(' · '));
     const root = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = [
@@ -210,6 +215,14 @@
       '.brand{font-weight:700;font-size:12px;color:#374151}',
       'button{all:initial;cursor:pointer;background:#111827;color:#fff;border-radius:8px;padding:9px 18px;font:600 13px "Segoe UI",system-ui,sans-serif}',
       'button:focus-visible{outline:3px solid #93c5fd}',
+      'button:disabled{opacity:.5;cursor:default}',
+      '.held{background:linear-gradient(90deg,#b45309,#d97706)}',
+      '.ask{margin:0 0 14px;padding:12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px}',
+      '.ask b{display:block;font-size:13px;color:#1e3a8a}',
+      '.ask button{background:#1d4ed8}',
+      'textarea{all:initial;display:block;box-sizing:border-box;width:100%;min-height:64px;margin:8px 0;padding:8px 10px;border:1px solid #93c5fd;border-radius:8px;background:#fff;color:#111827;font:13px/1.4 "Segoe UI",system-ui,sans-serif;white-space:pre-wrap;overflow:auto}',
+      'textarea:focus{outline:2px solid #1d4ed8}',
+      '.state{margin:8px 0 0;font-size:12.5px;color:#1e3a8a}',
       '.left{font-size:11px;color:#9ca3af;text-align:right;padding:0 20px 12px}',
     ].join('\n');
     const make = (tag, className, content) => {
@@ -236,11 +249,13 @@
       shield.append(line);
     }
     const titles = make('div');
-    titles.append(make('div', 'title', pair(notice.title_ru, notice.title_kk, ' · ')), make('div', 'sub', 'University DLP — система предотвращения утечек данных'));
+    if (heldOnly) head.classList.add('held');
+    titles.append(make('div', 'title', heading), make('div', 'sub', 'University DLP — система предотвращения утечек данных'));
     head.append(shield, titles);
     const body = make('div', 'body');
-    if (text(notice.text_ru)) body.append(make('p', 'text', text(notice.text_ru)));
-    if (text(notice.text_kk)) body.append(make('p', 'muted', text(notice.text_kk)));
+    // The texts of the console are about a refusal; what is only held is told by the message of the agent.
+    if (!heldOnly && text(notice.text_ru)) body.append(make('p', 'text', text(notice.text_ru)));
+    if (!heldOnly && text(notice.text_kk)) body.append(make('p', 'muted', text(notice.text_kk)));
     if (messages.length) body.append(make('p', 'detail', messages.join('\n')));
     const table = make('table');
     const row = (label, value) => {
@@ -261,6 +276,50 @@
     if (text(notice.time)) row('Время / Уақыт', text(notice.time));
     if (references.length) row('Номер / Нөмір', references.join(', '));
     if (table.childElementCount) body.append(table);
+    // PL-04: the request to the security officer — a few words why, sent through the agent under the numbers above.
+    // Only the hash of what was held and these words leave the computer; the officer answers in the console.
+    let why = null;
+    if (asking.length) {
+      const ask = make('div', 'ask');
+      ask.append(make('b', '', 'Запросить разрешение у службы ИБ / АҚ қызметінен рұқсат сұрау'));
+      why = document.createElement('textarea');
+      why.maxLength = 500;
+      why.rows = 3;
+      why.placeholder = 'Зачем нужна эта отправка / Бұл жіберу не үшін қажет';
+      why.setAttribute('aria-label', 'Зачем нужна эта отправка');
+      const send = make('button', '', 'Запросить разрешение / Рұқсат сұрау');
+      const state = make('p', 'state');
+      state.setAttribute('role', 'status');
+      ask.append(why, send, state);
+      body.append(ask);
+      // What is typed here is for the officer, not for the page behind the window.
+      for (const type of ['keydown', 'keyup', 'keypress', 'input', 'paste', 'copy', 'cut']) why.addEventListener(type, (event) => event.stopPropagation());
+      send.addEventListener('click', async () => {
+        const words = why.value.trim();
+        if (words.length < 3) {
+          state.textContent = 'Напишите, зачем нужна отправка. / Жіберу не үшін қажет екенін жазыңыз.';
+          why.focus();
+          return;
+        }
+        send.disabled = true;
+        why.disabled = true;
+        let requested = 0;
+        try {
+          const reply = await chrome.runtime.sendMessage({ kind: 'approval', references: asking, justification: words });
+          requested = Number(reply && reply.requested) || 0;
+        } catch {
+          // the extension was reloaded under the page, or its service worker did not answer
+        }
+        if (requested) {
+          state.textContent =
+            'Запрос отправлен специалисту ИБ. О решении придёт уведомление; после разрешения повторите отправку. / Сұрау АҚ маманына жіберілді. Шешім туралы хабарландыру келеді; рұқсат берілген соң жіберуді қайталаңыз.';
+        } else {
+          state.textContent = 'Запрос не отправлен: агент не ответил или прошло много времени. Повторите отправку и запросите снова. / Сұрау жіберілмеді: жіберуді қайталап, қайта сұраңыз.';
+          send.disabled = false;
+          why.disabled = false;
+        }
+      });
+    }
     if (text(notice.warning_ru) || text(notice.warning_kk)) {
       const warn = make('div', 'warn');
       warn.append(make('b', '', 'Предупреждение / Ескерту'));
@@ -286,8 +345,11 @@
       left.textContent = 'Закроется через ' + remaining + ' с / ' + remaining + ' с кейін жабылады';
       if (remaining-- <= 0) close();
     };
-    timer = setInterval(count, 1000);
-    count();
+    // A window that asks the person to write something stays until the person closes it.
+    if (!asking.length) {
+      timer = setInterval(count, 1000);
+      count();
+    }
     button.addEventListener('click', close);
     shade.addEventListener('click', (event) => {
       if (event.target === shade) close();
@@ -295,7 +357,7 @@
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') close();
     });
-    button.focus({ preventScroll: true });
+    (why || button).focus({ preventScroll: true });
   }
 
   window.addEventListener('message', async (event) => {

@@ -14,7 +14,7 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
   const { can, counters, locked } = useApp();
   const [closedGroups, setClosedGroups] = useStored('dlp-nav-groups', '');
   const folded = closedGroups.split('|').filter(Boolean);
-  const badge = (item: NavItem) => (item.id === 'incidents' ? counters.openIncidents : item.id === 'notifications' ? counters.unread : item.id === 'watch' ? counters.watch : item.id === 'servers' ? counters.sessions : item.id === 'media' ? counters.media : item.id === 'mail' ? counters.mail : 0);
+  const badge = (item: NavItem) => (item.id === 'incidents' ? counters.openIncidents : item.id === 'notifications' ? counters.unread : item.id === 'watch' ? counters.watch : item.id === 'servers' ? counters.sessions : item.id === 'media' ? counters.media : item.id === 'mail' ? counters.mail : item.id === 'approvals' ? counters.approvals : 0);
   // A locked account sees its sections with a padlock; a click explains what to do first (see App.open).
   const closed = locked ? lockMessage[locked] : '';
   return (

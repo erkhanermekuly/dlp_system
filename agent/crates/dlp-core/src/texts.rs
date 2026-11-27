@@ -59,6 +59,28 @@ const TABLE: &[(&str, &str, &str)] = &[
         "{0} жіберілмеді: оған «{1}» саясаты тыйым салады.{2} Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
         "{0} was not sent: the policy «{1}» forbids it.{2} Please contact the information security service.",
     ),
+    // PL-04: held in the browser until the security officer approves it
+    (
+        "Файл «{0}» задержан: отправить его можно с разрешения службы информационной безопасности (политика «{1}»).{2} Запросите разрешение в этом окне.",
+        "«{0}» файлы кідіртілді: оны ақпараттық қауіпсіздік қызметінің рұқсатымен жіберуге болады («{1}» саясаты).{2} Рұқсатты осы терезеде сұраңыз.",
+        "The file «{0}» is held: it may be sent with the approval of the information security service (policy «{1}»).{2} Ask for the approval in this window.",
+    ),
+    (
+        "{0} задержано: отправить его можно с разрешения службы информационной безопасности (политика «{1}»).{2} Запросите разрешение в этом окне.",
+        "{0} кідіртілді: оны ақпараттық қауіпсіздік қызметінің рұқсатымен жіберуге болады («{1}» саясаты).{2} Рұқсатты осы терезеде сұраңыз.",
+        "{0} is held: it may be sent with the approval of the information security service (policy «{1}»).{2} Ask for the approval in this window.",
+    ),
+    ("University DLP: решение по запросу", "University DLP: сұрау бойынша шешім", "University DLP: decision on your request"),
+    (
+        "Отправка «{0}» на {1} разрешена службой информационной безопасности до {2}. Повторите отправку.",
+        "«{0}» мазмұнын {1} сайтына жіберуге ақпараттық қауіпсіздік қызметі {2} дейін рұқсат берді. Жіберуді қайталаңыз.",
+        "Sending «{0}» to {1} is approved by the information security service until {2}. Send it again.",
+    ),
+    (
+        "В отправке «{0}» на {1} служба информационной безопасности отказала: {2}",
+        "«{0}» мазмұнын {1} сайтына жіберуден ақпараттық қауіпсіздік қызметі бас тартты: {2}",
+        "The information security service refused to let «{0}» be sent to {1}: {2}",
+    ),
     // Refusals on the clipboard, for the desktop applications of AI services
     (
         "Содержимое буфера обмена убрано: передавать его в «{0}» запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",

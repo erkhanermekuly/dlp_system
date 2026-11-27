@@ -123,6 +123,28 @@ pub struct Answer {
     pub reference: String,
     /// Where it was sent: the site, or the desktop application.
     pub service: String,
+    /// What was held for the officer to decide (the status is then «approval_required»): the person may ask for it
+    /// under the number of the refusal. `None` for a refusal nobody can lift.
+    pub held: Option<Held>,
+}
+
+/// A file or a text a rule in the mode «approval» holds, as the request of the person will name it to the officer.
+/// Nothing of the content is here but the hash that names it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// «file» or «text».
+    pub kind: String,
+    /// The name of the file; for a text what it was: the subject of a letter, «Сообщение», «Вставленное содержимое».
+    pub name: String,
+    pub site: String,
+    pub how: String,
+    pub sha256: String,
+    pub size: u64,
+    /// What the detectors counted, as events tell it.
+    pub classifications: Value,
+    /// The rules that hold it and those that matched by words or expressions, as events tell them.
+    pub held_by: Vec<Value>,
+    pub local: Vec<Value>,
 }
 
 impl Answer {
@@ -134,6 +156,10 @@ impl Answer {
     /// Kazakh, how long it stays) with what was found, where it was sent, when, and its number.
     pub fn to_json(&self) -> Value {
         let mut answer = json!({"allowed": self.allowed, "status": self.status, "findings": self.findings, "policies": self.policies, "message": self.message});
+        if self.held.is_some() {
+            // The window offers to ask the officer for what was held, under this number.
+            answer["approval"] = json!({"reference": self.reference});
+        }
         if !self.allowed {
             let look = dlp_core::look::current().notice;
             answer["notice"] = json!({
@@ -300,37 +326,53 @@ impl Decider {
         };
         let matched: Vec<&Value> = web.iter().copied().filter(|policy| rules::matches(policy, &sending)).collect();
         let blocking: Vec<&Value> = matched.iter().copied().filter(|policy| rules::blocks(policy)).collect();
+        // PL-04: what only rules in the mode «approval» match is held for the officer to decide — unless the officer
+        // has approved this very content for this site, and the term of that has not ended. A rule that blocks is not
+        // lifted by an approval.
+        let holding: Vec<&Value> = if blocking.is_empty() { matched.iter().copied().filter(|policy| rules::holds(policy)).collect() } else { Vec::new() };
+        // WB-02: the file is named by its content, when all of it came.
+        let hash = if upload.truncated { None } else { dlp_core::fsx::sha256_hex(upload.file) };
+        let approval = if holding.is_empty() { None } else { hash.as_deref().and_then(|hash| self.approvals.granted(hash, upload.site)) };
+        let held = !holding.is_empty() && approval.is_none();
+        let refusing: &[&Value] = if held { &holding } else { &blocking };
+        let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
+        let classifications = Inspection::classifications(&counts);
         if !matched.is_empty() || !inspected {
-            let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
             let mut details = Map::new();
             details.insert("filename".into(), upload.filename.into());
             details.insert("domain".into(), upload.site.into());
             details.insert("how".into(), upload.how.into());
             details.insert("size".into(), upload.size.into());
-            // WB-02: the file is named by its content too, when all of it came.
-            if !upload.truncated {
-                if let Some(hash) = dlp_core::fsx::sha256_hex(upload.file) {
-                    details.insert("sha256".into(), hash.into());
-                }
+            if let Some(hash) = &hash {
+                details.insert("sha256".into(), hash.as_str().into());
             }
             details.insert("inspection_status".into(), status.into());
             details.insert("reason".into(), reason.as_str().into());
-            details.insert("classifications".into(), Inspection::classifications(&counts));
+            details.insert("classifications".into(), classifications.clone());
             details.insert("key_containers".into(), key_containers.into());
             details.insert("local_rule_matches".into(), references(&local).into());
-            if !blocking.is_empty() {
+            if !refusing.is_empty() {
                 details.insert("reference".into(), reference.clone().into());
             }
-            details.insert("enforcement_status".into(), if blocking.is_empty() { "audit" } else { "blocked" }.into());
+            let outcome = match (&approval, held, blocking.is_empty()) {
+                (Some(approval), _, _) => {
+                    details.insert("approval_id".into(), approval.as_str().into());
+                    "allowed"
+                }
+                (None, true, _) => "approval_pending",
+                (None, false, false) => "blocked",
+                (None, false, true) => "audit",
+            };
+            details.insert("enforcement_status".into(), outcome.into());
             details.insert("enforcement_mechanism".into(), mechanism(upload.application).into());
-            details.insert("blocked_by".into(), references(&blocking).into());
+            details.insert("blocked_by".into(), references(refusing).into());
             name_application(&mut details, upload.application);
             // The type told by the bytes and, for an archive, how many of its documents were read.
             inspection.describe(&mut details);
             (self.emit)("web.upload", Value::Object(details), Some(if matched.is_empty() { 1 } else { 2 }));
         }
         let findings = self.findings(&counts);
-        let Some(first) = blocking.first() else {
+        let Some(first) = refusing.first() else {
             return Answer::passed(if inspected { "clean" } else { "not_inspected" }, findings);
         };
         let what = if !findings.is_empty() {
@@ -351,13 +393,34 @@ impl Decider {
                 "Файл «{0}» убран из буфера обмена: передавать его в «{1}» запрещено политикой «{2}».{3} Обратитесь в службу информационной безопасности.",
                 &[upload.filename, application.name, policy, &what],
             ),
+            // Held for the officer: the window of the browser lets the person ask for it. What cannot be named by its
+            // content (only the beginning of a large file came) cannot be approved, and is refused as before.
+            None if held && hash.is_some() => texts::say(
+                "Файл «{0}» задержан: отправить его можно с разрешения службы информационной безопасности (политика «{1}»).{2} Запросите разрешение в этом окне.",
+                &[upload.filename, policy, &what],
+            ),
             None => texts::say(
                 "Файл «{0}» не отправлен: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
                 &[upload.filename, policy, &what],
             ),
         };
         let service = upload.application.map_or_else(|| upload.site.to_string(), |application| application.name.to_string());
-        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service }
+        let asked_for = match (held, upload.application, hash) {
+            (true, None, Some(sha256)) => Some(Held {
+                kind: "file".into(),
+                name: upload.filename.to_string(),
+                site: upload.site.to_string(),
+                how: upload.how.to_string(),
+                sha256,
+                size: upload.size,
+                classifications,
+                held_by: references(refusing),
+                local: references(&local),
+            }),
+            _ => None,
+        };
+        let status = if asked_for.is_some() { "approval_required" } else { "blocked" };
+        Answer { allowed: false, status: status.to_string(), findings, policies: names(refusing), message, reference, service, held: asked_for }
     }
 
     /// Whether a rule concerns screenshots at all: without one no picture is looked at.
@@ -438,7 +501,7 @@ impl Decider {
                 &[&what, policy],
             ),
         };
-        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service: texts::say("снимок экрана", &[]) }
+        Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service: texts::say("снимок экрана", &[]), held: None }
     }
 
     /// Decides a letter: its subject and text — as the person wrote it and as the HTML of the letter shows it —
@@ -481,9 +544,16 @@ impl Decider {
         };
         let matched: Vec<&Value> = web.iter().copied().filter(|policy| rules::matches(policy, &sending)).collect();
         let blocking: Vec<&Value> = matched.iter().copied().filter(|policy| rules::blocks(policy)).collect();
+        // PL-04, as for a file: held for the officer unless this very text to these recipients on this site was approved.
+        let holding: Vec<&Value> = if blocking.is_empty() { matched.iter().copied().filter(|policy| rules::holds(policy)).collect() } else { Vec::new() };
+        let hash = if holding.is_empty() { None } else { Some(fingerprint(letter)) };
+        let approval = hash.as_deref().and_then(|hash| self.approvals.granted(hash, letter.site));
+        let held = !holding.is_empty() && approval.is_none();
+        let refusing: &[&Value] = if held { &holding } else { &blocking };
+        let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
+        let classifications = Inspection::classifications(&counts);
         let title = clean(letter.subject, 150);
         if !matched.is_empty() {
-            let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
             let mut details = json!({
                 "subject": title,
                 "domain": letter.site,
@@ -497,15 +567,27 @@ impl Decider {
                 "size": letter.subject.len() + letter.text.len(),
                 "inspection_status": "inspected",
                 "reason": "",
-                "classifications": Inspection::classifications(&counts),
+                "classifications": classifications.clone(),
                 "key_containers": [],
                 "local_rule_matches": references(&local),
-                "enforcement_status": if blocking.is_empty() { "audit" } else { "blocked" },
+                "enforcement_status": match (&approval, held, blocking.is_empty()) {
+                    (Some(_), _, _) => "allowed",
+                    (None, true, _) => "approval_pending",
+                    (None, false, false) => "blocked",
+                    (None, false, true) => "audit",
+                },
                 "enforcement_mechanism": mechanism(letter.application),
-                "blocked_by": references(&blocking),
+                "blocked_by": references(refusing),
             });
-            if !blocking.is_empty() {
+            if !refusing.is_empty() {
                 details["reference"] = reference.clone().into();
+            }
+            // The text is named by its hash only where a rule that holds is concerned: the approval is given by it.
+            if let Some(hash) = &hash {
+                details["sha256"] = hash.as_str().into();
+            }
+            if let Some(approval) = &approval {
+                details["approval_id"] = approval.as_str().into();
             }
             if let Value::Object(fields) = &mut details {
                 name_application(fields, letter.application);
@@ -513,7 +595,7 @@ impl Decider {
             (self.emit)("web.message", details, Some(2));
         }
         let findings = self.findings(&counts);
-        let Some(first) = blocking.first() else {
+        let Some(first) = refusing.first() else {
             return Answer::passed("clean", findings);
         };
         let what = if findings.is_empty() { String::new() } else { texts::say(" Найдено: {0}.", &[&findings.join(", ")]) };
@@ -522,7 +604,7 @@ impl Decider {
                 "Содержимое буфера обмена убрано: передавать его в «{0}» запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
                 &[application.name, json::text(first, "name"), &what],
             );
-            return Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(&blocking), message, reference, service: application.name.to_string() };
+            return Answer { allowed: false, status: "blocked".to_string(), findings, policies: names(refusing), message, reference, service: application.name.to_string(), held: None };
         }
         let named = match letter.how {
             "paste" => texts::say("Вставленное содержимое", &[]),
@@ -530,17 +612,52 @@ impl Decider {
             _ if title.is_empty() => texts::say("Письмо без темы", &[]),
             _ => texts::say("Письмо «{0}»", &[&title]),
         };
-        Answer {
-            allowed: false,
-            status: "blocked".to_string(),
-            findings,
-            policies: names(&blocking),
-            message: texts::say(
-                "{0} не отправлено: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
-                &[&named, json::text(first, "name"), &what],
+        let (status, message, asked_for) = match hash.filter(|_| held) {
+            Some(sha256) => (
+                "approval_required",
+                texts::say(
+                    "{0} задержано: отправить его можно с разрешения службы информационной безопасности (политика «{1}»).{2} Запросите разрешение в этом окне.",
+                    &[&named, json::text(first, "name"), &what],
+                ),
+                Some(Held {
+                    kind: "text".into(),
+                    // For the officer, in the language of the console: what the text was.
+                    name: match letter.how {
+                        "paste" => "Вставленное содержимое".to_string(),
+                        "message" => "Сообщение".to_string(),
+                        _ if title.is_empty() => "Письмо без темы".to_string(),
+                        _ => format!("Письмо «{title}»"),
+                    },
+                    site: letter.site.to_string(),
+                    how: letter.how.to_string(),
+                    sha256,
+                    size: (letter.subject.len() + letter.text.len()) as u64,
+                    classifications,
+                    held_by: references(refusing),
+                    local: references(&local),
+                }),
             ),
-            reference,
-            service: letter.site.to_string(),
-        }
+            None => (
+                "blocked",
+                texts::say(
+                    "{0} не отправлено: это запрещено политикой «{1}».{2} Обратитесь в службу информационной безопасности.",
+                    &[&named, json::text(first, "name"), &what],
+                ),
+                None,
+            ),
+        };
+        Answer { allowed: false, status: status.to_string(), findings, policies: names(refusing), message, reference, service: letter.site.to_string(), held: asked_for }
     }
+}
+
+/// The hash that names a text for an approval: its subject, its words and its recipients — the same letter sent
+/// again is the same text, whatever the spaces between its words and the order of its recipients.
+fn fingerprint(letter: &Letter) -> String {
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The text as the person wrote it; a letter that has only HTML is named by what the HTML shows.
+    let body = if letter.text.trim().is_empty() { letter.html_text } else { letter.text };
+    let mut recipients: Vec<&str> = letter.recipients.iter().map(String::as_str).collect();
+    recipients.sort_unstable();
+    let whole = format!("{}\n{}\n{}\n{}", words(letter.subject), words(body), words(letter.quoted_text), recipients.join(","));
+    dlp_core::fsx::sha256_hex_of(whole.as_bytes())
 }

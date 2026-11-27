@@ -37,11 +37,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use dlp_core::approvals::Approvals;
 use dlp_core::content::ContentAnalysis;
 use dlp_core::policy::Policies;
 use dlp_core::Emit;
 
-pub use decide::{Answer, Desktop, Letter, Screenshot, Upload, CLIPBOARD_MECHANISM, SCREEN_MECHANISM};
+pub use decide::{Answer, Desktop, Held, Letter, Screenshot, Upload, CLIPBOARD_MECHANISM, SCREEN_MECHANISM};
 
 /// The port the extension asks on the loopback address.
 pub const DEFAULT_PORT: u16 = 47600;
@@ -63,6 +64,11 @@ const MAX_VISIT_BODY: u64 = 16 * 1024;
 const PRESENCE: Duration = Duration::from_secs(5 * 60);
 /// How many files and letters are inspected at the same moment.
 const INSPECTIONS: usize = 3;
+/// The largest body of a request for approval: the number of the refusal and a few words of the person.
+const MAX_APPROVAL_BODY: u64 = 8 * 1024;
+/// How long what a rule held can be asked for from the window that told of it, and how many such are remembered.
+const HELD_FOR: Duration = Duration::from_secs(15 * 60);
+const HELD_MOST: usize = 100;
 
 type Shadow = Box<dyn Fn(&Path, &str, &str, bool) + Send + Sync>;
 type Visit = Box<dyn Fn(&str, &str) + Send + Sync>;
@@ -102,11 +108,19 @@ pub struct Decider {
     pub(crate) policies: Policies,
     pub(crate) emit: Emit,
     pub(crate) content: Arc<dyn ContentAnalysis>,
+    /// PL-04: what the security officer approved although a rule holds it.
+    pub(crate) approvals: Approvals,
 }
 
 impl Decider {
     pub fn new(policies: Policies, emit: Emit, content: Arc<dyn ContentAnalysis>) -> Decider {
-        Decider { policies, emit, content }
+        Decider { policies, emit, content, approvals: Approvals::default() }
+    }
+
+    /// Decides with these approvals of the officer; without them nothing a rule holds passes.
+    pub fn with_approvals(mut self, approvals: Approvals) -> Decider {
+        self.approvals = approvals;
+        self
     }
 
     /// Whether any policy of the channel «web» is in force: without one nothing is read and nothing is decided.
@@ -128,6 +142,9 @@ pub struct BrowserGate {
     decider: Decider,
     slots: server::Slots,
     last_seen: Mutex<Option<Instant>>,
+    /// PL-04: what rules held a moment ago, by the number of the refusal the person was shown: the request the person
+    /// makes from that window names the number, and nothing but what the gate itself held can be asked for.
+    held: Mutex<Vec<(String, Instant, Held)>>,
     /// The extensions answered, by identifier; empty: every extension.
     extensions: Vec<String>,
     shadow: Option<Shadow>,
@@ -150,9 +167,11 @@ impl BrowserGate {
             listener,
             port,
             root: data_root.to_path_buf(),
-            decider: Decider::new(policies, emit, content),
+            // The approvals an earlier exchange with the server kept are in force at once, before the first answer.
+            decider: Decider::new(policies, emit, content).with_approvals(Approvals::load(data_root)),
             slots: server::Slots::new(INSPECTIONS),
             last_seen: Mutex::new(None),
+            held: Mutex::new(Vec::new()),
             extensions: parse_extensions(&std::env::var(EXTENSIONS_SWITCH).unwrap_or_default()),
             shadow: None,
             visit: None,
@@ -185,6 +204,46 @@ impl BrowserGate {
     /// switched to.
     pub fn on_active(&mut self, active: impl Fn(&str, &str) + Send + Sync + 'static) {
         self.active = Some(Box::new(active));
+    }
+
+    /// PL-04: puts the approvals of an answer of the server about the policies in force and keeps them for a start
+    /// without the server.
+    pub fn approve(&self, answer: &serde_json::Value) -> io::Result<()> {
+        self.decider.approvals.replace(answer, &self.root)
+    }
+
+    /// Remembers what an answer held, so that the person can ask for it by the number of the refusal.
+    pub(crate) fn remember(&self, answer: &Answer) {
+        let Some(held) = &answer.held else { return };
+        let mut kept = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|(_, since, _)| since.elapsed() < HELD_FOR);
+        if kept.len() >= HELD_MOST {
+            kept.remove(0);
+        }
+        kept.push((answer.reference.clone(), Instant::now(), held.clone()));
+    }
+
+    /// The request of the person for what was held under a number: reported as the event «web.approval_requested»,
+    /// which names the content by its hash, where it was going, the rules that hold it and the words of the person.
+    /// False: nothing is held under that number (never held here, asked for already, too long ago).
+    pub fn request_approval(&self, reference: &str, justification: &str) -> bool {
+        let held = {
+            let mut kept = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            kept.retain(|(_, since, _)| since.elapsed() < HELD_FOR);
+            let Some(at) = kept.iter().position(|(number, _, _)| number == reference) else { return false };
+            kept.remove(at).2
+        };
+        (self.decider.emit)(
+            "web.approval_requested",
+            serde_json::json!({
+                "kind": held.kind, "name": held.name, "domain": held.site, "how": held.how, "sha256": held.sha256, "size": held.size,
+                "reference": reference, "justification": text::clean(justification, 1000),
+                "inspection_status": "inspected", "classifications": held.classifications, "local_rule_matches": held.local,
+                "enforcement_status": "approval_pending", "enforcement_mechanism": "browser.extension", "blocked_by": held.held_by,
+            }),
+            Some(2),
+        );
+        true
     }
 
     /// The extension of a browser on this computer talked to the gate within the last minutes.

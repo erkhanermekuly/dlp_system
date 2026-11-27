@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::decide::{Letter, Upload};
 use crate::text::{clean, kept_extension, page_address, unescape};
-use crate::{BrowserGate, MAX_BODY, MAX_LETTER_BODY, MAX_VISIT_BODY};
+use crate::{BrowserGate, MAX_APPROVAL_BODY, MAX_BODY, MAX_LETTER_BODY, MAX_VISIT_BODY};
 
 /// The longest head of a request that is read.
 const MAX_HEAD: usize = 32 * 1024;
@@ -317,11 +317,12 @@ impl BrowserGate {
         match (head.method.as_str(), head.path.as_str()) {
             ("POST", "/v1/hello") => connection.reply(
                 200,
-                &json!({"agent": AGENT_VERSION, "inspect": self.decider.watching(), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true}),
+                &json!({"agent": AGENT_VERSION, "inspect": self.decider.watching(), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true, "approvals": true}),
             ),
             ("POST", "/v1/message") => self.serve_letter(connection, &head),
             ("POST", "/v1/visit") => self.serve_visit(connection, &head),
             ("POST", "/v1/inspect") => self.serve_file(connection, &head, kept),
+            ("POST", "/v1/approval") => self.serve_approval(connection, &head),
             _ => connection.reply(404, &json!({"error": "not_found"})),
         }
     }
@@ -376,7 +377,20 @@ impl BrowserGate {
         }
         // The inspection is over: the bytes are gone before the extension has its answer.
         kept.remove();
+        self.remember(&answer);
         connection.reply(200, &answer.to_json())
+    }
+
+    /// PL-04: the person asks the officer for what a rule held, from the window that told of it: the number of the
+    /// refusal and a few words why. Only what this gate held under that number a moment ago can be asked for.
+    fn serve_approval(&self, connection: &mut Connection, head: &Head) -> io::Result<()> {
+        let Some(length) = head.body_length(MAX_APPROVAL_BODY) else {
+            return connection.reply(413, &json!({"error": "too_large"}));
+        };
+        let Some(body) = connection.read_body(head, length as usize)? else { return Ok(()) };
+        let request: Value = serde_json::from_slice(&body).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let requested = self.request_approval(&clean(json::text(&request, "reference"), 40), json::text(&request, "justification"));
+        connection.reply(200, &json!({"requested": requested}))
     }
 
     /// A letter from web mail: JSON with the subject, the texts, the recipients and the site. Kept in memory only.
@@ -420,6 +434,7 @@ impl BrowserGate {
                 application: None,
             })
         };
+        self.remember(&answer);
         connection.reply(200, &answer.to_json())
     }
 

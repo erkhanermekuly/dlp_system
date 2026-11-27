@@ -212,6 +212,124 @@ fn outside_rule() -> Value {
         "condition": "classifier", "value": "kz_iin", "minimum_matches": 1, "exceptions": ["@kaztbu.edu.kz"]})
 }
 
+/// PL-04: a rule that holds what it matches until the security officer approves it.
+fn holding_rule() -> Value {
+    json!({"id": "w5", "name": "ИИН: согласование", "version": 2, "channel": "web", "mode": "approval",
+        "condition": "classifier", "value": "kz_iin", "minimum_matches": 1})
+}
+
+fn approved(id: &str, sha256: &str, site: &str) -> Value {
+    json!({"web_approvals": [{"id": id, "sha256": sha256, "site": site, "valid_until": "2099-01-01T00:00:00.000000+00:00"}]})
+}
+
+#[test]
+fn a_file_a_rule_holds_is_asked_for_by_its_number_and_passes_once_the_officer_approved_it() {
+    let stand = Stand::new(vec![holding_rule()]);
+    let content = format!("Список группы. ИИН {IIN}");
+    let (held, notice) = split_notice(stand.upload("список.txt", "Web.WhatsApp.com", content.as_bytes(), &[]));
+    let reference = notice["reference"].as_str().unwrap().to_string();
+    assert_eq!((held["allowed"].clone(), held["status"].clone(), held["policies"].clone()), (json!(false), json!("approval_required"), json!(["ИИН: согласование"])));
+    // The window offers to ask for it, under the number of the refusal.
+    assert_eq!(held["approval"], json!({"reference": reference}));
+    let message = held["message"].as_str().unwrap();
+    assert!(message.contains("«список.txt» задержан") && message.contains("ИИН: согласование") && message.contains("Запросите разрешение"), "{message}");
+    let events = stand.events();
+    assert_eq!(events.len(), 1);
+    let (kind, details, _) = &events[0];
+    assert_eq!(kind, "web.upload");
+    assert_eq!(
+        (details["enforcement_status"].clone(), details["enforcement_mechanism"].clone(), details["blocked_by"].clone(), details["reference"].clone()),
+        (json!("approval_pending"), json!("browser.extension"), json!([{"policy_id": "w5", "version": 2}]), json!(reference))
+    );
+    let hash = details["sha256"].as_str().unwrap().to_string();
+    assert_eq!(hash.len(), 64);
+
+    // The request of the person: only what the gate held under that number, and once.
+    let ask = |reference: &str, why: &str| {
+        let body = json!({"reference": reference, "justification": why}).to_string();
+        stand.post("/v1/approval", Some(EXTENSION), &[("Content-Type", "application/json")], body.as_bytes()).expect("the gate did not answer")
+    };
+    assert_eq!(ask("DLP-00000000", "Нужно"), (200, json!({"requested": false})));
+    assert_eq!(stand.post("/v1/approval", Some("https://evil.example"), &[], b"{}").map(|answer| answer.0), Some(403));
+    assert_eq!(ask(&reference, "  Нужно\u{7} деканату до конца дня  "), (200, json!({"requested": true})));
+    assert_eq!(ask(&reference, "Ещё раз"), (200, json!({"requested": false})));
+    let requests: Vec<Reported> = stand.events().into_iter().filter(|(kind, _, _)| kind == "web.approval_requested").collect();
+    assert_eq!(requests.len(), 1);
+    let asked = &requests[0].1;
+    assert_eq!(
+        (asked["kind"].clone(), asked["name"].clone(), asked["domain"].clone(), asked["sha256"].clone(), asked["reference"].clone()),
+        (json!("file"), json!("список.txt"), json!("web.whatsapp.com"), json!(hash), json!(reference))
+    );
+    assert_eq!(asked["justification"], json!("Нужно деканату до конца дня"));
+    assert_eq!((asked["blocked_by"].clone(), asked["classifications"].clone()), (json!([{"policy_id": "w5", "version": 2}]), json!([{"id": "kz_iin", "count": 1}])));
+    // Nothing of the content is in the request but its hash.
+    assert!(asked.get("text").is_none() && !asked.to_string().contains(IIN));
+
+    // Not approved yet: held again, under a new number.
+    assert_eq!(stand.upload("список.txt", "web.whatsapp.com", content.as_bytes(), &[])["status"], json!("approval_required"));
+    // The officer approved it: the same file to the same site passes, and the event names the approval.
+    stand.gate.approve(&approved("approval-1", &hash, "web.whatsapp.com")).unwrap();
+    let passed = stand.upload("список.txt", "web.whatsapp.com", content.as_bytes(), &[]);
+    assert_eq!((passed["allowed"].clone(), passed["status"].clone(), passed.get("approval")), (json!(true), json!("clean"), None));
+    let last = stand.events().last().cloned().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.1["enforcement_status"].clone(), last.1["approval_id"].clone(), last.1["blocked_by"].clone()),
+        ("web.upload", json!("allowed"), json!("approval-1"), json!([]))
+    );
+    // Another site, another content: held as before.
+    assert_eq!(stand.upload("список.txt", "web.telegram.org", content.as_bytes(), &[])["status"], json!("approval_required"));
+    assert_eq!(stand.upload("список.txt", "web.whatsapp.com", format!("{content}, дополнено").as_bytes(), &[])["status"], json!("approval_required"));
+    // A gate started again without the server still knows the approval.
+    let again = BrowserGate::bind(0, &stand.folder, Policies::new(), Arc::new(|_: &str, _: Value, _: Option<i32>| {}), Arc::new(Detectors)).unwrap();
+    assert_eq!(again.decider.approvals.granted(&hash, "web.whatsapp.com").as_deref(), Some("approval-1"));
+    // The officer took it back: the answer of the server names it no more, and the file is held again.
+    stand.gate.approve(&json!({})).unwrap();
+    assert_eq!(stand.upload("список.txt", "web.whatsapp.com", content.as_bytes(), &[])["status"], json!("approval_required"));
+    assert_eq!(stand.kept(), 0);
+}
+
+#[test]
+fn a_text_a_rule_holds_is_approved_by_its_words_and_a_rule_that_blocks_is_never_lifted() {
+    let stand = Stand::new(vec![holding_rule()]);
+    let message = json!({"subject": "", "text": format!("Проверь ИИН {IIN}"), "recipients": [], "site": "chatgpt.com", "kind": "message"});
+    let (status, answer) = stand.letter(message.clone());
+    assert_eq!(status, 200);
+    let (held, notice) = split_notice(answer);
+    assert_eq!((held["status"].clone(), held["approval"].clone()), (json!("approval_required"), json!({"reference": notice["reference"]})));
+    assert!(held["message"].as_str().unwrap().starts_with("Сообщение задержано"), "{held}");
+    let details = stand.events().last().cloned().unwrap().1;
+    assert_eq!((details["enforcement_status"].clone(), details["how"].clone()), (json!("approval_pending"), json!("message")));
+    let hash = details["sha256"].as_str().unwrap().to_string();
+    // The request names what the text was, in the language of the console, and never the text.
+    let body = json!({"reference": notice["reference"], "justification": "Проверяю формат номера"}).to_string();
+    assert_eq!(stand.post("/v1/approval", Some(EXTENSION), &[], body.as_bytes()).unwrap().1, json!({"requested": true}));
+    let asked = stand.events().last().cloned().unwrap();
+    assert_eq!((asked.0.as_str(), asked.1["kind"].clone(), asked.1["name"].clone(), asked.1["sha256"].clone()), ("web.approval_requested", json!("text"), json!("Сообщение"), json!(hash)));
+    assert!(!asked.1.to_string().contains(IIN));
+
+    stand.gate.approve(&approved("approval-2", &hash, "chatgpt.com")).unwrap();
+    // The same words pass however they are sent and whatever the spaces between them.
+    let pasted = json!({"subject": "", "text": format!("  Проверь   ИИН\n{IIN} "), "recipients": [], "site": "chatgpt.com", "kind": "paste"});
+    assert_eq!(stand.letter(pasted).1["allowed"], json!(true));
+    let passed = stand.events().last().cloned().unwrap().1;
+    assert_eq!((passed["enforcement_status"].clone(), passed["approval_id"].clone()), (json!("allowed"), json!("approval-2")));
+    // Other words, another site, other recipients: held.
+    let other = json!({"subject": "", "text": format!("Запомни ИИН {IIN}"), "recipients": [], "site": "chatgpt.com", "kind": "message"});
+    assert_eq!(stand.letter(other).1["status"], json!("approval_required"));
+    let elsewhere = json!({"subject": "", "text": format!("Проверь ИИН {IIN}"), "recipients": [], "site": "claude.ai", "kind": "message"});
+    assert_eq!(stand.letter(elsewhere).1["status"], json!("approval_required"));
+    let mailed = json!({"subject": "", "text": format!("Проверь ИИН {IIN}"), "recipients": ["someone@gmail.com"], "site": "chatgpt.com", "kind": "send"});
+    assert_eq!(stand.letter(mailed).1["status"], json!("approval_required"));
+
+    // Beside a rule that blocks, nothing is asked for and nothing is lifted: the approval was for what was held.
+    let strict = Stand::new(vec![holding_rule(), iin_rule()]);
+    strict.gate.approve(&approved("approval-2", &hash, "chatgpt.com")).unwrap();
+    let (_, refused) = strict.letter(message);
+    assert_eq!((refused["allowed"].clone(), refused["status"].clone(), refused.get("approval")), (json!(false), json!("blocked"), None));
+    let details = strict.events().last().cloned().unwrap().1;
+    assert_eq!((details["enforcement_status"].clone(), details["blocked_by"].clone(), details.get("approval_id")), (json!("blocked"), json!([{"policy_id": "w1", "version": 1}]), None));
+}
+
 #[test]
 fn the_gate_answers_extensions_only() {
     let stand = Stand::new(vec![iin_rule()]);
@@ -226,7 +344,7 @@ fn the_gate_answers_extensions_only() {
     assert_eq!(stand.kept(), 0);
 
     let greeting = stand.post("/v1/hello", Some(EXTENSION), &[], b"").unwrap();
-    assert_eq!(greeting, (200, json!({"agent": AGENT_VERSION, "inspect": true, "max_bytes": 25 * 1024 * 1024, "letters": true})));
+    assert_eq!(greeting, (200, json!({"agent": AGENT_VERSION, "inspect": true, "max_bytes": 25 * 1024 * 1024, "letters": true, "approvals": true})));
     assert!(stand.gate.extension_present());
     // The extension of Firefox is an extension too.
     assert_eq!(stand.post("/v1/hello", Some("moz-extension://0a1b2c3d-0000-4000-8000-000000000000"), &[], b"").map(|answer| answer.0), Some(200));

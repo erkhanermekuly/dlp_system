@@ -7,10 +7,10 @@ use serde_json::Value;
 
 use crate::{block, media_lock};
 
-/// A rule that blocks what is sent through a browser. It is carried out by the browser extension through the
-/// gate of the agent (`dlp-gate` decides the same of a rule).
+/// A rule that blocks what is sent through a browser, or holds it until the officer approves it (PL-04). Both are
+/// carried out by the browser extension through the gate of the agent (`dlp-gate` decides the same of a rule).
 fn blocks_in_browser(policy: &Value) -> bool {
-    json::text(policy, "channel") == "web" && json::text(policy, "mode") == "block"
+    json::text(policy, "channel") == "web" && matches!(json::text(policy, "mode"), "block" | "approval")
 }
 
 /// The status of one policy for the receipt. `storage_state` is what the removable-storage policy of the system

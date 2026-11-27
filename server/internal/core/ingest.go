@@ -319,6 +319,15 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 					outcome = "blocked"
 				}
 			}
+		case requested == "approval_pending" && (item.Details["enforcement_mechanism"] == BrowserMechanism || item.Details["enforcement_mechanism"] == ClipboardMechanism):
+			// A file or a text held in the browser until the officer decides (PL-04) — or kept from the desktop application
+			// of a service by the same rule: held when a published rule of this device for the browser asked for approval.
+			outcome = "unverified"
+			for _, policy := range matching {
+				if policy.Config.HoldsInBrowser() {
+					outcome = "held"
+				}
+			}
 		case requested == "blocked" && item.Details["enforcement_mechanism"] == ScreenMechanism:
 			// A screenshot taken off the clipboard or deleted from the screenshot folder: a block when a published rule
 			// of this device for screenshots asked for it.
