@@ -175,6 +175,25 @@ const TABLE: &[(&str, &str, &str)] = &[
         "Агентті тек DLP әкімшісінің құпиясөзімен немесе консольден берілген рұқсат бойынша тоқтатуға немесе жоюға болады.",
         "The agent can be stopped or removed only with the password of the DLP administrator or by a permission from the console.",
     ),
+    // Mass export: many files within a short time (owner, 30.11.2026)
+    ("на съёмный носитель", "алынбалы тасымалдағышқа", "to a removable medium"),
+    ("в облачное хранилище", "бұлттық қоймаға", "to cloud storage"),
+    ("через браузер", "браузер арқылы", "through the browser"),
+    (
+        "Массовая выгрузка остановлена: слишком много файлов за короткое время ({0} за {1} мин) {2}. Они убраны и сохранены в карантине на этом компьютере, запись {2} закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
+        "Жаппай жүктеу тоқтатылды: қысқа уақытта тым көп файл ({1} минутта {0}) {2}. Олар алынып, осы компьютердегі карантинде сақталды, {2} жазу {1} минутқа жабылды. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
+        "Mass export stopped: too many files in a short time ({0} in {1} min) {2}. They were removed and kept in quarantine on this computer; writing {2} is closed for {1} min. Please contact the information security service.",
+    ),
+    (
+        "Массовая выгрузка остановлена: слишком много файлов за короткое время ({0} за {1} мин) через браузер. Отправка файлов через браузер закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
+        "Жаппай жүктеу тоқтатылды: браузер арқылы қысқа уақытта тым көп файл ({1} минутта {0}). Браузер арқылы файл жіберу {1} минутқа жабылды. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
+        "Mass export stopped: too many files in a short time through the browser ({0} in {1} min). Sending files through the browser is closed for {1} min. Please contact the information security service.",
+    ),
+    (
+        "Файл «{0}» не отправлен: массовая выгрузка — слишком много файлов за короткое время. Отправка файлов через браузер закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
+        "«{0}» файлы жіберілмеді: жаппай жүктеу — қысқа уақытта тым көп файл. Браузер арқылы файл жіберу {1} минутқа жабылды. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
+        "The file «{0}» was not sent: mass export — too many files in a short time. Sending files through the browser is closed for {1} min. Please contact the information security service.",
+    ),
 ];
 
 struct State {

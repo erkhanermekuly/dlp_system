@@ -531,6 +531,11 @@ class Console:
         reply = self.http.post("/api/v1/auth/login", json={"username": "admin", "password": server.password})
         if reply.status_code != 200:
             raise RuntimeError(f"login failed: {reply.status_code} {reply.text[:300]}")
+        # The bursts of this measurement write hundreds of files to the medium on purpose: the rule of mass export, on by
+        # default, would take them off it and close the medium. It is switched off for the measurement.
+        rule = self.http.get("/api/v1/settings/bulk-export")
+        if rule.status_code == 200:
+            self.http.put("/api/v1/settings/bulk-export", json=rule.json() | {"enabled": False}).raise_for_status()
 
     def token(self, department=DEPARTMENT):
         reply = self.http.post("/api/v1/enrollment-tokens", json={"department": department})

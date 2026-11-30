@@ -316,6 +316,10 @@ impl Agent {
         if let Err(error) = dlp_core::look::apply(&answer, &self.root) {
             log::warn!("The settings of the notices and the watermark were not kept ({})", error.kind());
         }
+        // Mass export: how many files within how many minutes, on which channels, and whether it is stopped.
+        if let Err(error) = dlp_core::bulk::apply(&answer, &self.root) {
+            log::warn!("The rule of mass export was not kept ({})", error.kind());
+        }
         // Access opened or run out, a rule published or withdrawn: the media connected now are looked at again.
         self.channels.enforce_media();
         // PL-04: what the officer approved although a rule holds it in the browser, and the decisions the person who
@@ -483,6 +487,9 @@ impl Agent {
         capabilities.extend(["removable.write.audit".to_string(), "file.quarantine".to_string(), "file.quarantine.release".to_string(), "media.eject".to_string()]);
         // Files written into the folders of cloud storage are reported, read and, when a rule says so, taken away.
         capabilities.push("file.cloud".into());
+        // Many files within a short time on a medium, in a cloud folder or through the browser are a mass export: counted,
+        // stopped when the officer says so, told with the person who did it.
+        capabilities.push("bulk.export".into());
         // US-08 and PV-07: phones, Bluetooth and disc drives; commands of privileged accounts.
         if cfg!(windows) {
             capabilities.extend(["device.audit".to_string(), "command.audit".to_string()]);
@@ -558,6 +565,8 @@ pub fn run(stop: StopToken) -> u32 {
 
     // The texts of the window about a refusal and the watermark kept from the last exchange apply at once.
     dlp_core::look::load(&root);
+    // The rule of mass export kept from the last answer of the server: a computer away from it counts as well.
+    dlp_core::bulk::load(&root);
     let folders = settings::folders("DLP_WATCH_DIRECTORIES");
     let (channels, inspections) =
         Channels::new(&root, policies.clone(), emit.clone(), analysis.clone(), interception.clone(), who.clone(), hooks.clone(), folders.clone());

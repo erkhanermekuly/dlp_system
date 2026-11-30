@@ -104,6 +104,10 @@ func stored(t *core.Tx, endpoint *core.Endpoint, event *core.Event) error {
 			}
 		}
 	}
+	// A file the counting of mass export took names that rule: no published rule matched it.
+	if marked, _ := details["bulk_export"].(bool); len(names) == 0 && (marked || event.EventType == core.BulkTakenEvent) {
+		names = append(names, core.BulkExportName)
+	}
 	size, _ := details["size"].(float64)
 	// A file taken out of a folder of cloud storage names the client of that storage instead of a medium.
 	provider := ""

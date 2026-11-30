@@ -110,11 +110,13 @@ pub struct Decider {
     pub(crate) content: Arc<dyn ContentAnalysis>,
     /// PL-04: what the security officer approved although a rule holds it.
     pub(crate) approvals: Approvals,
+    /// Mass export: a counting of its own (the tests); `None` counts with the one of the agent (`dlp_core::bulk`).
+    pub(crate) counting: Option<Arc<Mutex<dlp_core::bulk::Counting>>>,
 }
 
 impl Decider {
     pub fn new(policies: Policies, emit: Emit, content: Arc<dyn ContentAnalysis>) -> Decider {
-        Decider { policies, emit, content, approvals: Approvals::default() }
+        Decider { policies, emit, content, approvals: Approvals::default(), counting: None }
     }
 
     /// Decides with these approvals of the officer; without them nothing a rule holds passes.
@@ -123,9 +125,33 @@ impl Decider {
         self
     }
 
-    /// Whether any policy of the channel «web» is in force: without one nothing is read and nothing is decided.
+    /// Counts mass export with a counting of its own instead of the one of the agent.
+    pub fn with_counting(mut self, counting: Arc<Mutex<dlp_core::bulk::Counting>>) -> Decider {
+        self.counting = Some(counting);
+        self
+    }
+
+    /// The rule of mass export in force.
+    pub(crate) fn bulk_limit(&self) -> dlp_core::bulk::Limit {
+        match &self.counting {
+            Some(counting) => counting.lock().unwrap_or_else(|e| e.into_inner()).limit().clone(),
+            None => dlp_core::bulk::current(),
+        }
+    }
+
+    /// Counts a file sent from the browser by the person at the computer.
+    pub(crate) fn bulk_count(&self, sent: dlp_core::bulk::Sent) -> dlp_core::bulk::Verdict {
+        let user = dlp_core::session::interactive_user();
+        match &self.counting {
+            Some(counting) => counting.lock().unwrap_or_else(|e| e.into_inner()).count("web", &user, sent, Instant::now()),
+            None => dlp_core::bulk::count("web", &user, sent),
+        }
+    }
+
+    /// Whether any policy of the channel «web» is in force, or mass export counts the files sent from the browser:
+    /// without either nothing is read and nothing is decided.
     pub fn watching(&self) -> bool {
-        self.policies.observes("web")
+        self.policies.observes("web") || self.bulk_limit().watches("web")
     }
 
     /// The policies as of now: the same set while nothing changed, so a caller can tell whether an answer it

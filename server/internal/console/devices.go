@@ -303,7 +303,10 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	"file.process": true, "app.file_transfer": true, "usb.install_policy": true,
 	// a file in quarantine is given back to its medium when the officer decides so; the folders of cloud storage
 	// (OneDrive, Google Drive, Dropbox, Yandex Disk) are watched as a place of their own
-	"file.quarantine.release": true, "file.cloud": true}
+	"file.quarantine.release": true, "file.cloud": true,
+	// many files within a short time on a medium, in a cloud folder or through the browser are a mass export the agent
+	// stops (owner, 30.11.2026)
+	core.BulkCapability: true}
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {

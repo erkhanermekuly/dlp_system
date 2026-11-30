@@ -42,6 +42,7 @@ const table = {
   file_copy: ['document_copy', true],
   desktop_windows: ['desktop', true],
   usb: ['usb_stick', true],
+  bulk_export: ['document_arrow_up', true],
   mail: ['mail', true],
   folder: ['folder', true],
   e911_emergency: ['alert_urgent', true],

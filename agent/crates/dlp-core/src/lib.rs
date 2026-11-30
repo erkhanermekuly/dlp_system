@@ -19,6 +19,7 @@
 //! upgraded computer keeps its registration, its certificate, its queue and its cached policies.
 
 pub mod approvals;
+pub mod bulk;
 pub mod clock;
 pub mod content;
 pub mod dpapi;

@@ -194,6 +194,10 @@ try {
     }
   }
   await api('POST', '/auth/login', { username: 'admin', password: 'Extension-E2E-Password-123!', otp: '' });
+  // The checks below send dozens of files from the browser on purpose: the rule of mass export, on by default, would close
+  // the browser after twenty of them. Here it counts the media only.
+  const bulk = await api('GET', '/settings/bulk-export');
+  await api('PUT', '/settings/bulk-export', { ...bulk, channels: ['usb'] });
   const { token } = await api('POST', '/enrollment-tokens', { department: 'Браузер', group: 'Стенд' });
 
   // The agent, with its browser gate on the port the extension knows.

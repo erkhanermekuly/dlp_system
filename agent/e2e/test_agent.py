@@ -119,6 +119,45 @@ def test_the_officer_gives_a_quarantined_file_back_and_the_rule_does_not_take_it
     console.retire(policy)
 
 
+def test_many_files_written_to_the_flash_drive_within_minutes_are_stopped_as_a_mass_export(agent, console):
+    """Mass export (owner, 30.11.2026: «массовая выгрузка … кто сделал … данные не должны уйти»): as many files as the rule
+    says within its minutes on a medium are taken back off it — those written before the last one too —, the medium stays
+    closed for the person, and the server opens an incident of that person. No rule on files is needed for it."""
+    rule = console.http.get("/api/v1/settings/bulk-export").json()
+    try:
+        r = console.http.put("/api/v1/settings/bulk-export", json=rule | {"enabled": True, "files": 5, "minutes": 10, "action": "block", "channels": ["usb"]})
+        assert r.status_code == 200, r.text
+        wait_for(lambda: "bulk.export" in (console.endpoint(agent.endpoint_id) or {}).get("capabilities", []), what="the agent to say it counts mass exports")
+        # The rule travels with the policies: a few exchanges (every 5 seconds here) and the agent has it.
+        time.sleep(12)
+        for n in range(4):
+            (agent.stick / f"выгрузка-{n}.txt").write_text(f"Часть отчёта № {n}", encoding="utf-8")
+        time.sleep(6)
+        assert len(list(agent.stick.iterdir())) == 4, "files below the limit must stay on the medium"
+        (agent.stick / "выгрузка-4.txt").write_text("Последняя часть отчёта", encoding="utf-8")
+        export = agent.wait_event("bulk.export")
+        assert export["outcome"] == "blocked", export
+        details = export["details"]
+        assert (details["channel"], details["files"], details["taken_back"], details["serial"]) == ("usb", 5, 5, agent.serial), details
+        assert sorted(details["names"]) == [f"выгрузка-{n}.txt" for n in range(5)], details
+        wait_for(lambda: not list(agent.stick.iterdir()), what="the files of the export taken off the medium")
+        # Closed for the person: the next file does not stay either.
+        late = agent.stick / "ещё.txt"
+        late.write_text("Ещё одна часть", encoding="utf-8")
+        agent.wait_event("file.removable_write", lambda e: e["details"].get("path", "").endswith("ещё.txt") and e["details"].get("enforcement_status") == "quarantined")
+        assert not late.exists()
+        # The incident names the person who did it; the files are in the quarantine under the name of the rule.
+        incident = wait_for(lambda: next((i for i in console.incidents(agent.endpoint_id) if i["title"].startswith("Массовая выгрузка")), None), what="the incident of the mass export")
+        assert incident["title"] == "Массовая выгрузка на съёмный носитель: 5 файлов за 10 мин", incident
+        assert incident["severity"] == rule["severity"] and incident["username"], incident
+        kept = wait_for(lambda: (lambda items: items if len(items) == 6 else None)(
+            [i for i in console.http.get("/api/v1/quarantine", params={"endpoint_id": agent.endpoint_id}).json()["items"] if i["policies"] == "Массовая выгрузка"]),
+            what="the six files in the list of the quarantine")
+        assert {Path(i["path"]).name for i in kept} == {f"выгрузка-{n}.txt" for n in range(5)} | {"ещё.txt"}
+    finally:
+        console.http.put("/api/v1/settings/bulk-export", json=rule)
+
+
 def test_a_file_written_into_a_cloud_folder_is_taken_by_a_rule_for_such_folders_and_given_back(agent, console):
     """A file written into a folder a client of cloud storage synchronises leaves the computer without a browser and
     without a medium. The agent looks for such folders only while a rule about them is in force."""

@@ -100,6 +100,13 @@ export const navigation: NavGroup[] = [
       { id: 'endpoints', label: tr("Устройства"), icon: 'desktop_windows', permission: 'read', description: tr("Защищаемые компьютеры и состояние агентов.") },
       { id: 'media', label: tr("Съёмные носители"), icon: 'usb', permission: 'read', description: tr("Доверенные носители, обнаруженные подключения и согласования.") },
       {
+        id: 'bulk',
+        label: tr("Массовая выгрузка"),
+        icon: 'bulk_export',
+        permission: 'read',
+        description: tr("Много файлов за короткое время на съёмный носитель, в облачное хранилище или через браузер: кто это сделал, с какого компьютера, куда — и остановлена ли выгрузка."),
+      },
+      {
         id: 'mail',
         label: tr("Почта"),
         icon: 'mail',

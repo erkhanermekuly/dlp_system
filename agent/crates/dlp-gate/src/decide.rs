@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use dlp_core::bulk;
 use dlp_core::content::{Counts, Inspection};
 use dlp_core::stop::StopToken;
 use dlp_core::{json, policy, texts};
@@ -265,9 +266,51 @@ impl Decider {
         counts.keys().map(|classification| self.finding(classification)).collect()
     }
 
+    /// Mass export: a file sent to a site from the browser is counted. The file that makes a burst a mass export, and
+    /// every file while the browser is closed after one, is refused when the officer stops such exports; the export is
+    /// told as «bulk.export». `None`: the rules decide.
+    fn count_upload(&self, upload: &Upload) -> Option<Answer> {
+        // What is pasted into a desktop application is not sent from the browser.
+        if upload.application.is_some() {
+            return None;
+        }
+        let sent = bulk::Sent { path: format!("{}@{}", upload.filename, upload.site), name: upload.filename.to_string(), size: upload.size, at: dlp_core::clock::now_iso() };
+        match self.bulk_count(sent) {
+            bulk::Verdict::Pass => None,
+            bulk::Verdict::Burst(burst) => {
+                let mut details = burst.details(upload.site, 0);
+                details["domain"] = upload.site.into();
+                (self.emit)(bulk::EVENT, details, Some(dlp_core::queue::URGENT));
+                burst.blocks().then(|| self.bulk_refusal(upload, &burst.limit, Some(burst.told())))
+            }
+            bulk::Verdict::Refused(limit) => Some(self.bulk_refusal(upload, &limit, None)),
+        }
+    }
+
+    /// A file refused by the counting of mass export, told as «web.upload» under the name of that rule.
+    fn bulk_refusal(&self, upload: &Upload, limit: &bulk::Limit, message: Option<String>) -> Answer {
+        let reference = new_reference();
+        let details = json!({
+            "filename": upload.filename, "domain": upload.site, "how": upload.how, "size": upload.size,
+            "inspection_status": "not_inspected", "reason": "bulk_export", "reference": reference,
+            "enforcement_status": "blocked", "enforcement_mechanism": MECHANISM, "blocked_by": [{"name": bulk::NAME}], "bulk_export": true,
+        });
+        (self.emit)("web.upload", details, Some(2));
+        let message = message.unwrap_or_else(|| {
+            texts::say(
+                "Файл «{0}» не отправлен: массовая выгрузка — слишком много файлов за короткое время. Отправка файлов через браузер закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
+                &[upload.filename, &limit.minutes.to_string()],
+            )
+        });
+        Answer { allowed: false, status: "blocked".into(), policies: vec![bulk::NAME.into()], message, reference, service: upload.site.to_string(), ..Answer::default() }
+    }
+
     /// Inspects the file and decides; reports the event «web.upload» when a rule is concerned or the file could
     /// not be read.
     pub fn decide_file(&self, upload: &Upload, stop: &StopToken) -> Answer {
+        if let Some(refused) = self.count_upload(upload) {
+            return refused;
+        }
         let policies = self.policies.get();
         let web: Vec<&Value> = policies.iter().filter(|policy| rules::for_web(policy)).collect();
         if web.is_empty() {
@@ -285,6 +328,9 @@ impl Decider {
     /// file whose content was not read: the rules on content not inspected and on its name apply, and the event
     /// says it was not read. Nothing is asked of the content module.
     pub fn decide_unread(&self, upload: &Upload, reason: &str) -> Answer {
+        if let Some(refused) = self.count_upload(upload) {
+            return refused;
+        }
         let policies = self.policies.get();
         let web: Vec<&Value> = policies.iter().filter(|policy| rules::for_web(policy)).collect();
         if web.is_empty() {

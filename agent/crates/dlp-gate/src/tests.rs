@@ -877,6 +877,41 @@ fn a_file_that_could_not_be_opened_is_decided_as_not_read_without_the_content_mo
     assert_eq!(texts::say_in("en", "файл не удалось открыть", &[]), "the file could not be opened");
 }
 
+/// Mass export (owner, 30.11.2026): as many files sent from the browser within the minutes as set are a mass export,
+/// also where no rule watches the browser; the file that makes it one and every file after it are refused while the
+/// browser stays closed, and the export is told once.
+#[test]
+fn many_files_sent_from_the_browser_within_minutes_are_a_mass_export_that_closes_the_browser() {
+    let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let emit: Emit = {
+        let events = events.clone();
+        Arc::new(move |kind: &str, details: Value, _| events.lock().unwrap().push((kind.to_string(), details)))
+    };
+    let mut counting = dlp_core::bulk::Counting::default();
+    counting.set(dlp_core::bulk::Limit { enabled: true, files: 3, minutes: 10, action: "block".into(), channels: vec!["web".into()] });
+    let decider = Decider::new(Policies::new(), emit, Arc::new(NoModule)).with_counting(Arc::new(Mutex::new(counting)));
+    assert!(decider.watching());
+    let file = std::env::temp_dir().join("dlp-нет-такого-файла.docx");
+    let send = |filename: &'static str| {
+        decider.decide_unread(&Upload { file: &file, filename, site: "drive.google.com", how: "picker", size: 10, truncated: false, application: None }, "unreadable")
+    };
+    assert!(send("1.docx").allowed && send("2.docx").allowed);
+    let third = send("3.docx");
+    assert!(!third.allowed);
+    assert_eq!(third.policies, ["Массовая выгрузка"]);
+    assert!(third.message.starts_with("Массовая выгрузка остановлена"), "{}", third.message);
+    let fourth = send("4.docx");
+    assert!(!fourth.allowed);
+    assert!(fourth.message.starts_with("Файл «4.docx» не отправлен: массовая выгрузка"), "{}", fourth.message);
+    let events = events.lock().unwrap();
+    let exports: Vec<&Value> = events.iter().filter(|(kind, _)| kind == "bulk.export").map(|(_, details)| details).collect();
+    assert_eq!(exports.len(), 1);
+    assert_eq!((exports[0]["channel"].as_str(), exports[0]["files"].as_u64(), exports[0]["domain"].as_str()), (Some("web"), Some(3), Some("drive.google.com")));
+    let refused: Vec<&Value> = events.iter().filter(|(kind, details)| kind == "web.upload" && details["bulk_export"] == true).map(|(_, details)| details).collect();
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|details| details["enforcement_status"] == "blocked" && details["enforcement_mechanism"] == "browser.extension"));
+}
+
 #[test]
 fn the_port_is_the_one_chosen_at_installation_or_the_one_the_extension_knows() {
     let prior = std::env::var_os(PORT_SWITCH);

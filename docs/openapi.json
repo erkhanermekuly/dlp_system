@@ -3539,6 +3539,65 @@
         "x-handler": "console.extensionManifest"
       }
     },
+    "/api/v1/bulk-exports": {
+      "get": {
+        "operationId": "get_api_v1_bulk_exports",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/bulk-exports",
+        "tags": [
+          "bulkexport"
+        ],
+        "x-handler": "bulkexport.list",
+        "x-permission": "read"
+      }
+    },
     "/api/v1/classifiers": {
       "get": {
         "operationId": "get_api_v1_classifiers",
@@ -14699,6 +14758,131 @@
           "console"
         ],
         "x-handler": "console.putProtection",
+        "x-permission": "settings"
+      }
+    },
+    "/api/v1/settings/bulk-export": {
+      "get": {
+        "operationId": "get_api_v1_settings_bulk_export",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v1/settings/bulk-export",
+        "tags": [
+          "bulkexport"
+        ],
+        "x-handler": "bulkexport.register_1",
+        "x-permission": "read"
+      },
+      "put": {
+        "operationId": "put_api_v1_settings_bulk_export",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "PUT /api/v1/settings/bulk-export",
+        "tags": [
+          "bulkexport"
+        ],
+        "x-handler": "bulkexport.put",
         "x-permission": "settings"
       }
     },

@@ -73,6 +73,7 @@ const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   discovery: section(async () => ({ DiscoveryPage: (await import('./modules/discovery')).DiscoveryPage }), 'DiscoveryPage'),
   endpoints: section(async () => ({ EndpointsPage: (await import('./pages/EndpointsPage')).EndpointsPage }), 'EndpointsPage'),
   media: section(async () => ({ MediaPage: (await import('./modules/media')).MediaPage }), 'MediaPage'),
+  bulk: section(async () => ({ BulkExportPage: (await import('./modules/bulk')).BulkExportPage }), 'BulkExportPage'),
   mail: section(async () => ({ MailPage: (await import('./modules/mail')).MailPage }), 'MailPage'),
   alerts: section(async () => ({ AlertsPage: (await import('./modules/alerts')).AlertsPage }), 'AlertsPage'),
   coverage: section(async () => ({ CoveragePage: (await import('./modules/coverage')).CoveragePage }), 'CoveragePage'),

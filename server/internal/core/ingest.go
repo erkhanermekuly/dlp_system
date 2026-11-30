@@ -21,7 +21,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device|screen)(\.[a-z_]+)+$`)
+var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -131,6 +131,11 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		return nil, err
 	}
 	grouping := monitor["incident_group_minutes"]
+	// The rule of mass export decides whether what the counting of the agent took or refused is a block.
+	bulk, err := GetBulkExport(t)
+	if err != nil {
+		return nil, err
+	}
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
@@ -279,6 +284,13 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
 		switch requested, _ := item.Details["enforcement_status"].(string); {
+		case (requested == "quarantined" || requested == "blocked") && bulkEvent(item.EventType, rule):
+			// What the counting of the agent took off a medium or refused in the browser is a block when the rule of mass
+			// export in force stops exports on that channel.
+			outcome = "unverified"
+			if bulk.Blocks(bulkChannel(item.EventType, rule)) {
+				outcome = "blocked"
+			}
 		case requested == "quarantined":
 			outcome = "unverified"
 			for _, policy := range matching {
@@ -360,6 +372,11 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		if tamper && severityRank[severity] < severityRank["high"] {
 			severity = "high"
 		}
+		// A mass export is of the severity the officer set for it, and opens an incident of the person below.
+		massExport := item.EventType == BulkExportEvent
+		if massExport && severityRank[severity] < severityRank[bulk.Severity] {
+			severity = bulk.Severity
+		}
 		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
 			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
 		if err := eventStore.Add(t, &event); err != nil {
@@ -373,6 +390,21 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		}
 		if tamper {
 			incident, isNew, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)
+			if err != nil {
+				return nil, err
+			}
+			if isNew {
+				warnings = append(warnings, M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+					"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": incident.CreatedAt})
+				openedIncidents = append(openedIncidents, OpenedIncident{ID: incident.ID, Number: incident.Number, Severity: incident.Severity, Mode: "system"})
+			}
+		}
+		if massExport {
+			comment := "Агент сообщил о массовой выгрузке; выгрузка остановлена, файлы сохранены в карантине"
+			if outcome != "blocked" {
+				comment = "Агент сообщил о массовой выгрузке; требует проверки"
+			}
+			incident, isNew, err := BulkIncident(t, endpoint, item.Username, BulkTitle(rule), bulk.Severity, comment, item.EventID)
 			if err != nil {
 				return nil, err
 			}

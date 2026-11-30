@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, TryS
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
+use dlp_core::bulk::{self, Sent, Verdict};
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
 use dlp_core::intercept::{FileChange, Interception, Returned, VolumeWatch};
 use dlp_core::policy::{self, Policies};
@@ -216,6 +217,8 @@ pub struct Channels {
     cloud_watches: RwLock<Vec<String>>,
     /// FL-02: the processes behind file operations, from the events of the kernel; unset without them.
     attribution: OnceLock<Arc<fileetw::Attribution>>,
+    /// Mass export: a counting of its own (the tests); `None` counts with the one of the agent (`dlp_core::bulk`).
+    counting: Option<Mutex<bulk::Counting>>,
 }
 
 impl Channels {
@@ -261,12 +264,30 @@ impl Channels {
             cloud: RwLock::new(Vec::new()),
             cloud_watches: RwLock::new(Vec::new()),
             attribution: OnceLock::new(),
+            counting: None,
         };
         (Arc::new(channels), queue)
     }
 
     fn session_user(&self) -> String {
         (self.who)()
+    }
+
+    /// The rule of mass export in force.
+    fn bulk_limit(&self) -> bulk::Limit {
+        match &self.counting {
+            Some(counting) => counting.lock().unwrap_or_else(|e| e.into_inner()).limit().clone(),
+            None => bulk::current(),
+        }
+    }
+
+    /// Counts a file the person at the computer sends by a channel.
+    fn bulk_count(&self, channel: &str, sent: Sent) -> Verdict {
+        let user = self.session_user();
+        match &self.counting {
+            Some(counting) => counting.lock().unwrap_or_else(|e| e.into_inner()).count(channel, &user, sent, Instant::now()),
+            None => bulk::count(channel, &user, sent),
+        }
     }
 
     /// Housekeeping of every exchange: bursts of changes older than a minute are forgotten.
@@ -622,6 +643,21 @@ impl Channels {
     /// («quarantined», or «failed» with the reason).
     fn block(&self, details: &mut Map<String, Value>, path: &Path, matched: &[Value]) {
         let names: Vec<&str> = matched.iter().map(|policy| json::text(policy, "name")).collect();
+        if self.take_off(details, path, &names, Value::Array(matched.iter().map(policy::reference).collect())) {
+            // The person is told at once where the file went (shown only where notices were switched on).
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let told = if details.get("cloud_sync").and_then(Value::as_bool) == Some(true) {
+                "Файл «{0}» убран из папки облачного диска по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+            } else {
+                "Файл «{0}» убран со съёмного носителя по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
+            };
+            notice::show(NOTICE_TITLE, &texts::say(told, &[&name, names.first().copied().unwrap_or("")]), 30);
+            (self.hooks.frame)("policy");
+        }
+    }
+
+    /// Moves a file into quarantine for the rules named; the details say what really happened. True when it is there.
+    fn take_off(&self, details: &mut Map<String, Value>, path: &Path, names: &[&str], blocked_by: Value) -> bool {
         let in_cloud = details.get("cloud_sync").and_then(Value::as_bool) == Some(true);
         let mut about = json!({"policies": names, "user": self.session_user(), "serial": details.get("serial").cloned().unwrap_or(Value::Null)});
         if let Some(provider) = details.get("cloud_provider").filter(|_| in_cloud) {
@@ -630,26 +666,60 @@ impl Channels {
         let taken = self.interception.writes.take(path, &self.root, &about);
         details.insert("enforcement_status".into(), taken.status.clone().into());
         details.insert("enforcement_mechanism".into(), if in_cloud { CLOUD_MECHANISM } else { dlp_media::quarantine::MECHANISM }.into());
-        details.insert("blocked_by".into(), Value::Array(matched.iter().map(policy::reference).collect()));
+        details.insert("blocked_by".into(), blocked_by);
         if taken.status == "quarantined" {
             details.insert("quarantine_id".into(), taken.id.into());
             details.insert("sha256".into(), taken.sha256.into());
-            // The person is told at once where the file went (shown only where notices were switched on).
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            let told = if in_cloud {
-                "Файл «{0}» убран из папки облачного диска по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
-            } else {
-                "Файл «{0}» убран со съёмного носителя по политике «{1}» и сохранён в карантине на этом компьютере. Обратитесь в службу информационной безопасности."
-            };
-            notice::show(NOTICE_TITLE, &texts::say(told, &[&name, names.first().copied().unwrap_or("")]), 30);
-            (self.hooks.frame)("policy");
-        } else {
-            details.insert("enforcement_reason".into(), taken.reason.into());
-            if !taken.id.is_empty() {
-                // The copy was kept although the original could not be removed: the officer finds it by these.
-                details.insert("quarantine_id".into(), taken.id.into());
-                details.insert("sha256".into(), taken.sha256.into());
+            return true;
+        }
+        details.insert("enforcement_reason".into(), taken.reason.into());
+        if !taken.id.is_empty() {
+            // The copy was kept although the original could not be removed: the officer finds it by these.
+            details.insert("quarantine_id".into(), taken.id.into());
+            details.insert("sha256".into(), taken.sha256.into());
+        }
+        false
+    }
+
+    // ---- mass export: many files within a short time ----
+
+    /// A file the counting of mass export does not let stay where it was written: taken into quarantine under the
+    /// name of that rule. The person is told once, about the whole export (see [`Channels::mass_export`]).
+    fn take_for_bulk(&self, details: &mut Map<String, Value>, path: &Path) -> bool {
+        details.insert("bulk_export".into(), true.into());
+        self.take_off(details, path, &[bulk::NAME], json!([{"name": bulk::NAME}]))
+    }
+
+    /// A mass export was found with the file at `current` (`current_taken`: that file is in quarantine already). When it
+    /// is stopped, the files of the burst still where they were written are taken back too, each told as
+    /// «file.bulk_taken»; the export is told as «bulk.export» with `place` (the medium, the client of cloud storage) and
+    /// the fields of `base` (what the events of the channel tell of the medium or the folder), and the person is told
+    /// it was stopped.
+    fn mass_export(&self, burst: bulk::Burst, current: &Path, current_taken: bool, place: &str, base: &Map<String, Value>) {
+        let mut taken = usize::from(current_taken);
+        if burst.blocks() {
+            for sent in &burst.sent {
+                let path = Path::new(&sent.path);
+                if path == current || !path.is_file() {
+                    continue;
+                }
+                let mut details = base.clone();
+                details.insert("path".into(), sent.path.clone().into());
+                details.insert("size".into(), sent.size.into());
+                if self.take_for_bulk(&mut details, path) {
+                    taken += 1;
+                }
+                (self.emit)(bulk::TAKEN_EVENT, Value::Object(details), Some(2));
             }
+        }
+        let mut details = object(burst.details(place, taken));
+        for (key, value) in base {
+            details.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        (self.emit)(bulk::EVENT, Value::Object(details), Some(dlp_core::queue::URGENT));
+        (self.hooks.frame)("policy");
+        if burst.blocks() {
+            notice::show(NOTICE_TITLE, &burst.told(), 30);
         }
     }
 
@@ -789,7 +859,7 @@ impl Channels {
             // The folders are looked for, and watched, only while the officer has a rule about them in force: an agent
             // never widens what it watches by itself. Without such a rule the list is empty and nothing of these
             // folders is reported.
-            let found = if self.policies.get().iter().any(cloud::rule) { cloud::found() } else { Vec::new() };
+            let found = if self.policies.get().iter().any(cloud::rule) || self.bulk_limit().watches("cloud") { cloud::found() } else { Vec::new() };
             if self.set_cloud_folders(found.clone()) {
                 let listed: Vec<Value> = found.iter().map(|folder| json!({"path": folder.path.to_string_lossy(), "provider": folder.provider})).collect();
                 (self.emit)("agent.cloud_folders", json!({"folders": listed, "count": found.len()}), None);
@@ -821,15 +891,28 @@ impl Channels {
     /// to inspect.
     fn written_to_cloud(&self, path: &Path, name: &str, folder: &CloudFolder, policies: &[Value]) -> bool {
         let size = std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
+        // Mass export counts the files put into the folders of cloud storage when the officer chose that channel; where
+        // only it watches these folders, only what it acts on is reported.
+        let verdict = self.bulk_count("cloud", Sent::new(name, size));
+        if !policies.iter().any(cloud::rule) && matches!(verdict, Verdict::Pass) {
+            return false;
+        }
         let mut details = object(json!({"path": name, "size": size, "inspection_status": "not_inspected", "enforcement_status": "audit"}));
         Self::add_cloud(&mut details, folder);
         let blocking: Vec<Value> =
             policies.iter().filter(|policy| !block::needs_content(policy) && block::matches_in_cloud(policy, name, &folder.provider, None, None, None)).cloned().collect();
         if !blocking.is_empty() {
             self.block(&mut details, path, &blocking);
+        } else if matches!(&verdict, Verdict::Refused(_)) || matches!(&verdict, Verdict::Burst(burst) if burst.blocks()) {
+            self.take_for_bulk(&mut details, path);
         }
         let quarantined = details.get("enforcement_status").and_then(Value::as_str) == Some("quarantined");
         (self.emit)("file.cloud_write", Value::Object(details), Some(2));
+        if let Verdict::Burst(burst) = verdict {
+            let mut base = Map::new();
+            Self::add_cloud(&mut base, folder);
+            self.mass_export(burst, path, quarantined, &folder.provider, &base);
+        }
         quarantined
     }
 
@@ -993,6 +1076,9 @@ impl Channels {
         // The volumes are looked at whether or not a rule watches files: a rule published later must not take what
         // was written before it for newly written.
         let observing = self.policies.observes("file");
+        // Mass export counts the files written to media also where no rule watches files; then only what it acts on
+        // is reported.
+        let counting = self.bulk_limit().watches("usb");
         let inspect = policies.iter().any(content_rule);
         let roots: Vec<String> = self.watches.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
         for root in roots {
@@ -1008,31 +1094,45 @@ impl Channels {
             }
             // A watch begun meanwhile for a medium put in again is the one that stays.
             self.watches.lock().unwrap_or_else(|e| e.into_inner()).entry(root.clone()).or_insert(watch);
-            if !observing {
+            if !observing && !counting {
                 // Without a rule on files nothing is reported, and what waited is not reported later either.
                 self.backlog.lock().unwrap_or_else(|e| e.into_inner()).remove(&root);
                 continue;
             }
             let serial = dlp_media::serial(&device).to_string();
+            let model = device.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+            let place = format!("{serial} {model}").trim().to_string();
             for change in self.take_changes(&root, changes) {
                 // Put back by the agent at the officer's decision: not a write of the person, and not taken again.
                 if change.operation != "deleted" && self.was_given_back(&change.path) {
                     continue;
                 }
                 let path = change.path.to_string_lossy().into_owned();
+                // Mass export: every file written is counted; a burst, or a file written while the medium is closed
+                // after one, does not stay on the medium.
+                let verdict = if change.operation == "deleted" { Verdict::Pass } else { self.bulk_count("usb", Sent::new(&path, change.size)) };
+                if !observing && matches!(verdict, Verdict::Pass) {
+                    continue;
+                }
                 let mut written = Self::written(&change, &device);
                 // The copy for an order of special control is taken before a rule may move the file off the medium.
                 if change.operation != "deleted" {
-                    let model = device.get("model").and_then(Value::as_str).unwrap_or("");
-                    (self.hooks.shadow)(&change.path, "usb", &path, format!("{serial} {model}").trim(), false);
+                    (self.hooks.shadow)(&change.path, "usb", &path, &place, false);
                 }
                 // A blocking rule that does not need the content (any file, an extension) is applied at once.
-                let blocking = Self::blocking_by_name(&policies, &path, &serial);
+                let blocking = if observing { Self::blocking_by_name(&policies, &path, &serial) } else { Vec::new() };
                 if !blocking.is_empty() {
                     self.block(&mut written, &change.path, &blocking);
+                } else if matches!(&verdict, Verdict::Refused(_)) || matches!(&verdict, Verdict::Burst(burst) if burst.blocks()) {
+                    self.take_for_bulk(&mut written, &change.path);
                 }
                 let quarantined = written.get("enforcement_status").and_then(Value::as_str) == Some("quarantined");
                 (self.emit)("file.removable_write", Value::Object(written), Some(2));
+                if let Verdict::Burst(burst) = verdict {
+                    let mut medium = Map::new();
+                    dlp_media::add_medium(&mut medium, &device);
+                    self.mass_export(burst, &change.path, quarantined, &place, &medium);
+                }
                 // A file that is no longer on the medium has nothing left to inspect.
                 if !quarantined && inspect && change.operation != "deleted" {
                     self.queue_inspection("file.removable_write", &change.path);
@@ -1048,7 +1148,9 @@ impl Channels {
     /// acted upon once it has stayed unchanged for one interval), otherwise at the interval of the installation.
     pub fn run_volume_scan(&self, stop: &StopToken) {
         loop {
-            if stop.wait(scanner::interval(&self.policies.get())) {
+            // A mass export that is stopped is looked for every second, as a file a rule forbids on media.
+            let every = if self.bulk_limit().blocks("usb") { Duration::from_secs(1) } else { scanner::interval(&self.policies.get()) };
+            if stop.wait(every) {
                 return;
             }
             self.scan_volumes();
@@ -1063,13 +1165,16 @@ impl Channels {
             (self.emit)("agent.watcher_error", json!({"reason": "filesystem_watcher_overflow"}), None);
             return;
         }
-        if !self.policies.observes("file") {
+        // Without a rule on files only mass export may care, and only about the folders of cloud storage.
+        let observing = self.policies.observes("file");
+        if !observing && !self.bulk_limit().watches("cloud") {
             return;
         }
         let (event_type, path) = match &event {
             FileEvent::Created(path) => ("file.created", path),
             FileEvent::Modified(path) => ("file.modified", path),
             FileEvent::Deleted(path) => ("file.deleted", path),
+            FileEvent::Renamed { .. } if !observing => return,
             FileEvent::Renamed { from, to } => {
                 let network = network_share(&to.to_string_lossy());
                 let mut details = json!({"path": to.to_string_lossy(), "old_path": from.to_string_lossy(), "enforcement_status": "audit", "network_share": network});
@@ -1085,6 +1190,9 @@ impl Channels {
         }
         let name = path.to_string_lossy();
         let in_cloud = self.cloud_of(&name).is_some();
+        if !observing && !in_cloud {
+            return;
+        }
         // A cloud folder that lies in no folder chosen at installation is watched for the rules on cloud folders only:
         // its files are reported as written to the cloud, never as operations in a watched folder — and not at all
         // once the rule that asked for the watch is withdrawn.
@@ -1103,7 +1211,7 @@ impl Channels {
         // A save raises several notifications: the burst is reported once and the file inspected once. The moment of
         // each one is kept also where nothing is reported — the inspection waits until the writer has gone quiet.
         let first = self.debouncer.should_report(event_type, &name, clock::ticks());
-        if first && !cloud_only && !own {
+        if first && observing && !cloud_only && !own {
             let mut details = json!({"path": name, "inspection_status": "not_inspected", "enforcement_status": "audit", "network_share": network_share(&name)});
             let change = match event_type {
                 "file.created" => fileetw::Change::Created,
@@ -1440,6 +1548,14 @@ mod tests {
             self.queue = Some(queue);
         }
 
+        /// Mass export counted with a rule of the test, apart from the agent and from the other tests.
+        fn count_bulk(&mut self, files: u32, action: &str) {
+            let channels = Arc::get_mut(&mut self.channels).expect("the channels are not shared yet");
+            let mut counting = bulk::Counting::default();
+            counting.set(bulk::Limit { enabled: true, files, minutes: 10, action: action.into(), channels: vec!["usb".into()] });
+            channels.counting = Some(Mutex::new(counting));
+        }
+
         /// The bounds of the channels, smaller than those of the agent.
         fn bounded(&mut self, changes_per_look: usize, backlog_told: usize, waiting_limit: usize) {
             let channels = Arc::get_mut(&mut self.channels).expect("the channels are not shared yet");
@@ -1680,6 +1796,65 @@ mod tests {
 
     fn files_on(folder: &Path) -> usize {
         std::fs::read_dir(folder).unwrap().count()
+    }
+
+    /// Mass export (owner, 30.11.2026): as many files as set within the minutes on a medium are taken back off it —
+    /// those written before the last one too — the export is told with the medium, and the medium stays closed for the
+    /// person: what is written next is taken as well. No rule on files is needed for it.
+    #[test]
+    fn many_files_written_to_a_medium_within_minutes_are_a_mass_export_that_takes_them_all_back() {
+        let mut stand = Stand::new();
+        stand.count_bulk(5, "block");
+        stand.settle();
+        for n in 0..4 {
+            std::fs::write(stand.stick.join(format!("ведомость-{n}.txt")), "x").unwrap();
+        }
+        stand.settle();
+        // Below the limit nothing is reported (no rule watches files) and the files stay.
+        assert!(stand.of("file.removable_write").is_empty() && stand.of("bulk.export").is_empty());
+        assert_eq!(files_on(&stand.stick), 4);
+        std::fs::write(stand.stick.join("ведомость-4.txt"), "x").unwrap();
+        stand.settle();
+        let export = stand.of("bulk.export");
+        assert_eq!(export.len(), 1);
+        let export = &export[0];
+        assert_eq!((export["channel"].as_str(), export["files"].as_u64(), export["taken_back"].as_u64()), (Some("usb"), Some(5), Some(5)));
+        assert_eq!((export["enforcement_status"].as_str(), export["serial"].as_str(), export["place"].as_str()), (Some("blocked"), Some("LAB-1"), Some("LAB-1")));
+        assert_eq!(export["names"].as_array().unwrap().len(), 5);
+        let taken = stand.of("file.bulk_taken");
+        assert_eq!(taken.len(), 4);
+        assert!(taken.iter().all(|event| event["enforcement_status"] == "quarantined" && event["bulk_export"] == true && event["serial"] == "LAB-1"));
+        let written = stand.of("file.removable_write");
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["enforcement_status"], "quarantined");
+        assert_eq!(written[0]["blocked_by"], json!([{"name": "Массовая выгрузка"}]));
+        assert_eq!(files_on(&stand.stick), 0);
+        // Closed: the next file does not stay either, and it is no new export.
+        std::fs::write(stand.stick.join("ещё.txt"), "x").unwrap();
+        stand.settle();
+        let written = stand.of("file.removable_write");
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[1]["enforcement_status"], "quarantined");
+        assert_eq!(files_on(&stand.stick), 0);
+        assert_eq!(stand.of("bulk.export").len(), 1);
+        assert!(stand.frames.lock().unwrap().contains(&"policy".to_string()));
+    }
+
+    #[test]
+    fn a_mass_export_in_the_mode_alert_is_only_told_and_the_files_stay() {
+        let mut stand = Stand::new();
+        stand.count_bulk(3, "alert");
+        stand.settle();
+        for n in 0..3 {
+            std::fs::write(stand.stick.join(format!("{n}.txt")), "x").unwrap();
+        }
+        stand.settle();
+        let export = stand.of("bulk.export");
+        assert_eq!(export.len(), 1);
+        assert_eq!((export[0]["enforcement_status"].as_str(), export[0]["taken_back"].as_u64()), (Some("audit"), Some(0)));
+        assert!(stand.of("file.bulk_taken").is_empty());
+        assert!(stand.of("file.removable_write").iter().all(|event| event["enforcement_status"] == "audit"));
+        assert_eq!(files_on(&stand.stick), 3);
     }
 
     /// More files settle at once than are acted upon in one look — an archive unpacked onto the stick, five hundred
