@@ -12,9 +12,9 @@ export interface IconProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 /**
- * A Material Symbol, drawn by the console itself: it takes the colour of the text around it and its size from the
- * styles (app.css, «Material Symbols»). Without a name of its own it is decoration and is hidden from a screen reader:
- * the caption or the label of the button names the control.
+ * A Fluent System Icon (Microsoft's Fluent 2), drawn by the console itself: it takes the colour of the text around it
+ * and its size from the styles (app.css, «Icons»). Without a name of its own it is decoration and is hidden from a
+ * screen reader: the caption or the label of the button names the control.
  */
 export function Icon({ name, filled, spin, className, 'aria-label': label, 'aria-hidden': hidden, ...rest }: IconProps) {
   const outlines: readonly string[] = symbols[name];
@@ -28,7 +28,7 @@ export function Icon({ name, filled, spin, className, 'aria-label': label, 'aria
       className={['dlp-icon', spin && 'is-turning', className].filter(Boolean).join(' ')}
       data-symbol={name}
     >
-      <svg viewBox="0 -960 960 960" focusable="false" aria-hidden="true">
+      <svg viewBox="0 0 20 20" focusable="false" aria-hidden="true">
         <path d={(filled && outlines[1]) || outlines[0]} />
       </svg>
     </span>
@@ -38,7 +38,7 @@ export function Icon({ name, filled, spin, className, 'aria-label': label, 'aria
 const close = <Icon name="close" />;
 const busy = <Icon name="progress_activity" spin />;
 
-/** What Ant Design draws by itself (the cross of a window, the arrow of a list, the sign of a message), as Material Symbols. */
+/** What Ant Design draws by itself (the cross of a window, the arrow of a list, the sign of a message), as Fluent icons. */
 export const builtIn = {
   alert: {
     successIcon: <Icon name="check_circle" filled />,

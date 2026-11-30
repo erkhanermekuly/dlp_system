@@ -495,7 +495,7 @@ const toneColor: Record<Tone, string> = {
   severe: 'var(--dlp-mark-severe)',
   important: 'var(--dlp-text)',
   informative: 'var(--dlp-info)',
-  // A state that is new or going on: blue, a meaning of its own — the accent is the green of what is pressed.
+  // A state that is new or going on: the blue of the brand, as Fluent's brand badge.
   brand: 'var(--dlp-blue)',
   subtle: 'var(--dlp-text-3)',
 };

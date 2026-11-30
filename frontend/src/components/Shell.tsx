@@ -1,4 +1,8 @@
-/** Application frame: an emerald panel of the navigation, a white top bar with the search bar and commands, the page on the canvas. */
+/**
+ * Application frame, as Microsoft's portals in Fluent 2 have it: a top bar across the window with the mark and the name
+ * of the system, the search and the commands; below it on the left the navigation with its own button to fold it; the
+ * page on the canvas, its path above its title.
+ */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { Icon } from './icons';
@@ -54,7 +58,8 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
                     onClick={() => onNavigate(item.id)}
                   >
                     <span className="dlp-nav-icon">
-                      <Icon name={item.icon} />
+                      {/* As in Fluent's navigation, the icon of the open section is filled. */}
+                      <Icon name={item.icon} filled={selected} />
                     </span>
                     {collapsed && !closed && count > 0 && <span className="dlp-nav-dot" />}
                     {!collapsed && <span className="dlp-nav-label">{item.label}</span>}
@@ -77,13 +82,13 @@ function NavList({ route, collapsed, onNavigate }: { route: string; collapsed: b
   );
 }
 
-function Brand({ collapsed }: { collapsed: boolean }) {
+function Brand() {
   return (
     <div className="dlp-brand">
       <span className="dlp-brand-mark">
-        <Icon name="verified_user" aria-hidden />
+        <Icon name="verified_user" filled aria-hidden />
       </span>
-      {!collapsed && <span>{tr("DLP система")}</span>}
+      <span>{tr("DLP система")}</span>
     </div>
   );
 }
@@ -150,42 +155,12 @@ export function Shell({
 
   return (
     <div className="dlp-frame">
-      <aside className={'dlp-side' + (collapsed ? ' is-rail' : '')}>
-        <Brand collapsed={collapsed} />
-        <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
-          <NavList route={route} collapsed={collapsed} onNavigate={go} />
-        </nav>
-        {!collapsed && <SideFoot version={version} />}
-      </aside>
-      <Drawer open={drawer} placement="left" size={280} closable={false} onClose={() => setDrawer(false)} styles={{ body: { padding: 0, background: 'var(--dlp-sidebar)' } }}>
-        <div className="dlp-side" style={{ width: '100%', height: '100%', border: 0 }}>
-          <Brand collapsed={false} />
-          <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
-            <NavList route={route} collapsed={false} onNavigate={go} />
-          </nav>
-          <SideFoot version={version} />
+      <header className="dlp-top">
+        <div className="dlp-top-side">
+          <Button type="text" className="dlp-only-narrow" aria-label={tr("Открыть навигацию")} icon={<Icon name="menu" />} onClick={() => setDrawer(true)} />
+          <Brand />
         </div>
-      </Drawer>
-      <div className="dlp-body">
-        <header className="dlp-top">
-          <div className="dlp-top-side">
-            <Tooltip title={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}>
-              <Button
-                type="text"
-                className="dlp-only-wide"
-                aria-label={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}
-                aria-expanded={!collapsed}
-                icon={<Icon name="menu" />}
-                onClick={() => setRail(collapsed ? 'open' : 'rail')}
-              />
-            </Tooltip>
-            <Button type="text" className="dlp-only-narrow" aria-label={tr("Открыть навигацию")} icon={<Icon name="menu" />} onClick={() => setDrawer(true)} />
-            <span className="dlp-crumb">
-              {groupOf(route) && groupOf(route) + ' / '}
-              <b>{section?.label}</b>
-            </span>
-          </div>
-          <button type="button" className="dlp-search-button" aria-keyshortcuts="Control+K" onClick={() => setPalette(true)}>
+        <button type="button" className="dlp-search-button" aria-keyshortcuts="Control+K" onClick={() => setPalette(true)}>
             <Icon name="search" aria-hidden />
             <span>{tr("Поиск и команды")}</span>
             <kbd className="dlp-kbd">Ctrl K</kbd>
@@ -235,17 +210,55 @@ export function Shell({
               }}
             >
               <Button type="text" shape="circle" aria-label={tr("Учётная запись: {0}", me.name)} style={{ padding: 0 }}>
-                <Avatar size={30} style={{ background: 'var(--dlp-primary)', color: 'var(--dlp-on-primary)', fontWeight: 500 }}>
+                {/* Fluent's avatar: the initial on a light tint of the brand. */}
+                <Avatar size={32} className="dlp-avatar">
                   {String(me.name ?? '?').slice(0, 1).toUpperCase()}
                 </Avatar>
               </Button>
             </Dropdown>
           </div>
-        </header>
-        <main className="dlp-main">
-          <div className="dlp-content">{children}</div>
-        </main>
-      </div>
+      </header>
+      <aside className={'dlp-side' + (collapsed ? ' is-rail' : '')}>
+        <div className="dlp-side-head dlp-only-wide">
+          <Tooltip placement="right" title={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}>
+            <Button
+              type="text"
+              aria-label={collapsed ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}
+              aria-expanded={!collapsed}
+              icon={<Icon name="menu" />}
+              onClick={() => setRail(collapsed ? 'open' : 'rail')}
+            />
+          </Tooltip>
+        </div>
+        <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
+          <NavList route={route} collapsed={collapsed} onNavigate={go} />
+        </nav>
+        {!collapsed && <SideFoot version={version} />}
+      </aside>
+      <Drawer open={drawer} placement="left" size={280} closable={false} onClose={() => setDrawer(false)} styles={{ body: { padding: 0, background: 'var(--dlp-sidebar)' } }}>
+        <div className="dlp-side" style={{ width: '100%', height: '100%', border: 0 }}>
+          <div className="dlp-side-head">
+            <Brand />
+          </div>
+          <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
+            <NavList route={route} collapsed={false} onNavigate={go} />
+          </nav>
+          <SideFoot version={version} />
+        </div>
+      </Drawer>
+      <main className="dlp-main">
+        <div className="dlp-content">
+          {/* The path of the page, as the breadcrumb of Fluent: the group of the navigation, then the section. */}
+          {groupOf(route) && (
+            <div className="dlp-crumb">
+              <span>{groupOf(route)}</span>
+              <Icon name="chevron_right" />
+              <span>{section?.label}</span>
+            </div>
+          )}
+          {children}
+        </div>
+      </main>
       {palette && <CommandPalette theme={theme} onTheme={onTheme} onClose={() => setPalette(false)} />}
     </div>
   );

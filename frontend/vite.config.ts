@@ -19,7 +19,7 @@ export default defineConfig({
         manualChunks: {
           charts: ['recharts'],
           antd: ['antd'],
-          // The outlines of the Material Symbols: they change only when a picture is added.
+          // The outlines of the Fluent icons: they change only when a picture is added.
           symbols: ['/src/components/symbols.ts'],
           // The Kazakh and English texts: a third of the console's own code, and they change less often than it.
           locales: ['/src/locales/kk.json', '/src/locales/en.json'],

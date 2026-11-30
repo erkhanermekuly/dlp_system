@@ -51,12 +51,6 @@ const channels: { icon: IconName; label: string; x: number; y: number; second?: 
   { icon: 'cloud', label: tr("Облако"), x: 0.49, y: 0.99, second: true },
 ];
 
-/** Twelve round petals about a disc: the «cookie» of Material's shapes. */
-const petals = Array.from({ length: 12 }, (_, index) => {
-  const angle = (index * Math.PI) / 6;
-  return { x: 44.6 * Math.cos(angle), y: 44.6 * Math.sin(angle) };
-});
-
 function Channels() {
   return (
     <div className="dlp-login-art" aria-hidden>
@@ -67,14 +61,10 @@ function Channels() {
           <circle className="dlp-login-dot" cx="0" cy="-99.5" r="2.2" />
           <circle className="dlp-login-dot" cx="68.6" cy="-25" r="1.8" />
           <circle className="dlp-login-dot" cx="-73.5" cy="67" r="1.6" />
-          <g className="dlp-login-seal">
-            <circle r="46" />
-            {petals.map((petal, index) => (
-              <circle key={index} cx={petal.x} cy={petal.y} r="11.8" />
-            ))}
-          </g>
-          <svg x="-28.5" y="-28.5" width="57" height="57" viewBox="0 -960 960 960">
-            <path className="dlp-login-shield" d={symbols.shield_lock[0]} />
+          {/* The seal: a round of the brand blue with the filled Fluent shield and lock in white. */}
+          <circle className="dlp-login-seal" r="50" />
+          <svg x="-30" y="-30" width="60" height="60" viewBox="0 0 20 20">
+            <path className="dlp-login-shield" d={symbols.shield_lock[1] ?? symbols.shield_lock[0]} />
           </svg>
         </svg>
         {channels.map((channel) => (
