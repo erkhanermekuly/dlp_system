@@ -121,6 +121,13 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             </Actions>
             {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
           </div>
+          {!data.registered && (
+            // Revoking the registration tells the server to refuse this agent; nothing reaches the computer. An agent
+            // left installed keeps the policies it last received and goes on applying them without the server.
+            <Note intent="warning" title={tr("Регистрация отозвана: сервер не принимает этот агент")}>
+              {tr("Агент на компьютере, если его не удалили, продолжает применять последние полученные политики и показывать окна о запретах, но события на сервер больше не попадают. Снять защиту можно только на самом компьютере — удалением агента (с паролем удаления агента, если он задан).")}
+            </Note>
+          )}
           <KeyValues
             items={[
               [tr("ID устройства"), <Mono key="id">{data.id}</Mono>],
@@ -184,6 +191,9 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           )}
 
           <SectionTitle>{tr("Назначенные политики")}</SectionTitle>
+          {!data.registered && data.policies.length > 0 && (
+            <Muted>{tr("Это последний отчёт агента до отзыва регистрации ({0}); новых отчётов сервер не получает.", formatDateTime(data.last_seen))}</Muted>
+          )}
           {data.policies.length ? (
             <KeyValues
               items={data.policies.map((policy: Row) => {
@@ -191,7 +201,13 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 return [
                   `${policy.name} · v${policy.version}`,
                   receipt ? (
-                    <StatusBadge key={policy.id} value={receipt.status} labels={{ ...outcomeLabel, audit: tr("Подтверждена агентом") }} tones={{ ...outcomeTone, audit: 'success' }} />
+                    // A revoked device reports nothing any more: its last receipts are shown without colour.
+                    <StatusBadge
+                      key={policy.id}
+                      value={receipt.status}
+                      labels={{ ...outcomeLabel, audit: tr("Подтверждена агентом") }}
+                      tones={data.registered ? { ...outcomeTone, audit: 'success' } : {}}
+                    />
                   ) : (
                     tr("нет подтверждения от агента")
                   ),
@@ -289,9 +305,11 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
         >
           <Stack>
             <span>
-              
-              {tr("Учётные данные агента на компьютере")} {data.hostname} {tr("будут уничтожены. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть компьютер можно только новой регистрацией.")}
+              {tr("Сервер перестанет принимать агента компьютера {0}: события от него больше не придут, новые политики он не получит. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть компьютер можно только новой регистрацией.", data.hostname)}
             </span>
+            <Note intent="warning">
+              {tr("Сам агент на компьютере не удаляется и продолжает применять последние полученные политики. Чтобы снять защиту с компьютера, сначала разрешите удаление агента на час и удалите его на компьютере, а потом отзовите регистрацию.")}
+            </Note>
             <Field label={tr("Основание")} required>
               <Input name="reason" minLength={5} required placeholder={tr("Например, компьютер списан или переустановлен")} />
             </Field>

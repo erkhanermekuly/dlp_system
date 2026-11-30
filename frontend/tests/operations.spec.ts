@@ -106,10 +106,14 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await expect(page.getByRole('table', { name: 'Устройства' }).locator('tbody tr')).toHaveCount(1);
   await page.locator('tbody tr').first().click();
   await page.getByRole('dialog').getByRole('button', { name: 'Отозвать регистрацию' }).click();
-  const revoke = page.getByRole('dialog').filter({ hasText: 'Учётные данные агента' });
+  const revoke = page.getByRole('dialog').filter({ hasText: 'Сервер перестанет принимать агента' });
+  // The confirmation says that the agent on the computer is not removed by it.
+  await expect(revoke).toContainText('Сам агент на компьютере не удаляется');
   await revoke.getByLabel('Основание').fill('Браузерный сценарий: синтетический компьютер');
   await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
   await expect(page.locator('tbody tr').first()).toContainText('Не зарегистрирован');
+  // The card of the revoked computer says what goes on with the agent left installed there.
+  await expect(page.getByRole('dialog').getByText('Регистрация отозвана: сервер не принимает этот агент')).toBeVisible();
   const heartbeat = await page.request.post('/api/v1/agents/heartbeat', { headers: { Authorization: 'Bearer ' + identity.agent_token }, data: {} });
   expect(heartbeat.status()).toBe(401);
 
