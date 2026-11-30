@@ -71,13 +71,31 @@ if (only === 'sign-in') {
 await page.locator('input[name=username]').fill('admin');
 await page.locator('input[name=password]').fill(password);
 await page.getByRole('button', { name: 'Войти', exact: true }).click();
+// The rail holds the groups; the pane beside it, the sections of the chosen group (a group of one section has none).
+const rail = page.getByRole('navigation', { name: 'Группы разделов' });
+await rail.waitFor();
 const navigation = page.getByRole('navigation', { name: 'Разделы консоли' });
-await navigation.waitFor();
-
-const sections = await navigation.locator('.dlp-nav-item').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
+const groups = await rail.locator('.dlp-rail-item').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')));
+const visits = [];
+for (const group of groups) {
+  await rail.getByRole('button', { name: group, exact: true }).click();
+  await page.waitForLoadState('networkidle');
+  const sections = (await navigation.count()) ? await navigation.locator('.dlp-nav-item').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label'))) : [];
+  if (!sections.length) visits.push({ group, section: group });
+  for (const section of sections) visits.push({ group, section });
+}
+/** Opens a section: its group on the rail, then the section in the pane. */
+const openSection = async ({ group, section }) => {
+  await rail.getByRole('button', { name: group, exact: true }).click();
+  if (section !== group) await navigation.getByRole('button', { name: section, exact: true }).click();
+  // The section's code arrives on its own: its title is there when it has.
+  await page.locator('.dlp-main h1').first().waitFor();
+  await page.locator('.dlp-main [role=status][aria-label="Загрузка…"]').first().waitFor({ state: 'detached' }).catch(() => {});
+};
 let number = 1;
-for (const section of sections) {
-  await navigation.getByRole('button', { name: section, exact: true }).click();
+for (const visit of visits) {
+  const { section } = visit;
+  await openSection(visit);
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(400);
   const first = String(number).padStart(2, '0') + '-' + word(section);
@@ -95,21 +113,25 @@ for (const section of sections) {
   number += 1;
 }
 
-// The navigation folded to a rail.
+// The pane folded: the rail alone, and the sections of a group beside it.
 await page.getByRole('button', { name: 'Свернуть навигацию' }).click();
 await page.waitForTimeout(400);
 await shot('90-rail');
+await rail.getByRole('button', { name: 'Защита', exact: true }).click();
+await page.waitForTimeout(400);
+await shot('90-rail-sections');
+await page.keyboard.press('Escape');
 await page.getByRole('button', { name: 'Развернуть навигацию' }).click();
 
 // A card beside the list, a form, the palette of commands.
-await navigation.getByRole('button', { name: 'Инциденты', exact: true }).click();
+await openSection({ group: 'Расследование', section: 'Инциденты' });
 await page.locator('tbody tr').first().click();
 await page.getByRole('dialog').waitFor();
 await page.waitForTimeout(500);
 await shot('91-card');
 await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
 
-await navigation.getByRole('button', { name: 'Политики', exact: true }).click();
+await openSection({ group: 'Защита', section: 'Политики' });
 await page.getByRole('button', { name: 'Создать политику' }).first().click();
 await page.getByRole('dialog').waitFor();
 await page.waitForTimeout(500);

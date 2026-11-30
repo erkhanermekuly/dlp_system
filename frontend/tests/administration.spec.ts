@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, choose, chooseNth, open, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, open, sectionNames, signIn, watchErrors } from './helpers';
 
 test('administration: users with the one role, privileged accounts, external systems, media, agent tabs, the domain, audit integrity, retention', async ({ page, request }) => {
   const errors = watchErrors(page);
@@ -180,10 +180,10 @@ test('administration: users with the one role, privileged accounts, external sys
 
   // The screen recording sections are back (24.11.2026); the other sections the owner removed are gone from the menu,
   // and their addresses lead to the overview
-  const menu = page.getByRole('navigation', { name: 'Разделы консоли' });
-  for (const back of ['Контроль', 'Сеансы на серверах', 'Особый контроль']) await expect(menu.getByText(back, { exact: true })).toHaveCount(1);
+  const menu = await sectionNames(page);
+  for (const back of ['Контроль', 'Сеансы на серверах', 'Особый контроль']) expect(menu.filter((name) => name === back)).toHaveLength(1);
   for (const removed of ['Подразделения и группы', 'Агент', 'Каталог (AD/LDAP)', 'Единый вход (Keycloak)', 'Интеграции', 'Диагностика', 'Надзор за администраторами'])
-    await expect(menu.getByText(removed, { exact: true })).toHaveCount(0);
+    expect(menu).not.toContain(removed);
   for (const address of ['directories', 'agent', 'directory', 'sso', 'integrations', 'diagnostics', 'oversight']) {
     await page.goto('/#/' + address);
     await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();

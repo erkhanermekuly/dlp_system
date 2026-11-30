@@ -12,18 +12,29 @@ export interface NavItem {
 }
 
 export interface NavGroup {
+  /** A name of the group for the code: the rail remembers the last section opened in it. */
+  id: string;
   title: string;
+  /** What the rail writes under the icon of the group. */
+  label: string;
+  icon: IconName;
   items: NavItem[];
 }
 
 /** Sections follow the work: see the state, investigate, configure protection, control, administer. */
 export const navigation: NavGroup[] = [
   {
+    id: 'home',
     title: '',
+    label: tr("Обзор"),
+    icon: 'home',
     items: [{ id: 'dashboard', label: tr("Обзор"), icon: 'dashboard', permission: 'reports', description: tr("Состояние защиты и события безопасности за выбранный период.") }],
   },
   {
+    id: 'investigation',
     title: tr("Расследование"),
+    label: tr("Расследование"),
+    icon: 'investigation',
     items: [
       { id: 'incidents', label: tr("Инциденты"), icon: 'warning', permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'events', label: tr("События"), icon: 'bolt', permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
@@ -73,7 +84,10 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    id: 'protection',
     title: tr("Защита"),
+    label: tr("Защита"),
+    icon: 'protection',
     items: [
       { id: 'policies', label: tr("Политики"), icon: 'shield', permission: 'read', description: tr("Правила обнаружения, область их действия и публикация.") },
       {
@@ -102,7 +116,10 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    id: 'monitoring',
     title: tr("Мониторинг"),
+    label: tr("Мониторинг"),
+    icon: 'pulse',
     items: [
       { id: 'alerts', label: tr("Оперативные тревоги"), icon: 'e911_emergency', permission: 'read', description: tr("Сбои защиты: связь, доставка политик, сроки расследований, резервные копии.") },
       { id: 'coverage', label: tr("Покрытие защиты"), icon: 'radar', permission: 'audit', description: tr("Проверяемый снимок: что назначено и что наблюдается по каждому каналу.") },
@@ -110,7 +127,10 @@ export const navigation: NavGroup[] = [
     ],
   },
   {
+    id: 'administration',
     title: tr("Администрирование"),
+    label: tr("Администрирование"),
+    icon: 'settings',
     items: [
       { id: 'users', label: tr("Пользователи и роли"), icon: 'group', permission: 'users', description: tr("Учётные записи, роли и область доступа.") },
       {

@@ -84,7 +84,16 @@ type Scheme = Record<
   | 'navOk'
   // The mark of the system: a red tile with a white shield (owner, 27.11.2026: «пусть будет красным. Это значок»).
   | 'navMark'
-  | 'onNavMark',
+  | 'onNavMark'
+  // The rail of the groups, dark as the app bar of Teams in both schemes (owner, 30.11.2026: «Две полосы, как в
+  // Teams»): its ground, its words, what lies under the pointer, the open group, its blue, the red of a count.
+  | 'rail'
+  | 'onRail'
+  | 'onRailStrong'
+  | 'railHover'
+  | 'railCurrent'
+  | 'railAccent'
+  | 'railBadge',
   string
 >;
 
@@ -141,6 +150,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     navOk: '#107c10',
     navMark: '#d13438',
     onNavMark: '#ffffff',
+    rail: '#1f1f1f',
+    onRail: '#d6d6d6',
+    onRailStrong: '#ffffff',
+    railHover: '#2e2e2e',
+    railCurrent: '#383838',
+    railAccent: '#479ef5',
+    railBadge: '#d13438',
   },
   // Fluent's web dark theme.
   dark: {
@@ -194,6 +210,13 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     navOk: '#54b054',
     navMark: '#d13438',
     onNavMark: '#ffffff',
+    rail: '#0a0a0a',
+    onRail: '#d6d6d6',
+    onRailStrong: '#ffffff',
+    railHover: '#1f1f1f',
+    railCurrent: '#292929',
+    railAccent: '#479ef5',
+    railBadge: '#d13438',
   },
 };
 
@@ -414,6 +437,13 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-nav-ok': c.navOk,
     '--dlp-nav-mark': c.navMark,
     '--dlp-on-nav-mark': c.onNavMark,
+    '--dlp-rail': c.rail,
+    '--dlp-rail-text': c.onRail,
+    '--dlp-rail-strong': c.onRailStrong,
+    '--dlp-rail-hover': c.railHover,
+    '--dlp-rail-current': c.railCurrent,
+    '--dlp-rail-accent': c.railAccent,
+    '--dlp-rail-badge': c.railBadge,
     '--dlp-glow': over(c.primaryText, 30),
     '--dlp-radius-xs': corner.extraSmall + 'px',
     '--dlp-radius': corner.small + 'px',

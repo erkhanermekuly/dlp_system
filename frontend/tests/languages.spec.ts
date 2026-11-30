@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, open, signIn, watchErrors } from './helpers';
+import { capture, open, showSection, signIn, watchErrors } from './helpers';
 import { readFileSync } from 'node:fs';
 
 const kk = JSON.parse(readFileSync(new URL('../src/locales/kk.json', import.meta.url), 'utf8'));
@@ -19,17 +19,17 @@ test('three languages: the choice is remembered and the console speaks it, messa
     await page.getByRole('button', { name: /^(Язык|Тіл|Language)/ }).click();
     await page.getByRole('menuitem', { name: label }).click();
     await page.waitForLoadState('load');
-    const navigation = page.getByRole('navigation', { name: table['Разделы консоли'] });
-    await expect(navigation).toBeVisible();
+    await expect(page.getByRole('navigation', { name: table['Группы разделов'] })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', code);
-    await navigation.getByRole('button', { name: table['Политики'], exact: true }).click();
+    await showSection(page, table['Политики'], { rail: table['Группы разделов'], pane: table['Разделы консоли'] });
+    await page.getByRole('navigation', { name: table['Разделы консоли'] }).getByRole('button', { name: table['Политики'], exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: table['Политики'], exact: true })).toBeVisible();
     await capture(page, 'language-' + code);
   }
   // Back to Russian for the scenarios that follow.
   await page.getByRole('button', { name: /^(Язык|Тіл|Language)/ }).click();
   await page.getByRole('menuitem', { name: 'Русский' }).click();
-  await expect(page.getByRole('navigation', { name: 'Разделы консоли' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Группы разделов' })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

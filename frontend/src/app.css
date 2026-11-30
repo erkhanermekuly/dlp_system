@@ -62,14 +62,15 @@ body {
 }
 
 /* ---------- frame ---------- */
-/* The top bar spans the window; the navigation and the page lie under it. */
+/* The top bar spans the window; under it, as in Teams, the dark rail of the groups, the light pane of the sections of
+   the chosen group, and the page. A group without a pane (the overview) leaves its column empty. */
 .dlp-frame {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr);
   grid-template-rows: 48px minmax(0, 1fr);
   grid-template-areas:
-    'top top'
-    'side main';
+    'top top top'
+    'rail pane main';
   height: 100vh;
   background: var(--dlp-bg);
 }
@@ -78,25 +79,168 @@ body {
   grid-area: top;
 }
 
-.dlp-frame > .dlp-side {
-  grid-area: side;
+.dlp-frame > .dlp-rail {
+  grid-area: rail;
+}
+
+.dlp-frame > .dlp-pane {
+  grid-area: pane;
 }
 
 .dlp-frame > .dlp-main {
   grid-area: main;
 }
 
-/* The navigation of Fluent: a white pane with a thin edge; the open section lies under a grey veil, carries a short
-   blue bar on the left, its label in semibold and its icon filled in blue. */
-.dlp-side {
+/* ---------- the rail of the groups ---------- */
+/* Dark in both schemes, as the app bar of Teams: an icon over a short label for every group; the open group has its
+   icon filled in blue, its label white and semibold, a blue bar on the left and a lighter ground. */
+.dlp-rail {
   display: flex;
   flex-direction: column;
-  width: 248px;
+  gap: 2px;
+  width: 76px;
   min-height: 0;
-  border-right: 1px solid var(--dlp-line);
-  background: var(--dlp-sidebar);
-  color: var(--dlp-sidebar-text);
-  transition: width 0.2s cubic-bezier(0.33, 0, 0.67, 1);
+  padding: 6px 4px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--dlp-rail);
+  color: var(--dlp-rail-text);
+}
+
+.dlp-rail .ant-btn.dlp-rail-fold {
+  align-self: center;
+  width: 40px;
+  height: 36px;
+  margin-bottom: 4px;
+  color: var(--dlp-rail-text);
+}
+
+.dlp-rail .ant-btn.dlp-rail-fold:hover {
+  background: var(--dlp-rail-hover);
+  color: var(--dlp-rail-strong);
+}
+
+.dlp-rail .ant-btn.dlp-rail-fold:focus-visible {
+  outline: 2px solid var(--dlp-rail-strong);
+  outline-offset: -2px;
+}
+
+.dlp-rail-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 2px 6px;
+  border: 0;
+  border-radius: var(--dlp-radius);
+  background: none;
+  color: var(--dlp-rail-text);
+  font: 400 10px/13px var(--dlp-font);
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+
+.dlp-rail-item:hover {
+  background: var(--dlp-rail-hover);
+  color: var(--dlp-rail-strong);
+}
+
+.dlp-rail-item.is-current {
+  background: var(--dlp-rail-current);
+  color: var(--dlp-rail-strong);
+  font-weight: 600;
+}
+
+.dlp-rail-item.is-current::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--dlp-rail-accent);
+}
+
+.dlp-rail-item:focus-visible {
+  outline: 2px solid var(--dlp-rail-strong);
+  outline-offset: -2px;
+}
+
+.dlp-rail-icon {
+  position: relative;
+  display: flex;
+  font-size: 24px;
+}
+
+.dlp-rail-item.is-current .dlp-rail-icon {
+  color: var(--dlp-rail-accent);
+}
+
+/* A long name of a group goes to a second line, broken by syllables where the browser knows them. */
+.dlp-rail-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/* What waits in a group: the open incidents as a red count on the icon, anything else as a dot. */
+.dlp-rail-count {
+  position: absolute;
+  top: -5px;
+  left: 14px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--dlp-rail);
+  border-radius: 9px;
+  background: var(--dlp-rail-badge);
+  color: #ffffff;
+  font: 600 10px/14px var(--dlp-font);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-rail-dot {
+  position: absolute;
+  top: -1px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--dlp-rail);
+  border-radius: 50%;
+  background: var(--dlp-rail-badge);
+}
+
+.dlp-rail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: auto;
+  padding: 10px 0 2px;
+  color: var(--dlp-rail-text);
+  font: 400 10px/13px var(--dlp-font);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+.dlp-rail-foot .dlp-live {
+  margin: 0;
+  background: var(--dlp-nav-ok);
+}
+
+/* ---------- the pane of the sections ---------- */
+/* Fluent's navigation: a white pane with a thin edge; the open section lies under a grey veil, carries a short blue
+   bar on the left, its label in semibold and its icon filled in blue. The same rules serve the pane, the sections
+   beside the folded rail and the drawer of a phone. */
+.dlp-side,
+.dlp-flyout-nav {
   --dlp-text: var(--dlp-nav-strong);
   --dlp-text-2: var(--dlp-nav-quiet);
   --dlp-text-3: var(--dlp-nav-quiet);
@@ -107,27 +251,44 @@ body {
   --dlp-success: var(--dlp-nav-ok);
 }
 
-.dlp-side.is-rail {
-  width: 56px;
+.dlp-side {
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  min-height: 0;
+  border-right: 1px solid var(--dlp-line);
+  background: var(--dlp-sidebar);
+  color: var(--dlp-sidebar-text);
 }
 
-/* The button that folds the navigation stands at its top, as Fluent's hamburger does. */
+.dlp-pane-title {
+  flex-shrink: 0;
+  margin: 0;
+  padding: 16px 16px 10px 20px;
+  color: var(--dlp-text);
+  font: 600 16px/22px var(--dlp-font);
+}
+
+.dlp-flyout-nav {
+  width: 248px;
+  padding: 8px 4px 8px 0;
+}
+
+.dlp-flyout-nav .dlp-pane-title {
+  padding: 2px 12px 8px 20px;
+}
+
+.dlp-flyout-nav .dlp-nav {
+  max-height: min(70vh, 520px);
+}
+
+/* The head of the drawer of a phone: the mark and the name of the system. */
 .dlp-side-head {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  height: 44px;
-  padding: 0 12px;
-}
-
-.dlp-side.is-rail .dlp-side-head {
-  justify-content: center;
-  padding: 0;
-}
-
-.dlp-side-head .ant-btn.ant-btn-icon-only {
-  width: 32px;
-  height: 32px;
+  height: 52px;
+  padding: 0 16px;
 }
 
 /* The mark and the name of the system: in the top bar, and at the head of the navigation on a phone. */
@@ -299,17 +460,6 @@ body {
   font-weight: 600;
 }
 
-.dlp-nav-dot {
-  position: absolute;
-  top: 7px;
-  left: 30px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--dlp-primary);
-  box-shadow: 0 0 0 2px var(--dlp-sidebar);
-}
-
 .dlp-side-foot {
   padding: 10px 16px 12px;
   border-top: 1px solid var(--dlp-line);
@@ -339,7 +489,7 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding: 0 12px 0 16px;
+  padding: 0 12px 0 24px;
   border-bottom: 1px solid var(--dlp-line);
   background: var(--dlp-header);
 }
@@ -3037,7 +3187,8 @@ button.dlp-channel:hover .dlp-channel-line span {
       'main';
   }
 
-  .dlp-frame > .dlp-side {
+  .dlp-frame > .dlp-rail,
+  .dlp-frame > .dlp-pane {
     display: none;
   }
 
@@ -3267,12 +3418,6 @@ button.dlp-channel:hover .dlp-channel-line span {
 
 .dlp-top .ant-btn.ant-btn-icon-only .dlp-icon {
   font-size: 20px;
-}
-
-/* The navigation as a rail: the signs alone, each in the middle of its round. */
-.dlp-side.is-rail .dlp-nav-item {
-  justify-content: center;
-  padding: 0;
 }
 
 /* ---------- Icons ---------- */

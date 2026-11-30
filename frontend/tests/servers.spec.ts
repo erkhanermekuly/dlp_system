@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, expectNoHorizontalScroll, open, signIn, watchErrors } from './helpers';
+import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
 
 // The demo fixture has two made-up protected servers (DEMO-SRV-AD01 on Windows, DEMO-SRV-DB01 on Linux), an RDP
 // session with drawn pictures (SES-DEMO0001), an SSH session with made-up terminal output (SES-DEMO0002) and an
@@ -93,6 +93,7 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
 
 test('one role: the bootstrap administrator also sees sessions on servers', async ({ page }) => {
   await signIn(page);
+  await showSection(page, 'Сеансы на серверах');
   await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Сеансы на серверах', exact: true })).toBeVisible();
   await page.goto('/#/servers');
   await expect(page.getByRole('group', { name: 'Вид списка сеансов' })).toBeVisible();

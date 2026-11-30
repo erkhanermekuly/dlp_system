@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, expectNoHorizontalScroll, open, signIn, watchErrors } from './helpers';
+import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
 
 // Live control. The demo computers have no running agent: their heartbeats look fresh but no live channel is
 // open, so the viewing says the agent is connecting. The pictures themselves are covered by the contract tests and
@@ -246,6 +246,7 @@ test('a section whose code is gone after a server update asks for a reload inste
   await signIn(page);
   // The files of the build this page was opened with are gone from the server.
   await page.route('**/assets/control-*.js', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"Not Found"}' }));
+  await showSection(page, 'Контроль');
   await page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Контроль', exact: true }).click();
   await expect(page.getByText('Этот раздел не загрузился: обновите страницу.')).toBeVisible();
   // The rest of the console still works.

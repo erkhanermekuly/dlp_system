@@ -21,6 +21,12 @@ const source = `https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@${version}/icon
  * is drawn filled, as in Fluent's own navigation, and so are the signs of a state.
  */
 const table = {
+  // the groups of the rail
+  home: ['home', true],
+  investigation: ['search_shield', true],
+  protection: ['shield_keyhole', true],
+  pulse: ['pulse', true],
+  settings: ['settings', true],
   // the sections of the navigation
   dashboard: ['board', true],
   warning: ['warning', true],

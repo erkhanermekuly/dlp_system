@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminPassword, capture, open, signIn, watchErrors } from './helpers';
+import { adminPassword, capture, open, showSection, signIn, watchErrors } from './helpers';
 
 /** A toast with this text. The same text is repeated in a live region for screen readers, hence the class. */
 const toast = (page: Page, text: string): Locator => page.locator('.ant-notification-notice').filter({ hasText: text });
@@ -35,6 +35,7 @@ test('account: a locked account is told what to do, then password change and MFA
   await expect(page.getByRole('heading', { level: 1, name: 'Профиль и безопасность', exact: true })).toBeVisible();
   await expect(page.getByText('Смените временный пароль.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#\/account$/);
+  await showSection(page, 'Инциденты — закрыто');
   const navigation = page.getByRole('navigation', { name: 'Разделы консоли' });
   await navigation.getByRole('button', { name: 'Инциденты — закрыто' }).click();
   await expect(toast(page, 'Разделы консоли откроются после смены временного пароля.')).toBeVisible();
