@@ -1,6 +1,7 @@
 package console
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -166,8 +167,9 @@ func enroll(c *core.Ctx) (any, error) {
 	if secret == "" {
 		secret = core.Token(48)
 	}
+	enrolledAt := core.Now()
 	endpoint := core.Endpoint{ID: core.UID(), Hostname: body.Hostname, Username: body.Username, IP: c.ClientIP(), OS: body.OS, AgentVersion: body.AgentVersion,
-		Department: token.Department, Group: token.Group, EnrolledAt: core.Now(), LastSeen: core.Now(), Enabled: true, TokenHash: core.Digest(secret),
+		Department: token.Department, Group: token.Group, EnrolledAt: enrolledAt, LastSeen: enrolledAt, Enabled: true, TokenHash: core.Digest(secret),
 		PolicyState: core.ToJSON(core.M{}), Capabilities: core.ToJSON([]string{}), Registered: true}
 	if err := core.Insert(t, "endpoints", &endpoint); err != nil {
 		return nil, err
@@ -193,19 +195,7 @@ func enroll(c *core.Ctx) (any, error) {
 }
 
 func listEndpoints(c *core.Ctx) (any, error) {
-	where, args := "WHERE "+core.Computers, []any{}
-	if q := core.Truncate(c.Query("q"), 200); q != "" {
-		where += " AND " + core.Like("hostname", q, &args)
-	}
-	if department := c.Query("department"); department != "" {
-		where += " AND department=?"
-		args = append(args, department)
-	}
-	if group := c.Query("group"); group != "" {
-		where += ` AND (id IN (SELECT m.endpoint_id FROM endpoint_group_members m JOIN endpoint_groups g ON g.id = m.group_id WHERE g.name=?) OR "group"=?)`
-		args = append(args, group, group)
-	}
-	endpoints, err := core.LoadEndpoints(c.Tx, where+" ORDER BY last_seen DESC LIMIT 1000", args...)
+	filter, err := core.ReadComputerFilter(c)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +203,22 @@ func listEndpoints(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	status := c.Query("status")
-	out := []core.M{}
+	endpoints, err := filter.Load(c.Tx, offline, 1000)
+	if err != nil {
+		return nil, err
+	}
+	captures, err := watchCaptureStatus(c, endpoints, offline)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]core.M, 0, len(endpoints))
 	for i := range endpoints {
-		if item := core.EndpointJSON(&endpoints[i], offline); status == "" || item["status"] == status {
-			out = append(out, item)
+		item := core.EndpointJSON(&endpoints[i], offline)
+		item["screen_recording"] = captures[endpoints[i].ID]
+		if filter.Status != "" {
+			item["status"] = filter.Status
 		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -239,13 +239,32 @@ func endpointDetail(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	out := core.EndpointJSON(endpoint, offline)
+	captures, err := watchCaptureStatus(c, []core.Endpoint{*endpoint}, offline)
+	if err != nil {
+		return nil, err
+	}
+	out["screen_recording"] = captures[endpoint.ID]
+	reachable, _ := out["agent_reachable"].(bool)
+	state := endpoint.PolicyState.Map()
 	policies := []core.M{}
 	for i := range assigned {
-		policies = append(policies, assigned[i].JSON())
+		policy := &assigned[i]
+		row := policy.JSON()
+		receipt, _ := state[policy.ID].(core.M)
+		row["delivery_state"] = core.PolicyDeliveryState(policy, receipt, endpoint, reachable)
+		policies = append(policies, row)
 	}
-	out := core.EndpointJSON(endpoint, offline)
 	out["policies"] = policies
 	return out, nil
+}
+
+func watchCaptureStatus(c *core.Ctx, endpoints []core.Endpoint, offline int) (map[string]core.M, error) {
+	allowed, err := core.SeesWatch(c.Tx, c.User)
+	if err != nil || !allowed {
+		return nil, err
+	}
+	return core.EndpointWatchCapture(c.Tx, endpoints, offline, time.Now())
 }
 
 func enableEndpoint(c *core.Ctx) (any, error) {
@@ -272,6 +291,9 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 	action := "agent.enabled"
 	if !endpoint.Enabled {
 		action = "agent.revoked"
+		if _, err := c.Tx.Exec("DELETE FROM watch_capture_reports WHERE endpoint_id=?", endpoint.ID); err != nil {
+			return nil, err
+		}
 	}
 	if err := c.Audit(c.User.Username, action, endpoint.ID, nil); err != nil {
 		return nil, err
@@ -285,7 +307,7 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 
 // Capabilities an agent may report, 40 at most. "file.quarantine": the agent can take a file off a removable medium
 // into its quarantine; what happened to each file is still judged per event (see Ingest).
-var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true, "watch.screen": true,
+var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "usb.policy": true, "file.classification": true, "user.notice": true, "removable.write.audit": true, "file.quarantine": true, "web.upload": true, "media.eject": true, "watch.screen": true, "watch.hourly": true,
 	"session.screen": true, "session.terminal": true, "live.screen": true,
 	// phones, Bluetooth and disc drives that come and go (US-08); commands of privileged accounts (PV-07)
 	"device.audit": true, "command.audit": true,
@@ -296,8 +318,8 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	// forbidden programs are closed (MS-03); the operations are intercepted with the standard mechanisms of the
 	// system, without a driver (AR-03)
 	"app.control": true, "intercept.standard": true,
-	// what is about to be pasted into the desktop applications of AI services is judged by the rules for their sites
-	"clipboard.ai": true, "screen.capture": true,
+	// desktop AI rules, system-wide clipboard text and screenshots handled inside the Windows session
+	"clipboard.ai": true, core.ClipboardCapability: true, "screen.capture": true,
 	// the process of a file operation from the events of the kernel and the files opened by messengers (FL-02, MS-02),
 	// media that are not allowed are not installed by Windows at all (US-02)
 	"file.process": true, "app.file_transfer": true, "usb.install_policy": true,
@@ -310,11 +332,12 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {
-		Username     string   `json:"username"`
-		UserGroups   []string `json:"user_groups"`
-		AgentVersion string   `json:"agent_version"`
-		PolicyState  core.M   `json:"policy_state"`
-		Capabilities []string `json:"capabilities"`
+		Username        string            `json:"username"`
+		UserGroups      []string          `json:"user_groups"`
+		AgentVersion    string            `json:"agent_version"`
+		PolicyState     core.M            `json:"policy_state"`
+		Capabilities    []string          `json:"capabilities"`
+		WatchRecordings []json.RawMessage `json:"watch_recordings"`
 	}{AgentVersion: "0.1.0"}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
@@ -344,9 +367,19 @@ func heartbeat(c *core.Ctx) (any, error) {
 			capabilities = append(capabilities, capability)
 		}
 	}
-	if _, err := c.Tx.Exec("UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=? WHERE id=?",
-		core.Now(), body.Username, core.ToJSON(groups), body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), c.Endpoint.ID); err != nil {
+	now := core.Now()
+	updated, err := c.Tx.Exec(`UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=?,
+		last_agent_contact_at=CASE WHEN last_agent_contact_at<? THEN ? ELSE last_agent_contact_at END
+		WHERE id=? AND enabled=? AND registered=? AND token_hash=? AND last_seen<=?`,
+		now, body.Username, core.ToJSON(groups), body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), now, now,
+		c.Endpoint.ID, true, true, c.Endpoint.TokenHash, now)
+	if err != nil {
 		return nil, err
+	}
+	if updated != 0 {
+		if err := core.StoreWatchCaptureReports(c.Tx, c.Endpoint.ID, now, body.WatchRecordings); err != nil {
+			return nil, err
+		}
 	}
 	if err := core.NoteVersion(c.Tx, body.AgentVersion); err != nil {
 		return nil, err

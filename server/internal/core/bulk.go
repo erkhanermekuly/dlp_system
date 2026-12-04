@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -230,16 +231,74 @@ func bulkEvent(eventType string, details M) bool {
 	return marked
 }
 
-// bulkChannel is the channel of an event of a mass export: named by the summary, told by the event of a file.
-func bulkChannel(eventType string, details M) string {
-	if channel, _ := details["channel"].(string); channel != "" {
-		return channel
+// bulkEnforcement verifies the channel and its mechanism before recording a reported block.
+func bulkEnforcement(rule BulkExport, item *EventInput, fromAgent bool) string {
+	if !fromAgent {
+		return "unverified"
 	}
-	if inCloud, _ := details["cloud_sync"].(bool); inCloud {
-		return "cloud"
+	details := item.Details
+	status, _ := details["enforcement_status"].(string)
+	mechanism, _ := details["enforcement_mechanism"].(string)
+	switch item.EventType {
+	case BulkExportEvent:
+		channel, _ := details["channel"].(string)
+		if mechanism != BulkMechanism || !rule.Blocks(channel) {
+			return "unverified"
+		}
+		result := bulkRecovery(details)
+		if status == "blocked" || (status == "failed" && result == "failed") {
+			return result
+		}
+	case "web.upload":
+		if status == "blocked" && mechanism == BrowserMechanism && details["reason"] == "bulk_export" && rule.Blocks("web") {
+			return "blocked"
+		}
+	case BulkTakenEvent, "file.removable_write", "file.cloud_write":
+		channel := ""
+		removable, _ := details["removable"].(bool)
+		cloud, _ := details["cloud_sync"].(bool)
+		switch {
+		case removable && !cloud && item.EventType != "file.cloud_write" && mechanism == QuarantineMechanism:
+			channel = "usb"
+		case cloud && !removable && item.EventType != "file.removable_write" && mechanism == CloudMechanism:
+			channel = "cloud"
+		}
+		id, _ := details["quarantine_id"].(string)
+		digest, _ := details["sha256"].(string)
+		path, _ := details["path"].(string)
+		if !rule.Blocks(channel) || strings.TrimSpace(path) == "" {
+			return "unverified"
+		}
+		if status == "failed" {
+			return "failed"
+		}
+		if status == "quarantined" && len(id) == 32 && len(digest) == 64 {
+			_, idErr := hex.DecodeString(id)
+			_, digestErr := hex.DecodeString(digest)
+			if idErr == nil && digestErr == nil {
+				return "blocked"
+			}
+		}
 	}
-	if strings.HasPrefix(eventType, "web.") {
-		return "web"
+	return "unverified"
+}
+
+// bulkRecovery interprets a claimed stop of the whole burst. Web refusals are confirmed by separate file events.
+func bulkRecovery(details M) string {
+	switch details["channel"] {
+	case "web":
+		return "audit"
+	case "usb", "cloud":
+		files, validFiles := wholeNumber(details["files"])
+		taken, validTaken := wholeNumber(details["taken_back"])
+		if !validFiles || !validTaken || files < 2 || taken < 0 || taken > files {
+			return "unverified"
+		}
+		if taken < files {
+			return "failed"
+		}
+		return "blocked"
+	default:
+		return "unverified"
 	}
-	return "usb"
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -195,6 +196,18 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 }
 
 func (s SQLEvents) Find(t *Tx, q EventQuery) ([]Event, error) {
+	fields, source := "*", eventTable
+	var sourceArgs []any
+	if t.Postgres() && q.Incident != "" && q.Limit <= 0 {
+		// Whole-incident reports start at the link index and keep the ID predicate inside each lookup.
+		// The lateral subquery prevents the planner from applying that predicate after joining unfiltered rows.
+		// Linked events in old or repaired data can live in either partition, so search the parent table.
+		fields = "e.*"
+		source = "(SELECT event_id FROM incident_events WHERE incident_id=?) l CROSS JOIN LATERAL " +
+			"(SELECT * FROM " + eventTable + " WHERE id=l.event_id OFFSET 0) e"
+		sourceArgs = []any{q.Incident}
+		q.Incident = ""
+	}
 	where, args := s.where(q)
 	order := " ORDER BY occurred_at DESC, id DESC"
 	switch q.Order {
@@ -212,7 +225,7 @@ func (s SQLEvents) Find(t *Tx, q EventQuery) ([]Event, error) {
 			tail += " OFFSET " + strconv.Itoa(q.Offset)
 		}
 	}
-	return Select[Event](t, "SELECT * FROM "+eventTable+where+order+tail, args...)
+	return Select[Event](t, "SELECT "+fields+" FROM "+source+where+order+tail, append(sourceArgs, args...)...)
 }
 
 func (s SQLEvents) Count(t *Tx, q EventQuery) (int64, error) {
@@ -243,6 +256,14 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 		return out, nil
 	}
 	column := map[EventKey]string{ByDay: "substr(occurred_at, 1, 10)", ByType: "event_type", ByComputer: "endpoint_id", BySeverity: "severity", ByUser: "username"}[key]
+	if key == ByDay && q.DayUTCOffset != 0 {
+		// Events store UTC instants. Move the clock before extracting the local date, including across midnight.
+		if t.Postgres() {
+			column = fmt.Sprintf("to_char(CAST(substr(occurred_at, 1, 19) AS timestamp) + INTERVAL '%d hours', 'YYYY-MM-DD')", q.DayUTCOffset)
+		} else {
+			column = fmt.Sprintf("COALESCE(date(substr(occurred_at, 1, 19), '%+d hours'), %s)", q.DayUTCOffset, column)
+		}
+	}
 	where, args := s.where(q)
 	rows, err := t.Query("SELECT "+column+", count(*) FROM "+eventTable+where+" GROUP BY "+column, args...)
 	if err != nil {
@@ -274,10 +295,11 @@ func (s SQLEvents) People(t *Tx, q EventQuery) ([]PersonActivity, error) {
 	} else {
 		where += " AND username<>''"
 	}
-	// One row per stored name, computer, severity, outcome and «matched a rule»: a handful per person, however many
-	// events there are. The names are folded into accounts here, as everywhere (see accountTable).
-	rows, err := t.Query("SELECT username, endpoint_id, severity, outcome, CASE WHEN CAST(matches AS TEXT) <> '[]' THEN 1 ELSE 0 END, count(*), max(occurred_at) FROM "+
-		eventTable+where+" GROUP BY 1, 2, 3, 4, 5", args...)
+	// Keep the ordinary events grouped. A blocked bulk summary retains its details for the same normalization used
+	// in the event list. The names are folded into accounts here, as everywhere (see accountTable).
+	rows, err := t.Query("SELECT username, endpoint_id, severity, outcome, CASE WHEN CAST(matches AS TEXT) <> '[]' THEN 1 ELSE 0 END, "+
+		"CASE WHEN event_type=? AND outcome='blocked' THEN CAST(details AS TEXT) END, count(*), max(occurred_at) FROM "+
+		eventTable+where+" GROUP BY 1, 2, 3, 4, 5, 6", append([]any{BulkExportEvent}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -285,8 +307,9 @@ func (s SQLEvents) People(t *Tx, q EventQuery) ([]PersonActivity, error) {
 	people := map[string]*PersonActivity{}
 	for rows.Next() {
 		var name, computer, severity, outcome, last string
+		var bulkDetails *string
 		var matched, count int
-		if err := rows.Scan(&name, &computer, &severity, &outcome, &matched, &count, &last); err != nil {
+		if err := rows.Scan(&name, &computer, &severity, &outcome, &matched, &bulkDetails, &count, &last); err != nil {
 			return nil, err
 		}
 		account := AccountName(name)
@@ -303,6 +326,9 @@ func (s SQLEvents) People(t *Tx, q EventQuery) ([]PersonActivity, error) {
 		if matched == 1 {
 			person.Matched += count
 			person.BySeverity[severity] += count
+		}
+		if bulkDetails != nil {
+			outcome = EventOutcome(&Event{EventType: BulkExportEvent, Outcome: outcome, Details: JSON(*bulkDetails)})
 		}
 		if outcome == "blocked" {
 			person.Blocked += count

@@ -34,10 +34,10 @@ digit hides nothing (`060613555222`, `060613 555221`, `0606-1355-5221`). A БИ�
 
 ## Files
 
-- `dlp.lua` — the rspamd module. Settings at the top (`DLP`): the address of the check, the token file, the timeout,
-  what to do when the DLP server does not answer (`unreachable`: `local` — the built-in detectors refuse the letters
-  with ИИН, удостоверение, IBAN, карта, пароли/ключи, гриф; `open` — the letter goes; `tempfail` — the sender's mail
-  program retries later), and `enforce` (false = the DLP server only records what it would do).
+- `dlp.lua` contains the module and its settings. With enforcement enabled, the default `unreachable = "tempfail"`
+  returns a temporary SMTP failure so the sender can retry after inspection becomes available. The `local` setting
+  checks the subject and body. Attachment inspection and approval require the DLP server. An installation can also
+  choose `open` to let the letter through, or set `enforce = false` to observe mail during a pilot.
 - `dlp_selftest.lua` — runs the vectors of the built-in detectors without touching mail.
 
 Symbols: `KZ_DLP_OUTBOUND` (refused or held, with the findings), `KZ_DLP_MARKERS` (findings, the letter goes),
@@ -97,6 +97,8 @@ DLP_MAIL_RELAY_PASSWORD_FILE=/etc/university-dlp/mail-relay.password   # or mail
 The account must be allowed to send in the name of the university's people (Stalwart: a relay account exempt from the
 «sender must match the login» rule; Postfix: SASL with `smtpd_sender_login_maps` allowing it). Until the relay is set,
 letters let go wait, and the console says so on **Почтовые сервисы → Проверка писем**.
+When the relay passes a released letter back through inspection, it must preserve the SMTP sender, recipients and
+original message. Leading trace headers may be added. The release proof is bound to the gateway and delivery attempt.
 
 ## Turning it off
 
@@ -104,14 +106,10 @@ Remove the mount line from `docker-compose.yml` and `docker compose up -d rspamd
 switch the mail server off (**Отключить**): the DLP server then answers nothing to its token, and the module decides by
 `unreachable`.
 
-## Verified (24.11.2026, test stand)
+## Verification
 
-Real rspamd 3.8.1 (Ubuntu 24.04, WSL stand `dlp-ubuntu`, the rspamd service of the package stopped) with this module and
-a Linux build of `dlp-server` — `rspamd_e2e.py` here, run as root inside the stand:
-`python3 rspamd_e2e.py <linux dlp-server> dlp.lua dlp_selftest.lua`: configtest OK; built-in detectors 19/19; a clean letter goes; an ИИН inside a
-CSV attachment is refused with the name of the rule (read on the DLP server); a letter of an Approval rule is held with
-its number; an inbound letter (no authenticated user) is not checked; the events and the held letter are in the console;
-with the DLP server stopped an ИИН is refused by the built-in detectors and a clean letter goes. Contract tests
-`server/contract/test_mail_gateway.py` (refusal, audit mode, hold → open → release through a relay → the released letter
-passes the check, refusal and expiry of held letters, tokens, forged agent claims), browser scenario
-`frontend/tests/mail.spec.ts`.
+`rspamd_e2e.py` runs on a disposable test machine or container with real rspamd and a Linux build of `dlp-server`.
+It checks ordinary delivery, detection in an attachment, approval, events and temporary SMTP refusal when the DLP
+server is unavailable. Contract tests in `server/contract/test_mail_gateway.py` cover approval and release through an
+isolated relay, gateway tokens and the switch from audit mode to enforcement. `frontend/tests/mail.spec.ts` covers
+the console workflow.

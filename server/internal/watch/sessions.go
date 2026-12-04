@@ -1004,7 +1004,7 @@ func sessionTimeline(c *core.Ctx) (any, error) {
 			continue
 		}
 		eventList = append(eventList, core.M{"id": event.ID, "occurred_at": event.OccurredAt, "event_type": event.EventType, "severity": event.Severity,
-			"outcome": event.Outcome, "hostname": row.Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
+			"outcome": core.EventOutcome(&event), "hostname": row.Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
 	}
 	incidents, err := core.Select[core.Incident](t, "SELECT * FROM incidents WHERE endpoint_id=? AND created_at>=? AND created_at<? ORDER BY created_at LIMIT 500", row.EndpointID, from, to)
 	if err != nil {

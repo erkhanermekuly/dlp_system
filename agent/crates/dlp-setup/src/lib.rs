@@ -4,8 +4,7 @@
 //! administrator rights, `PrepareInstall` looks at what was typed — as the user who installs, not as the system:
 //!
 //! * the token is freed of the spaces and quotation marks a copy brings, and must look like a token;
-//! * the address of the server must be an https address, and the server must answer at it: a computer in another
-//!   network would otherwise be left with an agent that reaches nobody, and the token would run out unused;
+//! * the server must answer at its HTTPS address or at an HTTP loopback address on this computer.
 //! * the folders whose files the agent watches (desktop, documents, downloads) are found here, because the rights
 //!   may be given by another account, and its folders are not the ones.
 //!
@@ -52,14 +51,14 @@ pub fn is_token(token: &str) -> bool {
     token.len() >= 16 && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
-/// The address of the server as the agent takes it (`https://host[:port]`), its host and its port. An address typed
-/// without `https://` is completed; any other scheme is refused: the agent talks to the server over TLS only.
+/// The server address, host and port. An omitted scheme defaults to HTTPS. Explicit HTTP is allowed on loopback.
 pub fn server_of(typed: &str) -> Option<(String, String, u16)> {
     let typed = typed.trim();
-    let authority = match typed.split_once("://") {
-        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
+    let (scheme, authority, default_port) = match typed.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => ("https", rest, 443),
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => ("http", rest, 80),
         Some(_) => return None,
-        None => typed,
+        None => ("https", typed, 443),
     };
     let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
     if authority.is_empty() || authority.contains(|sign: char| sign.is_whitespace() || sign == '@') {
@@ -68,22 +67,28 @@ pub fn server_of(typed: &str) -> Option<(String, String, u16)> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         // An IPv6 address stands in brackets: [::1]:8443.
         let (host, tail) = rest.split_once(']')?;
-        (host, tail.strip_prefix(':'))
+        (host, if tail.is_empty() { None } else { Some(tail.strip_prefix(':')?) })
     } else {
+        if authority.contains(['[', ']']) {
+            return None;
+        }
         match authority.rsplit_once(':') {
             Some((host, port)) => (host, Some(port)),
             None => (authority, None),
         }
     };
     let port = match port {
-        Some(port) => port.parse::<u16>().ok().filter(|port| *port != 0)?,
-        None if authority.ends_with(']') || !authority.contains(']') => 443,
-        None => return None,
+        Some(port) if port.bytes().all(|byte| byte.is_ascii_digit()) => port.parse::<u16>().ok().filter(|port| *port != 0)?,
+        Some(_) => return None,
+        None => default_port,
     };
     if host.is_empty() || host.contains(':') != authority.starts_with('[') {
         return None;
     }
-    Some((format!("https://{authority}"), host.to_string(), port))
+    if scheme == "http" && !(host.eq_ignore_ascii_case("localhost") || host == "::1" || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())) {
+        return None;
+    }
+    Some((format!("{scheme}://{authority}"), host.to_string(), port))
 }
 
 /// True when something listens at the address.
@@ -196,13 +201,17 @@ mod installer {
         } else {
             Standing::New
         };
-        let (verdict, token, server) =
-            examine(&property(install, "ENROLLMENTTOKEN"), &property(install, "SERVERURL"), standing, |host, port| answers(host, port, PATIENCE));
+        let local = standing != Standing::Installed && property(install, "DLPLOCALSERVER") == "1";
+        let address = if local { "http://127.0.0.1:8000".to_string() } else { property(install, "SERVERURL") };
+        let (verdict, token, server) = examine(&property(install, "ENROLLMENTTOKEN"), &address, standing, |host, port| answers(host, port, PATIENCE));
         set_property(install, "ENROLLMENTTOKEN", &token);
         if standing == Standing::Installed {
             return verdict;
         }
-        set_property(install, "SERVERURL", &server);
+        set_property(install, "DlpCheckedServer", &server);
+        if !local || verdict == Verdict::Ready {
+            set_property(install, "SERVERURL", &server);
+        }
         if property(install, "WATCHDIRECTORIES").trim().is_empty() {
             let mut folders: Vec<String> = Vec::new();
             for found in [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads].into_iter().filter_map(folder) {
@@ -256,6 +265,31 @@ mod tests {
     }
 
     #[test]
+    fn plain_http_only_accepts_loopback_addresses() {
+        for (typed, address, host, port) in [
+            ("http://127.0.0.1:8000/", "http://127.0.0.1:8000", "127.0.0.1", 8000),
+            ("http://127.42.0.1", "http://127.42.0.1", "127.42.0.1", 80),
+            ("HTTP://LocalHOsT", "http://LocalHOsT", "LocalHOsT", 80),
+            ("http://[::1]:8000", "http://[::1]:8000", "::1", 8000),
+        ] {
+            assert_eq!(server_of(typed), Some((address.into(), host.into(), port)));
+        }
+        for refused in [
+            "http://192.0.2.5:8000",
+            "http://127.0.0.1.example.com",
+            "http://localhost.example.com",
+            "http://localhost@192.0.2.5",
+            "http://127.0.0.1:8000\\@192.0.2.5",
+            "http://[::1]extra]",
+            "http://[::1]:+8000",
+            "http://127.0.0.1:65536",
+            "http://[::ffff:127.0.0.1]:8000",
+        ] {
+            assert_eq!(server_of(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
     fn the_window_stays_open_until_everything_is_in_order() {
         let up = |_: &str, _: u16| true;
         let down = |_: &str, _: u16| false;
@@ -264,6 +298,9 @@ mod tests {
         assert_eq!(examine("", server, Standing::New, up).0, Verdict::NoToken);
         assert_eq!(examine("not a token", server, Standing::New, up).0, Verdict::NotToken);
         assert_eq!(examine(TOKEN, "http://192.168.1.10", Standing::New, up).0, Verdict::NotAddress);
+        let local = "http://127.0.0.1:8000";
+        assert_eq!(examine(TOKEN, local, Standing::New, |host, port| host == "127.0.0.1" && port == 8000).0, Verdict::Ready);
+        assert_eq!(examine(TOKEN, local, Standing::New, down).0, Verdict::NoServer);
         assert_eq!(examine(TOKEN, server, Standing::New, down).0, Verdict::NoServer);
         // An agent that is replaced keeps its registration: the token may be left out, but a wrong one is refused,
         // and the server must answer all the same.

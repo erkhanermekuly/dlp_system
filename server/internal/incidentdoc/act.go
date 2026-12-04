@@ -96,7 +96,7 @@ func gather(t *core.Tx, incidentID string) (*facts, error) {
 }
 
 // The words of the act for a kind of event and for its result. The appendix of the act says what the system did in
-// its own words («заблокировано агентом»); levels and states are worded as everywhere (core.SeverityTitle).
+// its own words («блокировка не подтверждена»); levels and states are worded as everywhere (core.SeverityTitle).
 var actionLabel = map[string]string{
 	"usb.volume_connected": "Подключён съёмный носитель", "usb.device_connected": "Подключено USB-устройство", "usb.media_blocked": "Съёмный носитель заблокирован",
 	"usb.access_requested": "Запрошен доступ к носителю", "file.created": "Файл создан", "file.modified": "Файл изменён", "file.deleted": "Файл удалён",
@@ -105,10 +105,10 @@ var actionLabel = map[string]string{
 	"email.message": "Отправка письма", "email.attachment": "Вложение письма", "email.delivery_observed": "Отправка почты",
 	"app.launch_blocked": "Запуск программы заблокирован", "app.launched": "Запуск программы", "app.file_transfer": "Передача файла в программе",
 	"print.document": "Печать документа", "command.executed": "Команда привилегированной учётной записи",
-	"device.connected": "Подключено устройство", "discovery.finding": "Защищаемые данные в покое", "screen.capture": "Снимок экрана",
+	"device.connected": "Подключено устройство", "discovery.finding": "Защищаемые данные в покое", "screen.capture": "Снимок экрана", core.ClipboardCopyEvent: "Копирование в буфер обмена",
 }
 
-var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "заблокировано агентом",
+var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "блокировка не подтверждена",
 	"failed": "блокировка не удалась", "allowed": "разрешено", "approval_pending": "задержано до решения", "held": "задержано до решения"}
 
 var modeLabel = map[string]string{"block": "блокировка", "alert": "оповещение", "audit": "аудит (регистрация)", "approval": "согласование",
@@ -220,17 +220,19 @@ func (f *facts) found(event *core.Event) string {
 }
 
 func result(event *core.Event) string {
-	details := event.Details.Map()
-	if text(details, "enforcement_status") == "quarantined" {
-		return "убрано в карантин"
+	outcome := core.EventOutcome(event)
+	if outcome == "blocked" {
+		switch {
+		case text(event.Details.Map(), "enforcement_status") == "quarantined":
+			return "убрано в карантин"
+		case event.EventType == "screen.capture":
+			return "снимок удалён"
+		}
 	}
-	if event.EventType == "screen.capture" && event.Outcome == "blocked" {
-		return "снимок удалён"
-	}
-	if label, known := outcomeLabel[event.Outcome]; known {
+	if label, known := outcomeLabel[outcome]; known {
 		return label
 	}
-	return event.Outcome
+	return outcome
 }
 
 func (f *facts) account() string {
@@ -479,14 +481,17 @@ func (f *facts) reaction() string {
 	for i := range f.events {
 		event := &f.events[i]
 		done := "зарегистрировано"
-		switch {
-		case text(event.Details.Map(), "enforcement_status") == "quarantined":
-			done = "помещено в карантин"
-		case event.Outcome == "blocked" || event.Outcome == "unverified":
+		switch core.EventOutcome(event) {
+		case "blocked":
 			done = "заблокировано"
-		case event.Outcome == "approval_pending" || event.Outcome == "held":
+			if text(event.Details.Map(), "enforcement_status") == "quarantined" {
+				done = "помещено в карантин"
+			}
+		case "unverified":
+			done = "блокировка не подтверждена"
+		case "approval_pending", "held":
 			done = "задержано до решения специалиста по ИБ"
-		case event.Outcome == "failed":
+		case "failed":
 			done = "блокировка не удалась"
 		}
 		if counts[done] == 0 {

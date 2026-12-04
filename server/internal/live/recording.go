@@ -266,7 +266,7 @@ func startRecording(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if endpoint == nil {
+	if endpoint == nil || !endpoint.Registered || !endpoint.Enabled {
 		return nil, viewingOver
 	}
 	days, err := keepDays(c.Tx)
@@ -293,6 +293,9 @@ func startRecording(c *core.Ctx) (any, error) {
 		attached := v != nil && !v.ending && v.recording == nil
 		if attached {
 			v.recording = started
+			if v.polled.Before(started.started) {
+				v.polled = started.started
+			}
 		}
 		state.mu.Unlock()
 		if !attached {

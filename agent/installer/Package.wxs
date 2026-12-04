@@ -68,6 +68,14 @@
     <?else?>
     <Property Id="USBENFORCEMENT" Secure="yes" />
     <?endif?>
+    <!-- Read the previously installed local value before an upgrade takes the old settings key away. The group's
+         policy key stays outside the installer. A value passed to this package (including false) takes precedence. -->
+    <Property Id="DLP_PREVIOUS_USB_ENFORCEMENT" Secure="yes">
+      <RegistrySearch Id="FindPreviousUsbEnforcement" Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent"
+                      Name="DLP_USB_ENFORCEMENT_ENABLED" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="USBENFORCEMENT" Value="[DLP_PREVIOUS_USB_ENFORCEMENT]" After="AppSearch" Sequence="execute"
+                 Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT USBENFORCEMENT AND DLP_PREVIOUS_USB_ENFORCEMENT" />
     <?if $(var.AutoUpdate) != "" ?>
     <Property Id="AUTOUPDATE" Secure="yes" Value="$(var.AutoUpdate)" />
     <?else?>
@@ -206,6 +214,10 @@
       <Custom Action="AuthorizeRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="AuthorizeUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE" />
     </InstallExecuteSequence>
+    <InstallUISequence>
+      <!-- AppSearch must run in InstallExecuteSequence, where the per-machine settings are readable. -->
+      <AppSearch Condition="0" Sequence="50" />
+    </InstallUISequence>
 
     <!-- ================= The window of the package opened by hand =================
          A silent installation (/qn, /passive, group policy) shows none of this and runs none of it.
@@ -244,8 +256,11 @@
       <!-- A computer without an agent, or with an older one. -->
       <Dialog Id="DlpInstallDlg" Width="370" Height="270" Title="Агент University DLP — установка">
         <Control Id="Token" Type="Edit" X="20" Y="97" Width="330" Height="17" Property="ENROLLMENTTOKEN" Text="{200}" />
-        <Control Id="Server" Type="Edit" X="20" Y="163" Width="330" Height="17" Property="SERVERURL" Text="{200}" />
-        <Control Id="Password" Type="Edit" X="205" Y="209" Width="145" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" Hidden="yes"
+        <Control Id="Server" Type="Edit" X="20" Y="161" Width="330" Height="17" Property="SERVERURL" Text="{200}"
+                 DisableCondition="DLPLOCALSERVER" EnableCondition="NOT DLPLOCALSERVER" />
+        <Control Id="LocalServer" Type="CheckBox" X="20" Y="179" Width="330" Height="14" Property="DLPLOCALSERVER" CheckBoxValue="1"
+                 Text="Сервер DLP работает на &amp;этом ПК" />
+        <Control Id="Password" Type="Edit" X="205" Y="213" Width="145" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" Hidden="yes"
                  ShowCondition="WIX_UPGRADE_DETECTED" />
         <Control Id="Install" Type="PushButton" X="212" Y="243" Width="80" Height="17" Default="yes" ElevationShield="yes" Text="&amp;Установить">
           <Publish Event="DoAction" Value="PrepareInstall" Order="1" />
@@ -266,10 +281,10 @@
         <Control Id="TokenLabel" Type="Text" X="20" Y="86" Width="330" Height="10" Text="&amp;Токен регистрации:" />
         <Control Id="TokenHint" Type="Text" X="20" Y="117" Width="330" Height="30" NoPrefix="yes"
                  Text="Токен создаёт администратор в консоли DLP: «Устройства» — «Подключить устройство» — «Создать токен регистрации». Одноразовый токен подходит для одного компьютера и действует 1 час." />
-        <Control Id="ServerLabel" Type="Text" X="20" Y="152" Width="330" Height="10" Text="&amp;Адрес сервера DLP (если уже указан — менять не нужно):" />
-        <Control Id="UpgradeNote" Type="Text" X="20" Y="186" Width="330" Height="20" NoPrefix="yes" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
-                 Text="На этом компьютере уже установлен агент: он будет заменён этой версией. Если компьютер уже есть в консоли DLP, токен можно не вводить." />
-        <Control Id="PasswordLabel" Type="Text" X="20" Y="212" Width="182" Height="10" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
+        <Control Id="ServerLabel" Type="Text" X="20" Y="150" Width="330" Height="10" Text="&amp;Адрес сервера DLP в сети:" />
+        <Control Id="UpgradeNote" Type="Text" X="20" Y="194" Width="330" Height="18" NoPrefix="yes" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
+                 Text="Установленный агент будет обновлён. При действующей регистрации новый токен не нужен." />
+        <Control Id="PasswordLabel" Type="Text" X="20" Y="216" Width="182" Height="10" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
                  Text="&amp;Пароль удаления агента (если задан):" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
       </Dialog>
@@ -320,9 +335,9 @@
         <Control Id="NotToken" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;shape&quot;"
                  Text="Это не похоже на токен регистрации.&#13;&#10;&#13;&#10;Скопируйте токен из консоли DLP целиком, без пробелов и лишних знаков: это одна строка из латинских букв, цифр и знаков «-» и «_»." />
         <Control Id="NotAddress" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;address&quot;"
-                 Text="Укажите адрес сервера DLP.&#13;&#10;&#13;&#10;Он имеет вид https://адрес:порт, например https://192.168.1.10:8443. Адрес сообщает администратор DLP." />
+                 Text="Отметьте «Сервер DLP работает на этом ПК» или введите сетевой адрес в формате https://адрес:порт, который выдал администратор DLP." />
         <Control Id="NoServer" Type="Text" X="48" Y="15" Width="227" Height="80" NoPrefix="yes" Hidden="yes" ShowCondition="DlpCheck = &quot;server&quot;"
-                 Text="Сервер DLP [SERVERURL] не отвечает с этого компьютера. Агент не установлен.&#13;&#10;&#13;&#10;— Компьютер должен быть в той же сети (тот же Wi-Fi или роутер), что и сервер DLP.&#13;&#10;— Сервер DLP должен быть запущен.&#13;&#10;— Адрес сервера мог измениться: спросите его у администратора DLP и исправьте в окне установки." />
+                 Text="Сервер DLP [DlpCheckedServer] не отвечает. Проверьте, что сервер запущен. Для сетевого сервера проверьте подключение к сети и адрес из окна установки." />
       </Dialog>
 
       <!-- The last page of a finished installation, re-enrolment or removal: DlpDone tells which it was. -->

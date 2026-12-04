@@ -48,8 +48,9 @@ RFC 5424, facility authpriv, важность — от notice до critical. П�
 
 `POST` с телом `{"items": [ … ]}`, заголовки `X-DLP-Timestamp` (секунды Unix) и
 `X-DLP-Signature: sha256=<HMAC-SHA256 от "timestamp.тело" ключом подписи>`. Ключ создаётся при добавлении
-получателя и показывается один раз. Адрес — только `https://` (`http://` — лишь для этого же компьютера). Ответ
-2xx — доставлено, любой другой — повтор на следующем проходе.
+получателя и показывается один раз. Адрес — только `https://` (`http://` — лишь для этого же компьютера). Укажите
+конечный адрес обработчика. HTTP-перенаправления веб-хука и Telegram считаются ошибкой доставки. Ответ 2xx подтверждает
+доставку, после любого другого ответа сервер повторяет отправку на следующем проходе.
 
 ```python
 import hmac, hashlib, time
@@ -111,8 +112,10 @@ def valid(headers, body: bytes, key: str) -> bool:
 Результат последней сверки виден на той же странице и записывается в аудит (`directory.synced` или
 `directory.sync_failed`).
 
-Проверка на стенде: Samba AD 4 в WSL (`data/wsl/stand/ad-*.sh`), контрактные тесты `server/contract/test_directory.py`
-запускаются с `DLP_TEST_LDAP_URL`, `DLP_TEST_LDAP_CA` и `DLP_TEST_LDAP_ADMIN`.
+Пять контрактных тестов `server/contract/test_directory.py` прошли на Samba AD 4.22.11 по LDAPS и StartTLS.
+Для запуска укажите `DLP_TEST_LDAP_URL`, `DLP_TEST_LDAP_CA` и `DLP_TEST_LDAP_ADMIN`. Режим «LDAP» отдельно проверен
+на OpenLDAP 2.4.57 по LDAPS: подключение, вход по `uid`, допуск по `memberOf`, сверка компьютеров и отзыв сессии
+при исключении из группы.
 
 ## Единый вход через Keycloak (ТЗ 2.1: AC-01, AC-02)
 
@@ -148,9 +151,10 @@ def valid(headers, body: bytes, key: str) -> bool:
 человек за тем же компьютером вошёл бы без пароля. Причины отказа показываются на странице входа: не в группе,
 логин занят, учётная запись отключена, Keycloak недоступен, вход прерван.
 
-Проверка на стенде: Keycloak 26.8.2 в режиме разработки (`data/tools/keycloak`, область строит
-`deployment/keycloak/stand-realm.py`), `DLP_TEST_OIDC_ISSUER=http://127.0.0.1:8180/realms/kaztbu` включает
-`server/contract/test_sso.py`.
+Проверка на стенде: область Keycloak 26.8.2 строит `deployment/keycloak/stand-realm.py`.
+`DLP_TEST_OIDC_ISSUER` включает `server/contract/test_sso.py`. Для тестового HTTPS с частным центром сертификации
+укажите путь к его сертификату в `DLP_TEST_OIDC_CA`. На свежей тестовой области
+`DLP_TEST_OIDC_OTP_ENROLLMENT=1` дополнительно проверяет настройку и повторный ввод одноразового кода.
 
 ## Почтовые сервисы (ТЗ 2.1: IN-07, EM-01 … EM-03)
 

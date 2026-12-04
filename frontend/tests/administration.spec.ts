@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, choose, chooseNth, open, sectionNames, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, clickAndWaitForPost, open, sectionNames, signIn, watchErrors } from './helpers';
 
 test('administration: users with the one role, privileged accounts, external systems, media, agent tabs, the domain, audit integrity, retention', async ({ page, request }) => {
   const errors = watchErrors(page);
@@ -17,9 +17,9 @@ test('administration: users with the one role, privileged accounts, external sys
   await create.getByLabel('Пароль').fill(staffPassword);
   // How strong the password looks is shown under the field (ASVS 2.1.8)
   await expect(create.getByText('Надёжный', { exact: true })).toBeVisible();
-  await expect(create.getByText('Других ролей в системе нет')).toBeVisible();
+  await expect(create.getByText('Роль: Администратор')).toBeVisible();
   await expect(create.getByLabel('Основная роль')).toHaveCount(0);
-  await create.getByRole('button', { name: 'Создать пользователя' }).click();
+  await clickAndWaitForPost(page, create.getByRole('button', { name: 'Создать пользователя' }), '/users');
   const row = page.locator('tbody tr').filter({ hasText: username });
   await expect(row).toContainText('Администратор');
   await capture(page, 'users');
@@ -28,7 +28,7 @@ test('administration: users with the one role, privileged accounts, external sys
   const access = page.getByRole('dialog');
   await access.getByLabel('Подразделение').fill('Отдел ИБ');
   await access.getByLabel('Основание изменения').fill('Проверка изменения ответственности в браузере');
-  await access.getByRole('button', { name: 'Изменить права и отозвать сессии' }).click();
+  await access.getByRole('button', { name: 'Сохранить сведения' }).click();
   await expect(row).toContainText('Отдел ИБ');
   const login = await request.post('/api/v1/auth/login', { data: { username, password: staffPassword } });
   expect(login.ok()).toBe(true);
@@ -48,7 +48,7 @@ test('administration: users with the one role, privileged accounts, external sys
   await grant.getByLabel('Серийный номер носителя').fill(opened);
   await chooseNth(grant.getByLabel('Компьютер'), 0);
   await grant.getByLabel('Для чего открывается').fill('Синтетический доступ браузерного сценария');
-  await grant.getByRole('button', { name: 'Открыть доступ' }).click();
+  await clickAndWaitForPost(page, grant.getByRole('button', { name: 'Открыть доступ' }), '/media-grants');
   const openedRow = page.locator('tbody tr').filter({ hasText: opened });
   await expect(openedRow).toContainText('Открыт');
   await capture(page, 'media-access');
@@ -148,6 +148,9 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByRole('button', { name: 'Скачать контрольную точку' })).toBeVisible();
   await page.getByRole('tab', { name: 'Отчёт о привилегированных ролях' }).click();
   await expect(page.getByRole('heading', { name: 'Отчёт о привилегированных ролях' })).toBeVisible();
+  const reportCSV = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'CSV', exact: true }).click();
+  expect((await reportCSV).suggestedFilename()).toMatch(/\.csv$/);
   await page.getByRole('tab', { name: 'Обращения к базе' }).click();
   await expect(page.getByRole('heading', { name: 'Прямые обращения к базе в обход системы' })).toBeVisible();
   await page.getByRole('tab', { name: 'Аварийная учётная запись' }).click();

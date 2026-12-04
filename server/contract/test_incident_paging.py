@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from sqlalchemy import text
 
-from app.database import Incident, Session
+from app.database import Incident, write_session
 from test_enterprise import incident
 from test_system import client  # noqa: F401
 
@@ -22,7 +22,7 @@ def test_the_views_of_the_incident_list_are_paged_and_counted_by_the_server(clie
     # Older than anything else of the run, so that the newest incidents of the other scenarios stay in front; the open
     # one older still, behind 520 closed ones.
     long_ago = datetime(2020, 3, 1, tzinfo=timezone.utc)
-    with Session() as session:
+    with write_session() as session:
         row = session.get(Incident, old["id"])
         before = row.created_at
         row.created_at = stamp(long_ago - timedelta(days=1))
@@ -81,7 +81,7 @@ def test_the_views_of_the_incident_list_are_paged_and_counted_by_the_server(clie
         assert client.get("/api/v1/incidents", params={"view": "nonsense"}).status_code == 422
         assert client.get("/api/v1/incidents", params={"limit": "many"}).status_code == 422
     finally:
-        with Session() as session:
+        with write_session() as session:
             # Every incident may have a line in the journal of events and incidents: the lines go first.
             session.execute(text("DELETE FROM incident_journal WHERE incident_id IN (SELECT id FROM incidents WHERE number LIKE :number)"),
                             {"number": f"PG-{marker}-%"})

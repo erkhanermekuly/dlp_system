@@ -18,6 +18,7 @@
  * Run from the frontend folder's dependencies: node resolves @playwright/test from frontend/node_modules.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -39,6 +40,19 @@ const check = (ok, what) => {
   console.log((ok ? '  ok   ' : '  FAIL ') + what);
   if (!ok) failures.push(what);
 };
+
+// The fixture clicks into the field first, then dispatches paste data without changing the Windows clipboard.
+async function pasteText(page, text, html = '') {
+  await page.click('#chat');
+  await page.evaluate(({ text, html }) => {
+    const box = document.getElementById('chat');
+    box.focus();
+    const data = new DataTransfer();
+    if (text) data.setData('text/plain', text);
+    if (html) data.setData('text/html', html);
+    box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+  }, { text, html });
+}
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>upload test</title>
 <input type="file" id="attached" multiple>
@@ -102,9 +116,19 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat test</title>
 <textarea id="chat"></textarea><button id="send" aria-label="Send message">&gt;</button>
 <script>
   window.pasted = [];
+  window.pastedHtml = [];
+  window.textInspectionMessages = 0;
   window.messages = [];
   const box = document.getElementById('chat');
-  box.addEventListener('paste', (e) => window.pasted.push(e.clipboardData.getData('text/plain')));
+  box.addEventListener('paste', (e) => {
+    window.pasted.push(e.clipboardData.getData('text/plain'));
+    window.pastedHtml.push(e.clipboardData.getData('text/html'));
+  });
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.source === 'university-dlp' && e.data.kind === 'inspect-letter' && ['paste', 'message'].includes(e.data.letter?.kind)) {
+      window.textInspectionMessages++;
+    }
+  });
   const send = () => { if (box.value.trim()) window.messages.push(box.value); box.value = ''; };
   box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   document.getElementById('send').addEventListener('click', send);
@@ -112,6 +136,7 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat test</title>
 
 const IIN = 'Ведомость. Студент Сейткали Алия, ИИН 900515300018\n';
 const SLOW = 'DLP-E2E-SLOW\n'; // the wrapper of the content module reads such a file for about eight seconds
+const PARSER_UNAVAILABLE = 'DLP-E2E-PARSER-UNAVAILABLE\n';
 const files = {
   'ведомость.txt': Buffer.from(IIN, 'utf8'),
   'заметка.txt': Buffer.from('Обычная заметка без данных.\n', 'utf8'),
@@ -125,6 +150,7 @@ const files = {
   'скан-4.txt': Buffer.from(SLOW + 'Список литературы.\n', 'utf8'),
   'скан-5.txt': Buffer.from(SLOW + IIN, 'utf8'),
   'долгий.txt': Buffer.from(SLOW + 'Обычный долгий документ.\n', 'utf8'),
+  'временно-не-проверен.txt': Buffer.from(PARSER_UNAVAILABLE + 'Обычный тестовый документ.\n', 'utf8'),
 };
 mkdirSync(join(work, 'files'));
 const path = (name) => join(work, 'files', name);
@@ -136,6 +162,7 @@ writeFileSync(
   slowModule,
   [
     '@echo off',
+    'findstr /m /c:"DLP-E2E-PARSER-UNAVAILABLE" "%~1" >nul 2>nul && exit /b 23',
     `findstr /m /c:"DLP-E2E-SLOW" "%~1" >nul 2>nul && "%SystemRoot%\\System32\\ping.exe" -n 9 127.0.0.1 >nul`,
     `"${join(dirname(agentExe), 'dlp-inspect.exe')}" %*`,
     'exit /b %ERRORLEVEL%',
@@ -222,7 +249,8 @@ try {
   const gatePort = process.env.DLP_E2E_GATE_PORT;
   if (gatePort) agentEnv.DLP_BROWSER_PORT = gatePort;
   mkdirSync(join(work, 'agent'));
-  children.push(spawn(agentExe, [], { env: agentEnv, stdio: 'ignore' }));
+  const testAgent = spawn(agentExe, [], { env: agentEnv, stdio: 'ignore' });
+  children.push(testAgent);
   let endpoint;
   for (let attempt = 0; attempt < 60 && !endpoint; attempt++) {
     await sleep(500);
@@ -289,13 +317,16 @@ try {
   const clearNotices = () => page.evaluate(() => document.querySelectorAll('[role=alert]').forEach((e) => e.remove()));
   let windowChecked = false;
   const expectRefused = async (what) => {
-    await sleep(3500);
+    const notice = page.locator('[role=alert]').first();
+    await notice.waitFor({ state: 'visible', timeout: 15_000 }).catch((problem) => {
+      if (problem.name !== 'TimeoutError') throw problem;
+    });
     const received = await got();
     check(received.length === 0 && (await refusedNotice()), `${what}: refused, the page received nothing and the person was told`);
     if (!windowChecked && (await refusedNotice())) {
       // The window the console sets (here the texts of an installation that set none), with the number of the refusal.
       windowChecked = true;
-      const label = (await page.locator('[role=alert]').first().getAttribute('aria-label')) ?? '';
+      const label = (await notice.getAttribute('aria-label')) ?? '';
       check(label.startsWith('Действие заблокировано · Әрекет бұғатталды') && /DLP-[0-9A-F]{8}/.test(label), `the window about the refusal is in Russian and Kazakh and names its number (${label})`);
     }
     await clearNotices();
@@ -345,6 +376,15 @@ try {
   await page.setInputFiles('#attached', [path('заметка.txt'), path('ведомость.txt')]);
   await expectRefused('two files, one of them with an IIN');
 
+  console.log('Temporary failure of the content reader:');
+  const unavailableNotice = () => page.locator('[role=alert]').filter({ hasText: 'проверка недоступна' });
+  await page.setInputFiles('#attached', path('временно-не-проверен.txt'));
+  await unavailableNotice().first().waitFor({ timeout: 45_000 });
+  check((await got()).length === 0, 'an active content policy holds the file when the reader fails temporarily');
+  await clearNotices();
+  await page.setInputFiles('#attached', path('заметка.txt'));
+  await expectPassed('another file is checked normally after the temporary failure', 'attached', 'заметка.txt');
+
   console.log('Files the agent reads for a long time:');
   {
     // Five files read for about eight seconds each, longer together than any fixed time a page could be held; the
@@ -359,7 +399,8 @@ try {
     await sleep(1000);
     received.push(...(await got()));
     const seconds = Math.round((Date.now() - started) / 1000);
-    check(received.length === 0 && (await refusedNotice()) && seconds > 30, `five slowly read files, one with an IIN: the page waited ${seconds} s for the answer and received nothing (${JSON.stringify(received)})`);
+    const incomplete = (await unavailableNotice().count()) > 0;
+    check(received.length === 0 && (await refusedNotice()) && (seconds > 30 || incomplete), `five slowly read files, one with an IIN: ${seconds} s, ${incomplete ? 'inspection unavailable' : 'policy refusal'}, page received ${JSON.stringify(received)}`);
     await clearNotices();
   }
 
@@ -489,23 +530,31 @@ try {
     await sleep(1500);
     const told = async () => (await chat.locator('[role=alert]').count()) > 0;
     const untold = () => chat.evaluate(() => document.querySelectorAll('[role=alert]').forEach((n) => n.remove()));
-    // The person clicks into the box; the paste itself is made by the page, as above.
-    const paste = async (text) => {
-      await chat.click('#chat');
-      await chat.evaluate((value) => {
-        const box = document.getElementById('chat');
-        box.focus();
-        const data = new DataTransfer();
-        data.setData('text/plain', value);
-        box.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
-      }, text);
-    };
-    const state = () => chat.evaluate(() => ({ pasted: window.pasted.splice(0), messages: window.messages.splice(0), value: document.getElementById('chat').value }));
+    const paste = (text, html) => pasteText(chat, text, html);
+    const state = () => chat.evaluate(() => ({ pasted: window.pasted.splice(0), html: window.pastedHtml.splice(0), messages: window.messages.splice(0), value: document.getElementById('chat').value }));
     await paste('Студент Сейткали Алия, ИИН 900515300018');
     await sleep(3000);
     let now = await state();
     check(now.pasted.length === 0 && now.value === '' && (await told()), `pasted text with an IIN: the page received nothing and the person was told (${JSON.stringify(now)})`);
     await untold();
+    const protectedHtml = '<p>ИИН <b>9005</b>15300018</p>';
+    for (const [label, plain] of [['HTML-only pasted text', ''], ['different plain and HTML pasted text', 'Подготовь план занятия']]) {
+      await paste(plain, protectedHtml);
+      await chat.locator('[role=alert]').first().waitFor({ timeout: 8000 });
+      now = await state();
+      check(now.pasted.length === 0 && now.html.length === 0 && now.value === '', `${label}: the page received no protected text`);
+      await untold();
+    }
+    await paste('а'.repeat(100_001) + IIN);
+    await chat.getByText('Текст слишком длинный для полной проверки.', { exact: false }).waitFor({ timeout: 3000 });
+    now = await state();
+    check(now.pasted.length === 0 && now.value === '', 'an oversized paste is held without replaying an unchecked suffix');
+    await untold();
+    const ordinaryHtml = '<b>Подготовь план занятия</b>';
+    await paste('Подготовь план занятия', ordinaryHtml);
+    for (let attempt = 0; attempt < 20 && !(await chat.evaluate(() => window.pasted.length)); attempt++) await sleep(250);
+    now = await state();
+    check(now.pasted.length === 1 && now.html[0] === ordinaryHtml && !await told(), 'ordinary checked rich text retains its formatting');
     await paste('Подготовь план занятия по истории');
     for (let attempt = 0; attempt < 20 && !(await chat.evaluate(() => window.pasted.length)); attempt++) await sleep(250);
     now = await state();
@@ -527,6 +576,7 @@ try {
     for (let attempt = 0; attempt < 20 && !(await chat.evaluate(() => window.messages.length)); attempt++) await sleep(250);
     now = await state();
     check(now.messages.length === 1 && now.messages[0] === 'Встречаемся в 15:00', `an ordinary message was sent (${JSON.stringify(now)})`);
+    check(await chat.evaluate(() => window.textInspectionMessages) === 0, 'the inspected chat text does not pass through page messages');
     await chat.close();
   }
 
@@ -585,12 +635,12 @@ try {
   const card = await api('GET', '/endpoints/' + endpoint.id);
   check(card.capabilities.includes('web.upload'), 'the device reports the extension');
   const receipts = Object.values(card.policy_state).map((r) => r.status);
-  // The stand keeps the watch over the clipboard off (the clipboard belongs to whoever runs the checks), so the
-  // rules for screenshots are not carried out here: the device may ask for attention on their account alone.
+  // The stand keeps clipboard watching off, since it is the operator's clipboard. The rules for screenshots and
+  // copied text are intentionally unsupported here.
   const channels = new Map((await api('GET', '/policies')).map((p) => [p.id, p.channel]));
   const wanting = Object.entries(card.policy_state).filter(([, r]) => ['failed', 'unsupported', 'no_browser_extension'].includes(r.status));
   check(
-    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && channels.get(id) === 'screen'),
+    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && ['screen', 'clipboard'].includes(channels.get(id))),
     `browser policies are in force on the device (${[...new Set(receipts)].join(', ')}; not carried out: ${
       [...new Set(wanting.map(([id, r]) => `${channels.get(id)} ${r.status}`))].join(', ') || 'none'
     })`,
@@ -684,7 +734,69 @@ try {
       const used = (await api('GET', '/web-approvals?view=approved')).items.find((item) => item.id === request.id);
       check(Boolean(used) && used.uses === 1, `the approval counts its use (${used && used.uses})`);
     }
+
+    const chat = await context.newPage();
+    await chat.goto(pageUrl + 'chat?dlp-text-test');
+    const plain = 'План работ';
+    const firstHtml = '<p>проект-сатурн, этап 2</p>';
+    const approvalNotice = chat.locator('[role=alert][aria-label^="Нужно разрешение"]').first();
+    await pasteText(chat, plain, firstHtml);
+    await approvalNotice.waitFor({ timeout: 8000 });
+    check(await chat.evaluate(() => window.pasted.length) === 0, 'a rich paste that needs approval is held');
+    await chat.keyboard.type('Нужно согласовать текст вставки');
+    await chat.keyboard.press('Tab');
+    await chat.keyboard.press('Enter');
+    let richRequest;
+    for (let attempt = 0; attempt < 40 && !richRequest; attempt++) {
+      await sleep(500);
+      richRequest = (await api('GET', '/web-approvals?view=pending')).items.find((item) => item.endpoint_id === endpoint.id && item.kind === 'text');
+    }
+    check(Boolean(richRequest), 'the rich paste approval request reached the security officer');
+    if (richRequest) {
+      await api('POST', `/web-approvals/${richRequest.id}/decision`, { decision: 'approved', comment: 'Согласован этап 2', hours: 1 });
+      await sleep(9000);
+      await chat.evaluate(() => document.querySelectorAll('[role=alert]').forEach((element) => element.remove()));
+      await pasteText(chat, plain, firstHtml);
+      await chat.waitForFunction(() => window.pasted.length === 1);
+      check(await chat.evaluate(() => window.pastedHtml[0]) === firstHtml, 'the approved rich paste retains its HTML');
+      await pasteText(chat, plain, '<p>проект-сатурн, этап 3</p>');
+      await approvalNotice.waitFor({ timeout: 8000 });
+      check(await chat.evaluate(() => window.pasted.length) === 1, 'changing the HTML text requires a separate approval');
+    }
+    await chat.close();
   }
+
+  console.log('When the local agent stops answering:');
+  const chat = await context.newPage();
+  await chat.goto(pageUrl + 'chat?dlp-text-test');
+  const repeat = 'Обычное повторное сообщение';
+  await chat.fill('#chat', repeat);
+  await chat.click('#send');
+  await chat.waitForFunction(() => window.messages.length === 1);
+  await chat.evaluate(() => window.messages.splice(0));
+
+  const stopped = once(testAgent, 'exit');
+  testAgent.kill();
+  await stopped;
+  await chat.fill('#chat', repeat);
+  await chat.click('#send');
+  await chat.getByRole('alert').filter({ hasText: 'проверка недоступна' }).waitFor();
+  check(await chat.evaluate(() => window.messages.length === 0), 'a message previously allowed in the same tab is held while the agent is offline');
+  await chat.close();
+
+  await clearNotices();
+  await got();
+  await page.setInputFiles('#attached', path('заметка.txt'));
+  await page.getByRole('alert').filter({ hasText: 'проверка недоступна' }).waitFor();
+  check((await got()).length === 0, 'a file waits for an explicit verdict when the agent is offline');
+  await clearNotices();
+
+  const before = lettersReceived.length;
+  await page.evaluate(() => window.sent.splice(0));
+  await sendLetter({ to: ['someone@gmail.com'], subject: 'Повтор отправки', text: 'Обычное письмо.' });
+  await page.waitForFunction(() => window.sent.length === 1);
+  const sent = await page.evaluate(() => window.sent.splice(0));
+  check(lettersReceived.length === before && sent[0].status === 503 && await refusedNotice(), 'webmail sees a temporary send error and the letter does not reach its server');
 } catch (error) {
   failures.push(String(error && error.stack ? error.stack : error));
   console.log('  FAIL ' + error);

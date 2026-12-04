@@ -8,11 +8,12 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, fileUrl, formValues, query, type Row } from '../services/api';
-import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import { formatBytes, formatDateTime, severityLabel, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Actions,
+  Busy,
   Button,
   Cell,
   Checkbox,
@@ -110,6 +111,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
   const [search, setSearch] = useState('');
   const q = useDebounced(search);
   const list = useLoader<Row>(() => api('/incident-documents' + query({ q })), [q], 30);
+  const reports = useReportDownload();
   const [verifying, setVerifying] = useState(false);
   const [open, setOpen] = useState('');
   // The journal of events and incidents is kept by the year: this year's, or one of the two before.
@@ -174,7 +176,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
   ];
   return (
     <Stack>
-      {!mail.enabled && (
+      {list.data && !mail.enabled && (
         <Note title={tr("Почта не настроена")}>
           <Stack>
             <span>{tr("Акты формируются и хранятся в журнале, но на почту не уходят. Подключите почтовый сервис — и акты будут приходить специалисту ИБ.")}</span>
@@ -190,6 +192,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
       )}
       {settings.enabled === false && <Note title={tr("Акты выключены")}>{tr("Новые инциденты акта не получают: включите акты во вкладке «Реквизиты документов».")}</Note>}
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <ErrorBar message={reports.error} />
       <Panel
         flush
         title={tr("Журнал актов")}
@@ -198,7 +201,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
           <Actions>
             <Search value={search} onChange={setSearch} placeholder={tr("Номер акта, инцидента или правило")} />
             {can('export') && (
-              <Button as="a" href={fileUrl('/incident-documents/journal.pdf' + query({ q }))} icon={<Icon name="download" />}>
+              <Button disabled={reports.pending} onClick={() => reports.download('/incident-documents/journal.pdf' + query({ q: search.trim() }))} icon={<Icon name="download" />}>
                 {tr("Журнал (PDF)")}
               </Button>
             )}
@@ -213,7 +216,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
             )}
             {can('export') && (
               <Tooltip content={tr("Журнал учёта событий и инцидентов DLP-системы за {0} год по форме университета: запись о каждом инциденте, код итога, акт, уведомление", year)} relationship="description">
-                <Button as="a" href={fileUrl('/incident-journal.pdf' + query({ year }))} icon={<Icon name="download" />}>
+                <Button disabled={reports.pending} onClick={() => reports.download('/incident-journal.pdf' + query({ year }))} icon={<Icon name="download" />}>
                   {tr("Журнал учёта (PDF)")}
                 </Button>
               </Tooltip>
@@ -263,7 +266,7 @@ function Issued() {
         flush
         title={tr("Выданные документы")}
         description={tr("Отчёты, выписки и перечни, выданные файлом; хранится их контрольная сумма.")}
-        count={rows.length}
+        count={list.data ? rows.length : undefined}
         actions={
           <Actions>
             <Search value={search} onChange={setSearch} placeholder={tr("Номер, документ или кто сформировал")} />
@@ -274,14 +277,14 @@ function Issued() {
           </Actions>
         }
       >
-        <DataTable
+        {(!list.error || list.data) && <DataTable
           label={tr("Выданные документы")}
           columns={columns}
           rows={rows}
           rowKey={(d) => d.id}
           loading={list.loading && !list.data}
           empty={<EmptyState icon={<Icon name="task" />} title={tr("Документов пока нет")} hint={tr("Документ появляется здесь, когда его выгружают в PDF: отчёт, журнал событий, инцидентов, аудита или актов, перечень компьютеров.")} />}
-        />
+        />}
       </Panel>
       {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}
     </Stack>
@@ -295,7 +298,7 @@ function ActSettings() {
   useEffect(() => {
     if (saved.data) setForm(saved.data);
   }, [saved.data]);
-  if (!form) return <ErrorBar message={saved.error} onRetry={saved.reload} />;
+  if (!form) return saved.error ? <ErrorBar message={saved.error} onRetry={saved.reload} /> : <Busy />;
   const set = (key: string) => (_: unknown, data: { value: string }) => setForm((now) => ({ ...now, [key]: data.value }));
   return (
     <Panel
@@ -375,8 +378,8 @@ function ActSettings() {
 
 /**
  * The line of an incident in the journal of events and incidents: its number within the year and the code of its
- * review. «Л», a false positive, follows from the state of the incident; «Н» and «И» are told here by the officer, and
- * with «И» the notification of the authorised body.
+ * review. «Л», a false positive, follows from the state of the incident. The officer records «Н» or «И» and any
+ * notification sent to the authorised body.
  */
 export function JournalLine({ incidentId, status }: { incidentId: string; status: string }) {
   const { notify, can } = useApp();
@@ -393,6 +396,7 @@ export function JournalLine({ incidentId, status }: { incidentId: string; status
     violation: tr("Н — нарушение без передачи третьим лицам"),
     incident: tr("И — инцидент: информация передана третьим лицам"),
   };
+  const mayRecordNotice = code === 'violation' || code === 'incident';
   return (
     <form
       className="dlp-form"
@@ -401,8 +405,11 @@ export function JournalLine({ incidentId, status }: { incidentId: string; status
         const values = formValues(event.currentTarget);
         setBusy(true);
         try {
-          const sent = code === 'incident';
-          await api('/incidents/' + incidentId + '/journal', 'PUT', { code, notice_date: sent ? values.notice_date : '', notice_number: sent ? values.notice_number : '' });
+          await api('/incidents/' + incidentId + '/journal', 'PUT', {
+            code,
+            notice_date: mayRecordNotice ? values.notice_date : '',
+            notice_number: mayRecordNotice ? values.notice_number : '',
+          });
           await line.reload();
           notify(tr("Код итога записан в журнал"), 'success');
         } catch (problem) {
@@ -426,9 +433,9 @@ export function JournalLine({ incidentId, status }: { incidentId: string; status
               ))}
             </Select>
           </Field>
-          {code === 'incident' && (
+          {mayRecordNotice && (
             <>
-              <Field label={tr("Уведомление уполномоченного органа: дата")} hint={tr("Направляется, если переданы персональные данные.")}>
+              <Field label={tr("Уведомление уполномоченного органа: дата")} hint={tr("При нарушении безопасности персональных данных срок уведомления составляет один рабочий день с момента обнаружения.")}>
                 <Input type="date" name="notice_date" defaultValue={data.notice_date} />
               </Field>
               <Field label={tr("Исходящий номер уведомления")}>

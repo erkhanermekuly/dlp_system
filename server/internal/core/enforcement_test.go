@@ -16,6 +16,9 @@ func TestEnforcementStatus(t *testing.T) {
 		{Event{EventType: "file.inspected", Outcome: "audit", Matches: matched, Details: ToJSON(M{"inspection_status": "not_inspected", "reason": "encrypted"})}, "not_inspected"},
 		{Event{EventType: "file.created", Outcome: "audit", Matches: none, Details: ToJSON(M{"inspection_status": "not_inspected"})}, "allowed"},
 		{Event{EventType: "usb.observed", Outcome: "audit", Matches: matched, Details: ToJSON(M{})}, "audit"},
+		{Event{EventType: BulkExportEvent, Outcome: "blocked", Details: ToJSON(M{"channel": "usb", "files": 20, "taken_back": 19})}, "failed"},
+		{Event{EventType: BulkExportEvent, Outcome: "blocked", Details: ToJSON(M{"channel": "usb", "files": 20, "taken_back": 20})}, "blocked"},
+		{Event{EventType: BulkExportEvent, Outcome: "blocked", Details: ToJSON(M{"channel": "web", "files": 20, "taken_back": 0})}, "audit"},
 	}
 	for _, c := range cases {
 		got := EnforcementStatus(&c.event)

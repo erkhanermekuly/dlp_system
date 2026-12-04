@@ -92,6 +92,13 @@ pub fn ask(title: &str, text: &str, timeout_seconds: u32) -> Option<bool> {
 /// Tells the person something they need to act on (as [`ask`]: not behind the opt-in); does not wait.
 pub fn tell(title: &str, text: &str, timeout_seconds: u32) {
     if let Some(session) = crate::session::console_session() {
+        tell_session(session, title, text, timeout_seconds);
+    }
+}
+
+/// Sends a notice to the Windows session where the operation happened.
+pub fn tell_session(session: u32, title: &str, text: &str, timeout_seconds: u32) {
+    if session != 0 {
         imp::send(session, &caption(title), &clip(text, 800), INFORMATION | TOPMOST, timeout_seconds, false);
     }
 }

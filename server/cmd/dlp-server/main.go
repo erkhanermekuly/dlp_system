@@ -9,6 +9,7 @@
 //	dlp-server tls-init DIR NAME...  make the certificate authority of the installation and a server certificate
 //	dlp-server agent-ca              print the certificate of the authority of the agents (mutual TLS)
 //	                                 for the given names and addresses (DLP_TLS_CERT_FILE, DLP_TLS_KEY_FILE)
+//	dlp-server recordings-check      verify the recording files referenced by a restored database
 //	dlp-server version
 package main
 
@@ -113,6 +114,28 @@ func main() {
 		fmt.Println(string(description))
 		if err := core.CheckVault(); err != nil {
 			fatal(err)
+		}
+		return
+	case "recordings-check":
+		if len(os.Args) != 2 {
+			fatal(errors.New("usage: dlp-server recordings-check"))
+		}
+		address, directory := os.Getenv("DATABASE_URL"), os.Getenv("DLP_RECORDINGS_DIR")
+		if strings.TrimSpace(address) == "" || strings.TrimSpace(directory) == "" {
+			fatal(errors.New("recordings-check requires DATABASE_URL and DLP_RECORDINGS_DIR"))
+		}
+		if err := core.SelectCryptoProvider(); err != nil {
+			fatal(err)
+		}
+		report, err := core.CheckRestoredRecordings(context.Background(), address, directory)
+		if outputErr := json.NewEncoder(os.Stdout).Encode(report); outputErr != nil {
+			fatal(outputErr)
+		}
+		if err != nil {
+			fatal(err)
+		}
+		if !report.Valid {
+			fatal(errors.New("проверка записей завершилась с ошибками"))
 		}
 		return
 	case "healthcheck":
@@ -228,6 +251,9 @@ func main() {
 	startBackground(stop, app)
 	if secureAddress != "" {
 		secure := listener(secureAddress)
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("DLP_TLS_AGENT_ONLY")), "true") {
+			secure.Handler = app.AgentHTTPHandler()
+		}
 		servers = append(servers, secure)
 		go func() {
 			fmt.Printf("University DLP %s: https://%s (для компьютеров сети)\n", core.Version, secureAddress)

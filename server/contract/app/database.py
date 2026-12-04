@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 from sqlalchemy import (
@@ -43,7 +44,16 @@ if engine.dialect.name == "sqlite":
     @event.listens_for(engine, "connect")
     def sqlite_options(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA busy_timeout=10000")
+
+
+@contextmanager
+def write_session():
+    """Queue SQLite fixture edits alongside the server's immediate transactions."""
+    with Session() as session:
+        if engine.dialect.name == "sqlite":
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        yield session
 
 
 class User(Base):

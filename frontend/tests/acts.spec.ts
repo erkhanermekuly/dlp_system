@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { capture, choose, open, signIn, watchErrors } from './helpers';
 
 const toast = (page: Page, text: string): Locator => page.locator('.ant-notification-notice').filter({ hasText: text });
@@ -37,10 +38,9 @@ test('acts: an incident gets its official act, the journal lists it and checks a
   await open(page, 'Инциденты');
   await page.locator('tbody tr').first().click();
   const card = page.getByRole('dialog');
-  // The incident is a line of the journal of events and incidents; the officer tells the code of its review, and
-  // with «И» — an incident, the information went out — the notification of the authorised body.
+  // An unauthorised access without transfer can still require a recorded notice.
   await expect(card.getByText(/Запись № \d+ журнала учёта событий и инцидентов за \d{4} год\./)).toBeVisible();
-  await choose(card.getByLabel('Код итога рассмотрения'), 'И — инцидент: информация передана третьим лицам');
+  await choose(card.getByLabel('Код итога рассмотрения'), 'Н — нарушение без передачи третьим лицам');
   await card.getByLabel('Уведомление уполномоченного органа: дата').fill('2026-11-27');
   await card.getByLabel('Исходящий номер уведомления').fill('01-15/342');
   await card.getByRole('button', { name: 'Записать в журнал' }).click();
@@ -78,10 +78,9 @@ test('acts: an incident gets its official act, the journal lists it and checks a
 
   // The journal as an official document: an extract with a registration number, listed among the issued documents
   // and recognised by its file.
-  const link = page.getByRole('link', { name: 'Журнал (PDF)' });
-  const extract = await page.request.get((await link.getAttribute('href')) ?? '');
-  expect(extract.headers()['content-type']).toBe('application/pdf');
-  const journal = await extract.body();
+  const extract = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Журнал (PDF)', exact: true }).click();
+  const journal = readFileSync((await (await extract).path())!);
   expect(journal.subarray(0, 4).toString()).toBe('%PDF');
   await page.getByRole('tab', { name: 'Выданные документы' }).click();
   const issued = page.getByRole('table', { name: 'Выданные документы' }).locator('tbody tr').first();
@@ -98,9 +97,9 @@ test('acts: an incident gets its official act, the journal lists it and checks a
 
   // The journal of events and incidents of the year, on the form of the university: a registered document too.
   await page.getByRole('tab', { name: 'Журнал актов' }).click();
-  const yearly = await page.request.get((await page.getByRole('link', { name: 'Журнал учёта (PDF)' }).getAttribute('href')) ?? '');
-  expect(yearly.headers()['content-type']).toBe('application/pdf');
-  expect((await yearly.body()).subarray(0, 4).toString()).toBe('%PDF');
+  const yearly = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Журнал учёта (PDF)' }).click();
+  expect(readFileSync((await (await yearly).path())!).subarray(0, 4).toString()).toBe('%PDF');
   await page.getByRole('tab', { name: 'Выданные документы' }).click();
   await expect(page.getByRole('table', { name: 'Выданные документы' }).locator('tbody tr').first()).toContainText('Журнал учёта событий и инцидентов DLP-системы за');
 

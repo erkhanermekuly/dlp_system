@@ -63,21 +63,9 @@ func timestamp(what, value string) (time.Time, error) {
 	return moment, nil
 }
 
-// sameVersion compares the policy version an agent reported (any JSON value) with the published one.
-func sameVersion(reported any, version int) bool {
-	switch value := reported.(type) {
-	case float64:
-		return value == float64(version)
-	case bool:
-		// Release 0.5.0 compared the JSON value with a number, and there true equals 1.
-		return value && version == 1 || !value && version == 0
-	}
-	return false
-}
-
 var foldCase = cases.Fold()
 
-// observer is the capability with which an agent says it watches a channel itself: removable media, files, programs.
+// observer is the capability with which an agent says it watches a channel itself.
 // The other channels are fed by collectors of logs, and their name is "".
 func observer(channel string) string {
 	switch channel {
@@ -85,6 +73,10 @@ func observer(channel string) string {
 		return channel + ".audit"
 	case "app":
 		return "app.control"
+	case "screen":
+		return "screen.capture"
+	case "clipboard":
+		return core.ClipboardCapability
 	}
 	return ""
 }
@@ -115,7 +107,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 	for _, policy := range published {
 		if core.InEffect(&policy.Config, clock) {
 			publications = append(publications, policy)
-			blocking = blocking || policy.Config.Mode == "block"
+			blocking = blocking || core.NativeUSBPolicy(&policy.Config)
 		}
 	}
 	inForceSince := func(policy *core.ActivePolicy) (time.Time, error) {
@@ -151,7 +143,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 	type tested struct{ endpoint, mechanism string }
 	latestTests := map[tested]*core.EnforcementTest{}
 	if blocking {
-		tests, err := core.Select[core.EnforcementTest](t, "SELECT * FROM enforcement_tests ORDER BY tested_at")
+		tests, err := core.Select[core.EnforcementTest](t, "SELECT * FROM enforcement_tests WHERE expires_at>? ORDER BY tested_at", format(clock))
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +177,7 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 			capabilities[capability] = true
 		}
 		age := clock.Sub(lastSeen).Seconds()
+		reachable := core.EndpointReachable(e, config["offline_seconds"], clock)
 		// DR-03: with working hours set, a computer switched off for the night or the weekend is not an alarm; the
 		// silence that counts is the part of it that fell in working hours.
 		if working := core.WorkingElapsed(config, lastSeen, clock).Seconds(); working > offline {
@@ -203,23 +196,20 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 		}
 		state := e.PolicyState.Map()
 		for _, p := range scoped {
-			block := p.Config.Mode == "block"
-			// A block the agent carries out itself (quarantine, browser, ejection, closing a program) is confirmed by
-			// the agent with a status of its own; only the Windows prohibition is admitted by a tested protocol.
-			own := core.AgentReceipt(&p.Config)
-			if block && own == "" {
+			if core.NativeUSBPolicy(&p.Config) {
 				test := latestTests[tested{e.ID, core.EnforcementMechanism(&p.Config)}]
-				proven := test != nil && test.OS == e.OS && test.AgentVersion == e.AgentVersion && capabilities["usb.policy"]
-				if test != nil {
-					expires, err := timestamp("test expiry", test.ExpiresAt)
-					if err != nil {
-						return nil, err
-					}
-					proven = proven && expires.After(clock)
+				reason, title := "", ""
+				switch {
+				case !reachable:
+					reason, title = "agent_unavailable", "Состояние запрета USB не подтверждено: "
+				case !capabilities["usb.policy"]:
+					reason, title = "usb_capability_unreported", "Агент не сообщил о локально включённом запрете USB: "
+				case test == nil || test.OS != e.OS || test.AgentVersion != e.AgentVersion:
+					reason, title = "protocol_missing", "Требуется повторное испытание USB: "
 				}
-				if !proven {
-					found.add(finding{key: "enforcement:" + e.ID + ":" + p.ID, kind: "enforcement_review", title: "Требуется повторное испытание USB: " + e.Hostname, severity: "critical", endpointID: &e.ID,
-						details: core.M{"policy_id": p.ID, "version": p.Version, "effect": "Тревога не отменяет и не подтверждает действующий системный запрет"}})
+				if reason != "" {
+					found.add(finding{key: "enforcement:" + e.ID + ":" + p.ID, kind: "enforcement_review", title: title + e.Hostname, severity: "critical", endpointID: &e.ID,
+						details: core.M{"policy_id": p.ID, "version": p.Version, "reason": reason, "effect": "Тревога не отменяет и не подтверждает действующий системный запрет"}})
 				}
 			}
 			expected, err := inForceSince(p)
@@ -231,22 +221,16 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 			}
 			due := !clock.Before(expected.Add(grace))
 			channel := p.Config.Channel
-			if age <= offline && due {
+			if reachable && due {
 				reported, present := state[p.ID]
 				if !present {
 					reported = core.M{}
 				}
-				receipt, object := reported.(core.M)
-				status := "audit"
-				switch {
-				case own != "":
-					status = own
-				case block:
-					status = "configured_pending_test"
-				}
-				if !object || !sameVersion(receipt["version"], p.Version) || receipt["status"] != status {
+				receipt, _ := reported.(core.M)
+				delivery := core.PolicyDeliveryState(p, receipt, e, reachable)
+				if delivery != core.ExpectedPolicyReceipt(&p.Config) {
 					found.add(finding{key: "policy:" + e.ID + ":" + p.ID, kind: "policy_delivery", title: "Нет подтверждения актуальной политики: " + e.Hostname, severity: "high", endpointID: &e.ID,
-						details: core.M{"policy_id": p.ID, "expected_version": p.Version, "reported": reported}})
+						details: core.M{"policy_id": p.ID, "expected_version": p.Version, "reported": reported, "delivery_state": delivery}})
 				}
 				if watcher := observer(channel); watcher != "" && !capabilities[watcher] {
 					found.add(finding{key: "observer:" + e.ID + ":" + channel, kind: "observation_missing", title: "Агент не подтвердил наблюдение " + channel + ": " + e.Hostname, severity: "high", endpointID: &e.ID,

@@ -68,8 +68,12 @@ pub struct WatchOrder {
     #[serde(default)]
     pub username: String,
     pub interval_seconds: i32,
+    #[serde(default, with = "stamp::optional")]
+    pub starts_at: Option<OffsetDateTime>,
     #[serde(with = "stamp::text")]
     pub expires_at: OffsetDateTime,
+    #[serde(default)]
+    pub hourly_snapshots: bool,
     pub show_indicator: bool,
     #[serde(default)]
     pub exclusions: WatchExclusions,
@@ -109,7 +113,9 @@ pub fn parse_orders(list: &Value) -> Vec<WatchOrder> {
                 order_id,
                 username: account_name(json::text(item, "username")),
                 interval_seconds: interval(item, 1, LONGEST_INTERVAL_SECONDS, DEFAULT_INTERVAL_SECONDS),
+                starts_at: stamp::parse(json::text(item, "starts_at")),
                 expires_at,
+                hourly_snapshots: item.get("hourly_snapshots") == Some(&Value::Bool(true)),
                 show_indicator: indicator(item),
                 exclusions: WatchExclusions::read(item.get("exclusions")),
             })
@@ -125,7 +131,10 @@ pub fn matching<'a>(orders: &'a [WatchOrder], session_user: &str, now: OffsetDat
     if user.is_empty() {
         return Vec::new();
     }
-    orders.iter().filter(|order| order.expires_at > now && (order.username.is_empty() || order.username == user)).collect()
+    orders
+        .iter()
+        .filter(|order| order.starts_at.is_none_or(|start| start <= now) && order.expires_at > now && (order.username.is_empty() || order.username == user))
+        .collect()
 }
 
 /// The name of a program as exclusions compare it: «KeePass.exe», «keepass» and a full path name the same program.

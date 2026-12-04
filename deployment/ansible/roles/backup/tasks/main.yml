@@ -1,5 +1,5 @@
 ---
-# Daily encrypted database backup. The backup key is made once and kept with the other keys, apart from the
+# Daily encrypted database and recordings backups. The backup key is made once and kept apart from the
 # archives: without it the archives cannot be read, with it anybody can.
 - name: Backup key (made once; contents never shown)
   ansible.builtin.command:
@@ -68,33 +68,61 @@
 - name: What PostgreSQL archives now
   ansible.builtin.command:
     cmd: runuser -u postgres -- psql -X -q -tA -v ON_ERROR_STOP=1 -d postgres
-    stdin: "SELECT current_setting('archive_mode') || '|' || current_setting('archive_command') || '|' || (SELECT setting FROM pg_settings WHERE name = 'archive_timeout');"
+    stdin: >-
+      SELECT json_build_object('mode', current_setting('archive_mode'), 'command', current_setting('archive_command'),
+      'timeout', (SELECT setting FROM pg_settings WHERE name = 'archive_timeout'));
   register: dlp_wal_current
   changed_when: false
-  when: dlp_wal_archive | bool
+
+- name: Read the archive configuration
+  ansible.builtin.set_fact:
+    dlp_wal_config: "{{ dlp_wal_current.stdout | trim | from_json }}"
 
 - name: PostgreSQL archives every finished segment of its log
   ansible.builtin.command:
-    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    argv: >-
+      {{ ['runuser', '-u', 'postgres', '--', 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', 'postgres',
+          '-v', 'dlp_archive_command=' ~ dlp_wal_command, '-v', 'dlp_archive_timeout=' ~ dlp_wal_archive_timeout] }}
     stdin: |
       ALTER SYSTEM SET archive_mode = 'on';
-      ALTER SYSTEM SET archive_command = '{{ dlp_wal_command }}';
-      ALTER SYSTEM SET archive_timeout = '{{ dlp_wal_archive_timeout }}';
+      ALTER SYSTEM SET archive_command = :'dlp_archive_command';
+      ALTER SYSTEM SET archive_timeout = :'dlp_archive_timeout';
   vars:
-    dlp_wal_command: "DLP_WAL_DIR={{ dlp_wal_dir }} DLP_WAL_KEY_FILE={{ dlp_wal_key_dir }}/wal.key DLP_REPORT_TOOL={{ dlp_bin_dir }}/dlp-backup-report {{ dlp_libexec_dir }}/wal-archive.sh %p %f"
+    dlp_wal_command: >-
+      DLP_WAL_DIR={{ dlp_wal_dir | quote }} DLP_WAL_KEY_FILE={{ (dlp_wal_key_dir ~ '/wal.key') | quote }}
+      DLP_REPORT_TOOL={{ (dlp_bin_dir ~ '/dlp-backup-report') | quote }} {{ (dlp_libexec_dir ~ '/wal-archive.sh') | quote }} %p %f
   register: dlp_wal_set
-  when: (dlp_wal_archive | bool) and dlp_wal_current.stdout | trim != ('on|' ~ dlp_wal_command ~ '|' ~ (dlp_wal_archive_timeout | string))
+  when: >-
+    (dlp_wal_archive | bool) and (dlp_wal_config.mode != 'on' or dlp_wal_config.command != dlp_wal_command
+    or dlp_wal_config.timeout != (dlp_wal_archive_timeout | string))
 
-- name: Archiving of the log starts with a restart of PostgreSQL
+- name: Turn off previously managed DLP WAL archiving when disabled
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: |
+      ALTER SYSTEM SET archive_mode = 'off';
+      ALTER SYSTEM RESET archive_command;
+      ALTER SYSTEM RESET archive_timeout;
+  register: dlp_wal_disabled
+  when:
+    - not (dlp_wal_archive | bool)
+    - dlp_wal_config.command.startswith('DLP_WAL_DIR=')
+    - (dlp_libexec_dir ~ '/wal-archive.sh') in dlp_wal_config.command
+
+- name: A changed archive mode requires restarting PostgreSQL
   ansible.builtin.systemd:
     name: "{{ dlp_postgresql_service }}"
     state: restarted
-  when: dlp_wal_set is changed and not dlp_wal_current.stdout.startswith('on|')
+  when: >-
+    (dlp_wal_set is changed and dlp_wal_config.mode != 'on') or
+    (dlp_wal_disabled is changed and dlp_wal_config.mode != 'off')
 
 - name: A changed archive command is read without a restart
   ansible.builtin.command:
     cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "SELECT pg_reload_conf()"
-  when: dlp_wal_set is changed and dlp_wal_current.stdout.startswith('on|')
+  when: >-
+    (dlp_wal_set is changed and dlp_wal_config.mode == 'on') or
+    (dlp_wal_disabled is changed and dlp_wal_config.mode == 'off')
 
 - name: Backup service and its timer
   ansible.builtin.template:
@@ -123,7 +151,6 @@
     mode: "0644"
   loop: [university-dlp-restore-check.service, university-dlp-restore-check.timer]
   register: dlp_restore_units
-  when: dlp_wal_archive | bool
 
 - name: The restore check is scheduled every quarter
   ansible.builtin.systemd:
@@ -131,20 +158,19 @@
     enabled: true
     state: "{{ 'restarted' if dlp_restore_units is changed else 'started' }}"
     daemon_reload: "{{ dlp_restore_units is changed }}"
-  when: dlp_wal_archive | bool
 
-- name: Is there a base backup already
+- name: Is there a backup already
   ansible.builtin.find:
     paths: "{{ dlp_backup_dir }}"
-    patterns: "base-*.tar.sealed"
-  register: dlp_base_backups
-  when: (dlp_wal_archive | bool) and (dlp_restore_check_at_install | bool)
+    patterns: "{{ 'base-*.tar.sealed' if dlp_wal_archive | bool else 'dlp-*.dump.sealed' }}"
+  register: dlp_existing_backups
+  when: dlp_restore_check_at_install | bool
 
 - name: The first backup now, so that the installation is proved restorable before it is used
   ansible.builtin.systemd:
     name: university-dlp-backup.service
     state: started
-  when: (dlp_wal_archive | bool) and (dlp_restore_check_at_install | bool) and dlp_base_backups.matched == 0
+  when: (dlp_restore_check_at_install | bool) and dlp_existing_backups.matched == 0
   register: dlp_first_backup
 
 - name: The restore is checked once at the installation

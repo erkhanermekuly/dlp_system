@@ -65,6 +65,10 @@ func onScreen(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "screen", "any", classifier })
 }
 
+func onClipboard(key, name, classifier, why string) PolicyTemplate {
+	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "clipboard", "any", classifier })
+}
+
 // browser makes a ready-made policy that refuses files with a classifier on their way to a site.
 func browser(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
@@ -282,6 +286,16 @@ func PolicyTemplates() []PolicyTemplate {
 			"Снимок экрана с паролем, ключом API или приватным ключом убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.6 и новее."),
 		onScreen("screen_medical_block", "Медицинские сведения на снимках экрана: запрет", "medical_data",
 			"Снимок экрана, на котором видны медицинские сведения — справка, диагноз, лист нетрудоспособности, полис медицинского страхования, — убирается из буфера обмена и из папки «Снимки экрана». Агент 0.9.9 и новее."),
+		onClipboard("clipboard_iin_block", "ИИН в буфере обмена: блокировка", "kz_iin",
+			"Агент удаляет из буфера обмена текст с ИИН РК из любого приложения. Требуется агент Windows 0.9.12 или новее."),
+		onClipboard("clipboard_id_document_block", "Удостоверения личности и паспорта в буфере обмена: блокировка", "kz_id_document",
+			"Текст с номером удостоверения личности или паспорта РК удаляется из буфера обмена. Требуется агент Windows 0.9.12 или новее."),
+		onClipboard("clipboard_phone_block", "Телефоны РК в буфере обмена: блокировка", "kz_phone",
+			"Текст с номером телефона РК удаляется из буфера обмена. Требуется агент Windows 0.9.12 или новее."),
+		onClipboard("clipboard_iban_block", "Банковские счета в буфере обмена: блокировка", "iban_kz",
+			"Текст с банковским счётом KZ IBAN удаляется из буфера обмена. Требуется агент Windows 0.9.12 или новее."),
+		onClipboard("clipboard_card_block", "Номера платёжных карт в буфере обмена: блокировка", "payment_card",
+			"Текст с номером платёжной карты удаляется из буфера обмена. Требуется агент Windows 0.9.12 или новее."),
 		shooters,
 		closed,
 		aiLaunches,
@@ -489,7 +503,11 @@ func ApplyPolicyTemplates(t *Tx, actor string, keys []string) ([]string, error) 
 		}
 		covered := ""
 		for i := range active {
-			if config.SameRule(&active[i].Config) {
+			candidate := &active[i].Config
+			if config.BlocksClipboard() && !candidate.BlocksClipboard() {
+				continue
+			}
+			if config.SameRule(candidate) {
 				covered = active[i].ID
 			}
 		}

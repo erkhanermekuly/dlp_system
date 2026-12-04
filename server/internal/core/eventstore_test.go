@@ -268,6 +268,35 @@ func TestAccountFilterMeansOneAccount(t *testing.T) {
 	}
 }
 
+func TestPeopleCountsOnlyCompleteHistoricalBulkBlocks(t *testing.T) {
+	db := scratchDB(t)
+	if err := db.InTx(func(tx *Tx) error {
+		addComputer(t, tx, "pc-bulk", "LAB-BULK", "Lab")
+		now := Now()
+		for _, report := range []struct {
+			channel string
+			taken   int
+		}{{"usb", 20}, {"usb", 19}, {"web", 0}} {
+			event := Event{ID: UID(), EndpointID: "pc-bulk", EventType: BulkExportEvent, OccurredAt: now, ReceivedAt: now,
+				Username: "student", Severity: "high", Outcome: "blocked", Matches: ToJSON([]M{}),
+				Details: ToJSON(M{"channel": report.channel, "files": 20, "taken_back": report.taken})}
+			if err := Events().Add(tx, &event); err != nil {
+				return err
+			}
+		}
+		people, err := Events().People(tx, EventQuery{Types: []string{BulkExportEvent}})
+		if err != nil {
+			return err
+		}
+		if len(people) != 1 || people[0].Events != 3 || people[0].Blocked != 1 {
+			t.Fatalf("activity counted a partial or browser bulk report as blocked: %+v", people)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestEventAccountsOfEarlierEvents: the events stored before the accounts were kept (migration 0024) are found by
 // their account as well; the migration reads their user names.
 func TestEventAccountsOfEarlierEvents(t *testing.T) {
@@ -276,8 +305,25 @@ func TestEventAccountsOfEarlierEvents(t *testing.T) {
 		addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
 		// The database as release 0.9 left it: events, no accounts of their names.
 		// The migrations after 0024 go too: the migrator applies what is above the newest version it has.
-		for _, table := range []string{"event_accounts", "mail_gateways", "mail_held", "mail_checks", "incident_documents", "issued_documents", "quarantine_items", "web_approvals", "incident_journal"} {
+		for _, table := range []string{"event_accounts", "mail_gateways", "mail_held", "mail_checks", "incident_documents", "issued_documents", "quarantine_items", "web_approvals", "incident_journal", "watch_capture_reports"} {
 			if _, err := tx.Exec("DROP TABLE " + table); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec("DROP INDEX ix_recording_frames_order_sequence"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("CREATE INDEX ix_recording_frames_order_time ON recording_frames (order_id, captured_at)"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("ALTER TABLE watch_orders DROP COLUMN hourly_snapshots"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DROP INDEX ix_endpoints_revoked_agent_contact"); err != nil {
+			return err
+		}
+		for _, column := range []string{"last_agent_contact_at", "last_agent_rejected_at", "revoked_agent_contact_key"} {
+			if _, err := tx.Exec("ALTER TABLE endpoints DROP COLUMN " + column); err != nil {
 				return err
 			}
 		}

@@ -164,6 +164,25 @@
   {
    "name": "an IBAN written in groups",
    "text": "KZ86 125K ZT50 0410 0100",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "a grouped IBAN with nonbreaking spaces and its compact duplicate",
+   "text": "KZ86 125K ZT50\t0410  0100; kz86125kzt5004100100",
+   "counts": {
+    "iban_kz": 1
+   }
+  },
+  {
+   "name": "an IBAN in groups with a wrong check number",
+   "text": "KZ00 125K ZT50 0410 0100",
+   "counts": {}
+  },
+  {
+   "name": "an IBAN split between lines",
+   "text": "KZ86 125K\nZT50 0410 0100",
    "counts": {}
   },
   {

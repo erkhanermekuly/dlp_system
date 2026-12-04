@@ -237,6 +237,9 @@ impl SessionState {
         Some(RecordingUnit {
             unit: RecordingRef::of_session(&stored.id),
             interval_seconds: policy.interval_seconds,
+            starts_at: None,
+            expires_at: None,
+            hourly_snapshots: false,
             show_indicator: policy.show_indicator,
             exclusions: policy.exclusions,
         })

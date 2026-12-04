@@ -46,11 +46,19 @@ impl ContentAnalysis for Detectors {
         if text.starts_with("ENCRYPTED") {
             return Ok(Inspection::unread("encrypted"));
         }
+        if text == "FIXTURE PARSER TIMEOUT" {
+            return Ok(Inspection::unread("timeout"));
+        }
+        let mut answer = json!({"status": "inspected", "format": "text", "ocr": false, "text": text});
+        if text.starts_with("FIXTURE INCOMPLETE TEXT") {
+            answer["partial"] = true.into();
+            answer["limit"] = "time_limit".into();
+        }
         Ok(Inspection {
             status: "inspected".into(),
             format: "text".into(),
             counts: self.counts(&text),
-            answer: json!({"status": "inspected", "format": "text", "ocr": false, "text": text}),
+            answer,
             text,
             ..Inspection::default()
         })
@@ -478,6 +486,66 @@ fn a_file_the_content_module_could_not_be_run_for_is_reported_as_not_read() {
 }
 
 #[test]
+fn transient_failures_keep_uploads_for_retry_only_when_an_in_scope_rule_needs_content() {
+    let mut block = iin_rule();
+    block["site_domains"] = json!(["external.example", "internal.example"]);
+    block["exceptions"] = json!(["trusted-", "@internal.example"]);
+    let mut approval = iin_rule();
+    approval["id"] = "approval".into();
+    approval["mode"] = "approval".into();
+    approval["site_domains"] = json!(["approval.example"]);
+    let mut audit = iin_rule();
+    audit["id"] = "audit".into();
+    audit["mode"] = "audit".into();
+    audit["site_domains"] = json!(["audit.example"]);
+    let policies = vec![block, approval, audit];
+
+    let stand = Stand::new(policies.clone());
+    for target in ["sub.external.example", "approval.example"] {
+        let response = stand.upload("regular.txt", target, b"FIXTURE PARSER TIMEOUT", &[]);
+        assert_eq!(response["allowed"], false, "{response}");
+        assert_eq!(response["status"], "unavailable", "{response}");
+        assert!(response.get("approval").is_none() && response.get("notice").is_none());
+    }
+    for (name, target) in [("trusted-file.txt", "external.example"), ("regular.txt", "internal.example"),
+                           ("regular.txt", "other.example"), ("regular.txt", "audit.example")] {
+        let response = stand.upload(name, target, b"FIXTURE PARSER TIMEOUT", &[]);
+        assert_eq!(response["allowed"], true, "{response}");
+        assert_eq!(response["status"], "not_inspected", "{response}");
+    }
+    let events = stand.events();
+    assert_eq!(events.len(), 6);
+    for (_, details, _) in &events[..2] {
+        assert_eq!(details["enforcement_status"], "failed");
+        assert_eq!(details["reason"], "timeout");
+        assert_eq!(details["blocked_by"], json!([]));
+    }
+    let stand = Stand::with(policies, Arc::new(NoModule), |_| {});
+    let response = stand.upload("regular.txt", "external.example", b"any fixture", &[]);
+    assert_eq!(response["status"], "unavailable");
+    assert_eq!(stand.events()[0].1["reason"], "parser_failed");
+    assert_eq!(stand.kept(), 0);
+}
+
+#[test]
+fn a_partial_inspection_preserves_proven_blocks_and_never_clears_a_time_limit() {
+    let stand = Stand::new(vec![iin_rule()]);
+    let held = stand.upload("regular.txt", "external.example", b"FIXTURE INCOMPLETE TEXT", &[]);
+    assert_eq!(held["allowed"], false);
+    assert_eq!(held["status"], "unavailable");
+    assert_eq!(stand.events()[0].1["reason"], "time_limit");
+    assert_eq!(stand.events()[0].1["partial"], true);
+    let refused = stand.upload("regular.txt", "external.example", format!("FIXTURE INCOMPLETE TEXT ИИН {IIN}").as_bytes(), &[]);
+    assert_eq!(refused["status"], "blocked");
+    assert_eq!(stand.events()[1].1["enforcement_status"], "blocked");
+    for contents in [&b"ENCRYPTED file"[..], &[0xff, 0xff][..]] {
+        let response = stand.upload("regular.txt", "external.example", contents, &[]);
+        assert_eq!(response["status"], "not_inspected");
+        assert_eq!(response["allowed"], true);
+    }
+}
+
+#[test]
 fn a_rule_on_words_matched_in_the_content_is_told_to_the_server_which_cannot_see_it() {
     let words = json!({"id": "w8", "name": "Гриф", "version": 3, "channel": "web", "mode": "audit", "condition": "keyword", "value": "секретно"});
     let stand = Stand::new(vec![words]);
@@ -899,7 +967,7 @@ fn many_files_sent_from_the_browser_within_minutes_are_a_mass_export_that_closes
     let third = send("3.docx");
     assert!(!third.allowed);
     assert_eq!(third.policies, ["Массовая выгрузка"]);
-    assert!(third.message.starts_with("Массовая выгрузка остановлена"), "{}", third.message);
+    assert!(third.message.contains("Отправка текущего файла отклонена"), "{}", third.message);
     let fourth = send("4.docx");
     assert!(!fourth.allowed);
     assert!(fourth.message.starts_with("Файл «4.docx» не отправлен: массовая выгрузка"), "{}", fourth.message);
@@ -907,6 +975,7 @@ fn many_files_sent_from_the_browser_within_minutes_are_a_mass_export_that_closes
     let exports: Vec<&Value> = events.iter().filter(|(kind, _)| kind == "bulk.export").map(|(_, details)| details).collect();
     assert_eq!(exports.len(), 1);
     assert_eq!((exports[0]["channel"].as_str(), exports[0]["files"].as_u64(), exports[0]["domain"].as_str()), (Some("web"), Some(3), Some("drive.google.com")));
+    assert_eq!(exports[0]["enforcement_status"], "audit");
     let refused: Vec<&Value> = events.iter().filter(|(kind, details)| kind == "web.upload" && details["bulk_export"] == true).map(|(_, details)| details).collect();
     assert_eq!(refused.len(), 2);
     assert!(refused.iter().all(|details| details["enforcement_status"] == "blocked" && details["enforcement_mechanism"] == "browser.extension"));

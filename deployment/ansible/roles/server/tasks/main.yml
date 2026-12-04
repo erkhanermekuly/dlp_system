@@ -169,9 +169,16 @@
   loop: [university-dlp-maintenance.service, university-dlp-maintenance.timer]
   register: dlp_maintenance_units
 
-- name: Nightly retention maintenance (dlp_maintenance_timer_enabled)
+- name: Reload systemd after installing the retention units
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: dlp_maintenance_units is changed
+
+- name: Schedule nightly retention for a fresh database or by explicit configuration
   ansible.builtin.systemd:
     name: university-dlp-maintenance.timer
-    enabled: "{{ dlp_maintenance_timer_enabled | bool }}"
-    state: "{{ ('restarted' if dlp_maintenance_units is changed else 'started') if dlp_maintenance_timer_enabled | bool else 'stopped' }}"
-    daemon_reload: "{{ dlp_maintenance_units is changed }}"
+    enabled: "{{ dlp_maintenance_enabled | bool }}"
+    state: "{{ ('restarted' if dlp_maintenance_units is changed else 'started') if dlp_maintenance_enabled | bool else 'stopped' }}"
+  vars:
+    dlp_maintenance_enabled: "{{ true if dlp_maintenance_timer_enabled is none else dlp_maintenance_timer_enabled }}"
+  when: dlp_maintenance_timer_enabled is not none or dlp_database.stdout | trim == '0'

@@ -85,6 +85,24 @@ def test_a_file_with_personal_data_is_taken_off_the_flash_drive_and_a_clean_one_
     console.retire(policy)
 
 
+def test_unavailable_recording_storage_does_not_stop_endpoint_protection(agent_factory, console):
+    agent = agent_factory()
+    broken = agent.data / "watch"
+    broken.write_bytes(b"a file in place of the recording directory")
+    agent.enroll()
+    policy = console.policy(name="Protection during recording failure " + os.urandom(2).hex(),
+                            mode="block", location="removable", severity="high")
+    delivered(agent, policy)
+    secret = agent.stick / "test-recording-spool.txt"
+    secret.write_text(f"ИИН {IIN}", encoding="utf-8")
+    agent.wait_event("agent.capability_error", lambda e: e["details"].get("reason") == "recording_spool_unavailable")
+    agent.wait_event("file.inspected", lambda e: e["details"].get("enforcement_status") == "quarantined")
+    assert agent.alive() and not secret.exists(), agent.output()
+    broken.unlink()
+    wait_for(lambda: (broken / "spool").is_dir(), what="the agent to recover its recording storage")
+    console.retire(policy)
+
+
 def test_the_officer_gives_a_quarantined_file_back_and_the_rule_does_not_take_it_again(agent, console):
     policy = console.policy(name="ИИН на носителях " + os.urandom(2).hex(), mode="block", location="removable", severity="high")
     assert delivered(agent, policy)["status"] == "quarantine"

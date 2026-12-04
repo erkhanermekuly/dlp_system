@@ -3,7 +3,7 @@ import { api, formValues, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { watchBasisLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Button, ErrorBar, Field, FormGrid, Input, KeyValues, Modal, Note, Select, Stack, Textarea } from '../components/ui';
+import { Button, Checkbox, ErrorBar, Field, FormGrid, Input, KeyValues, Modal, Note, Select, Stack, Textarea } from '../components/ui';
 import { locale, tr } from '../services/i18n';
 
 /** What the dialog already knows when it is opened from a device card or an incident card. */
@@ -21,7 +21,10 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
   const incidents = useLoader<Row[]>(() => (can('read') ? api('/incidents') : Promise.resolve([])), []);
   const [basis, setBasis] = useState(preset.incidentId ? 'open_incident' : 'internal_review');
   const [busy, setBusy] = useState(false);
-  const [video, setVideo] = useState(false);
+  const [video, setVideo] = useState(extend?.interval_seconds === 1);
+  const [days, setDays] = useState<string>();
+  const [hourlySnapshots, setHourlySnapshots] = useState(Boolean(extend?.hourly_snapshots));
+  const interval = extend && extend.interval_seconds > 1 ? extend.interval_seconds : rules.data?.interval_seconds ?? 15;
   const openIncidents = (incidents.data ?? []).filter((incident) => !['closed', 'false_positive'].includes(incident.status) || incident.id === preset.incidentId);
 
   return (
@@ -30,7 +33,13 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
       onClose={onClose}
       onSubmit={async (target) => {
         const values = formValues(target);
-        const body: Row = { basis, reason: values.reason, days: Number(values.days), interval_seconds: video ? 1 : Number(values.interval_seconds) };
+        const body: Row = {
+          basis,
+          reason: values.reason,
+          days: Number(values.days),
+          interval_seconds: video ? 1 : Number(values.interval_seconds),
+          hourly_snapshots: hourlySnapshots,
+        };
         if (basis === 'open_incident') body.incident_id = values.incident_id;
         if (extend) body.extends_id = extend.id;
         else Object.assign(body, { username: values.username.trim(), endpoint_id: values.endpoint_id });
@@ -103,21 +112,22 @@ export function PlaceWatchDialog({ preset = {}, extend, onClose, onSaved }: { pr
               </Select>
             </Field>
           )}
-          <Field label={tr("Срок, дней")} required hint={tr("Не более 30. Продление — новая постановка.")}>
-            <Input name="days" type="number" min={1} max={30} defaultValue={14} required />
-          </Field>
-          <Field label={tr("Запись экрана")} hint={video ? tr("Кадр каждую секунду; кадры без изменений не сохраняются. Объём записи больше.") : undefined}>
+          <Field label={tr("Запись экрана")} hint={video ? tr("Агент проверяет экран каждую секунду и сохраняет изменения.") : undefined}>
             <Select value={video ? 'video' : 'snapshots'} onChange={(_, data) => setVideo(data.value === 'video')}>
               <option value="snapshots">{tr("Снимки через интервал")}</option>
               <option value="video">{tr("Непрерывная видеозапись")}</option>
             </Select>
           </Field>
+          <Field label={tr("Срок, дней")} required hint={video ? tr("1 день — 24 часа действия постановки. Можно указать до 30 дней.") : tr("Не более 30. Продление — новая постановка.")}>
+            <Input name="days" type="number" min={1} max={30} value={days ?? String(extend?.days ?? (video ? 1 : 14))} onChange={(_, data) => setDays(data.value)} required />
+          </Field>
           {!video && (
             <Field label={tr("Интервал снимков, секунд")} required hint={tr("От 5 до 300.")}>
-              <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={rules.data?.interval_seconds ?? 15} key={rules.data?.interval_seconds ?? 0} required />
+              <Input name="interval_seconds" type="number" min={5} max={300} defaultValue={interval} key={interval} required />
             </Field>
           )}
         </FormGrid>
+        <Checkbox label={tr("Сохранять отдельный снимок каждый час")} checked={hourlySnapshots} onChange={(_, data) => setHourlySnapshots(data.checked)} />
         <Field label={tr("Обоснование")} required hint={tr("Что произошло и что предстоит проверить. Текст сохраняется в реестре и в журнале аудита.")}>
           <Textarea name="reason" required minLength={10} maxLength={2000} rows={4} />
         </Field>

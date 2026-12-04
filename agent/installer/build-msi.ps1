@@ -98,10 +98,12 @@ New-Picture $side 493 312 {
 try {
     $env:DOTNET_ROOT = Join-Path $root 'data\dotnet'
     $flag = { param($on) if ($on) { 'true' } else { '' } }
+    # An omitted USB setting preserves an existing local choice. An explicitly disabled build overrides it.
+    $usbOptIn = if ($UsbEnforcement) { 'true' } elseif ($PSBoundParameters.ContainsKey('UsbEnforcement')) { 'false' } else { '' }
     $defines = [ordered]@{
         Version = $version; Dist = $stage
         ServerUrl = $ServerUrl; EnrollmentToken = $EnrollmentToken; ServerCaFile = ''
-        WatchDirectories = $WatchDirectories; UserNotices = (& $flag $UserNotices); UsbEnforcement = (& $flag $UsbEnforcement)
+        WatchDirectories = $WatchDirectories; UserNotices = (& $flag $UserNotices); UsbEnforcement = $usbOptIn
         AutoUpdate = (& $flag $AutoUpdate); UpdatePublicKeyFile = ''; UpdateSignerThumbprint = $UpdateSignerThumbprint
         EmbedServerCa = $embedCa; EmbedUpdateKey = $embedKey
         SetupLibrary = $SetupLibrary; BannerPicture = $banner; DialogPicture = $side

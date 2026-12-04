@@ -10,9 +10,7 @@ import (
 	"universitydlp/internal/cryptomod"
 )
 
-// Roles is the built-in access model: permissions per role. By decision of the project owner (12 November 2026)
-// there is one role: the administrator, who is the information security officer, holds every permission; duties
-// are not separated. The tables of roles stay, so a finer model can come back without a change of schema.
+// Roles is the built-in model for new assignments. Existing role assignments and their grants are kept on upgrade.
 var Roles = map[string][]string{
 	AdminRole: {"read", "devices", "users", "audit", "export", "reports", "policies", "publish", "investigate", "evidence", "settings",
 		"integrations", "updates", "watch", "watch_approve", "recordings", "watch_audit"},
@@ -49,8 +47,9 @@ var PermissionNames = map[string]string{
 	"watch_audit":   "Особый контроль: чтение реестра и журнала просмотров",
 }
 
-// Privileged roles must protect the account with MFA when the installation requires it.
-var Privileged = map[string]bool{AdminRole: true}
+// Privileged roles must protect the account with MFA when the installation requires it. This includes accounts
+// carrying a legacy role that can access console data or perform administration.
+var Privileged = map[string]bool{AdminRole: true, "system_admin": true, "dlp_admin": true, "analyst": true, "auditor": true, "manager": true}
 
 // ServiceActors are names the platform itself writes to the audit log; people cannot register them as logins.
 var ServiceActors = []string{"system", "monitor", "agent", "backup-service", "maintenance", "demo-fixture", "database"}
@@ -71,7 +70,8 @@ func IsRole(name string) bool {
 	return ok
 }
 
-// SyncRBAC keeps the role and permission catalogue equal to the built-in model and gives every user a row for the primary role.
+// SyncRBAC synchronizes built-in roles and links each user to their stored primary role. Legacy roles keep their
+// existing grants so that upgrading does not change their holders' access.
 func SyncRBAC(t *Tx) error {
 	known, err := Column[string](t, "SELECT id FROM permissions")
 	if err != nil {
@@ -121,30 +121,6 @@ func SyncRBAC(t *Tx) error {
 			if _, err := t.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", role, permission); err != nil {
 				return err
 			}
-		}
-	}
-	// Roles that are no longer in the model: their holders become administrators, the roles go.
-	list, args := In(RoleOrder)
-	moved, err := Column[string](t, "SELECT username FROM users WHERE role NOT IN ("+list+")", args...)
-	if err != nil {
-		return err
-	}
-	if len(moved) > 0 {
-		if _, err := t.Exec("UPDATE users SET role=? WHERE role NOT IN ("+list+")", append([]any{AdminRole}, args...)...); err != nil {
-			return err
-		}
-	}
-	for _, table := range []string{"user_roles", "role_permissions"} {
-		if _, err := t.Exec("DELETE FROM "+table+" WHERE role_id NOT IN ("+list+")", args...); err != nil {
-			return err
-		}
-	}
-	if _, err := t.Exec("DELETE FROM roles WHERE id NOT IN ("+list+")", args...); err != nil {
-		return err
-	}
-	if len(moved) > 0 {
-		if err := SignedAudit(t, "system", "rbac.single_role", "", M{"role": AdminRole, "users": moved}); err != nil {
-			return err
 		}
 	}
 	_, err = t.Exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, u.role FROM users u
@@ -305,17 +281,31 @@ func CurrentAgent(c *Ctx) (*Endpoint, error) {
 	if !strings.HasPrefix(header, "Bearer ") {
 		return nil, Fail(http.StatusUnauthorized, "Требуется токен агента")
 	}
-	endpoint, err := FindEndpoint(c.Tx, "token_hash=? AND enabled=? AND registered=?", Digest(header[7:]), true, true)
+	tokenHash := Digest(header[7:])
+	endpoint, err := FindEndpoint(c.Tx, "token_hash=?", tokenHash)
 	if err != nil {
 		return nil, err
 	}
-	if endpoint == nil {
-		return nil, Fail(http.StatusUnauthorized, "Регистрация агента отозвана")
+	contact := agentContactRequest(c.R.URL.Path)
+	if endpoint != nil && endpoint.Registered {
+		if err := checkAgentCertificate(c, endpoint); err != nil {
+			return nil, err
+		}
+		if endpoint.Enabled {
+			return endpoint, nil
+		}
+		if contact {
+			rememberRejectedAgentContact(c, endpoint)
+		}
+		return nil, &Error{Status: http.StatusUnauthorized, Detail: "Агент отключён администратором", Extra: M{"agent": "disabled"}}
 	}
-	if err := checkAgentCertificate(c, endpoint); err != nil {
-		return nil, err
+	if contact {
+		revoked, err := revokedAgentContact(c, tokenHash)
+		if err == nil && revoked != nil {
+			rememberRejectedAgentContact(c, revoked)
+		}
 	}
-	return endpoint, nil
+	return nil, &Error{Status: http.StatusUnauthorized, Detail: "Регистрация агента отозвана", Extra: M{"agent": "unknown"}}
 }
 
 // DepartmentScope is the department a user is limited to: roles without the general "read" permission

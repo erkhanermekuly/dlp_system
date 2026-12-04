@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { api, fileUrl, query, type Row } from '../services/api';
-import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { api, query, type Row } from '../services/api';
+import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import { auditActionLabel, formatDateTime } from '../services/labels';
 import { Icon } from '../components/icons';
 import { Button, Cell, DataTable, EmptyState, ErrorBar, Filters, Json, KeyValues, Mono, Page, Panel, Search, SectionTitle, SideSheet, Stack, Tab, TabList, ToneBadge, type Column, RefreshButton } from '../components/ui';
@@ -32,6 +32,7 @@ export function AuditPage() {
   const [tab, setTab] = useState(['integrity', 'privileged', 'database', 'emergency'].includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'records');
   const q = useDebounced(search);
   const list = useLoader<Row[]>(() => api('/audit-log' + query({ q })), [q], 60);
+  const report = useReportDownload();
   return (
     <Page
       title={tr("Журнал аудита")}
@@ -52,6 +53,7 @@ export function AuditPage() {
       {tab === 'database' && <DatabaseAccess />}
       {tab === 'emergency' && <EmergencyRecipients />}
       {tab === 'records' && <ErrorBar message={list.error} onRetry={list.reload} />}
+      {tab === 'records' && <ErrorBar message={report.error} />}
       {tab === 'records' && (
       <Panel
         flush
@@ -60,7 +62,7 @@ export function AuditPage() {
         actions={
           <Filters>
             <Search placeholder={tr("Пользователь или код действия")} value={search} onChange={setSearch} />
-            <Button as="a" href={fileUrl('/reports/audit.pdf' + query({ q }))} icon={<Icon name="download" />}>
+            <Button disabled={report.pending} onClick={() => report.download('/reports/audit.pdf' + query({ q: search.trim() }))} icon={<Icon name="download" />}>
               {tr("Журнал (PDF)")}
             </Button>
           </Filters>

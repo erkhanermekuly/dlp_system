@@ -135,3 +135,37 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
 
   expect(errors).toEqual([]);
 });
+
+test('USB protocol status becomes unknown when the list cannot be refreshed', async ({ page }) => {
+  await signIn(page);
+  await page.clock.install();
+  const protocols = [
+    { id: 'current', state: 'current_protocol' },
+    { id: 'expired', state: 'expired' },
+  ].map((protocol) => ({
+    ...protocol, endpoint_id: 'test-device', mechanism: 'windows.removable_storage.deny_write',
+    os: 'Windows', agent_version: '0.9.11', tester: 'Испытатель', notes: 'Синтетический протокол',
+    tested_at: '2026-11-01T00:00:00Z', expires_at: '2026-12-01T00:00:00Z',
+  }));
+  let unavailable = false;
+  await page.route('**/api/v1/enforcement-tests', async (route) => {
+    if (unavailable) await route.fulfill({ status: 503, json: { detail: 'Ошибка обновления протоколов' } });
+    else await route.fulfill({ json: protocols });
+  });
+
+  await page.goto('/#/endpoints?tab=tests');
+  const list = page.getByRole('table', { name: 'Протоколы испытаний' });
+  await expect(list.getByText('Условия протокола совпадают')).toBeVisible();
+  await expect(list.getByText('Срок протокола истёк')).toBeVisible();
+
+  unavailable = true;
+  await page.clock.fastForward(61_000);
+  const error = page.getByRole('alert').filter({ hasText: 'Ошибка обновления протоколов' });
+  await expect(error).toBeVisible();
+  await expect(list.getByText('Состояние неизвестно')).toHaveCount(protocols.length);
+
+  unavailable = false;
+  await error.getByRole('button', { name: 'Повторить' }).click();
+  await expect(error).toHaveCount(0);
+  await expect(list.getByText('Условия протокола совпадают')).toBeVisible();
+});

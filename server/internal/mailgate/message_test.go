@@ -98,22 +98,29 @@ func TestAPlainLetterAndABrokenOne(t *testing.T) {
 
 func TestTheMarkOfALetterLetGo(t *testing.T) {
 	t.Setenv("DLP_EVIDENCE_KEY", base64.URLEncoding.EncodeToString(make([]byte, 32)))
-	mark, err := releaseMark("held-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := []byte(ReleaseHeader + ": " + mark + "\r\nFrom: a@kaztbu.edu.kz\r\n\r\nтекст\r\n")
-	if id, ok := released(raw); !ok || id != "held-1" {
-		t.Errorf("own mark not known: %q %v", id, ok)
-	}
-	for _, forged := range []string{"held-1.0000", "held-2." + strings.SplitN(mark, ".", 2)[1], ""} {
-		if _, ok := released([]byte(ReleaseHeader + ": " + forged + "\r\n\r\nтекст")); ok {
-			t.Errorf("forged mark %q accepted", forged)
+	mark := func(gateway, sender, attempt, raw string, recipients ...string) string {
+		t.Helper()
+		value, err := releaseMark("held-1", gateway, sender, attempt, recipients, []byte(raw))
+		if err != nil {
+			t.Fatal(err)
 		}
+		return value
 	}
-	// A mark in the body is no mark.
-	if _, ok := released([]byte("From: a@kaztbu.edu.kz\r\n\r\n" + ReleaseHeader + ": " + mark + "\r\n")); ok {
-		t.Error("a mark in the text of the letter was taken")
+	raw := "Subject: a\n\nтекст"
+	proof := mark("g1", "a@x", "first", raw, "b@x", "c@x")
+	if proof != mark("g1", "a@x", "first", "Subject: a\r\n\r\nтекст\r\n", "c@x", "b@x", "b@x") {
+		t.Fatal("SMTP line normalization or recipient ordering changed the mark")
+	}
+	for _, other := range []string{
+		mark("g2", "a@x", "first", raw, "b@x", "c@x"),
+		mark("g1", "d@x", "first", raw, "b@x", "c@x"),
+		mark("g1", "a@x", "second", raw, "b@x", "c@x"),
+		mark("g1", "a@x", "first", raw, "b@x"),
+		mark("g1", "a@x", "first", raw+" edited", "b@x", "c@x"),
+	} {
+		if proof == other {
+			t.Fatal("changed delivery binding kept the same mark")
+		}
 	}
 }
 

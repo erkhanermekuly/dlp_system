@@ -11,9 +11,11 @@ package incidentdoc
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -23,7 +25,6 @@ import (
 
 	"universitydlp/internal/core"
 	"universitydlp/internal/cryptomod"
-	"universitydlp/internal/inspect"
 )
 
 func init() {
@@ -143,7 +144,7 @@ func register(app *core.App) {
 	app.Route("GET /api/v1/issued-documents", core.Permission("read"), issuedDocuments)
 	app.Route("GET /api/v1/incident-documents/{document_id}/file", core.Permission("investigate"), documentFile)
 	app.Route("POST /api/v1/incident-documents/{document_id}/send", core.Permission("investigate"), resend)
-	app.Route("POST /api/v1/incident-documents/verify", core.Permission("read"), verify)
+	app.Route("POST /api/v1/incident-documents/verify", core.Permission("read").Streaming(), verify)
 	app.Route("POST /api/v1/incidents/{incident_id}/documents", core.Permission("investigate"), issueByOfficer)
 	app.Route("GET /api/v1/incidents/{incident_id}/journal", core.Permission("read"), journalEntry)
 	app.Route("PUT /api/v1/incidents/{incident_id}/journal", core.Permission("investigate"), review)
@@ -292,6 +293,9 @@ func issueByOfficer(c *core.Ctx) (any, error) {
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
+	if _, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true); err != nil {
+		return nil, err
+	}
 	settings, err := readSettings(c.Tx)
 	if err != nil {
 		return nil, err
@@ -327,7 +331,7 @@ func issue(t *core.Tx, incidentID, by string, settings Settings, mailed bool) (*
 		if err != nil {
 			return nil, nil, err
 		}
-		candidate := &Document{Row: Row{ID: core.UID(), Year: now.Year(), Sequence: last + 1, IncidentID: facts.incident.ID, Kind: "act", CreatedAt: core.Now(),
+		candidate := &Document{Row: Row{ID: core.UID(), Year: now.Year(), Sequence: last + 1, IncidentID: facts.incident.ID, Kind: "act", CreatedAt: core.Stamp(now),
 			CreatedBy: by, MailedTo: "[]", MailStatus: "off", MailError: "", MailedAt: ""},
 			IncidentNumber: facts.incident.Number, IncidentTitle: facts.incident.Title, Severity: facts.incident.Severity}
 		if facts.endpoint != nil {
@@ -373,8 +377,12 @@ func send(app *core.App, document *Document, data []byte, settings Settings) {
 	to := recipients(settings)
 	mark := func(status, problem string, addresses []string) {
 		_ = app.DB.InTx(func(t *core.Tx) error {
+			mailedAt := ""
+			if status == "sent" {
+				mailedAt = core.Now()
+			}
 			_, err := t.Exec("UPDATE incident_documents SET mail_status=?, mail_error=?, mailed_at=?, mailed_to=? WHERE id=?",
-				status, problem, core.Now(), string(core.ToJSON(addresses)), document.ID)
+				status, problem, mailedAt, string(core.ToJSON(addresses)), document.ID)
 			return err
 		})
 	}
@@ -383,6 +391,7 @@ func send(app *core.App, document *Document, data []byte, settings Settings) {
 		return
 	}
 	subject, lines := letter(document, settings)
+	mark("queued", "", to)
 	queued := core.MailDocument(to, subject, lines, []core.MailAttachment{{Name: "Акт " + strings.ReplaceAll(document.Number, "/", "-") + ".pdf",
 		ContentType: "application/pdf", Data: data}}, func(err error) {
 		if err != nil {
@@ -391,9 +400,7 @@ func send(app *core.App, document *Document, data []byte, settings Settings) {
 		}
 		mark("sent", "", to)
 	})
-	if queued {
-		mark("queued", "", to)
-	} else {
+	if !queued {
 		mark("failed", "Очередь писем переполнена или почта выключена", to)
 	}
 }
@@ -442,7 +449,7 @@ const journal = `SELECT d.id, d.number, d.year, d.sequence, d.incident_id, d.kin
 	FROM incident_documents d LEFT JOIN incidents i ON i.id = d.incident_id LEFT JOIN endpoints e ON e.id = i.endpoint_id`
 
 // journalFilter is the part of the journal of acts a request asks for.
-func journalFilter(c *core.Ctx) (where string, args []any) {
+func journalFilter(c *core.Ctx, period core.ReportBounds) (where string, args []any, err error) {
 	where, args = " WHERE 1=1", []any{}
 	if incident := strings.TrimSpace(c.Query("incident_id")); incident != "" {
 		where += " AND d.incident_id=?"
@@ -451,7 +458,10 @@ func journalFilter(c *core.Ctx) (where string, args []any) {
 	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
 		where += " AND (" + core.Like("d.number", q, &args) + " OR " + core.Like("i.number", q, &args) + " OR " + core.Like("i.title", q, &args) + ")"
 	}
-	return where, args
+	timeFilter, timeArgs := period.SQL("d.created_at")
+	where, args = where+timeFilter, append(args, timeArgs...)
+	filter, restricted, err := core.RestrictedIncidents(c.Tx, "i")
+	return where + filter, append(args, restricted...), err
 }
 
 // mailTitle is what became of the letter with an act, as the journal writes it.
@@ -472,9 +482,16 @@ func mailTitle(d *Document) string {
 // journalDocument is the journal of acts as a document: an extract in the order the acts were registered, the newest
 // 2000 of those the search matches.
 func journalDocument(c *core.Ctx) (any, error) {
-	where, args := journalFilter(c)
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := journalFilter(c, period)
+	if err != nil {
+		return nil, err
+	}
 	const most = 2000
-	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC LIMIT "+strconv.Itoa(most), args...)
+	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC, d.id DESC LIMIT "+strconv.Itoa(most), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -484,13 +501,24 @@ func journalDocument(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 	}
-	selected := "Условия отбора: все записи"
+	conditions := []string{}
 	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
-		selected = "Условия отбора: поиск — «" + q + "»"
+		conditions = append(conditions, "поиск — «"+q+"»")
 	}
 	issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.acts", Title: "Выписка из журнала регистрации актов", File: "Журнал актов",
 		Action: "report.exported", Target: "acts.pdf", Details: core.M{"rows": len(rows), "total": total}}
 	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		selected := append([]string{}, conditions...)
+		if period.Since != "" {
+			selected = append(selected, "с — "+p.Moment(period.Since))
+		}
+		if period.Until != "" {
+			selected = append(selected, "по — "+p.Moment(period.Until))
+		}
+		condition := "все записи"
+		if len(selected) > 0 {
+			condition = strings.Join(selected, "; ")
+		}
 		written := make([][]string, 0, len(rows))
 		for i := len(rows) - 1; i >= 0; i-- {
 			d := &rows[i]
@@ -498,7 +526,7 @@ func journalDocument(c *core.Ctx) (any, error) {
 				core.ActorTitle(d.CreatedBy), mailTitle(d)})
 		}
 		return p.Records(core.Records{Title: "ЖУРНАЛ РЕГИСТРАЦИИ АКТОВ РАССМОТРЕНИЯ СОБЫТИЙ DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала регистрации актов",
-			Lines:   []string{p.AsOf(), selected},
+			Lines:   []string{p.AsOf(), "Условия отбора: " + condition},
 			Columns: []string{"Номер акта", "Дата и время", "Инцидент", "Правило (политика)", "Критичность", "Компьютер, подразделение", "Кто сформировал", "Направлен на почту"},
 			Widths:  []float64{38, 24, 30, 40, 25, 34, 28, 36}, Rows: written, Total: total, Signer: "Выписка верна. Специалист по ИБ"})
 	})
@@ -507,11 +535,14 @@ func journalDocument(c *core.Ctx) (any, error) {
 // issuedDocuments is the journal of issued documents: the reports, extracts and lists the system handed out as files,
 // the newest first.
 func issuedDocuments(c *core.Ctx) (any, error) {
-	where, args := "", []any{}
-	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
-		where = " WHERE " + core.Like("number", q, &args) + " OR " + core.Like("title", q, &args) + " OR " + core.Like("created_by", q, &args)
+	where, args, err := issuedAccess(c)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := core.Select[core.IssuedDocument](c.Tx, "SELECT * FROM issued_documents"+where+" ORDER BY created_at DESC LIMIT 500", args...)
+	if q := core.Truncate(strings.TrimSpace(c.Query("q")), 100); q != "" {
+		where += " AND (" + core.Like("d.number", q, &args) + " OR " + core.Like("d.title", q, &args) + " OR " + core.Like("d.created_by", q, &args) + ")"
+	}
+	rows, err := core.Select[core.IssuedDocument](c.Tx, "SELECT d.* FROM issued_documents d WHERE 1=1"+where+" ORDER BY d.created_at DESC, d.id DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -522,9 +553,40 @@ func issuedDocuments(c *core.Ctx) (any, error) {
 	return core.M{"items": out}, nil
 }
 
+// issuedAccess keeps the issuance register consistent with the restrictions on the originating incident.
+func issuedAccess(c *core.Ctx) (string, []any, error) {
+	canInvestigate, err := core.Can(c.Tx, c.User, "investigate")
+	if err != nil {
+		return "", nil, err
+	}
+	if !canInvestigate {
+		return " AND d.kind<>'notice.breach'", nil, nil
+	}
+	filter, args, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return "", nil, err
+	}
+	if filter == "" {
+		return "", nil, nil
+	}
+	number := "json_extract(a.details, '$.number')"
+	if c.Tx.Postgres() {
+		number = "a.details->>'number'"
+	}
+	return " AND (d.kind<>'notice.breach' OR EXISTS (SELECT 1 FROM audit_log a JOIN incidents i ON i.id=a.target " +
+		"WHERE a.action='incident.breach_notice_exported' AND " + number + "=d.number" + filter + "))", args, nil
+}
+
 func listDocuments(c *core.Ctx) (any, error) {
-	where, args := journalFilter(c)
-	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC LIMIT 500", args...)
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := journalFilter(c, period)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := core.Select[Document](c.Tx, journal+where+" ORDER BY d.created_at DESC, d.id DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -536,9 +598,14 @@ func listDocuments(c *core.Ctx) (any, error) {
 }
 
 func loadDocument(c *core.Ctx) (*Document, error) {
+	filter, args, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return nil, err
+	}
 	document, err := core.Get[Document](c.Tx, `SELECT d.*, COALESCE(i.number, '') AS incident_number, COALESCE(i.title, '') AS incident_title,
 		COALESCE(i.severity, '') AS severity, COALESCE(e.hostname, '') AS hostname, COALESCE(e.department, '') AS department
-		FROM incident_documents d LEFT JOIN incidents i ON i.id = d.incident_id LEFT JOIN endpoints e ON e.id = i.endpoint_id WHERE d.id=?`, c.Param("document_id"))
+		FROM incident_documents d LEFT JOIN incidents i ON i.id = d.incident_id LEFT JOIN endpoints e ON e.id = i.endpoint_id WHERE d.id=?`+filter,
+		append([]any{c.Param("document_id")}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -553,7 +620,14 @@ func opening(document *Document) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return core.Decrypt(key, []byte(document.Encrypted))
+	data, err := core.Decrypt(key, []byte(document.Encrypted))
+	if err != nil {
+		return nil, core.Fail(http.StatusConflict, "Акт не открывается: ошибка целостности или ключа")
+	}
+	if len(data) != document.Size || hex.EncodeToString(cryptomod.Sum(data)) != document.SHA256 {
+		return nil, core.Fail(http.StatusConflict, "Контрольная сумма акта не совпадает")
+	}
+	return data, nil
 }
 
 func documentFile(c *core.Ctx) (any, error) {
@@ -563,7 +637,7 @@ func documentFile(c *core.Ctx) (any, error) {
 	}
 	data, err := opening(document)
 	if err != nil {
-		return nil, core.Fail(500, "Акт не открывается: ключ доказательств изменился")
+		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "incident.document_downloaded", document.IncidentID, core.M{"number": document.Number}); err != nil {
 		return nil, err
@@ -578,7 +652,7 @@ func resend(c *core.Ctx) (any, error) {
 	}
 	data, err := opening(document)
 	if err != nil {
-		return nil, core.Fail(500, "Акт не открывается: ключ доказательств изменился")
+		return nil, err
 	}
 	settings, err := readSettings(c.Tx)
 	if err != nil {
@@ -599,27 +673,124 @@ func resend(c *core.Ctx) (any, error) {
 	return documentJSON(document, "", "", ""), nil
 }
 
-// verify finds an act by the SHA-256 of a file: a copy that was printed to PDF again, edited or made elsewhere is not found.
-func verify(c *core.Ctx) (any, error) {
-	file, _, err := c.R.FormFile("file")
+const maxVerificationFile = 100 << 20
+const maxVerificationRequest = maxVerificationFile + (1 << 20)
+
+// verificationHash hashes the file without saving or buffering it. The request limit also bounds the form fields.
+func verificationHash(c *core.Ctx) (string, int, error) {
+	tooLarge := core.Fail(http.StatusRequestEntityTooLarge, "Файл или запрос слишком большой")
+	if c.R.ContentLength > maxVerificationRequest {
+		return "", 0, tooLarge
+	}
+	c.R.Body = http.MaxBytesReader(c.W, c.R.Body, maxVerificationRequest)
+	reader, err := c.R.MultipartReader()
 	if err != nil {
-		return nil, core.Invalid("file", "Выберите файл документа (PDF)")
+		return "", 0, core.Invalid("file", "Выберите файл документа (PDF)")
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, inspect.MaxDocumentBytes+1))
-	if err != nil || len(data) > inspect.MaxDocumentBytes {
-		return nil, core.Invalid("file", "Файл не прочитан или слишком велик")
+	sum, size := "", 0
+	readError := func(err error) error {
+		var tooMany *http.MaxBytesError
+		if errors.As(err, &tooMany) {
+			return tooLarge
+		}
+		return core.Invalid("file", "Файл не прочитан или слишком велик")
 	}
-	sum := hex.EncodeToString(cryptomod.Sum(data))
-	document, err := core.Get[Document](c.Tx, journal+" WHERE d.sha256=?", sum)
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", 0, readError(err)
+		}
+		if part.FormName() != "file" || part.FileName() == "" {
+			if _, err := io.Copy(io.Discard, part); err != nil {
+				return "", 0, readError(err)
+			}
+			continue
+		}
+		if sum != "" {
+			return "", 0, core.Invalid("file", "Выберите файл документа (PDF)")
+		}
+		hash := cryptomod.NewDigest()
+		n, err := io.Copy(hash, io.LimitReader(part, maxVerificationFile+1))
+		if err != nil {
+			return "", 0, readError(err)
+		}
+		if n > maxVerificationFile {
+			return "", 0, tooLarge
+		}
+		sum, size = hex.EncodeToString(hash.Sum(nil)), int(n)
+	}
+	if sum == "" || size == 0 {
+		return "", 0, core.Invalid("file", "Выберите файл документа (PDF)")
+	}
+	return sum, size, nil
+}
+
+// verify finds an act or report by SHA-256 and checks the signed audit entry that registered it.
+func verify(c *core.Ctx) (any, error) {
+	// Permission was checked before the upload. Avoid holding a database connection during the transfer.
+	if err := c.Tx.Commit(); err != nil {
+		return nil, err
+	}
+	c.Tx = nil
+	sum, size, err := verificationHash(c)
 	if err != nil {
 		return nil, err
+	}
+	if c.Tx, err = c.App.DB.Begin(); err != nil {
+		return nil, err
+	}
+	filter, args, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return nil, err
+	}
+	document, err := core.Get[Document](c.Tx, journal+" WHERE d.sha256=? AND d.size=?"+filter, append([]any{sum, size}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	if document != nil {
+		entry, err := core.SealedDocumentIssue(c.Tx, "incident.document_issued", document.Number, sum, document.CreatedBy, document.CreatedAt, document.IncidentID)
+		if err != nil {
+			return nil, err
+		}
+		if entry == nil {
+			document = nil
+		}
 	}
 	// Not an act: a report, an extract or a list of the journal of issued documents, perhaps.
 	var issued *core.IssuedDocument
 	if document == nil {
-		if issued, err = core.FindIssued(c.Tx, sum); err != nil {
+		where, accessArgs, err := issuedAccess(c)
+		if err != nil {
 			return nil, err
+		}
+		if issued, err = core.Get[core.IssuedDocument](c.Tx, "SELECT d.* FROM issued_documents d WHERE d.sha256=? AND d.size=?"+where+" ORDER BY d.created_at DESC, d.id DESC LIMIT 1",
+			append([]any{sum, size}, accessArgs...)...); err != nil {
+			return nil, err
+		}
+		if issued != nil {
+			action := "report.exported"
+			if issued.Kind == "notice.breach" {
+				action = "incident.breach_notice_exported"
+			}
+			entry, err := core.SealedDocumentIssue(c.Tx, action, issued.Number, sum, issued.CreatedBy, issued.CreatedAt, "")
+			if err != nil {
+				return nil, err
+			}
+			if entry == nil {
+				issued = nil
+			} else if issued.Kind == "notice.breach" {
+				// The signed entry must point to the incident this requester is allowed to see.
+				if _, err := core.AccessibleIncident(c.Tx, entry.Target, false); err != nil {
+					var refusal *core.Error
+					if !errors.As(err, &refusal) || refusal.Status != http.StatusNotFound {
+						return nil, err
+					}
+					issued = nil
+				}
+			}
 		}
 	}
 	if err := c.Audit(c.User.Username, "incident.document_verified", sum, core.M{"found": document != nil || issued != nil}); err != nil {

@@ -18,6 +18,9 @@ import harness
 from test_removable_block import inspected, stored
 from test_system import client, make_agent  # noqa: F401
 from test_system import audited
+from app.database import now
+
+CLIPBOARD = ["clipboard_iin_block", "clipboard_id_document_block", "clipboard_phone_block", "clipboard_iban_block", "clipboard_card_block"]
 
 KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "removable_credentials_block", "removable_eds_key_block",
         "removable_id_document_block", "removable_confidential_block",
@@ -31,7 +34,7 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
         "removable_memo_block", "web_memo_block", "removable_invoice_block", "web_invoice_block",
         # Screenshots with personal data, cards and accounts, and the screenshot programs that send to the internet (owner, 24.11.2026).
         "screen_iin_block", "screen_id_document_block", "screen_card_block", "screen_iban_block", "screen_credentials_block",
-        "screen_medical_block", "app_screenshot_tools_block",
+        "screen_medical_block", *CLIPBOARD, "app_screenshot_tools_block",
         "usb_untrusted_alert", "app_ai_audit"]
 # Offered, but not part of the set an installation starts with: made only on request, and as a draft.
 OPTIONAL = ["app_messengers_block", "app_unmanaged_browsers_block", "app_ai_block",
@@ -80,6 +83,43 @@ def test_the_set_is_applied_once_and_stays_the_administrators(client):
         assert client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [taken]}).status_code == 200
         row = stored(client, identity, taken["event_id"])
         assert row["outcome"] == "blocked" and iin in [m["id"] for m in row["matches"]], row
+
+        clipboard_ids = {states[key]["policy_id"] for key in CLIPBOARD}
+        assert clipboard_ids <= set(mine)
+        clipboard = [mine[policy_id] for policy_id in clipboard_ids]
+        assert {p["value"] for p in clipboard} == {"kz_iin", "kz_id_document", "kz_phone", "iban_kz", "payment_card"}
+        assert all(p["channel"] == "clipboard" and p["mode"] == "block" for p in clipboard)
+        elsewhere, elsewhere_headers, _ = make_agent(client, department="Отдел " + uuid4().hex[:6])
+        delivered_elsewhere = client.get("/api/v1/agents/policy", headers=elsewhere_headers).json()["policies"]
+        assert clipboard_ids <= {p["id"] for p in delivered_elsewhere}
+
+        ibans = states["clipboard_iban_block"]["policy_id"]
+        receipt = {p["id"]: {"version": p["version"], "status": "clipboard"} for p in clipboard}
+        heartbeat = client.post("/api/v1/agents/heartbeat", headers=headers, json={
+            "agent_version": "0.9.12", "capabilities": ["clipboard.copy"], "policy_state": receipt,
+        })
+        assert heartbeat.status_code == 200, heartbeat.text
+        assert "clipboard.copy" in client.get("/api/v1/endpoints/" + identity["endpoint_id"]).json()["capabilities"]
+
+        def reported(status):
+            secret = "clipboard-fixture-never-stored"
+            details = {"inspection_status": "inspected", "enforcement_mechanism": "agent.clipboard",
+                       "enforcement_status": status, "text": secret, "clipboard_text": secret,
+                       "classifications": [{"id": "iban_kz", "count": 1, "value": secret}]}
+            return {"event_id": str(uuid4()), "event_type": "clipboard.copy", "occurred_at": now(), "details": details}
+
+        cleared, failed = reported("blocked"), reported("failed")
+        response = client.post("/api/v1/agents/events:batch", headers=headers, json={"events": [cleared, failed]})
+        assert response.status_code == 200, response.text
+        row = stored(client, identity, cleared["event_id"])
+        assert row["outcome"] == "blocked" and ibans in {m["id"] for m in row["matches"]}, row
+        assert "clipboard-fixture-never-stored" not in str(row), row
+        assert stored(client, identity, failed["event_id"])["outcome"] == "failed"
+        assert cleared["event_id"] in {x["id"] for x in client.get("/api/v1/events?channel=clipboard").json()["items"]}
+
+        unsupported = reported("blocked")
+        assert client.post("/api/v1/agents/events:batch", headers=elsewhere_headers, json={"events": [unsupported]}).status_code == 200
+        assert stored(client, elsewhere, unsupported["event_id"])["outcome"] != "blocked"
 
         # What the administrator switched off stays off: the set is not applied over their decision.
         assert client.post("/api/v1/policies/" + iin + "/status", json={"status": "paused"}).status_code == 200

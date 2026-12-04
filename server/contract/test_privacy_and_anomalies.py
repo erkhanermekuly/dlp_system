@@ -39,7 +39,19 @@ def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client)
         first = send(client, headers, "KAZTBU\\" + person)[0]
         incidents = {i["username"]: i for i in client.get("/api/v1/incidents").json() if i["policy_id"] == rule["id"]}
         closed = incidents[person]
-        assert client.post(f"/api/v1/incidents/{closed['id']}/actions", json={"status": "false_positive", "comment": "Проверено, не утечка"}).status_code == 200
+        incident_url = f"/api/v1/incidents/{closed['id']}"
+        evidence = {"file": ("evidence.txt", b"synthetic evidence")}
+        added = client.post(incident_url + "/evidence", files=evidence)
+        assert added.status_code == 201, added.text
+        evidence_url = f"/api/v1/evidence/{added.json()['id']}"
+        reason = {"reason": "Проверка доказательства"}
+        issue = client.post(incident_url + "/documents", json={"send": False})
+        assert issue.status_code == 201, issue.text
+        act_url = f"/api/v1/incident-documents/{issue.json()['id']}/file"
+        act = client.get(act_url)
+        assert act.status_code == 200
+        act_file = {"file": ("act.pdf", act.content, "application/pdf")}
+        assert client.post(incident_url + "/actions", json={"status": "false_positive", "comment": "Проверено, не утечка"}).status_code == 200
         # A later event of the same person opens a new incident that stays open (a closed one is never joined).
         second = send(client, headers, person + "@kaztbu.edu.kz")[0]
         third = send(client, headers, other)[0]
@@ -62,6 +74,25 @@ def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client)
         assert third in events_of(client, other)
         assert closed["id"] not in {i["id"] for i in client.get("/api/v1/incidents").json()}
         assert all(i["status"] not in ("closed", "false_positive") for i in open_incident)
+        assert len(open_incident) == 1
+        open_url = f"/api/v1/incidents/{open_incident[0]['id']}"
+        assert client.get(open_url).status_code == 200
+        assert client.get(open_url + "/breach-notice").status_code == 200
+        assert client.post(open_url + "/evidence", files=evidence).status_code == 201
+        assert client.get(incident_url).status_code == 404
+        breach_url = incident_url + "/breach-notice"
+        assert client.get(breach_url).status_code == 404
+        assert client.get(breach_url, params={"format": "pdf"}).status_code == 404
+        assert client.put(breach_url, json={"description": "Недоступный инцидент"}).status_code == 404
+        assert client.get(incident_url + "/evidence").status_code == 404
+        assert client.post(incident_url + "/evidence", files=evidence).status_code == 404
+        assert client.get(evidence_url + "/download", params=reason).status_code == 404
+        assert client.patch(evidence_url + "/hold", json=reason | {"legal_hold": True}).status_code == 404
+        assert client.post(incident_url + "/actions", json={"status": "new", "comment": "Повторное рассмотрение"}).status_code == 404
+        assert client.get(incident_url + "/journal").status_code == 404
+        assert client.get(act_url).status_code == 404
+        assert client.post("/api/v1/incident-documents/verify", files=act_file).json()["found"] is False
+        assert client.get("/api/v1/incident-documents", params={"incident_id": closed["id"]}).json()["items"] == []
         # The operational report leaves the closed incident out as the list does: its row of results and its count.
         results, counted = investigated(client, department)
         assert closed["number"] not in results
@@ -72,6 +103,11 @@ def test_restriction_hides_events_and_closed_incidents_but_not_open_ones(client)
         assert audited("privacy.lifted", restriction["id"]) == 1
         assert first in events_of(client, person)
         assert closed["id"] in {i["id"] for i in client.get("/api/v1/incidents").json()}
+        assert client.get(incident_url).status_code == 200
+        assert client.get(breach_url).json()["officer"]["description"] == ""
+        assert len(client.get(incident_url + "/evidence").json()) == 1
+        assert client.get(evidence_url + "/download", params=reason).content == b"synthetic evidence"
+        assert client.get(act_url).content == act.content
         results, lifted = investigated(client, department)
         assert closed["number"] in results and lifted == counted + 1
         listed = client.get("/api/v1/processing-restrictions").json()

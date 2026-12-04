@@ -70,6 +70,7 @@ type EventQuery struct {
 	// Moments are stored times in the form of Now(); From is inclusive, Until inclusive, Before exclusive.
 	OccurredFrom, OccurredUntil, OccurredBefore string
 	ReceivedFrom, ReceivedUntil                 string
+	DayUTCOffset                                int // hours east of UTC for CountBy(ByDay)
 	// After continues an export in receiving order: events received after the cursor (time, then identifier).
 	After *EventCursor
 	Order EventOrder
@@ -115,7 +116,7 @@ const (
 type EventKey int
 
 const (
-	ByDay      EventKey = iota // the date of the event, YYYY-MM-DD (UTC)
+	ByDay      EventKey = iota // the date of the event, YYYY-MM-DD in EventQuery.DayUTCOffset
 	ByType                     // the event type
 	ByComputer                 // the computer (endpoint identifier)
 	ByPolicy                   // every matched policy

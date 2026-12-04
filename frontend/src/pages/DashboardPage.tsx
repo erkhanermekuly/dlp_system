@@ -140,7 +140,7 @@ function Severity({ severity, total, onOpen }: { severity: Record<string, number
 
 const dayFormat = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const dayOf = (date: string) => new Date(date.slice(0, 10) + 'T00:00:00Z');
-/** «24 нояб»: the date of a day of the trend (UTC), without the dot of the short month. */
+/** «24 нояб»: format a report's calendar date without changing its time zone or adding a period. */
 const dayLabel = (date: string) => dayFormat.format(dayOf(date)).replace(/\.$/, '');
 /** The same date in its parts, so that a phone can show the day alone. */
 const dayParts = (date: string) => {
@@ -158,7 +158,7 @@ function scale(peak: number): number[] {
   return Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step);
 }
 
-/** Events per day (UTC) as bars; the busiest day is the strong one, its number over it. */
+/** Events per calendar day as bars; the busiest day is the strong one, its number over it. */
 function DayBars({ trend }: { trend: Row[] }) {
   const values = trend.map((day) => Number(day.events ?? 0));
   const peak = Math.max(0, ...values);
@@ -256,7 +256,7 @@ export function DashboardPage() {
   const { can, navigate } = useApp();
   const [days, setDays] = useState(7);
   const investigator = can('read');
-  const summary = useLoader<Row>(() => api('/reports/summary?days=' + days), [days], 60);
+  const summary = useLoader<Row>((signal) => api('/reports/summary?days=' + days, 'GET', undefined, { signal }), [days], 60);
   // The counts the server makes of the open critical incidents and of those nobody has taken: no page of the list
   // holds them all.
   const incidents = useLoader<{ critical: number; unassigned: number }>(
@@ -270,7 +270,8 @@ export function DashboardPage() {
     60,
   );
   const alerts = useLoader<Row>(() => (investigator ? api('/operations/alerts' + query({ status: 'active', limit: 1 })) : Promise.resolve({ total: 0 })), [], 60);
-  const s = summary.data;
+  const s = summary.data?.days === days ? summary.data : undefined;
+  const period = { since: s?.since, until: s?.until };
   const reload = () => Promise.all([summary.reload(), incidents.reload(), alerts.reload()]);
 
   const tasks = useMemo<Task[]>(() => {
@@ -338,12 +339,12 @@ export function DashboardPage() {
 
   const severityCard = s && (
     <Card title={tr("Критичность")} note={tr("Инциденты за период")}>
-      <Severity severity={s.severity} total={s.incidents} onOpen={investigator ? (key) => navigate('incidents?view=all&severity=' + key) : undefined} />
+      <Severity severity={s.severity} total={s.incidents} onOpen={investigator ? (key) => navigate('incidents' + query({ view: 'all', severity: key, ...period })) : undefined} />
     </Card>
   );
   const channelCard = s && (
     <Card title={tr("Каналы контроля")} note={tr("Доля событий")}>
-      <Channels channels={s.channels} onOpen={investigator ? (channel) => navigate(channel ? 'events?channel=' + channel : 'events') : undefined} />
+      <Channels channels={s.channels} onOpen={investigator ? (channel) => navigate('events' + query({ channel, ...period })) : undefined} />
     </Card>
   );
   const peak = s ? Math.max(0, ...s.trend.map((day: Row) => Number(day.events ?? 0))) : 0;
@@ -360,7 +361,7 @@ export function DashboardPage() {
             value={String(days)}
             onChange={(value) => setDays(Number(value))}
             options={[
-              { value: '1', label: tr("24 часа") },
+              { value: '1', label: tr("Сегодня") },
               { value: '7', label: tr("7 дней") },
               { value: '30', label: tr("30 дней") },
             ]}
@@ -388,7 +389,7 @@ export function DashboardPage() {
               hint={tr("Зарегистрированы за период")}
               icon={<Icon name="add" />}
               tone="brand"
-              onClick={investigator ? () => navigate('incidents?view=all') : undefined}
+              onClick={investigator ? () => navigate('incidents' + query({ view: 'all', ...period })) : undefined}
             />
             <StatCard
               title={tr("Агенты на устройствах")}
@@ -413,7 +414,7 @@ export function DashboardPage() {
               value={formatNumber(s.events)}
               hint={tr("Все каналы контроля за период")}
               trend={s.trend.map((day: Row) => Number(day.events ?? 0))}
-              onClick={investigator ? () => navigate('events') : undefined}
+              onClick={investigator ? () => navigate('events' + query(period)) : undefined}
             />
           </div>
           {investigator && (
@@ -427,7 +428,7 @@ export function DashboardPage() {
           <div className={grid.two}>
             <Card
               title={tr("Динамика событий")}
-              subtitle={tr("События по дням, UTC")}
+              subtitle={tr("События по календарным дням")}
               figures={
                 <div className="dlp-ov-figures">
                   <span>

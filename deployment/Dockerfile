@@ -12,6 +12,7 @@ FROM golang:1.27-bookworm AS server
 WORKDIR /src
 # Modules first: this layer is rebuilt only when the dependencies change.
 COPY server/go.mod server/go.sum ./
+COPY server/thirdparty/ ./thirdparty/
 RUN go mod download
 COPY server/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dlp-server ./cmd/dlp-server \

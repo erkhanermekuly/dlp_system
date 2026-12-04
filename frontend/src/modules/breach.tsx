@@ -3,8 +3,8 @@
 // downloads the PDF. The text only prepares the notification: the university decides whether to send it.
 import { useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, fileUrl, type Row } from '../services/api';
-import { useLoader } from '../services/hooks';
+import { api, type Row } from '../services/api';
+import { useLoader, useReportDownload } from '../services/hooks';
 import { formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Actions, Busy, Button, ErrorBar, Field, Input, KeyValues, Muted, Note, PlainList, SectionTitle, SideSheet, Stack, Textarea, useFormStyles } from '../components/ui';
@@ -22,12 +22,16 @@ const officerFields: Array<{ name: string; label: string; hint?: string; long?: 
 export function BreachNotice({ incidentId, onClose }: { incidentId: string; onClose: () => void }) {
   const form = useFormStyles();
   const { notify } = useApp();
-  const notice = useLoader<Row>(() => api('/incidents/' + incidentId + '/breach-notice'), [incidentId]);
+  const path = '/incidents/' + incidentId + '/breach-notice';
+  const notice = useLoader<Row>(() => api(path), [path]);
+  const report = useReportDownload();
   const [busy, setBusy] = useState(false);
-  const data = notice.data;
+  const [dirty, setDirty] = useState(false);
+  const data = notice.data?.incident.id === incidentId && !notice.error ? notice.data : undefined;
   return (
     <SideSheet title={tr("Сведения для уведомления уполномоченного органа")} size="large" onClose={onClose}>
       <ErrorBar message={notice.error} onRetry={notice.reload} />
+      <ErrorBar message={report.error} />
       {!data && !notice.error && <Busy />}
       {data && (
         <Stack>
@@ -69,13 +73,15 @@ export function BreachNotice({ incidentId, onClose }: { incidentId: string; onCl
           <form
             className={form}
             key={data.updated?.at ?? 'new'}
+            onChange={() => setDirty(true)}
             onSubmit={async (event) => {
               event.preventDefault();
               const values = Object.fromEntries(new FormData(event.currentTarget).entries());
               setBusy(true);
               try {
-                await api('/incidents/' + incidentId + '/breach-notice', 'PUT', values);
+                await api(path, 'PUT', values);
                 await notice.reload();
+                setDirty(false);
                 notify(tr("Сведения сохранены"), 'success');
               } catch (problem) {
                 notify((problem as Error).message, 'error');
@@ -87,18 +93,24 @@ export function BreachNotice({ incidentId, onClose }: { incidentId: string; onCl
             {officerFields.map((item) => (
               <Field key={item.name} label={item.label} hint={item.hint}>
                 {item.long ? (
-                  <Textarea name={item.name} defaultValue={data.officer[item.name] ?? ''} maxLength={5000} />
+                  <Textarea name={item.name} defaultValue={data.officer[item.name] ?? ''} maxLength={5000} disabled={busy} />
                 ) : (
-                  <Input name={item.name} defaultValue={data.officer[item.name] ?? ''} maxLength={5000} />
+                  <Input name={item.name} defaultValue={data.officer[item.name] ?? ''} maxLength={5000} disabled={busy} />
                 )}
               </Field>
             ))}
             {data.updated?.by && <Muted>{tr("Сохранено: {0}, {1}", data.updated.by, formatDateTime(data.updated.at))}</Muted>}
+            {dirty && <Muted>{tr("Сохраните изменения перед скачиванием PDF.")}</Muted>}
             <Actions>
-              <Button appearance="primary" type="submit" disabled={busy}>
+              <Button appearance="primary" type="submit" disabled={busy || report.pending}>
                 {tr("Сохранить сведения")}
               </Button>
-              <Button as="a" href={fileUrl('/incidents/' + incidentId + '/breach-notice?format=pdf')} icon={<Icon name="download" />}>
+              <Button
+                type="button"
+                onClick={() => void report.download(path + '?format=pdf')}
+                disabled={busy || report.pending || dirty}
+                icon={<Icon name="download" />}
+              >
                 {tr("Скачать PDF")}
               </Button>
             </Actions>

@@ -9,7 +9,7 @@
 //! may come later, with a group policy — and never wait for it.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -33,7 +33,6 @@ use crate::settings;
 /// again and reports the end with the code.
 const EXIT_DATA_FOLDER: u32 = 1;
 const EXIT_QUEUE: u32 = 2;
-const EXIT_RECORDINGS: u32 = 3;
 
 /// The mechanisms of stage 1 behind the interception interface (AR-03): the standard mechanisms of Windows. A
 /// kernel driver of stage 2 is put together here, and nowhere else.
@@ -53,27 +52,45 @@ fn enforcement_reason(storage: &dyn RemovableStorage, state: &str) -> String {
     storage.last_failure().unwrap_or(state).to_string()
 }
 
+fn apply_storage_policy(storage: &dyn RemovableStorage, policies: &[Value], root: &Path, emit: &Emit) -> String {
+    let state = storage.apply(policies, root);
+    if matches!(state.as_str(), "failed" | "conflict" | "restore_required") {
+        let operation = if dlp_media::storage_policy::enforcement_enabled() { "apply" } else { "rollback" };
+        let reason = enforcement_reason(storage, &state);
+        log::warn!("Removable-storage policy {operation}: {state} ({reason})");
+        emit(
+            "agent.enforcement_failed",
+            json!({"channel": "usb", "mechanism": storage.mechanism(), "state": state, "reason": reason, "operation": operation}),
+            None,
+        );
+    }
+    state
+}
+
 /// A moment as the person at this computer reads it: «27.11.2026, 15:58».
 fn local_moment(moment: time::OffsetDateTime) -> String {
     let local = moment.to_offset(time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC));
     format!("{:02}.{:02}.{}, {:02}:{:02}", local.day(), u8::from(local.month()), local.year(), local.hour(), local.minute())
 }
 
-fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> String {
+fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> Option<String> {
     if json::text(policy, "channel") == "app" {
         // The agent closes forbidden programs itself; a rule that only registers is confirmed as such.
-        return if json::text(policy, "mode") == "block" { "program" } else { "audit" }.to_string();
+        return Some(if json::text(policy, "mode") == "block" { "program" } else { "audit" }.to_string());
+    }
+    if json::text(policy, "channel") == "clipboard" {
+        return crate::clipboard::copy_receipt(policy).map(str::to_owned);
     }
     if json::text(policy, "channel") == "screen" {
         // The watch over the clipboard takes refused screenshots away; switched off, it cannot.
-        return match (json::text(policy, "mode"), crate::clipboard::enabled()) {
+        return Some(match (json::text(policy, "mode"), crate::clipboard::enabled()) {
             ("block", true) => "screen",
             ("block" | "approval", false) => "unsupported",
             _ => "audit",
         }
-        .to_string();
+        .to_string());
     }
-    dlp_media::feedback::status(policy, storage_state, extension_present)
+    Some(dlp_media::feedback::status(policy, storage_state, extension_present))
 }
 
 fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Option<JoinHandle<()>> {
@@ -203,6 +220,7 @@ struct Agent {
     discovery: Arc<dlp_discovery::DiscoveryRunner>,
     watch_orders: Arc<dlp_watch::WatchState>,
     watch_sessions: Arc<dlp_watch::SessionState>,
+    watch_spool: Arc<dlp_watch::WatchSpool>,
     tamper: Arc<TamperWatch>,
     who: Who,
     /// PV-07: the privileged accounts whose commands are registered, as the server names them with the policies.
@@ -301,14 +319,7 @@ impl Agent {
             }
         }
 
-        let storage_state = self.interception.storage.apply(&policies, &self.root);
-        if matches!(storage_state.as_str(), "failed" | "conflict" | "restore_required") {
-            (self.emit)(
-                "agent.enforcement_failed",
-                json!({"mechanism": self.interception.storage.mechanism(), "state": storage_state, "reason": enforcement_reason(self.interception.storage.as_ref(), &storage_state)}),
-                None,
-            );
-        }
+        let storage_state = apply_storage_policy(self.interception.storage.as_ref(), &policies, &self.root, &self.emit);
         if let Err(error) = self.policies.save(&self.root.join("policy.bin")) {
             log::warn!("The policies were not cached ({})", error.kind());
         }
@@ -374,11 +385,12 @@ impl Agent {
         }
         let mut state = Map::new();
         for policy in &policies {
+            let Some(status) = receipt(policy, &storage_state, extension) else { continue };
             state.insert(
                 json::text(policy, "id").to_string(),
                 json!({
                     "version": json::number_or(policy, "version", 0),
-                    "status": receipt(policy, &storage_state, extension),
+                    "status": status,
                     "note": "Configuration is not proof of a prevented operation",
                 }),
             );
@@ -397,7 +409,8 @@ impl Agent {
         // PL-02: the groups of the person at the computer decide the rules limited to groups of the directory. The
         // heartbeat comes before the events: those rules judge the events by the groups it tells.
         let groups = if user.is_empty() { Vec::new() } else { session::interactive_groups() };
-        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities).map(drop);
+        let recordings = self.can_watch.then(|| self.watch_spool.recording_status(clock::now()).unwrap_or_default());
+        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, recordings.as_deref()).map(drop);
         if heartbeat.is_ok() {
             // The new version has talked to its server: the update is confirmed and will not be rolled back.
             if let Ok(Some(version)) = update::confirm_update(&self.root) {
@@ -500,10 +513,10 @@ impl Agent {
         // What is pasted into the desktop applications of AI services is judged by the rules for their sites.
         // Screenshots too: a picture on the clipboard and a file in the screenshot folders, by the rules of «screen».
         if crate::clipboard::enabled() {
-            capabilities.extend([dlp_clip::CAPABILITY.to_string(), dlp_clip::SCREEN_CAPABILITY.to_string()]);
+            capabilities.extend([dlp_clip::CAPABILITY, dlp_clip::COPY_CAPABILITY, dlp_clip::SCREEN_CAPABILITY].map(str::to_string));
         }
         if self.can_watch {
-            capabilities.extend(["watch.screen".to_string(), "session.screen".to_string(), "live.screen".to_string()]);
+            capabilities.extend(["watch.screen", "watch.hourly", "session.screen", "live.screen"].map(str::to_string));
         }
         capabilities
     }
@@ -535,19 +548,18 @@ pub fn run(stop: StopToken) -> u32 {
     dlp_protect::gate::load(&root);
     let analysis: Arc<dyn ContentAnalysis> = Arc::new(dlp_content::Analyzer::new(&install_dir));
     let interception = standard_interception(&install_dir);
+    if !dlp_media::storage_policy::enforcement_enabled() {
+        apply_storage_policy(interception.storage.as_ref(), &[], &root, &emit);
+        #[cfg(windows)]
+        crate::channels::apply_install_policy(&dlp_media::install_policy::Plan::default(), &root, &emit);
+    }
 
     // Special control (7.18) and server sessions (7.17): orders, session identifiers and the spool are kept on
     // disk, so recording goes on across a restart and without the server; an order past its term is dropped here.
     let now = clock::now();
     let watch_orders = Arc::new(dlp_watch::WatchState::new(&root, now));
     let watch_sessions = Arc::new(dlp_watch::SessionState::new(&root, now));
-    let spool = match dlp_watch::WatchSpool::new(&root) {
-        Ok(spool) => Arc::new(spool),
-        Err(error) => {
-            log::error!("The folder of recordings cannot be made ({})", error.kind());
-            return EXIT_RECORDINGS;
-        }
-    };
+    let spool = Arc::new(dlp_watch::WatchSpool::at(&root));
     let can_watch = dlp_watch::supervisor::available();
     let tap = Arc::new(dlp_watch::WatchTap::new(watch_orders.clone(), watch_sessions.clone(), spool.clone(), emit.clone()));
     let hooks = Hooks {
@@ -732,6 +744,21 @@ pub fn run(stop: StopToken) -> u32 {
         start("self-protection", Box::new(move || tamper.run(&stop)));
     }
 
+    // The capture helpers and spool limits also run from the cached orders, even when TLS or the server address
+    // cannot yet be configured. Uploads and live viewing join once a connection is configured.
+    let watch_connection = Arc::new(OnceLock::new());
+    let live_channel = Arc::new(OnceLock::<Arc<dlp_watch::LiveChannel>>::new());
+    if can_watch {
+        let live = live_channel.clone();
+        let watched_session = Arc::new(move || live.get().and_then(|channel| channel.watched_session()));
+        let supervisor = dlp_watch::WatchSupervisor::new(&root, watch_orders.clone(), watch_sessions.clone(), spool.clone(), emit.clone(), Some(watched_session));
+        let uploader =
+            dlp_watch::WatchUploader::new(watch_connection.clone(), spool.clone(), dlp_watch::SpoolRouter::new(watch_orders.clone(), watch_sessions.clone()), emit.clone());
+        let (capture_stop, upload_stop) = (stop.clone(), stop.clone());
+        start("watch-supervisor", Box::new(move || supervisor.run(&capture_stop)));
+        start("watch-upload", Box::new(move || uploader.run(&upload_stop)));
+    }
+
     // Everything above works from what the computer keeps. The server may not be reachable yet.
     let Some(connections) = connect(&stop, &certificate) else {
         for thread in threads {
@@ -755,21 +782,16 @@ pub fn run(stop: StopToken) -> u32 {
         start("discovery", Box::new(move || discovery.run(&stop)));
     }
 
-    // Recording runs beside the delivery of events: uploads have their own connection, helpers their own watch.
     if can_watch {
         let live = Arc::new(dlp_watch::LiveChannel::new(connections.live, &root));
-        let uploader =
-            dlp_watch::WatchUploader::new(connections.watch, spool.clone(), dlp_watch::SpoolRouter::new(watch_orders.clone(), watch_sessions.clone()), emit.clone());
-        let supervisor = dlp_watch::WatchSupervisor::new(&root, watch_orders.clone(), watch_sessions.clone(), spool.clone(), emit.clone(), Some(live.clone()));
+        let _ = watch_connection.set(connections.watch);
+        let _ = live_channel.set(live.clone());
         let reporter = dlp_watch::SessionReporter::new(connections.sessions, watch_sessions.clone(), spool.clone());
         let poll = Duration::from_secs(settings::number("DLP_POLL_SECONDS", 5, 300, 60) as u64);
-        let stops = [stop.clone(), stop.clone(), stop.clone(), stop.clone()];
-        let [first, second, third, fourth] = stops;
-        start("watch-upload", Box::new(move || uploader.run(&first)));
-        start("watch-supervisor", Box::new(move || supervisor.run(&second)));
-        start("live", Box::new(move || live.run(&third)));
+        let (live_stop, session_stop) = (stop.clone(), stop.clone());
+        start("live", Box::new(move || live.run(&live_stop)));
         // The login of an administrator reaches the server on its own connection, before any frame of that session.
-        start("sessions", Box::new(move || reporter.run(poll, &fourth)));
+        start("sessions", Box::new(move || reporter.run(poll, &session_stop)));
     }
 
     let mut agent = Agent {
@@ -789,6 +811,7 @@ pub fn run(stop: StopToken) -> u32 {
         discovery,
         watch_orders,
         watch_sessions,
+        watch_spool: spool,
         tamper,
         who,
         command_accounts,
@@ -810,9 +833,11 @@ pub fn run(stop: StopToken) -> u32 {
                 backoff = 5;
                 agent.unknown_told = false;
                 log::info!("Heartbeat and queue sync successful");
-                // While a person waits for the officer's answer about a medium, the server is asked more often.
+                // Ask sooner while a person waits for removable-media access or an officer needs fresh capture status.
                 if agent.channels.waits_for_access() {
                     poll.min(5)
+                } else if agent.watch_orders.any() {
+                    poll.min(60)
                 } else {
                     poll
                 }
@@ -965,7 +990,7 @@ mod tests {
         let exchange = Exchange::new(client, &folder);
         let queue = DurableQueue::open(&folder.join("queue.db")).unwrap();
         queue.add("file.removable_write", json!({"path": r"E:\отчёт.docx"}), None);
-        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[]).map(drop);
+        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[], None).map(drop);
         let outcome = deliver_after(heartbeat, || exchange.deliver(&queue).map(drop));
         assert!(matches!(outcome, Err(ExchangeError::Server(_))));
         assert!(queue.is_empty().unwrap());

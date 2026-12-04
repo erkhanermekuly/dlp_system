@@ -68,7 +68,13 @@ fn main() {
             }
         }
         "memory" => {
-            let mut taken = vec![0u8; (number(words.next()) as usize) << 20];
+            let size = (number(words.next()) as usize) << 20;
+            let mut taken = Vec::new();
+            // Let the memory limit test observe allocation failure without involving crash reporting.
+            if taken.try_reserve_exact(size).is_err() {
+                exit(1);
+            }
+            taken.resize(size, 0u8);
             // A page that is never written to is never really taken.
             for page in taken.chunks_mut(4096) {
                 page[0] = 1;

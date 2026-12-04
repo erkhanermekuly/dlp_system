@@ -62,9 +62,11 @@ const (
 	viewerGone = 30 * time.Second
 	// A viewing being recorded goes on while the officer works on other pages, and the page picks it up again on
 	// return; the recording nobody comes back to ends after this long without a page.
-	recordingUnattended = 8 * time.Hour
+	recordingUnattended = 24 * time.Hour
 	// An agent that has not asked for work this long is not connected to live control.
 	agentGone = agentWait + 20*time.Second
+	// An older picture no longer confirms the current capture state; the agent posts states every few seconds.
+	captureStale = 10 * time.Second
 	// Pause between two pictures the agent aims at.
 	frameIntervalMs = 500
 	maxFrameBytes   = 1536 * 1024
@@ -444,36 +446,71 @@ func overview(c *core.Ctx) (any, error) {
 	now := time.Now()
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	list := []core.M{}
-	for i := range endpoints {
-		endpoint := &endpoints[i]
-		row, under := controlled[endpoint.ID]
-		ready := false
-		if ch := state.channels[endpoint.ID]; ch != nil {
-			ready = now.Sub(ch.agentAt) < agentGone
-		}
-		list = append(list, core.M{
-			"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "department": endpoint.Department,
-			"ip": endpoint.IP, "agent_version": endpoint.AgentVersion, "last_seen": endpoint.LastSeen,
-			"status": core.EndpointStatus(endpoint, offline), "capable": capable(endpoint), "agent_ready": ready,
-			"controlled": under, "comment": row.Comment, "added_by": row.AddedBy, "added_at": row.AddedAt,
-			"watchers": state.watchers(endpoint.ID, now),
-		})
-	}
-	// The officer's own viewings being recorded: they go on while the officer is on other pages, and the page picks
-	// them up again on return (with the button to stop the recording).
+	counts := map[string]int{}
+	starts := map[string]time.Time{}
+	// The officer's own recordings can be reopened on return. Other recordings only contribute device status.
 	recorded := []core.M{}
 	for _, v := range state.views {
-		if v.viewer == c.User.Username && v.recording != nil && !v.ending && v.followed(now) {
+		if v.ending || !v.followed(now) {
+			continue
+		}
+		counts[v.endpointID]++
+		if v.recording == nil {
+			continue
+		}
+		if started := starts[v.endpointID]; started.IsZero() || v.recording.started.Before(started) {
+			starts[v.endpointID] = v.recording.started
+		}
+		if v.viewer == c.User.Username {
 			recorded = append(recorded, core.M{
 				"view_id": v.id, "endpoint_id": v.endpointID, "hostname": v.hostname, "username": v.person,
 				"recording": core.M{"id": v.recording.id, "started_at": core.Stamp(v.recording.started), "frames": v.recording.next},
 			})
 		}
 	}
+	list := []core.M{}
+	for i := range endpoints {
+		endpoint := &endpoints[i]
+		row, under := controlled[endpoint.ID]
+		ch := state.channels[endpoint.ID]
+		ready := endpoint.Enabled && ch != nil && now.Sub(ch.agentAt) < agentGone
+		shows, status := capable(endpoint), core.EndpointStatus(endpoint, offline)
+		started := starts[endpoint.ID]
+		recording := under && endpoint.Enabled && !started.IsZero()
+		capture := ""
+		if recording {
+			if ready && ch.frame != nil && !ch.frame.received.Before(started) && now.Sub(ch.frame.received) < captureStale {
+				capture = ch.frame.state
+			} else {
+				capture = liveState(ready, shows, status == "active" || status == "attention", endpoint.AgentVersion)
+			}
+		}
+		list = append(list, core.M{
+			"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "department": endpoint.Department,
+			"ip": endpoint.IP, "agent_version": endpoint.AgentVersion, "last_seen": endpoint.LastSeen,
+			"status": status, "capable": shows, "agent_ready": ready,
+			"controlled": under, "comment": row.Comment, "added_by": row.AddedBy, "added_at": row.AddedAt,
+			"watchers": counts[endpoint.ID], "recording": recording, "recording_state": capture,
+		})
+	}
 	sort.Slice(recorded, func(i, j int) bool { return recorded[i]["hostname"].(string) < recorded[j]["hostname"].(string) })
 	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit,
 		"recording_views": recorded, "unattended_hours": int(recordingUnattended.Hours()), "keep_days": days}, nil
+}
+
+func liveState(ready, shows, online bool, version string) string {
+	switch {
+	case ready:
+		return "connecting"
+	case !shows && core.CompareVersions(version, LiveSince) < 0:
+		return "agent_outdated"
+	case !shows:
+		return "no_live"
+	case online:
+		return "channel_pending"
+	default:
+		return "agent_offline"
+	}
 }
 
 func endpointOf(c *core.Ctx) (*core.Endpoint, error) {
@@ -729,18 +766,7 @@ func nextFrame(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	if shown == nil {
-		waiting := "connecting"
-		switch {
-		case ready:
-		case !shows && core.CompareVersions(version, LiveSince) < 0:
-			waiting = "agent_outdated" // an agent older than the live view: run a new one on the computer
-		case !shows:
-			waiting = "no_live" // a new agent that does not report the capability (a service not running as the system)
-		case online:
-			waiting = "channel_pending"
-		default:
-			waiting = "agent_offline"
-		}
+		waiting := liveState(ready, shows, online, version)
 		return core.M{"seq": after, "state": waiting, "agent_ready": ready, "online": online, "agent_version": version, "image": "", "recording": recordingOf(watching.id)}, nil
 	}
 	// The viewing may have been ended while this request waited for the database: nothing is shown after its end.

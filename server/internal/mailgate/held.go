@@ -1,16 +1,20 @@
 package mailgate
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
 // Held is a letter held until the officer decides (PL-04, EM-03).
@@ -275,20 +279,13 @@ func send(config core.SMTPAccount, from string, recipients []string, message []b
 	if err := client.Mail(from); err != nil {
 		return err
 	}
-	accepted := 0
-	var refused error
+	if len(recipients) == 0 {
+		return errors.New("no recipients")
+	}
 	for _, recipient := range recipients {
 		if err := client.Rcpt(recipient); err != nil {
-			refused = err
-			continue
+			return err
 		}
-		accepted++
-	}
-	if accepted == 0 {
-		if refused == nil {
-			refused = errors.New("no recipients")
-		}
-		return refused
 	}
 	writer, err := client.Data()
 	if err != nil {
@@ -300,20 +297,105 @@ func send(config core.SMTPAccount, from string, recipients []string, message []b
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	return client.Quit()
+	// Closing DATA received the relay's acceptance. A failed QUIT cannot undo it.
+	_ = client.Quit()
+	return nil
 }
 
-// marked is the letter as it is sent on: the mark of the release first, then the letter as it was held.
-func marked(held *Held, raw []byte) ([]byte, error) {
-	mark, err := releaseMark(held.ID)
+const releaseLifetime = 10 * time.Minute
+
+// smtpDigest hashes the message after SMTP's CRLF normalization and final line break.
+func smtpDigest(raw []byte) string {
+	hash := cryptomod.NewDigest()
+	newline, carriageReturn := []byte{'\n'}, []byte{'\r'}
+	for len(raw) > 0 {
+		line, tail, _ := bytes.Cut(raw, newline)
+		_, _ = hash.Write(bytes.TrimSuffix(line, carriageReturn))
+		_, _ = hash.Write(newline)
+		raw = tail
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+func releaseMark(id, gateway, sender, attempt string, recipients []string, raw []byte) (string, error) {
+	key, err := core.EvidenceKey()
+	if err != nil {
+		return "", err
+	}
+	ordered := slices.Clone(recipients)
+	slices.Sort(ordered)
+	binding := core.Canonical([]any{"mail-release-v2", id, gateway, sender, slices.Compact(ordered), attempt, smtpDigest(raw)})
+	return id + "." + core.HMACHex(key, binding), nil
+}
+
+// marked places the release proof first, followed by the exact message the relay must check at SMTP DATA.
+func marked(held *Held, attempt string, recipients []string, raw []byte) ([]byte, error) {
+	if held.MessageID == "" {
+		raw = append([]byte("Message-ID: <"+held.ID+"@university-dlp>\r\n"), raw...)
+	}
+	mark, err := releaseMark(held.ID, held.GatewayID, held.Sender, attempt, recipients, raw)
 	if err != nil {
 		return nil, err
 	}
-	head := ReleaseHeader + ": " + mark + "\r\n"
-	if held.MessageID == "" {
-		head += "Message-ID: <" + held.ID + "@university-dlp>\r\n"
+	return append([]byte(ReleaseHeader+": "+mark+"\r\n"), raw...), nil
+}
+
+// releaseProof allows a relay to prepend trace headers. Everything below the mark is covered by the digest.
+func releaseProof(raw []byte) (string, []byte) {
+	limit := min(len(raw), 64<<10)
+	for at := 0; at < limit; {
+		end := bytes.IndexByte(raw[at:limit], '\n')
+		if end < 0 {
+			break
+		}
+		line := raw[at : at+end]
+		at += end + 1
+		name, value, found := strings.Cut(string(line), ":")
+		if !found {
+			break
+		}
+		switch strings.ToLower(name) {
+		case strings.ToLower(ReleaseHeader):
+			if len(line) <= 200 {
+				return strings.TrimSpace(value), raw[at:]
+			}
+			return "", nil
+		case "received", "return-path", "delivered-to":
+			for at < limit && (raw[at] == ' ' || raw[at] == '\t') {
+				end := bytes.IndexByte(raw[at:limit], '\n')
+				if end < 0 {
+					return "", nil
+				}
+				at += end + 1
+			}
+		default:
+			return "", nil
+		}
 	}
-	return append([]byte(head), raw...), nil
+	return "", nil
+}
+
+// acceptRelease consumes the current delivery attempt if its gateway, envelope and message match the release proof.
+func acceptRelease(t *core.Tx, gateway, sender string, recipients []string, raw []byte) (string, error) {
+	mark, message := releaseProof(raw)
+	id, signature, found := strings.Cut(mark, ".")
+	if !found || !core.IsUUID(id) || len(signature) != 64 {
+		return "", nil
+	}
+	held, err := core.Get[Held](t, "SELECT id, number, delivered_at FROM mail_held WHERE id=? AND gateway_id=? AND status='released' AND delivery IN ('sending','sent') AND delivered_at>=?",
+		id, gateway, core.Stamp(time.Now().Add(-releaseLifetime)))
+	if err != nil || held == nil {
+		return "", err
+	}
+	expected, err := releaseMark(id, gateway, sender, held.DeliveredAt, recipients, message)
+	if err != nil || !core.SameText(expected, mark) {
+		return "", err
+	}
+	changed, err := t.Exec("UPDATE mail_held SET delivery='passed' WHERE id=? AND status='released' AND delivery IN ('sending','sent') AND delivered_at=?", id, held.DeliveredAt)
+	if err != nil || changed == 0 {
+		return "", err
+	}
+	return held.Number, nil
 }
 
 // RunOnce sends on the letters let go, refuses for good the letters nobody decided about in time, removes the
@@ -322,9 +404,10 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 	done := core.M{"sent": 0, "failed": 0, "expired": 0, "cleared": 0}
 	var due []Held
 	var config core.SMTPAccount
+	stale := core.Stamp(time.Now().Add(-releaseLifetime))
 	if err := app.DB.InTx(func(t *core.Tx) (err error) {
 		config = relayConfiguration(t)
-		due, err = core.Select[Held](t, "SELECT * FROM mail_held WHERE status='released' AND delivery IN ('pending','failed','no_relay') AND delivery_attempts<30 ORDER BY decided_at LIMIT 20")
+		due, err = core.Select[Held](t, "SELECT * FROM mail_held WHERE status='released' AND (delivery IN ('pending','failed','no_relay') OR (delivery='sending' AND delivered_at<?)) AND delivery_attempts<30 ORDER BY decided_at LIMIT 20", stale)
 		return err
 	}); err != nil {
 		app.Log.Error("mail: cannot read letters let go", "error", err.Error())
@@ -349,9 +432,10 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 		// One pass sends a letter: the one that marks it as being sent (the decision starts a pass at once, the
 		// background starts its own). A mark older than the time a sending takes is that of a server that stopped.
 		claimed := int64(0)
+		attempt := core.Now()
 		if err := app.DB.InTx(func(t *core.Tx) (err error) {
-			claimed, err = t.Exec("UPDATE mail_held SET delivery='sending', delivered_at=? WHERE id=? AND status='released' AND (delivery IN ('pending','failed','no_relay') OR delivery='sending' AND delivered_at<?)",
-				core.Now(), held.ID, core.Stamp(time.Now().Add(-10*time.Minute)))
+			claimed, err = t.Exec("UPDATE mail_held SET delivery='sending', delivered_at=? WHERE id=? AND status='released' AND (delivery IN ('pending','failed','no_relay') OR (delivery='sending' AND delivered_at<?)) AND delivery_attempts<30",
+				attempt, held.ID, stale)
 			return err
 		}); err != nil || claimed == 0 {
 			continue
@@ -365,9 +449,10 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 		default:
 			raw, err := core.Decrypt(key, []byte(held.Encrypted))
 			if err == nil {
+				recipients := core.JSON(held.Recipients).Strings()
 				var message []byte
-				if message, err = marked(held, raw); err == nil {
-					err = send(config, held.Sender, core.JSON(held.Recipients).Strings(), message)
+				if message, err = marked(held, attempt, recipients, raw); err == nil {
+					err = send(config, held.Sender, recipients, message)
 				}
 			}
 			if err != nil {
@@ -378,11 +463,15 @@ func RunOnce(ctx context.Context, app *core.App, now bool) core.M {
 		if status != "no_relay" {
 			attempts++
 		}
+		finished := attempt
+		if status != "sent" {
+			finished = core.Now()
+		}
 		_ = app.DB.InTx(func(t *core.Tx) error {
 			// A letter the mail server already passed back through the check («passed») keeps that state.
-			_, err := t.Exec("UPDATE mail_held SET delivery=CASE WHEN delivery='passed' AND ?='sent' THEN 'passed' ELSE ? END, delivery_error=?, delivery_attempts=?, delivered_at=? WHERE id=? AND status='released'",
-				status, status, problem, attempts, core.Now(), held.ID)
-			if err == nil && status == "sent" {
+			changed, err := t.Exec("UPDATE mail_held SET delivery=CASE WHEN delivery='passed' AND ?='sent' THEN 'passed' ELSE ? END, delivery_error=?, delivery_attempts=?, delivered_at=? WHERE id=? AND status='released' AND delivered_at=?",
+				status, status, problem, attempts, finished, held.ID, attempt)
+			if err == nil && changed > 0 && status == "sent" {
 				err = core.SignedAudit(t, "system", "mail.delivered", held.ID, core.M{"number": held.Number})
 			}
 			return err

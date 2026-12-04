@@ -160,14 +160,14 @@ try:
     check(status == 200 and len(waiting) == 1 and waiting[0]["subject"] == "Смета " + word and waiting[0]["sender"] == "aigerim@kaztbu.edu.kz",
           "the held letter is in «Почта → Задержанные письма»")
 
-    # The DLP server does not answer: the local detectors decide.
+    # Neither a clean message nor an attachment should pass without a central verdict in enforcement mode.
     server.send_signal(signal.SIGTERM)
     server.wait(timeout=30)
-    alone = rspamd(letter("Без сервера", f"ИИН {IIN}"))
-    check(alone["action"] == "reject" and symbol(alone, "KZ_DLP_UNREACHABLE") and symbol(alone, "KZ_DLP_OUTBOUND"),
-          f"without the DLP server an IIN is refused by the local detectors ({alone['action']}, {sorted(k for k in alone.get('symbols', {}) if k.startswith('KZ_DLP'))})")
+    alone = rspamd(letter("Без сервера", "Файл во вложении.", ("список.csv", f"ИИН\r\n{IIN}\r\n".encode())))
+    check(alone["action"] == "soft reject" and symbol(alone, "KZ_DLP_UNREACHABLE"),
+          f"without the DLP server a letter with an attachment gets a temporary refusal ({alone['action']})")
     alone_clean = rspamd(letter("Без сервера", "Обычное письмо."))
-    check(alone_clean["action"] != "reject" and symbol(alone_clean, "KZ_DLP_UNREACHABLE"), "without the DLP server a clean letter goes")
+    check(alone_clean["action"] == "soft reject" and symbol(alone_clean, "KZ_DLP_UNREACHABLE"), "without the DLP server a clean letter can be retried later")
 finally:
     for process in reversed(processes):
         if process.poll() is None:

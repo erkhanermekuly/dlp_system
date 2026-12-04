@@ -9,13 +9,12 @@ import { tr } from '../services/i18n';
 import { PrivilegedAccounts } from './privileged';
 import { ExternalSystems } from './integrations';
 
-/** Extra roles as checkboxes; the primary role is excluded when the form is read. */
-// One role (decision of the project owner): every user is an administrator, the information security officer.
+// New accounts receive the built-in administrator role.
 function OneRole() {
   return (
     <>
       <input type="hidden" name="role" value="admin" />
-      <Caption1>{tr("Роль:")} {roleLabel.admin} {tr("— специалист информационной безопасности, все права. Других ролей в системе нет.")}</Caption1>
+      <Caption1>{tr("Роль:")} {roleLabel.admin}</Caption1>
     </>
   );
 }
@@ -165,14 +164,14 @@ function Users() {
             const values = formValues(target);
             const user = dialog.user!;
             void submit(
-              () => api('/users/' + user.id + '/access', 'PUT', { ...values, extra_roles: [], expected_version: user.access_version }),
-              tr("Полномочия изменены, сессии пользователя завершены"),
+              () => api('/users/' + user.id + '/access', 'PUT', { ...values, expected_version: user.access_version }),
+              tr("Сведения сохранены"),
             );
           }}
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
               
-              {tr("Изменить права и отозвать сессии")}
+              {tr("Сохранить сведения")}
             </Button>
           }
         >
@@ -185,7 +184,7 @@ function Users() {
                 <Input name="department" defaultValue={dialog.user.department} />
               </Field>
             </FormGrid>
-            <OneRole />
+            <Caption1>{tr("Роль:")} {roleLabel[dialog.user.role] ?? dialog.user.role}</Caption1>
             <Field label={tr("Основание изменения")} required>
               <Textarea name="reason" minLength={5} required resize="vertical" />
             </Field>

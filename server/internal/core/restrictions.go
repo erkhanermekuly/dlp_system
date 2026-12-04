@@ -42,5 +42,22 @@ func RestrictedIncidents(t *Tx, alias string) (string, []any, error) {
 	}
 	list, args := In(accounts)
 	column := strings.TrimSuffix(alias, ".") + "."
-	return " AND NOT (" + column + "username IN (" + list + ") AND " + column + "status IN ('closed','false_positive'))", args, nil
+	return " AND NOT (COALESCE(" + column + "username,'') IN (" + list + ") AND " + column + "status IN ('closed','false_positive'))", args, nil
+}
+
+// AccessibleIncident loads an incident subject to the same restriction as the incident list.
+func AccessibleIncident(t *Tx, id string, lock bool) (*Incident, error) {
+	filter, args, err := RestrictedIncidents(t, "i")
+	if err != nil {
+		return nil, err
+	}
+	query := "SELECT i.* FROM incidents i WHERE i.id=?" + filter
+	if lock {
+		query += t.ForUpdate()
+	}
+	incident, err := Get[Incident](t, query, append([]any{id}, args...)...)
+	if err == nil && incident == nil {
+		return nil, NotFound()
+	}
+	return incident, err
 }

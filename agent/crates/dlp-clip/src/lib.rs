@@ -1,4 +1,4 @@
-//! The watch of the University DLP agent over the clipboard, for the desktop applications of AI services
+//! The watch of the University DLP agent over copied text and the clipboard of desktop applications of AI services
 //! (ТЗ 2.1, WB-05: personal data, accounts and confidential documents must not reach an AI chat).
 //!
 //! In a browser the extension of University DLP checks what is pasted and sent to an AI service. The desktop
@@ -32,9 +32,13 @@ pub mod clip;
 pub mod guard;
 pub mod judge;
 pub mod saved;
+#[cfg(any(windows, test))]
+mod html;
 
 #[cfg(windows)]
 mod desk;
+#[cfg(windows)]
+mod updates;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -50,6 +54,8 @@ pub use saved::SavedShots;
 
 /// What the agent tells the server it can do: the clipboard is watched for the desktop applications of AI services.
 pub const CAPABILITY: &str = "clipboard.ai";
+/// The agent can inspect new copied text and clear a copy refused by the clipboard policy.
+pub const COPY_CAPABILITY: &str = "clipboard.copy";
 /// And screenshots are judged by the rules of the channel «screen»: on the clipboard and in the screenshot folders.
 pub const SCREEN_CAPABILITY: &str = "screen.capture";
 /// How often the screenshot folders are looked at.
@@ -62,6 +68,8 @@ pub const HISTORY_SWITCH: &str = "DLP_CLIPBOARD_HISTORY";
 
 /// How often the desktop is looked at while a rule concerns the clipboard, and while none does.
 const LOOK: Duration = Duration::from_millis(40);
+#[cfg(windows)]
+const COPY_LOOK: Duration = Duration::from_millis(10);
 const IDLE: Duration = Duration::from_millis(1000);
 
 /// Whether the clipboard can be watched on this system.
@@ -86,16 +94,69 @@ pub fn front_now() -> Front {
 /// `decider`: the rules, the content module, the way events are reported. `data_root`: the folder of the agent's
 /// data, for a picture while it is read. `tell`: how the person is told that something was taken away.
 #[cfg(windows)]
-pub fn run(decider: Decider, data_root: &Path, tell: impl Fn(&str) + Send + 'static, stop: &StopToken) {
+pub fn run(decider: Decider, data_root: &Path, tell: impl Fn(&str) + Send + Sync + 'static, stop: &StopToken) {
+    run_with_ready(decider, data_root, tell, stop, || {});
+}
+
+/// Like `run`, with a signal from the thread that first checks copied text.
+#[cfg(windows)]
+pub fn run_with_ready(
+    decider: Decider,
+    data_root: &Path,
+    tell: impl Fn(&str) + Send + Sync + 'static,
+    stop: &StopToken,
+    ready: impl Fn() + Send + Sync + 'static,
+) {
     let desk = desk::WindowsDesk::new(Extras::configured(), clears_history());
-    let judge = ContentJudge::new(decider, data_root, stop.clone());
-    let mut guard = Guard::new(desk, judge, tell);
+    let judge = ContentJudge::in_session(decider, data_root, stop.clone(), dlp_core::session::current_session());
+    let copied = guard::CopyUpdates::default();
+    let tell = std::sync::Arc::new(tell);
+    let copy_tell = tell.clone();
+    let copy_stop = stop.clone();
+    let copy_judge = judge.clone();
+    let copy_updates = copied.clone();
+    let ready = std::sync::Arc::new(ready);
+    let copy_ready = ready.clone();
+    // OCR and file inspection can wait on a separate process. Observe text updates independently while they run.
+    let copy_worker = std::thread::Builder::new().name("clipboard-text".into()).spawn(move || {
+        let desk = desk::WindowsDesk::new(Extras::default(), clears_history());
+        let mut copies = Guard::new(desk, copy_judge, move |message| copy_tell(message)).with_updates(copy_updates);
+        let listener = updates::Listener::new();
+        if listener.is_none() {
+            log::debug!("Clipboard change notifications are unavailable; checking its sequence on a timer");
+        }
+        copies.watch_copy();
+        copy_ready();
+        while !copy_stop.stopped() {
+            let watching = copies.copies();
+            let notified = match (watching, &listener) {
+                (true, Some(listener)) => listener.wait(COPY_LOOK),
+                _ => {
+                    if copy_stop.wait(if watching { COPY_LOOK } else { IDLE }) {
+                        break;
+                    }
+                    listener.as_ref().is_some_and(|listener| listener.wait(Duration::ZERO))
+                }
+            };
+            if !copy_stop.stopped() {
+                copies.watch_copy_notified(notified);
+            }
+        }
+    });
+    if let Err(error) = &copy_worker {
+        log::warn!("The separate watch over copied text could not be started ({})", error.kind());
+    }
+    let mut guard = Guard::new(desk, judge, move |message| tell(message)).with_updates(copied);
+    if copy_worker.is_err() {
+        guard.watch_copy();
+        ready();
+    }
     let mut saved = SavedShots::new(dlp_core::session::screenshot_folders());
     log::info!("Screenshot folders watched: {}", saved.folders().len());
     let mut looked = Instant::now();
     loop {
-        // Without a rule for the browser or for screenshots nothing on the desktop is looked at.
-        let pause = if guard.watching() { LOOK } else { IDLE };
+        // Copied text is checked promptly even outside known desktop applications.
+        let pause = if copy_worker.is_err() && guard.copies() { COPY_LOOK } else if guard.watching() { LOOK } else { IDLE };
         if stop.wait(pause) {
             break;
         }
@@ -107,7 +168,10 @@ pub fn run(decider: Decider, data_root: &Path, tell: impl Fn(&str) + Send + 'sta
             saved.step(|path| guard.judge().judge_saved(path), |message| guard.say(message));
         }
     }
-    guard.release();
+    guard.finish();
+    if let Ok(worker) = copy_worker {
+        let _ = worker.join();
+    }
 }
 
 /// The clipboard is watched on Windows only (stage 1).

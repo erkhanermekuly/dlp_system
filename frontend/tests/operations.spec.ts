@@ -44,7 +44,9 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await alert.getByRole('button', { name: 'Принять в работу' }).click();
   await expect(alertRow).toContainText('Принята в работу');
   await page.getByRole('tab', { name: 'Пороги и сроки' }).click();
-  await expect(page.getByLabel('Нет связи с агентом, секунд')).toHaveValue('180');
+  const monitorConfig = await page.request.get('/api/v1/operations/monitor-config');
+  expect(monitorConfig.ok()).toBe(true);
+  await expect(page.getByLabel('Нет связи с агентом, секунд')).toHaveValue(String((await monitorConfig.json()).offline_seconds));
   await page.getByRole('tab', { name: 'Резервные копии' }).click();
   await expect(page.getByRole('heading', { name: 'Результаты резервирования' })).toBeVisible();
   await capture(page, 'alerts');
@@ -62,7 +64,7 @@ test('operations: alert handling, coverage report, notifications, reports, evide
 
   // Reports of the specification
   await open(page, 'Отчёты');
-  for (const title of ['События по периодам', 'Инциденты по критичности', 'Нарушения по подразделениям', 'Часто срабатывающие политики', 'Устройства без связи', 'Устаревшие версии агентов', 'Применение политик', 'Результаты расследований']) {
+  for (const title of ['События по периодам', 'Инциденты по критичности', 'Нарушения по подразделениям', 'Часто срабатывающие политики', 'Устройства без связи', 'Устаревшие версии агентов', 'Доставка политик', 'Результаты расследований']) {
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
   }
   await capture(page, 'reports');
@@ -103,19 +105,32 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await open(page, 'Устройства');
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
   // The search asks the server: the row is clicked when the list holds that computer alone.
-  await expect(page.getByRole('table', { name: 'Устройства' }).locator('tbody tr')).toHaveCount(1);
-  await page.locator('tbody tr').first().click();
+  const deviceRows = page.getByRole('table', { name: 'Устройства' }).locator('tbody tr');
+  const device = deviceRows.first();
+  await expect(deviceRows).toHaveCount(1);
+  await expect(device.getByText('На связи', { exact: true })).toBeVisible();
+  await device.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Отозвать регистрацию' }).click();
   const revoke = page.getByRole('dialog').filter({ hasText: 'Сервер перестанет принимать агента' });
   // The confirmation says that the agent on the computer is not removed by it.
   await expect(revoke).toContainText('Сам агент на компьютере не удаляется');
   await revoke.getByLabel('Основание').fill('Браузерный сценарий: синтетический компьютер');
   await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
-  await expect(page.locator('tbody tr').first()).toContainText('Не зарегистрирован');
+  await expect(device).toContainText('Не зарегистрирован');
+  await expect(device.getByText('Был на связи недавно', { exact: true })).toBeVisible();
   // The card of the revoked computer says what goes on with the agent left installed there.
-  await expect(page.getByRole('dialog').getByText('Регистрация отозвана: сервер не принимает этот агент')).toBeVisible();
+  const deviceCard = page.getByRole('dialog', { name: hostname });
+  await expect(deviceCard.getByText('Регистрация отозвана: сервер не принимает этот агент')).toBeVisible();
   const heartbeat = await page.request.post('/api/v1/agents/heartbeat', { headers: { Authorization: 'Bearer ' + identity.agent_token }, data: {} });
   expect(heartbeat.status()).toBe(401);
+  const contact = await page.request.get('/api/v1/endpoints/' + identity.endpoint_id);
+  expect(contact.ok()).toBe(true);
+  const { agent_contact_state, agent_last_contact_at } = await contact.json();
+  expect(agent_contact_state).toBe('rejected');
+  await deviceCard.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await expect(device.getByText('Недавний запрос отклонён', { exact: true })).toBeVisible();
+  await expect(device.locator('time')).toHaveAttribute('datetime', agent_last_contact_at);
 
   expect(errors).toEqual([]);
 });

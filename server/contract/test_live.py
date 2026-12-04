@@ -314,15 +314,25 @@ def test_recording_a_viewing(client, ready):
     assert audited("live.recording_started", endpoint_id) == 1
     assert started
 
+    def overview_of_recording(who):
+        return next(item for item in who.get("/api/v1/control").json()["endpoints"] if item["id"] == endpoint_id)
+
+    # A picture from before the recording does not yet confirm capture.
+    status = overview_of_recording(officer)
+    assert status["recording"] is True and status["recording_state"] == "connecting", status
+
     # The live view and the recording go on together.
     first, second = jpeg(5000), jpeg(6000)
     answer = send(client, headers, image=first).json()
     assert answer["watching"] is True and answer["recording"] is True
+    status = overview_of_recording(other)
+    assert status["recording"] is True and status["recording_state"] == "streaming", status
     shown = officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()
     assert base64.b64decode(shown["image"]) == first and shown["recording"]["id"] == recording
     send(client, headers, image=first)  # the same picture again: kept once
     send(client, headers, image=second)
     send(client, headers, state="locked", image=jpeg())  # a state: its picture is dropped, it is kept without a file
+    assert overview_of_recording(officer)["recording_state"] == "locked"
     send(client, headers, image=second, title="Почта — Xatbox")  # the same picture in another window: kept
 
     # Stopping the recording leaves the viewing going; nothing more is kept.
@@ -330,6 +340,7 @@ def test_recording_a_viewing(client, ready):
     assert r.status_code == 200 and r.json()["recording_id"] == recording, r.text
     answer = send(client, headers, image=jpeg()).json()
     assert answer["watching"] is True and answer["recording"] is False
+    assert overview_of_recording(officer)["recording"] is False
     assert officer.get(f"/api/v1/control/views/{view}/frame?after=0").json()["recording"] is None
     assert audited("live.recording_stopped", endpoint_id) == 1
 
@@ -384,7 +395,7 @@ def test_recording_a_viewing(client, ready):
 @pytest.mark.parametrize("how", ["stopped", "control_off", "unattended"])
 def test_a_recording_ends_with_its_viewing(client, ready, how):
     """However a viewing ends, its recording ends with it; a picture sent afterwards is not kept. A recording left
-    without its page goes on for 8 hours, then ends («unattended»)."""
+    without its page goes on for 24 hours, then ends («unattended»)."""
     officer = ready["first"]
     endpoint_id, headers, view = watching(officer, client)
     recording = officer.post(f"/api/v1/control/views/{view}/recording").json()["recording_id"]
@@ -394,9 +405,9 @@ def test_a_recording_ends_with_its_viewing(client, ready, how):
     elif how == "control_off":
         assert officer.delete(f"/api/v1/control/endpoints/{endpoint_id}").status_code == 200
     else:
-        hook("live-sweep", {"after_seconds": 8 * 3600 - 60})
+        hook("live-sweep", {"after_seconds": 24 * 3600 - 60})
         assert recording_of(officer, endpoint_id, recording)["recording"] is True
-        assert hook("live-sweep", {"after_seconds": 8 * 3600 + 1})["ended"] >= 1
+        assert hook("live-sweep", {"after_seconds": 24 * 3600 + 1})["ended"] >= 1
     item = recording_of(officer, endpoint_id, recording)
     assert item["recording"] is False and item["ended_how"] == how and item["frames"] == 1, item
     send(client, headers, image=jpeg())
@@ -414,8 +425,8 @@ def test_a_recording_goes_on_while_the_officer_is_on_other_pages(client, ready):
     first, second = jpeg(5000), jpeg(6000)
     send(client, headers, image=first)
 
-    # Nobody asks for pictures for a minute: the page was left.
-    hook("live-age", {"seconds": 60})
+    # Skip over the previous limit; a nearly day-long recording still receives and keeps pictures.
+    hook("live-age", {"seconds": 23 * 3600})
     hook("live-sweep", {"after_seconds": 0})
     assert officer.get(f"/api/v1/control/views/{plain}/frame?after=0").status_code == 404
     assert send(client, plain_headers, image=jpeg()).json()["watching"] is False
@@ -425,7 +436,10 @@ def test_a_recording_goes_on_while_the_officer_is_on_other_pages(client, ready):
 
     # The page of live control lists the officer's recorded viewing (and only to that officer).
     listed = officer.get("/api/v1/control").json()
-    assert listed["unattended_hours"] == 8
+    assert listed["unattended_hours"] == 24
+    statuses = {item["id"]: item for item in listed["endpoints"]}
+    assert statuses[endpoint_id]["recording"] is True and statuses[endpoint_id]["recording_state"] == "streaming"
+    assert sum(item["recording"] for item in statuses.values()) == 1
     mine = [item for item in listed["recording_views"] if item["view_id"] == view]
     assert mine and mine[0]["endpoint_id"] == endpoint_id and mine[0]["hostname"] and mine[0]["username"] == "KAZTBU\\a.ivanov", listed["recording_views"]
     assert mine[0]["recording"]["id"] == recording and mine[0]["recording"]["started_at"]

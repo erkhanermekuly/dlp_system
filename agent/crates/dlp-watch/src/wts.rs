@@ -98,18 +98,28 @@ mod imp {
         Answer::of(session, WTSSessionInfo).and_then(|answer| answer.value::<WTSINFOW>()).map_or(0, |info| info.LogonTime)
     }
 
-    pub fn all() -> Vec<u32> {
+    pub fn all() -> Option<Vec<(u32, bool)>> {
         let mut list: *mut WTS_SESSION_INFOW = std::ptr::null_mut();
         let mut count = 0u32;
         // SAFETY: the API allocates `count` entries, which are copied out and freed.
         unsafe {
             if WTSEnumerateSessionsW(Some(WTS_CURRENT_SERVER_HANDLE), 0, 1, &mut list, &mut count).is_err() || list.is_null() {
-                return Vec::new();
+                return None;
             }
-            let ids = std::slice::from_raw_parts(list, count as usize).iter().map(|entry| entry.SessionId).collect();
+            let ids = std::slice::from_raw_parts(list, count as usize).iter().map(|entry| (entry.SessionId, entry.State == WTSActive)).collect();
             WTSFreeMemory(list.cast());
-            ids
+            Some(ids)
         }
+    }
+
+    pub fn active_users() -> Option<Vec<u32>> {
+        let mut sessions = Vec::new();
+        for (id, active) in all()? {
+            if id != 0 && active && !Answer::of(id, WTSUserName)?.text().is_empty() {
+                sessions.push(id);
+            }
+        }
+        Some(sessions)
     }
 }
 
@@ -137,8 +147,11 @@ mod imp {
     pub fn logon_ticks(_session: u32) -> i64 {
         0
     }
-    pub fn all() -> Vec<u32> {
-        Vec::new()
+    pub fn all() -> Option<Vec<(u32, bool)>> {
+        Some(Vec::new())
+    }
+    pub fn active_users() -> Option<Vec<u32>> {
+        Some(Vec::new())
     }
 }
 
@@ -176,7 +189,7 @@ pub fn logon_ticks(session: u32) -> i64 {
 
 /// The logon sessions with a person in them, with what is needed to record and report them.
 pub fn enumerate(every_session: bool) -> Vec<LogonSession> {
-    let ids = if every_session { imp::all() } else { vec![current()] };
+    let ids = if every_session { imp::all().unwrap_or_default().into_iter().map(|(id, _)| id).collect() } else { vec![current()] };
     ids.into_iter()
         .filter_map(|id| {
             let user = imp::user(id);
@@ -196,6 +209,15 @@ pub fn enumerate(every_session: bool) -> Vec<LogonSession> {
 /// The sessions the agent may see right now.
 pub fn visible() -> Vec<LogonSession> {
     enumerate(every_session())
+}
+
+/// Interactive, signed-in Windows sessions. `None` means the active sessions could not be determined.
+pub fn active_sessions() -> Option<Vec<u32>> {
+    if every_session() {
+        imp::active_users()
+    } else {
+        Some(vec![current()].into_iter().filter(|id| imp::active(*id) && !imp::user(*id).is_empty()).collect())
+    }
 }
 
 #[cfg(all(test, windows))]

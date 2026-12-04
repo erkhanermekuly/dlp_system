@@ -209,7 +209,7 @@ function PersonSheet({ account, days, onClose, step }: { account: string; days: 
                 meta: `${formatDateTime(event.occurred_at)} · ${event.hostname}`,
                 body: (
                   <Actions>
-                    <Caption1>{eventSubject(event.details)}</Caption1>
+                    <Caption1>{eventSubject(event.details, event.event_type)}</Caption1>
                     <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
                   </Actions>
                 ),

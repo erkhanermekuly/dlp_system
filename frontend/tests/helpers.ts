@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** Administrator of the throwaway fixture server (tests/fixture-server.mjs); synthetic, not a real credential. */
-export const adminPassword = process.env.DLP_UI_PASSWORD ?? 'Browser-Fixture-Password-123!';
+export const adminPassword = (process.env.DLP_UI_URL ? process.env.DLP_UI_PASSWORD : process.env.DLP_FIXTURE_PASSWORD) ?? 'Browser-Fixture-Password-123!';
 
 const screens = 'test-results/screens';
 
@@ -69,11 +69,22 @@ export function watchErrors(page: Page): string[] {
   return errors;
 }
 
+/** Wait for a form's server response before asserting its resulting UI. */
+export async function clickAndWaitForPost(page: Page, button: Locator, path: string, status?: number): Promise<void> {
+  const [response] = await Promise.all([
+    page.waitForResponse((answer) => new URL(answer.url()).pathname === `/api/v1${path}` && answer.request().method() === 'POST'),
+    button.click(),
+  ]);
+  const description = `POST ${path} returned status ${response.status()}`;
+  if (status === undefined) expect(response.ok(), description).toBe(true);
+  else expect(response.status(), description).toBe(status);
+}
+
 export async function signIn(page: Page, username = 'admin', password = adminPassword): Promise<void> {
   await page.goto('/');
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(password);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await clickAndWaitForPost(page, page.getByRole('button', { name: 'Войти', exact: true }), '/auth/login');
   // The navigation exists only after the session is established.
   await expect(page.getByRole('navigation', { name: 'Группы разделов' })).toBeVisible();
 }

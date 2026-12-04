@@ -1,8 +1,12 @@
 package outbound
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +64,40 @@ func TestSignatureAndTelegramText(t *testing.T) {
 	}
 	if got := describe(errorString("Post \"https://api.telegram.org/bot123:ABC/sendMessage\": dial tcp")); strings.Contains(got, "123:ABC") {
 		t.Fatalf("token in an error: %s", got)
+	}
+}
+
+func TestHTTPDeliveryUsesConfiguredDestination(t *testing.T) {
+	var otherRequests atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		otherRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	configured := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/webhook" {
+			if r.Method != http.MethodPost || r.Header.Get("X-DLP-Signature") == "" {
+				t.Error("the configured webhook did not receive a signed POST")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer configured.Close()
+	ctx := context.Background()
+	if err := sendWebhook(ctx, configured.URL+"/webhook", "test-key", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendWebhook(ctx, configured.URL+"/elsewhere", "test-key", nil); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("expected the webhook's redirect status, got %v", err)
+	}
+	t.Setenv("DLP_TELEGRAM_API", configured.URL)
+	if err := sendTelegram(ctx, "synthetic-token", "test-chat", []Item{{At: moment}}); err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("expected the Telegram endpoint's redirect status, got %v", err)
+	}
+	if got := otherRequests.Load(); got != 0 {
+		t.Fatalf("notification requests reached an unconfigured destination: %d", got)
 	}
 }
 

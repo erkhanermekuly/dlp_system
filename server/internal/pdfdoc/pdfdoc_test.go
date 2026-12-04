@@ -61,32 +61,36 @@ func TestCharactersBeyondTheBasicPlane(t *testing.T) {
 	}
 }
 
-// A cell longer than a page (a resolution of 5000 characters in the narrow column of incidents.pdf) is cut with «…», so
-// its row stays on one page under the header; the next row starts a page of its own instead of being torn or drawn over.
-func TestTallCellIsCutToOnePage(t *testing.T) {
-	resolution := []rune(strings.Repeat("Итог расследования с подробным описанием обстоятельств. ", 100))[:5000]
+// A long incident resolution continues under the repeated header. The ending and the following row must both print.
+func TestTallTableRowContinues(t *testing.T) {
+	resolution := string([]rune(strings.Repeat("Итог расследования с подробным описанием обстоятельств. ", 100))[:4995]) + " TAIL"
 	row := func(number, resolution string) []string {
 		return []string{number, "2026-11-18T09:00:00", "PC-01", "Бухгалтерия", "ИИН", "high", "closed", "admin", resolution, "3", "2026-11-18T10:00:00"}
 	}
 	doc := paper("ЖУРНАЛ УЧЁТА ИНЦИДЕНТОВ DLP-СИСТЕМЫ", "Выписка № DLP-Ж-2026/000001 от «26» ноября 2026 г.", true)
+	doc.pdf.SetCompression(false)
 	doc.Table([]string{"Номер", "Создан UTC", "Компьютер", "Подразделение", "Политика", "Критичность", "Статус", "Ответственный", "Итог расследования", "Событий", "Обновлён UTC"},
-		[]float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, [][]string{row("INC-0001", string(resolution)), row("INC-0002", "Закрыто")})
-	// The head stays alone on the first page (the long row does not fit under it), the long row fills the second page,
-	// the next row is on the third.
-	if pages := doc.pdf.PageCount(); pages != 3 {
-		t.Fatalf("pages: %d, want 3", pages)
+		[]float64{1.1, 1.4, 1.1, 1.2, 1.6, 0.8, 0.9, 1, 1.6, 0.6, 1.4}, [][]string{row("INC-0001", resolution), row("INC-0002", "DONE")})
+	if pages := doc.pdf.PageCount(); pages < 4 {
+		t.Fatalf("long row fit in only %d pages", pages)
 	}
 	if y := doc.pdf.GetY(); y > doc.pageBottom() {
 		t.Fatalf("the table ends below the page: %.1f mm", y)
 	}
-	if _, err := doc.Bytes(); err != nil {
+	data, err := doc.Bytes()
+	if err != nil {
 		t.Fatal(err)
 	}
+	if !bytes.Contains(data, []byte("\x00T\x00A\x00I\x00L")) || !bytes.Contains(data, []byte("\x00D\x00O\x00N\x00E")) {
+		t.Fatal("the end of the long cell or the following row was lost")
+	}
+}
 
+func TestCutForPrintedForm(t *testing.T) {
 	// The cut keeps as many lines as asked, and its last line still fits the column with «…» added.
 	check := paper("Проверка", "", false)
 	check.pdf.SetFont(check.look.face, "", 8)
-	lines := check.pdf.SplitText(string(resolution), 30)
+	lines := check.pdf.SplitText(strings.Repeat("Итог расследования с подробным описанием обстоятельств. ", 10), 30)
 	cut := check.cut(lines, 30, 5)
 	if len(cut) != 5 || !strings.HasSuffix(cut[4], "…") || len(check.pdf.SplitText(cut[4], 30)) != 1 || cut[3] != lines[3] {
 		t.Fatalf("cut: %q", cut)

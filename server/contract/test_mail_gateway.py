@@ -124,8 +124,8 @@ def letter(subject="Список", text="Добрый день.", attachment=Non
             + base64.encodebytes(content).decode().replace("\n", "\r\n") + "--b1--\r\n").encode()
 
 
-def check(gateway, raw, to=("someone@gmail.com",), user="aigerim@kaztbu.edu.kz", enforce=True, token=None):
-    headers = {"Authorization": "Bearer " + (token or gateway["token"]), "Content-Type": "message/rfc822", "X-DLP-Mail-From": user,
+def check(gateway, raw, to=("someone@gmail.com",), user="aigerim@kaztbu.edu.kz", enforce=True, token=None, sender=None):
+    headers = {"Authorization": "Bearer " + (token or gateway["token"]), "Content-Type": "message/rfc822", "X-DLP-Mail-From": sender or user,
                "X-DLP-Mail-User": user, "X-DLP-Mail-Rcpt": ",".join(to), "X-DLP-Gateway-Version": "contract-test", "X-DLP-Mail-Enforce": "1" if enforce else "0"}
     return httpx.post(harness.start() + "/api/v1/mail-gateway/check", content=raw, headers=headers, timeout=120)
 
@@ -165,12 +165,16 @@ def test_a_gateway_in_audit_mode_lets_every_letter_go_and_says_what_it_would_do(
     mail_policy(client, gateway)
     r = client.patch("/api/v1/mail-gateways/" + gateway["id"], json={"enforce": False})
     assert r.status_code == 200 and r.json()["enforce"] is False, r.text
-    answer = check(gateway, letter(subject="Пилот", text=f"ИИН {IIN}")).json()
+    raw = letter(subject="Пилот", text=f"ИИН {IIN}")
+    answer = check(gateway, raw).json()
     assert answer["action"] == "accept" and answer["would"] == "reject", answer
     event = next(e for e in events_of(client, gateway) if e["details"].get("subject") == "Пилот")
     assert event["outcome"] == "audit" and event["details"]["would"] == "reject"
     # A plugin set to audit is believed too: what it does not carry out is not recorded as blocked.
     client.patch("/api/v1/mail-gateways/" + gateway["id"], json={"enforce": True})
+    after_pilot = check(gateway, raw).json()
+    assert after_pilot["action"] == "reject" and not after_pilot.get("repeat"), after_pilot
+    assert check(gateway, raw).json()["repeat"] is True
     answer = check(gateway, letter(subject="Пилот модуля", text=f"ИИН {IIN}"), enforce=False).json()
     assert answer["action"] == "accept" and answer["would"] == "reject", answer
 
@@ -211,8 +215,11 @@ def test_a_held_letter_is_let_go_through_the_relay_and_passes_the_check_once_sen
     assert sent["from"] == "aigerim@kaztbu.edu.kz" and sent["to"] == ["partner@gmail.com", "dean@kaztbu.edu.kz"]
     assert sent["data"].startswith(b"X-University-DLP-Release: " + held["id"].encode() + b".") and raw.replace(b"\r\n", b"\n") in sent["data"].replace(b"\r\n", b"\n")
     # The relay passes it through the check of the mail server again: it goes, and nothing is held a second time.
-    passed = check(gateway, sent["data"], to=("partner@gmail.com", "dean@kaztbu.edu.kz"), user="dlp-relay@kaztbu.edu.kz").json()
+    traced = b"Received: from relay.local\r\n\tby delivery.local\r\n" + sent["data"]
+    passed = check(gateway, traced, to=sent["to"], sender=sent["from"], user="dlp-relay@kaztbu.edu.kz").json()
     assert passed["action"] == "accept" and passed["released"] == held["number"], passed
+    duplicate = check(gateway, sent["data"], to=sent["to"], sender=sent["from"], user="dlp-relay@kaztbu.edu.kz").json()
+    assert duplicate["action"] == "hold" and "released" not in duplicate
     decided = next(h for h in client.get("/api/v1/mail/held?status=released").json() if h["id"] == held["id"])
     assert decided["delivery"] in ("sent", "passed") and decided["decided_by"] == "admin" and decided["decision_reason"] == "Смета согласована с проректором"
     harness.hook("mail-run")

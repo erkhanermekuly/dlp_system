@@ -50,15 +50,16 @@ if [ ! -f deployment/tls/fullchain.pem ] || [ ! -f deployment/tls/privkey.pem ];
 fi
 chmod 600 deployment/tls/privkey.pem
 
-docker compose up -d --build
+sh deployment/start-compose.sh
 
 install -d -m 0700 "$BACKUPS"
 install -m 0644 deployment/dlp-backup.service deployment/dlp-backup.timer /etc/systemd/system/
 install -m 0644 deployment/dlp-maintenance.service deployment/dlp-maintenance.timer /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now dlp-backup.timer
+# Enable new backup timers after configuring the off-host key copy and testing a restore.
 # Retention deletes data: enable dlp-maintenance.timer only after the retention periods are approved.
 
 echo "Started. Check: curl --cacert <ca.pem> https://<server-name>/api/v1/health"
 echo "The administrator password is DLP_ADMIN_PASSWORD in $TARGET/.env; sign in and set up MFA."
 echo "Keep a copy of .env and the TLS key outside this machine: without them a database backup cannot be used."
+echo "Configure dlp-backup-report and DLP_BACKUP_KEY_FILE, then test and enable dlp-backup.timer as described in the README."

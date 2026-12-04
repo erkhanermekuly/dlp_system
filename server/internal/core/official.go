@@ -89,6 +89,9 @@ func OfficialMoment(value string, zone *time.Location) string {
 
 // OfficialDay writes the day of a stored moment: «24.11.2026».
 func OfficialDay(value string, zone *time.Location) string {
+	if date, err := time.Parse("2006-01-02", value); err == nil {
+		return date.Format("02.01.2006")
+	}
 	if at, ok := stored(value); ok {
 		return at.In(zone).Format("02.01.2006")
 	}
@@ -327,7 +330,7 @@ func IssueDocument(c *Ctx, issue Issue, build func(paper Paper) ([]byte, error))
 			return nil, err
 		}
 		row := IssuedDocument{ID: UID(), Series: issue.Series, Year: now.Year(), Sequence: last + 1, Kind: issue.Kind, Title: Truncate(issue.Title, 300),
-			CreatedAt: Now(), CreatedBy: c.User.Username}
+			CreatedAt: Stamp(now), CreatedBy: c.User.Username}
 		row.Number = fmt.Sprintf("DLP-%s-%d/%06d", row.Series, row.Year, row.Sequence)
 		data, err := build(Paper{Number: row.Number, At: now, By: c.User.Username, Requisites: requisites})
 		if err != nil {
@@ -350,11 +353,6 @@ func IssueDocument(c *Ctx, issue Issue, build func(paper Paper) ([]byte, error))
 		return File(issue.File+" "+strings.ReplaceAll(row.Number, "/", "-")+".pdf", "application/pdf", data), nil
 	}
 	return nil, Fail(409, "Номер документа занят: повторите")
-}
-
-// FindIssued is the line of the journal of issued documents a file belongs to, by its SHA-256; nil when it has none.
-func FindIssued(t *Tx, sha256 string) (*IssuedDocument, error) {
-	return Get[IssuedDocument](t, "SELECT * FROM issued_documents WHERE sha256=? ORDER BY created_at DESC LIMIT 1", sha256)
 }
 
 // IssuedJSON is a line of the journal as the console reads it.

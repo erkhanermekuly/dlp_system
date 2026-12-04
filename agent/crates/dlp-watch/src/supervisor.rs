@@ -15,7 +15,7 @@ use time::OffsetDateTime;
 use dlp_core::stop::StopToken;
 use dlp_core::{clock, logging, session, Emit};
 
-use crate::live::{LiveChannel, SessionSource};
+use crate::live::SessionSource;
 use crate::orders::{matching, WatchState};
 use crate::sessions::{LogonSession, SessionState};
 use crate::spool::WatchSpool;
@@ -105,14 +105,14 @@ pub struct WatchSupervisor {
 impl WatchSupervisor {
     /// `live`: the channel of live control, when the agent runs one: the session the officer watches gets a
     /// helper for the time of the viewing.
-    pub fn new(data_root: &Path, orders: Arc<WatchState>, sessions: Arc<SessionState>, spool: Arc<WatchSpool>, emit: Emit, live: Option<Arc<LiveChannel>>) -> WatchSupervisor {
+    pub fn new(data_root: &Path, orders: Arc<WatchState>, sessions: Arc<SessionState>, spool: Arc<WatchSpool>, emit: Emit, live: Option<LiveSession>) -> WatchSupervisor {
         WatchSupervisor {
             root: data_root.to_path_buf(),
             orders,
             sessions,
             spool,
             emit,
-            live_session: live.map(|channel| -> LiveSession { Arc::new(move || channel.watched_session()) }),
+            live_session: live,
             launcher: Box::new(OwnProgram),
             visible: Arc::new(wts::visible),
             helpers: BTreeMap::new(),
@@ -140,6 +140,10 @@ impl WatchSupervisor {
     }
 
     fn reconcile(&mut self, now: OffsetDateTime, ticks: u64) -> io::Result<()> {
+        if let Err(error) = self.spool.prepare() {
+            self.report("recording_spool_unavailable", error.raw_os_error().unwrap_or(0), ticks);
+            return Ok(());
+        }
         self.orders.drop_expired(now)?;
         let in_force = self.orders.orders();
         let present = (self.visible)();
@@ -203,11 +207,11 @@ impl WatchSupervisor {
 
     /// The server learns that recording is wanted but does not run; at most one report in ten minutes.
     fn report(&mut self, reason: &str, code: i32, ticks: u64) {
-        log::warn!("Screen recording is not running: {reason} ({code})");
         if self.reported_at.is_some_and(|at| ticks.saturating_sub(at) < REPORT_MILLISECONDS) {
             return;
         }
         self.reported_at = Some(ticks);
+        log::warn!("Screen recording is not running: {reason} ({code})");
         (self.emit)("agent.capability_error", json!({"channel": "watch", "reason": reason, "code": code}), None);
     }
 
@@ -347,6 +351,26 @@ mod tests {
     fn an_agent_started_by_a_person_records_its_own_session() {
         // A check runs in the session of a person, not as a service: recording is available there.
         assert!(available());
+    }
+
+    #[test]
+    fn a_spool_failure_is_reported_and_recording_resumes_when_storage_recovers() {
+        let mut bench = Bench::new("supervisor-spool-recovery");
+        *bench.present.lock().unwrap() = vec![logon(1, 10, "ivanov", true)];
+        bench.order_for(FIRST, "ivanov");
+
+        let folder = bench.root.join("watch").join("spool");
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::write(&folder, b"unavailable").unwrap();
+        bench.look(1_000);
+        assert_eq!(bench.events()[0].1["reason"], "recording_spool_unavailable");
+        assert!(bench.stage.sessions().is_empty());
+
+        std::fs::remove_file(&folder).unwrap();
+        bench.look(2_000);
+        assert!(folder.is_dir());
+        assert_eq!(bench.stage.sessions(), [1]);
+        std::fs::remove_dir_all(&bench.root).unwrap();
     }
 
     #[test]

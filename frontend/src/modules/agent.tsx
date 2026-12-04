@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, formValues, localToIso, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
-import { formatBytes, formatDateTime } from '../services/labels';
+import { formatBytes, formatDateTime, policyDeliveryLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Actions,
@@ -266,14 +266,26 @@ function Releases() {
 function EnforcementTests() {
   const form = useFormStyles();
   const { can, notify } = useApp();
-  const list = useLoader<Row[]>(() => api('/enforcement-tests'), []);
-  const endpoints = useLoader<Row[]>(() => api('/endpoints'), []);
+  const list = useLoader<Row[]>(() => api('/enforcement-tests'), [], 60);
+  const endpoints = useLoader<Row[]>(() => api('/endpoints'), [], 60);
   const hostname = (id: string) => (endpoints.data ?? []).find((endpoint) => endpoint.id === id)?.hostname ?? id;
+  const stateLabel: Record<string, string> = {
+    current_protocol: tr("Условия протокола совпадают"),
+    expired: tr("Срок протокола истёк"),
+    environment_changed: tr("ОС или версия агента изменились"),
+    agent_unavailable: policyDeliveryLabel.agent_unavailable,
+    usb_capability_unreported: policyDeliveryLabel.usb_capability_unreported,
+  };
   const columns: Column<Row>[] = [
     { key: 'endpoint', title: tr("Устройство"), render: (t) => <Cell primary={hostname(t.endpoint_id)} secondary={tr("{0} · агент {1}", t.os, t.agent_version)} /> },
     { key: 'mechanism', title: tr("Механизм"), render: (t) => mechanismLabel[t.mechanism] ?? t.mechanism },
     { key: 'tester', title: tr("Проверил"), render: (t) => <Cell primary={t.tester} secondary={formatDateTime(t.tested_at)} /> },
-    { key: 'expires', title: tr("Действует до"), render: (t) => <ToneBadge tone={new Date(t.expires_at) > new Date() ? 'success' : 'warning'}>{formatDateTime(t.expires_at)}</ToneBadge> },
+    {
+      key: 'state', title: tr("Состояние протокола"), render: (t) => {
+        const state = list.error ? '' : t.state;
+        return <Cell primary={<ToneBadge tone={state === 'current_protocol' ? 'informative' : 'warning'}>{stateLabel[state] ?? tr("Состояние неизвестно")}</ToneBadge>} secondary={formatDateTime(t.expires_at)} />;
+      },
+    },
     { key: 'notes', title: tr("Сценарий и результат"), render: (t) => t.notes },
   ];
   return (
@@ -281,7 +293,7 @@ function EnforcementTests() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note intent="warning">
         
-        {tr("Сначала выполните физический тест на отдельном компьютере: запрет, сохранение или запрет чтения, повторное подключение и откат. Загрузите протокол как доказательство в инцидент этого устройства. Запись ниже — заявление ответственного администратора; сервер испытание не проводит.")}
+        {tr("Выполните физическое испытание запрета, повторного подключения и отката на отдельном компьютере. Приложите протокол к инциденту этого устройства. Протокол фиксирует результат испытания, а текущая работа запрета проверяется отдельно.")}
       </Note>
       <Panel flush title={tr("Протоколы фактического запрета")} count={list.data?.length}>
         <DataTable label={tr("Протоколы испытаний")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} empty={<EmptyState title={tr("Протоколов нет")} hint={tr("Без действующего протокола политика Block не публикуется.")} />} />

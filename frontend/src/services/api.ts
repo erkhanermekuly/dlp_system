@@ -57,6 +57,7 @@ export interface RequestOptions {
    * open on an unattended computer still signs out after 30 minutes.
    */
   background?: boolean;
+  signal?: AbortSignal;
 }
 
 // Above zero while work started by the console itself runs (inBackground).
@@ -84,6 +85,7 @@ export async function api<T = Row>(path: string, method = 'GET', body?: unknown,
   const response = await fetch('/api/v1' + path, {
     method,
     credentials: 'same-origin',
+    signal: options.signal,
     headers,
     body: form ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
   });
@@ -91,7 +93,7 @@ export async function api<T = Row>(path: string, method = 'GET', body?: unknown,
   if (!response.ok) {
     const payload = (await response.json().catch(() => ({}))) as Row;
     // A sensitive action needs the password again (OWASP ASVS 3.7.1): ask once, then repeat the request.
-    if (response.status === 403 && payload.reauth_required && confirmer && !retried && (await confirmer())) return api<T>(path, method, body, { background }, true);
+    if (response.status === 403 && payload.reauth_required && confirmer && !retried && (await confirmer())) return api<T>(path, method, body, { ...options, background }, true);
     throw new ApiError(describe(payload.detail, response.status), response.status, payload);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
@@ -109,6 +111,69 @@ export function query(params: Record<string, string | number | undefined | null>
 
 /** Address of a file download served by the API (CSV exports, evidence, signed reports). */
 export const fileUrl = (path: string) => '/api/v1' + path;
+
+export async function withRequestDeadline<T>(work: (signal: AbortSignal) => Promise<T>, milliseconds: number, owner?: AbortSignal): Promise<T> {
+  const request = new AbortController();
+  const cancel = () => request.abort(owner?.reason);
+  if (owner?.aborted) cancel();
+  else owner?.addEventListener('abort', cancel, { once: true });
+  const timer = window.setTimeout(() => request.abort(new DOMException('Request timed out', 'TimeoutError')), milliseconds);
+  try {
+    return await work(request.signal);
+  } finally {
+    window.clearTimeout(timer);
+    owner?.removeEventListener('abort', cancel);
+  }
+}
+
+function reportFilename(disposition: string, fallback: string): string {
+  const encoded = /(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try { return decodeURIComponent(encoded.trim()); } catch { /* try the fallback header */ }
+  }
+  const name = /(?:^|;)\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+  const plain = (name?.[1] ?? name?.[2])?.trim();
+  if (!plain) return fallback;
+  // Older servers wrote the Unicode name as UTF-8 bytes directly in the header.
+  if (/^[\u0000-\u00ff]+$/.test(plain)) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(plain, (character) => character.charCodeAt(0))); } catch { /* plain filename */ }
+  }
+  return plain;
+}
+
+/** A report download retains the console and presents the server's error in the calling view. */
+export function downloadReport(path: string): Promise<void> {
+  return withRequestDeadline((signal) => saveReport(path, signal), 120_000);
+}
+
+async function saveReport(path: string, signal: AbortSignal): Promise<void> {
+  const response = await fetch(fileUrl(path), { credentials: 'same-origin', signal });
+  if (response.status === 401) window.dispatchEvent(new Event('dlp-session-expired'));
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as Row;
+    throw new ApiError(describe(payload.detail, response.status), response.status, payload);
+  }
+  const [route, params] = path.split('?');
+  const nameFromRoute = route.split('/').at(-1) || 'report';
+  const csv = nameFromRoute.endsWith('.csv') || new URLSearchParams(params).get('format') === 'csv';
+  const extension = csv ? '.csv' : '.pdf';
+  const fallback = nameFromRoute.endsWith(extension) ? nameFromRoute : nameFromRoute + extension;
+  const type = csv ? 'text/csv' : 'application/pdf';
+  const file = await response.blob();
+  if (!file.size || file.type.split(';')[0] !== type) throw new Error(tr("Сервер не вернул файл отчёта"));
+  const name = reportFilename(response.headers.get('Content-Disposition') ?? '', fallback);
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name.replace(/[\\/]/g, '-');
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 
 /** Values of a submitted form as a plain object. */
 export function formValues(form: HTMLFormElement): Record<string, string> {

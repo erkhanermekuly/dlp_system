@@ -10,6 +10,7 @@
 (() => {
   'use strict';
   const TAG = 'university-dlp';
+  const UNAVAILABLE = { allowed: false, status: 'unavailable' };
   const SLICE = 768 * 1024; // bytes of the file per message to the service worker
   // How long after an action of the person a request is taken: a file dialog may stay open a while, a mailer may
   // hold a letter some seconds before it sends it.
@@ -51,6 +52,7 @@
   let tokens = BUDGET;
   let filled = Date.now();
   let told = -Infinity;
+  let unavailableNotice;
   // Why a request for `count` inspections is not taken; '' when it is.
   function refusal(count) {
     const now = Date.now();
@@ -79,13 +81,13 @@
 
   // A letter sent from web mail: its subject and text go to the service worker in one message, which asks the agent.
   // `working` is called whenever the service worker says it is still waiting for the agent.
-  function inspectLetter(letter, working) {
+  function inspectLetter(letter, working, unreadable) {
     return new Promise((resolve) => {
       let port;
       try {
         port = chrome.runtime.connect({ name: 'letter' });
       } catch {
-        resolve({ allowed: true, status: 'no_extension' });
+        resolve(UNAVAILABLE);
         return;
       }
       let done = false;
@@ -99,14 +101,61 @@
           // already gone
         }
       };
-      port.onDisconnect.addListener(() => finish({ allowed: true, status: 'no_extension' }));
+      port.onDisconnect.addListener(() => finish(UNAVAILABLE));
       port.onMessage.addListener((message) => {
         if (message.kind === 'progress') return working();
         if (message.kind === 'verdict') finish(message);
       });
-      port.postMessage({ kind: 'letter', letter });
+      try {
+        port.postMessage({ kind: 'letter', letter, unreadable });
+      } catch {
+        finish(UNAVAILABLE);
+      }
     });
   }
+
+  async function checkLetter(letter, working, message, unreadable = '') {
+    let verdict = UNAVAILABLE;
+    try {
+      // The extension takes the site from this frame rather than from an inspection request.
+      verdict = await inspectLetter({ ...letter, site: location.hostname }, working, Boolean(unreadable));
+    } catch {
+      // The request failed before receiving a verdict.
+    }
+    if (verdict.allowed === true) return { allowed: true, unavailable: false };
+    if (verdict.status === 'unavailable' || verdict.allowed !== false) {
+      tellUnavailable();
+      return { allowed: false, unavailable: true };
+    }
+    if (verdict.status === 'unreadable') {
+      tell([unreadable], 'University DLP: проверка текста');
+      return { allowed: false, unavailable: false };
+    }
+    tellRefusal([verdict], [verdict.message || message]);
+    return { allowed: false, unavailable: false };
+  }
+
+  function tellRefusedRequest(message) {
+    if (Date.now() - told > RETELL) {
+      told = Date.now();
+      tell([message], 'University DLP: отправка остановлена');
+    }
+  }
+
+  // The paste/message listeners run in this same isolated world. The raw text and verdict stay off window.postMessage.
+  globalThis[Symbol.for(TAG + ':text-gate')] = {
+    alive,
+    async check(letter, unreadable) {
+      if (!alive() || globalThis[KEY] !== alive) return false;
+      const refused = refusal(1);
+      if (refused) {
+        tellRefusedRequest(refused);
+        return false;
+      }
+      const verdict = await checkLetter(letter, () => {}, 'Текст запрещён политикой защиты данных.', unreadable);
+      return verdict.allowed;
+    },
+  };
 
   function inspect(file, how, working) {
     return new Promise((resolve) => {
@@ -114,7 +163,7 @@
       try {
         port = chrome.runtime.connect({ name: 'inspect' });
       } catch {
-        resolve({ allowed: true, status: 'no_extension' }); // the extension was reloaded under an open page
+        resolve(UNAVAILABLE);
         return;
       }
       let done = false;
@@ -128,7 +177,7 @@
           // already gone
         }
       };
-      port.onDisconnect.addListener(() => finish({ allowed: true, status: 'no_extension' }));
+      port.onDisconnect.addListener(() => finish(UNAVAILABLE));
       port.onMessage.addListener(async (message) => {
         if (message.kind === 'progress') return working();
         if (message.kind === 'verdict') return finish(message);
@@ -143,10 +192,14 @@
           }
           port.postMessage({ kind: 'end', truncated: !whole });
         } catch {
-          finish({ allowed: true, status: 'unreadable' });
+          finish(UNAVAILABLE);
         }
       });
-      port.postMessage({ kind: 'begin', name: String(file.name || 'file').slice(0, 150), size: file.size, how, site: location.hostname });
+      try {
+        port.postMessage({ kind: 'begin', name: String(file.name || 'file').slice(0, 150), size: file.size, how, site: location.hostname });
+      } catch {
+        finish(UNAVAILABLE);
+      }
     });
   }
 
@@ -166,6 +219,12 @@
     host.addEventListener('click', () => host.remove());
     (document.body || document.documentElement).append(host);
     setTimeout(() => host.remove(), 15000);
+    return host;
+  }
+
+  function tellUnavailable() {
+    if (unavailableNotice && unavailableNotice.isConnected) return;
+    unavailableNotice = tell(['Повторите действие позже. / Кейінірек қайталаңыз.'], 'University DLP: проверка недоступна / Тексеру қолжетімсіз');
   }
 
   // The window about a refusal as the security officer set it in the console (the agent sends it with the verdict):
@@ -363,38 +422,26 @@
   window.addEventListener('message', async (event) => {
     const data = event.data;
     if (event.source !== window || !data || data.source !== TAG) return;
-    // A copy whose extension is gone does not answer: the current copy does (or, with no extension at all, the page's
-    // own time limit lets the files, or the letter, through).
+    // A copy whose extension is gone does not answer. If there is no current copy, the page stops waiting itself.
     if (!alive() || globalThis[KEY] !== alive) return;
     const letter = data.kind === 'inspect-letter' && data.letter && typeof data.letter === 'object';
-    const files = data.kind === 'inspect' && Array.isArray(data.files) ? data.files.filter((file) => file instanceof Blob) : null;
+    const files = data.kind === 'inspect' && Array.isArray(data.files) && data.files.length > 0 && data.files.every((file) => file instanceof Blob) ? data.files : null;
     if (!letter && !files) return;
-    const answer = (allowed) => window.postMessage({ source: TAG, kind: letter ? 'letter-verdict' : 'verdict', id: data.id, allowed }, '*');
+    const answer = (allowed, unavailable = false) => window.postMessage({ source: TAG, kind: letter ? 'letter-verdict' : 'verdict', id: data.id, allowed, unavailable }, '*');
     // The page waits as long as it hears that the agent is at work, however many files it reads and however long.
     const working = () => window.postMessage({ source: TAG, kind: 'progress', id: data.id }, '*');
 
     const refused = refusal(letter ? 1 : files.length);
     if (refused) {
       answer(false);
-      if (Date.now() - told > RETELL) {
-        told = Date.now();
-        tell([refused], 'University DLP: отправка остановлена');
-      }
+      tellRefusedRequest(refused);
       return;
     }
     working();
 
     if (letter) {
-      let verdict = { allowed: true };
-      try {
-        // The site is set here, in the extension's own world, not taken from the page: a page cannot claim to be the
-        // mail server of another site (the file path sets the site the same way).
-        verdict = await inspectLetter({ ...data.letter, site: location.hostname }, working);
-      } catch {
-        // nothing here may keep the page from sending its letter
-      }
-      answer(verdict.allowed !== false);
-      if (verdict.allowed === false) tellRefusal([verdict], [verdict.message || 'Письмо не отправлено: это запрещено политикой защиты данных.']);
+      const verdict = await checkLetter(data.letter, working, 'Письмо не отправлено: это запрещено политикой защиты данных.');
+      answer(verdict.allowed, verdict.unavailable);
       return;
     }
 
@@ -404,13 +451,20 @@
       for (const file of files) {
         working();
         const verdict = await inspect(file, data.how, working);
-        if (verdict.allowed === false) {
+        if (verdict.status === 'unavailable' || typeof verdict.allowed !== 'boolean') {
+          answer(false, true);
+          tellUnavailable();
+          return;
+        }
+        if (!verdict.allowed) {
           refusals.push(verdict.message || `Файл «${file.name}» не отправлен: это запрещено политикой защиты данных.`);
           refusedVerdicts.push(verdict);
         }
       }
     } catch {
-      // whatever went wrong here must not keep the page from its files
+      answer(false, true);
+      tellUnavailable();
+      return;
     }
     answer(refusals.length === 0);
     if (refusals.length) tellRefusal(refusedVerdicts, refusals);

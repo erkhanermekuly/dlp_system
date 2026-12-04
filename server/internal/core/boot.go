@@ -22,6 +22,9 @@ func Bootstrap(app *App) error {
 			if err := Insert(t, "users", &admin); err != nil {
 				return err
 			}
+			if err := initializeAgentMTLS(t); err != nil {
+				return err
+			}
 			if err := SignedAudit(t, "system", "system.initialized", "", nil); err != nil {
 				return err
 			}

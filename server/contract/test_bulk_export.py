@@ -41,6 +41,11 @@ def events_of(client, endpoint):
     return client.get("/api/v1/events", params={"endpoint_id": endpoint, "limit": 100}).json()["items"]
 
 
+def register_bulk_agent(client, headers):
+    beat = client.post("/api/v1/agents/heartbeat", headers=headers, json={"username": "KAZTBU\\student", "capabilities": ["usb.audit", "file.quarantine", "bulk.export"]})
+    assert beat.status_code == 200, beat.text
+
+
 def test_the_rule_of_mass_export_is_set_in_the_console_and_travels_to_the_agents(client):
     assert client.get("/api/v1/settings/bulk-export").json() == DEFAULT
     for wrong in ({"files": 1}, {"minutes": 0}, {"minutes": 2000}, {"action": "maybe"}, {"channels": ["fax"]}, {"severity": "urgent"}, {"channels": []}):
@@ -65,8 +70,7 @@ def test_a_mass_export_is_an_incident_of_the_person_its_files_are_in_quarantine_
     assert client.put("/api/v1/settings/bulk-export", json=DEFAULT).status_code == 200
     identity, headers, _ = make_agent(client, department="Выгрузка " + uuid4().hex[:6])
     endpoint = identity["endpoint_id"]
-    r = client.post("/api/v1/agents/heartbeat", headers=headers, json={"username": "KAZTBU\\student", "capabilities": ["usb.audit", "file.quarantine", "bulk.export"]})
-    assert r.status_code == 200, r.text
+    register_bulk_agent(client, headers)
     assert "bulk.export" in client.get("/api/v1/endpoints/" + endpoint).json()["capabilities"]
     person = "aigerim." + uuid4().hex[:6]
     user = "KAZTBU\\" + person
@@ -103,7 +107,8 @@ def test_a_mass_export_is_an_incident_of_the_person_its_files_are_in_quarantine_
 
     # A file refused in the browser is a block while the rule stops exports through the browser.
     send(client, headers, {"event_type": "web.upload", "username": user, "details": {"filename": "база.xlsx", "domain": "drive.google.com", "size": 10,
-                                                                                    "enforcement_status": "blocked", "enforcement_mechanism": "browser.extension", "bulk_export": True}})
+                                                                                    "enforcement_status": "blocked", "enforcement_mechanism": "browser.extension",
+                                                                                    "bulk_export": True, "reason": "bulk_export"}})
     upload = next(e for e in events_of(client, endpoint) if e["event_type"] == "web.upload")
     assert upload["outcome"] == "blocked"
 
@@ -113,6 +118,7 @@ def test_a_mass_export_under_the_mode_alert_is_told_and_nothing_counts_as_blocke
         assert client.put("/api/v1/settings/bulk-export", json=DEFAULT | {"action": "alert", "severity": "high"}).status_code == 200
         identity, headers, _ = make_agent(client)
         endpoint = identity["endpoint_id"]
+        register_bulk_agent(client, headers)
         user = "KAZTBU\\daniyar." + uuid4().hex[:6]
         send(client, headers, export(user, files=40, channel="web", status="audit", domain="mega.nz"),
              taken(user, "ещё.xlsx", event_type="file.removable_write"))
@@ -125,3 +131,19 @@ def test_a_mass_export_under_the_mode_alert_is_told_and_nothing_counts_as_blocke
         assert written["outcome"] == "unverified"
     finally:
         assert client.put("/api/v1/settings/bulk-export", json=DEFAULT).status_code == 200
+
+
+def test_bulk_export_status_describes_verified_recovery_and_counts_browser_attempts_separately(client):
+    identity, headers, _ = make_agent(client)
+    register_bulk_agent(client, headers)
+    user = "KAZTBU\\partial." + uuid4().hex[:6]
+    send(client, headers, export(user, taken_back=0), export(user, taken_back=2),
+         export(user, status="failed", action="block", taken_back=3), export(user, channel="web", taken_back=0),
+         taken(user, "не-изъят.xlsx", quarantine_id=""))
+    events = events_of(client, identity["endpoint_id"])
+    summaries = {(item["details"]["channel"], item["details"]["taken_back"]): item for item in events if item["event_type"] == "bulk.export"}
+    for count in (0, 2, 3):
+        assert summaries["usb", count]["outcome"] == summaries["usb", count]["enforcement_status"] == "failed"
+    assert summaries["web", 0]["outcome"] == summaries["web", 0]["enforcement_status"] == "audit"
+    file = next(item for item in events if item["event_type"] == "file.bulk_taken")
+    assert file["outcome"] == "unverified"

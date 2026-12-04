@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -212,7 +213,8 @@ func Created(body any) *Response { return &Response{Status: http.StatusCreated, 
 
 // File answers with a download.
 func File(name, contentType string, data []byte) *Response {
-	return &Response{Raw: data, ContentType: contentType, Headers: map[string]string{"Content-Disposition": `attachment; filename="` + name + `"`}}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name})
+	return &Response{Raw: data, ContentType: contentType, Headers: map[string]string{"Content-Disposition": disposition}}
 }
 
 // ---- request context ----
@@ -239,7 +241,7 @@ func (c *Ctx) AfterCommit(work func()) { c.afterCommit = append(c.afterCommit, w
 // Commit makes everything done so far durable and continues in a fresh transaction.
 // Use it when an error answer must still leave a trace (a failed sign-in in the audit log).
 func (c *Ctx) Commit() error {
-	if err := c.Tx.Commit(); err != nil {
+	if err := c.FinishTransaction(); err != nil {
 		return err
 	}
 	tx, err := c.App.DB.Begin()
@@ -247,6 +249,19 @@ func (c *Ctx) Commit() error {
 		return err
 	}
 	c.Tx = tx
+	return nil
+}
+
+// FinishTransaction commits the request's database work and releases its connection.
+// A handler can call it before waiting for an external service once it has finished using the database.
+func (c *Ctx) FinishTransaction() error {
+	if c.Tx == nil {
+		return nil
+	}
+	if err := c.Tx.Commit(); err != nil {
+		return err
+	}
+	c.Tx = nil
 	return nil
 }
 
@@ -394,16 +409,24 @@ type Handler func(c *Ctx) (any, error)
 type Auth struct {
 	kind       int
 	permission string
+	streamBody bool
 }
 
 var (
-	Public  = Auth{kind: 0} // no sign-in
-	Session = Auth{kind: 1} // any signed-in console user, even one that must still set up MFA
-	Agent   = Auth{kind: 3} // a registered agent with its bearer token
+	Public       = Auth{kind: 0}                   // no sign-in
+	PublicStream = Auth{kind: 0, streamBody: true} // the handler authenticates and bounds the unread body
+	Session      = Auth{kind: 1}                   // any signed-in console user, even one that must still set up MFA
+	Agent        = Auth{kind: 3}                   // a registered agent with its bearer token
 )
 
 // Permission requires a console user that holds the permission and has finished securing the account.
 func Permission(name string) Auth { return Auth{kind: 2, permission: name} }
+
+// Streaming lets an authenticated route bound and consume its own body after permission checks.
+func (a Auth) Streaming() Auth {
+	a.streamBody = true
+	return a
+}
 
 var limited = map[string]bool{
 	"/api/v1/auth/login":          true,
@@ -417,7 +440,7 @@ var limited = map[string]bool{
 }
 
 // largeUploads are the routes that accept up to 100 MiB instead of 2 MiB.
-var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true, "/api/v1/policies/corpus-test": true, "/api/v1/mail-gateway/check": true}
+var largeUploads = map[string]bool{"/api/v1/agent-releases": true, "/api/v1/inspection": true, "/api/v1/content-sets/fingerprints": true, "/api/v1/content-sets/edm": true, "/api/v1/agents/shadow-copies": true, "/api/v1/policies/corpus-test": true}
 
 func (a *App) tooMany(key string) bool {
 	a.mu.Lock()
@@ -503,7 +526,7 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 			}
 		}
 	}
-	withBody := mutating && r.Method != http.MethodDelete
+	withBody := mutating && r.Method != http.MethodDelete && !auth.streamBody
 	readBody := func() error {
 		limit := int64(2 << 20)
 		if largeUploads[path] {
@@ -569,6 +592,12 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 		if c.Endpoint, err = CurrentAgent(c); err != nil {
 			return err
 		}
+		// Heartbeat already records a server timestamp. Keep accepted policy polls and late event uploads separate.
+		if agentContactRequest(path) && path != "/api/v1/agents/heartbeat" {
+			if err := recordAgentContact(c); err != nil {
+				return err
+			}
+		}
 	}
 	// PV-06: every request of an emergency account is recorded, also one that changes nothing or is refused, and the
 	// record is committed before the request is served.
@@ -590,10 +619,9 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Tx.Commit(); err != nil {
+	if err := c.FinishTransaction(); err != nil {
 		return err
 	}
-	c.Tx = nil
 	for _, work := range c.afterCommit {
 		work()
 	}

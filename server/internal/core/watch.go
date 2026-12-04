@@ -21,6 +21,7 @@ type WatchOrder struct {
 	Reason          string  `db:"reason"`
 	Days            int     `db:"days"`
 	IntervalSeconds int     `db:"interval_seconds"`
+	HourlySnapshots bool    `db:"hourly_snapshots"`
 	Status          string  `db:"status"` // pending | active | rejected | cancelled | ended | expired
 	RequestedBy     string  `db:"requested_by"`
 	RequestedAt     string  `db:"requested_at"`
@@ -228,7 +229,8 @@ func WatchForAgent(t *Tx, endpoint *Endpoint) ([]M, error) {
 	for _, order := range orders {
 		out = append(out, M{
 			"order_id": order.ID, "username": AccountName(order.Username), "interval_seconds": order.IntervalSeconds,
-			"expires_at": order.ExpiresAt, "show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions,
+			"starts_at": order.StartsAt, "expires_at": order.ExpiresAt, "hourly_snapshots": order.HourlySnapshots,
+			"show_indicator": rules.ShowIndicator, "exclusions": rules.Exclusions,
 		})
 	}
 	return out, nil

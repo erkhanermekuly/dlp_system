@@ -1,6 +1,6 @@
 // University DLP, in the world of the page. A site receives a file in three ways: from a file dialog (an
 // <input type="file">), from a drop, from a paste. Each of them is held here until the agent has looked at the
-// file; only then does the page hear of it. A refused file never reaches the page.
+// file; only then are its ordinary selection, drop or paste handlers called.
 //
 // Nothing is decided here: the files go to bridge.js (the extension's own world), which asks the agent.
 (() => {
@@ -9,15 +9,25 @@
   if (window[Symbol.for(TAG)]) return;
   window[Symbol.for(TAG)] = true;
 
-  // How long the bridge may stay silent before the page stops waiting for it. While the agent reads the files the
-  // bridge says so every few seconds, however many files there are and however long each takes; silence means there
-  // is no extension any more (it was removed while the page stayed open), and the page is not held for ever.
+  // Progress allows a long inspection. If the bridge goes silent, finish the attempt without releasing the files.
   const SILENCE = 20000;
-  const allowedFiles = new WeakSet(); // files the agent has let through
   const replayed = new WeakSet(); // events this script sends again after a verdict
   const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
   const holding = new WeakMap(); // file input -> the selection taken out of it while the agent reads it
   let counter = 0;
+
+  // This notice also works when the bridge's extension context has been unloaded.
+  window.addEventListener(TAG + ':inspection-unavailable', () => {
+    const root = document.body || document.documentElement;
+    if (!root || root.querySelector('[data-university-dlp-timeout]')) return;
+    const notice = document.createElement('div');
+    notice.setAttribute('role', 'alert');
+    notice.setAttribute('data-university-dlp-timeout', '');
+    notice.style.cssText = 'all:initial;position:fixed;top:16px;right:16px;z-index:2147483647;max-width:440px;padding:14px 16px;background:#1f2937;color:#f9fafb;border-radius:8px;font:14px/1.45 system-ui,sans-serif';
+    notice.textContent = 'University DLP: проверка недоступна. Повторите действие позже. / Тексеру қолжетімсіз. Кейінірек қайталаңыз.';
+    root.append(notice);
+    setTimeout(() => notice.remove(), 15000);
+  });
 
   window.addEventListener('message', (event) => {
     const data = event.data;
@@ -30,7 +40,7 @@
     }
     if (data.kind !== 'verdict') return;
     waiting.delete(data.id);
-    entry.resolve(data.allowed !== false);
+    entry.resolve(data.allowed === true);
   });
 
   function ask(files, how) {
@@ -45,23 +55,15 @@
         const quiet = Date.now() - entry.heard;
         if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
         waiting.delete(id);
-        resolve(true);
+        resolve(false);
+        window.dispatchEvent(new Event(TAG + ':inspection-unavailable'));
       };
       setTimeout(wait, SILENCE);
     });
   }
 
-  async function gate(files, how) {
-    const fresh = files.filter((file) => !allowedFiles.has(file));
-    if (!fresh.length) return true;
-    const allowed = await ask(fresh, how);
-    if (allowed) fresh.forEach((file) => allowedFiles.add(file));
-    return allowed;
-  }
-
   const fileInput = (element) => element instanceof HTMLInputElement && element.type === 'file';
   const holdsFiles = (element) => fileInput(element) && element.files && element.files.length > 0;
-  const allAllowed = (files) => Array.from(files).every((file) => allowedFiles.has(file));
 
   // One inspection for one selection, however many events and listeners ask about it; `null` when there is nothing
   // to wait for. The files of a new selection are taken out of the input until the agent has answered: nothing of
@@ -72,7 +74,7 @@
     const held = holding.get(input);
     // The input is empty while its files are out: every event and every listener of that selection waits.
     if (held && !holdsFiles(input)) return held.verdict;
-    if (!holdsFiles(input) || allAllowed(input.files)) return null;
+    if (!holdsFiles(input)) return null;
     const files = Array.from(input.files); // copied: emptying the input empties the list it gave
     const selection = { verdict: null };
     holding.set(input, selection);
@@ -81,7 +83,7 @@
     } catch {
       // an input the page took away meanwhile
     }
-    selection.verdict = gate(files, 'picker').then((allowed) => {
+    selection.verdict = ask(files, 'picker').then((allowed) => {
       if (holding.get(input) !== selection) return false;
       holding.delete(input);
       if (!allowed) return false;
@@ -90,7 +92,7 @@
       } catch {
         return false;
       }
-      return allAllowed(input.files);
+      return input.files.length === files.length && files.every((file, index) => input.files[index] === file);
     });
     return selection.verdict;
   }
@@ -192,7 +194,7 @@
   }
   function onDrop(event) {
     const data = event.dataTransfer;
-    if (replayed.has(event) || !data || !data.files || !data.files.length || allAllowed(data.files)) return;
+    if (replayed.has(event) || !data || !data.files || !data.files.length) return;
     const files = Array.from(data.files);
     const extras = textOf(data);
     const target = event.target;
@@ -211,7 +213,7 @@
     };
     event.preventDefault();
     event.stopImmediatePropagation();
-    gate(files, 'drop').then((allowed) => {
+    ask(files, 'drop').then((allowed) => {
       const where = target && target.isConnected ? target : document.body;
       // Refused: the page is told the drag has left, so that it takes its «drop here» layer away.
       const again = allowed ? new DragEvent('drop', { ...init, dataTransfer: carry(files, extras) }) : new DragEvent('dragleave', init);
@@ -221,13 +223,13 @@
   }
   function onPaste(event) {
     const data = event.clipboardData;
-    if (replayed.has(event) || !data || !data.files || !data.files.length || allAllowed(data.files)) return;
+    if (replayed.has(event) || !data || !data.files || !data.files.length) return;
     const files = Array.from(data.files);
     const extras = textOf(data);
     const target = event.target;
     event.preventDefault();
     event.stopImmediatePropagation();
-    gate(files, 'paste').then((allowed) => {
+    ask(files, 'paste').then((allowed) => {
       if (!allowed) return;
       const again = new ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: carry(files, extras) });
       replayed.add(again);

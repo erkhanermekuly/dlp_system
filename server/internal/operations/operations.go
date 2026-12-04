@@ -41,7 +41,7 @@ func editAccess(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	var body struct {
-		Role            string   `json:"role"`
+		Role            *string  `json:"role"`
 		Department      string   `json:"department"`
 		Name            string   `json:"name"`
 		ExpectedVersion string   `json:"expected_version"`
@@ -52,7 +52,9 @@ func editAccess(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	var v core.Check
-	v.OneOf("role", body.Role, core.RoleOrder...)
+	if body.Role != nil {
+		v.OneOf("role", *body.Role, core.RoleOrder...)
+	}
 	v.Len("department", body.Department, 0, 200)
 	v.Len("name", body.Name, 2, 200)
 	v.Pattern("expected_version", body.ExpectedVersion, versionShape)
@@ -96,24 +98,31 @@ func editAccess(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	role := user.Role
+	if body.Role != nil {
+		role = *body.Role
+	}
 	switch {
 	case body.ExpectedVersion != version:
 		return nil, core.Fail(http.StatusConflict, "Права уже изменились. Обновите список пользователей.")
-	case user.Enabled && user.Role == core.AdminRole && body.Role != core.AdminRole && len(administrators) <= 1:
+	case user.Enabled && user.Role == core.AdminRole && role != core.AdminRole && len(administrators) <= 1:
 		return nil, core.Fail(http.StatusConflict, "Нельзя убрать последнего действующего администратора")
 	}
 	held, _, err := core.Effective(t, user)
 	if err != nil {
 		return nil, err
 	}
-	before := core.M{"role": user.Role, "department": user.Department, "name": user.Name, "roles": core.Keys(held)}
-	user.Role, user.Department, user.Name = body.Role, department, name
+	roles := core.Keys(held)
+	before := core.M{"role": user.Role, "department": user.Department, "name": user.Name, "roles": roles}
+	user.Role, user.Department, user.Name = role, department, name
 	if _, err := t.Exec("UPDATE users SET role=?, department=?, name=? WHERE id=?", user.Role, user.Department, user.Name, user.ID); err != nil {
 		return nil, err
 	}
-	roles, err := core.SetRoles(t, user, body.ExtraRoles)
-	if err != nil {
-		return nil, err
+	if body.Role != nil || body.ExtraRoles != nil {
+		roles, err = core.SetRoles(t, user, body.ExtraRoles)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if _, err := core.EnsureDepartment(t, user.Department); err != nil {
 		return nil, err

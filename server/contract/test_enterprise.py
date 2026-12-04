@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from uuid import uuid4
 
 from test_system import client, make_agent, make_policy
-from app.database import Session, Audit, Evidence, Event, Incident, TrustedDevice, User, Endpoint, now
+from app.database import Session, Audit, Evidence, Event, Incident, TrustedDevice, User, Endpoint, now, write_session
 from app.classification import valid_iin, valid_iban, classify
 from app.platform import canonical
 from cryptography.hazmat.primitives import hashes, serialization
@@ -287,7 +287,7 @@ def test_retention_hold_protects_evidence(client):
         "id"
     ]
     client.patch("/api/v1/evidence/" + eid + "/hold", json={"legal_hold": True, "reason": "Preserve pending review"})
-    with Session() as db:
+    with write_session() as db:
         db.get(Evidence, eid).created_at = "2001-01-01T00:00:00+00:00"
         db.get(Incident, i["id"]).status = "closed"
         db.commit()
@@ -386,7 +386,7 @@ def test_enforcement_requires_evidence_capability_and_review(client):
             )
         },
     ).json()["id"]
-    with Session() as db:
+    with write_session() as db:
         endpoint = db.get(Endpoint, i["endpoint_id"])
         endpoint.os = "Windows TEST"
         endpoint.agent_version = "0.2.0"

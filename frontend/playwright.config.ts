@@ -28,8 +28,7 @@ export default defineConfig({
     ? undefined
     : {
         command: 'node tests/fixture-server.mjs',
-        url: `http://127.0.0.1:${port}/api/v1/health`,
-        reuseExistingServer: false,
+        wait: { stdout: /Fixture server with synthetic DEMO data:/ },
         timeout: 180_000,
       },
 });

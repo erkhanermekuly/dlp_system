@@ -25,15 +25,39 @@
     - backup
     - firewall
   post_tasks:
-    - name: The console answers through the gateway
-      ansible.builtin.uri:
-        url: "https://127.0.0.1:{{ dlp_https_port }}/api/v1/health"
-        validate_certs: false
-        return_content: true
+    - name: The console answers through the gateway with a trusted certificate for its configured name
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_facts.python.executable }}"
+          - -c
+          - |
+            from http.client import HTTPResponse
+            import json
+            import socket
+            import ssl
+            import sys
+
+            name, port, ca = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+            authority = name.encode("idna").decode("ascii")
+            if ":" in authority:
+                authority = f"[{authority}]"
+            request = f"GET /api/v1/health HTTP/1.1\r\nHost: {authority}:{port}\r\nConnection: close\r\n\r\n"
+            context = ssl.create_default_context(cafile=ca or None)
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as tcp:
+                with context.wrap_socket(tcp, server_hostname=name) as tls:
+                    tls.sendall(request.encode("ascii"))
+                    response = HTTPResponse(tls)
+                    response.begin()
+                    if response.status != 200 or json.loads(response.read(65536)).get("status") != "ok":
+                        raise SystemExit("The gateway health endpoint did not return status ok")
+          - "{{ dlp_server_names[0] }}"
+          - "{{ dlp_https_port | string }}"
+          - "{{ dlp_tls_dir ~ '/ca.pem' if not dlp_tls_certificate else (dlp_tls_dir ~ '/university-ca.pem' if dlp_tls_ca_certificate else '') }}"
+      changed_when: false
       register: dlp_health
       retries: 30
       delay: 2
-      until: dlp_health.status == 200 and (dlp_health.json.status | default('')) == 'ok'
+      until: dlp_health.rc == 0
       when: dlp_check_health | bool
 
     - name: What next

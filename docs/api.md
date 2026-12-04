@@ -49,14 +49,34 @@
 - Инциденты: `GET /api/v1/incidents`, `GET /api/v1/incidents/{incident_id}`, действие —
   `POST /api/v1/incidents/{incident_id}/actions` (право `investigate`). Карточка инцидента содержит его события, самые
   новые первыми: страницу `events` (`events_limit` до 500, по умолчанию 500; `events_offset`) и их число `events_total`.
-- Документы PDF (`events.pdf`, `incidents.pdf`, `endpoints.pdf`, `operational.pdf`, `audit.pdf` — право `audit`,
+  Список принимает включительные `since` и `until` по времени регистрации инцидента.
+- ИИ-ассистент: `POST /api/v1/assistant/analyze` (право `read`). Тело JSON содержит `question` (1–2000 символов),
+  `language` (`ru` по умолчанию, `kk` или `en`), необязательный UUID `incident_id` и необязательный `focus`
+  (`overview`, `priority`, `trends`). Ответ содержит `answer`, `mode` (`ai` или `local`), `model_status`
+  (`ready`, `unconfigured`, `unavailable`), `coverage` с числом доступных инцидентов, компьютеров и политик
+  (`incidents`, `endpoints`, `policies`) и `sources` с идентификаторами и номерами карточек (`id`, `number`).
+  В режиме `local` сервер рассчитывает сводки по данным базы. Выбор недоступного инцидента даёт 404.
+- Документы PDF (`events.pdf`, `incidents.pdf`, `endpoints.pdf`, `operational.pdf` — право `export`; `audit.pdf` — право `audit`;
   `GET /api/v1/incident-documents/journal.pdf`) — официальные документы с регистрационным номером; каждый записывается
   в журнал выданных документов (`GET /api/v1/issued-documents`, право `read`) с контрольной суммой SHA-256, и файл
-  проверяется по ней: `POST /api/v1/incident-documents/verify`.
+  проверяется по ней и запечатанной записи о выдаче в журнале аудита. `POST /api/v1/incident-documents/verify`
+  принимает один файл размером до 100 МиБ в поле `file` формы `multipart/form-data`.
 - Выгрузки: `GET /api/v1/reports/events.csv|.pdf`, `incidents.csv|.pdf`, `endpoints.csv|.pdf` (право `export`). Файл
   событий или инцидентов содержит не больше 10 000 самых новых строк (PDF событий — 2000); если подходящих больше,
   последняя строка файла говорит, сколько из скольких выгружено. Заголовок ответа CSV `X-Total-Count` — число всех
-  подходящих строк.
+  подходящих строк. Выгрузка инцидентов принимает `q`, `view` (`all`, `open`, `unassigned`, `mine`), `status`, `severity`,
+  `endpoint_id`, `department`, `since` и `until`. Список и выгрузки устройств принимают одни и те же фильтры `q` (по имени
+  компьютера), `department`, `group` и `status`. Выгрузка содержит все подходящие устройства, список — до 1000.
+- `GET /api/v1/reports/summary` и `GET /api/v1/reports/operational` (право `reports`) возвращают использованные включительные
+  `since` и `until` в UTC, а также `utc_offset_hours` организации. Без явных границ `days` задаёт число календарных дней
+  организации с сегодняшним днём до момента расчёта. Для обзора по умолчанию 7 дней, максимум 90; для оперативного
+  отчёта 30 и 365 соответственно. Явный период до 365 календарных дней можно передать обоим отчётам
+  и `GET /api/v1/reports/operational.pdf`. `department` ограничен правами пользователя. Массивы `offline`, `outdated` и
+  `policy_errors` содержат до 500 строк, `investigations.results` — до 100. Поля `offline_total`, `outdated_total`,
+  `policy_errors_total` и `investigations.results_total` содержат полное число строк.
+- Журнал аудита и `GET /api/v1/reports/audit.pdf` принимают `since` и `until` по времени записи аудита. Журнал актов
+  (`GET /api/v1/incident-documents/journal.pdf`, право `export`) применяет эти границы по времени выдачи акта. Границы
+  включаются. PDF аудита и актов содержит до 2000 самых новых подходящих записей.
 - Сотрудники: `GET /api/v1/people` — учётные записи событий с числом срабатываний, отказов, инцидентов и уровнем
   риска (`score`, `level`: critical, high, medium, low, none) за `days` дней (1–365, по умолчанию 30); фильтры `q`,
   `level`, `department`, страницы `limit`/`offset`; в ответе `model` — веса, из которых складывается уровень.
@@ -70,9 +90,10 @@
   `google_drive`, `dropbox`, `yandex_disk`, `mailru_cloud`, `icloud`, `cloud`), `serial` пуст.
 - Журнал учёта событий и инцидентов (шаблон университета): запись инцидента — `GET /api/v1/incidents/{incident_id}/journal`
   (`number`, `year`, `code`: пусто, `violation`, `incident` или `false_positive` по статусу; `letter`: Л, Н, И), итог
-  рассмотрения — `PUT` туда же с `code` (`violation`, `incident` или пусто) и, для `incident`, `notice_date`
+  рассмотрения — `PUT` туда же с `code` (`violation`, `incident` или пусто) и, для `violation` или `incident`, `notice_date`
   (`ГГГГ-ММ-ДД`) и `notice_number` (право `investigate`); журнал за год документом —
-  `GET /api/v1/incident-journal.pdf?year=2026` (право `export`). Реквизиты документов
+  `GET /api/v1/incident-journal.pdf?year=2026` (право `export`, до 5000 первых записей в регистрационном порядке).
+  `since` и `until` ограничивают время регистрации. Реквизиты документов
   (`/api/v1/settings/incident-documents`) дополнены полями `regulation_number`, `regulation_date`, `journal_index`,
   `journal_retention`.
 - Папки облачных дисков: место действия файловой политики `location: "cloud"`; события агента `file.cloud_write`

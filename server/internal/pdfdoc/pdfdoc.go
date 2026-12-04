@@ -384,23 +384,40 @@ func (d *Doc) Fields(pairs [][2]string) {
 		}
 		d.pdf.SetFont(d.look.face, "", d.look.body)
 		names := d.wrap(name, label)
-		values := d.cut(d.wrap(value, d.width-label-gap), d.width-label-gap, room)
-		height := line * float64(max(len(names), len(values)))
-		if d.pdf.GetY()+height > d.pageBottom() {
+		values := d.wrap(value, d.width-label-gap)
+		count := max(len(names), len(values))
+		available := int((d.pageBottom() - d.pdf.GetY()) / line)
+		if available < 1 || (count <= room && count > available) {
 			d.pdf.AddPage()
+			available = room
 		}
-		x, y := d.pdf.GetX(), d.pdf.GetY()
-		d.pdf.SetAutoPageBreak(false, d.bottom)
-		for at, text := range names {
-			d.pdf.SetXY(x, y+float64(at)*line)
-			d.pdf.CellFormat(label, line, text, "", 0, "L", false, 0, "")
+		for start := 0; start < count; {
+			end := min(count, start+available)
+			x, y := d.pdf.GetX(), d.pdf.GetY()
+			labels, labelStart := names, start
+			if start > 0 && start >= len(names) {
+				labels, labelStart = d.wrap(name+" (продолжение)", label), 0
+			}
+			d.pdf.SetAutoPageBreak(false, d.bottom)
+			for at := start; at < end; at++ {
+				row := y + float64(at-start)*line
+				if index := labelStart + at - start; index < len(labels) {
+					d.pdf.SetXY(x, row)
+					d.pdf.CellFormat(label, line, labels[index], "", 0, "L", false, 0, "")
+				}
+				if at < len(values) {
+					d.pdf.SetXY(x+label+gap, row)
+					d.pdf.CellFormat(d.width-label-gap, line, values[at], "", 0, "L", false, 0, "")
+				}
+			}
+			d.pdf.SetAutoPageBreak(true, d.bottom)
+			d.pdf.SetXY(x, y+float64(end-start)*line+line/5)
+			start = end
+			if start < count {
+				d.pdf.AddPage()
+				available = room
+			}
 		}
-		for at, text := range values {
-			d.pdf.SetXY(x+label+gap, y+float64(at)*line)
-			d.pdf.CellFormat(d.width-label-gap, line, text, "", 0, "L", false, 0, "")
-		}
-		d.pdf.SetAutoPageBreak(true, d.bottom)
-		d.pdf.SetXY(x, y+height+line/5)
 	}
 	d.pdf.Ln(line / 4)
 }
@@ -478,9 +495,8 @@ func figures(text string) bool {
 
 // Table writes ruled rows under a header; widths are shares of the text width (they need not add up to one). The
 // header is bold, in the middle of its cells, and takes as many lines as its longest name needs. A column of numbers,
-// dates or moments stands in the middle, a column of words to the left. A row is never split between pages: one that
-// does not fit on this page starts the next, under the header again, and a cell too long for a whole page is cut
-// short with «…».
+// dates or moments stands in the middle, a column of words to the left. Rows that fit on one page stay together.
+// Longer rows continue under the repeated header, with their first cell repeated if it fits on a single line.
 func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
 	const pad = 1.0 // between a rule and the text, mm
 	total := 0.0
@@ -527,7 +543,7 @@ func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
 		}
 		drawHeader()
 	}
-	// The most lines a row may have: as many as fit on a page under the header.
+	// The most lines that fit on a page under the header.
 	room := max(1, int((d.pageBottom()-d.top-headerHeight-2*pad)/line))
 	d.pdf.SetFont(d.look.face, "", d.look.table)
 	if len(rows) == 0 {
@@ -556,30 +572,40 @@ func (d *Doc) Table(header []string, widths []float64, rows [][]string) {
 			if i < len(row) {
 				cell = printable(row[i])
 			}
-			cells[i] = d.cut(d.wrap(cell, columns[i]-2*pad), columns[i]-2*pad, room)
+			cells[i] = d.wrap(cell, columns[i]-2*pad)
 			lines = max(lines, len(cells[i]))
 		}
-		height := float64(lines)*line + 2*pad
-		if n == 0 || d.pdf.GetY()+height > d.pageBottom() {
-			start(height)
-		}
-		// The row fits where it starts: nothing may turn the page in its middle.
-		d.pdf.SetAutoPageBreak(false, d.bottom)
-		x, y := left, d.pdf.GetY()
-		for i, width := range columns {
-			d.pdf.Rect(x, y, width, height, "D")
-			align := "L"
-			if centre[i] {
-				align = "C"
+		for first := 0; first < lines; {
+			end := min(first+room, lines)
+			height := float64(end-first)*line + 2*pad
+			if first > 0 {
+				d.pdf.AddPage()
+				drawHeader()
+			} else if n == 0 || d.pdf.GetY()+height > d.pageBottom() {
+				start(height)
 			}
-			for at, text := range cells[i] {
-				d.pdf.SetXY(x+pad, y+pad+float64(at)*line)
-				d.pdf.CellFormat(width-2*pad, line, text, "", 0, align, false, 0, "")
+			d.pdf.SetAutoPageBreak(false, d.bottom)
+			x, y := left, d.pdf.GetY()
+			for i, width := range columns {
+				d.pdf.Rect(x, y, width, height, "D")
+				align := "L"
+				if centre[i] {
+					align = "C"
+				}
+				cell := cells[i][min(first, len(cells[i])):min(end, len(cells[i]))]
+				if first > 0 && i == 0 && len(cells[i]) == 1 {
+					cell = cells[i]
+				}
+				for at, text := range cell {
+					d.pdf.SetXY(x+pad, y+pad+float64(at)*line)
+					d.pdf.CellFormat(width-2*pad, line, text, "", 0, align, false, 0, "")
+				}
+				x += width
 			}
-			x += width
+			d.pdf.SetAutoPageBreak(true, d.bottom)
+			d.pdf.SetXY(left, y+height)
+			first = end
 		}
-		d.pdf.SetAutoPageBreak(true, d.bottom)
-		d.pdf.SetXY(left, y+height)
 	}
 	d.pdf.Ln(line / 2)
 }

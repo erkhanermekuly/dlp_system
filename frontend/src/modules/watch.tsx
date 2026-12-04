@@ -67,10 +67,12 @@ const subjectOf = (order: Row) => [order.username || tr("любой пользо
 const daysLeft = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000));
 
 const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const hourName = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset' });
 const stamp = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const dayName = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'long' });
 const timeOf = (iso: string) => clock.format(new Date(iso));
 const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+const oneHour = 60 * 60 * 1000;
 
 /* ------------------------------------------------------------------ the viewer of recordings */
 
@@ -108,6 +110,8 @@ export interface PictureSource {
   /** Caption of the total count of pictures. */
   totalLabel: string;
   total?: number;
+  framePages?: boolean;
+  hourlySnapshots?: boolean;
 }
 
 /**
@@ -116,19 +120,36 @@ export interface PictureSource {
  */
 export function Viewer({ source, access, onExpired }: { source: PictureSource; access: string; onExpired: () => void }) {
   const [day, setDay] = useState('');
+  const [hour, setHour] = useState('');
+  const [hourlyOnly, setHourlyOnly] = useState(false);
+  const [pages, setPages] = useState<{ from: string; to: string; cursors: string[] }>();
+  const dayStart = day ? Date.parse(day + 'T00:00:00') : 0;
+  const dayEnd = day ? new Date(dayStart).setHours(24, 0, 0, 0) : 0;
+  const hours = Array.from({ length: Math.ceil((dayEnd - dayStart) / oneHour) }, (_, index) => new Date(dayStart + index * oneHour));
+  const frameCursor = pages?.cursors.at(-1);
+  const requestKey = JSON.stringify([source.id, access, day, hour, hourlyOnly, pages?.from, pages?.to, frameCursor]);
   const expired = useRef(onExpired);
   expired.current = onExpired;
-  const data = useLoader<Row>(async () => {
-    const start = day ? new Date(day + 'T00:00:00') : null;
-    const span = start ? { from: start.toISOString(), to: new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).toISOString() } : {};
+  const data = useLoader<Row>(async (signal) => {
+    const start = hour ? Date.parse(hour) : dayStart;
+    const end = hour ? Math.min(start + oneHour, dayEnd) : dayEnd;
     try {
-      return await api<Row>(source.timeline + query({ access, ...span }));
+      const answer = await api<Row>(source.timeline + query({
+        access,
+        from: pages?.from ?? (day ? new Date(start).toISOString() : undefined),
+        to: pages?.to ?? (day ? new Date(end).toISOString() : undefined),
+        frame_cursor: frameCursor,
+        trigger: hourlyOnly ? 'hourly' : undefined,
+      }), 'GET', undefined, { signal });
+      return { ...answer, requestKey, sourceId: source.id };
     } catch (problem) {
       // The half hour of the stated reason is over: the reason is asked again.
       if (problem instanceof ApiError && problem.status === 403) expired.current();
       throw problem;
     }
-  }, [source.id, access, day]);
+  }, [requestKey]);
+  const timeline = data.data?.requestKey === requestKey ? data.data : undefined;
+  const sourceData = data.data?.sourceId === source.id ? data.data : undefined;
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(2);
@@ -137,14 +158,15 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
   const stage = useRef<HTMLDivElement>(null);
 
   const moments = useMemo<Moment[]>(() => {
-    const out: Moment[] = [];
-    for (const frame of (data.data?.frames ?? []) as Row[]) {
-      const last = out[out.length - 1];
-      if (last && last.at === frame.captured_at && last.hostname === frame.hostname) last.frames.push(frame);
-      else out.push({ at: frame.captured_at, time: Date.parse(frame.captured_at), hostname: frame.hostname, process: frame.process, title: frame.window_title, trigger: frame.trigger, frames: [frame] });
+    const byMoment = new Map<string, Moment>();
+    for (const frame of (timeline?.frames ?? []) as Row[]) {
+      const key = JSON.stringify([frame.captured_at, frame.hostname, frame.trigger]);
+      const moment = byMoment.get(key);
+      if (moment) moment.frames.push(frame);
+      else byMoment.set(key, { at: frame.captured_at, time: Date.parse(frame.captured_at), hostname: frame.hostname, process: frame.process, title: frame.window_title, trigger: frame.trigger, frames: [frame] });
     }
-    return out;
-  }, [data.data]);
+    return [...byMoment.values()];
+  }, [timeline]);
 
   // Index of the first picture taken at or after a moment.
   const indexAt = useMemo(() => {
@@ -162,7 +184,7 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
   }, [moments]);
 
   const marks = useMemo<Mark[]>(() => {
-    if (!data.data || !moments.length) return [];
+    if (!timeline || !moments.length) return [];
     // The picture closest to a moment, and whether it is close enough to show that moment.
     const place = (iso: string) => {
       const time = Date.parse(iso);
@@ -170,26 +192,26 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
       const index = after > 0 && time - moments[after - 1].time < Math.abs(moments[after].time - time) ? after - 1 : after;
       return { index, recorded: Math.abs(moments[index].time - time) <= nearness };
     };
-    const incidents: Mark[] = (data.data.incidents as Row[]).map((incident) => ({
+    const incidents: Mark[] = (timeline.incidents as Row[]).map((incident) => ({
       key: 'i' + incident.id,
       kind: 'incident',
       time: incident.created_at,
       label: tr("Инцидент {0}: {1}", incident.number, incident.title),
       ...place(incident.created_at),
     }));
-    const events: Mark[] = (data.data.events as Row[]).map((event) => ({
+    const events: Mark[] = (timeline.events as Row[]).map((event) => ({
       key: 'e' + event.id,
       kind: event.matches?.length ? 'match' : 'event',
       time: event.occurred_at,
-      label: `${eventTypeName(event.event_type)} · ${eventSubject(event.details)}`,
+      label: `${eventTypeName(event.event_type)} · ${eventSubject(event.details, event.event_type)}`,
       ...place(event.occurred_at),
     }));
     return [...incidents, ...events].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-  }, [data.data, moments, indexAt]);
+  }, [timeline, moments, indexAt]);
 
   const days = useMemo(() => {
-    const first = data.data?.first as string | null | undefined;
-    const last = data.data?.last as string | null | undefined;
+    const first = sourceData?.first as string | null | undefined;
+    const last = sourceData?.last as string | null | undefined;
     if (!first || !last) return [];
     const out: string[] = [];
     const start = new Date(first);
@@ -201,15 +223,15 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
       cursor.setDate(cursor.getDate() - 1);
     }
     return out;
-  }, [data.data?.first, data.data?.last]);
+  }, [sourceData?.first, sourceData?.last]);
 
-  // Another day starts from its first picture.
+  // Another period or page starts from its first picture.
   useEffect(() => {
     setIndex(0);
     setPlaying(false);
     setReady(-1);
     setMissing(-1);
-  }, [source.id, day]);
+  }, [requestKey]);
 
   const position = Math.min(index, Math.max(moments.length - 1, 0));
   const current = moments[position];
@@ -236,14 +258,25 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
     event.preventDefault();
   };
 
-  const activity = (data.data?.activity ?? []) as Row[];
+  const activity = (timeline?.activity ?? []) as Row[];
+  const nextCursor = timeline?.next_frame_cursor as string | undefined;
+  const pageNumber = (pages?.cursors.length ?? 0) + 1;
   return (
     <div className="dlp-viewer" ref={stage} tabIndex={0} onKeyDown={onKey} role="group" aria-label={tr("Просмотр записей экрана")}>
       <ErrorBar message={data.error} onRetry={data.reload} />
       <div className="dlp-viewer-bar">
         <span className="dlp-viewer-days">
           <Filters>
-            <FilterSelect aria-label={tr("Период записи")} emphasize={false} value={day} onChange={(_, chosen) => setDay(chosen.value)}>
+            <FilterSelect
+              aria-label={tr("Период записи")}
+              emphasize={false}
+              value={day}
+              onChange={(_, chosen) => {
+                setDay(chosen.value);
+                setHour('');
+                setPages(undefined);
+              }}
+            >
               <option value="">{tr("Последние сутки записи")}</option>
               {days.map((value) => (
                 <option key={value} value={value}>
@@ -251,8 +284,25 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
                 </option>
               ))}
             </FilterSelect>
+            {source.framePages && day && (
+              <FilterSelect aria-label={tr("Час записи")} emphasize={false} value={hour} onChange={(_, chosen) => {
+                setHour(chosen.value);
+                setPages(undefined);
+              }}>
+                <option value="">{tr("Весь день")}</option>
+                {hours.map((value) => (
+                  <option key={value.toISOString()} value={value.toISOString()}>{hourName.format(value)}</option>
+                ))}
+              </FilterSelect>
+            )}
+            {source.hourlySnapshots && (
+              <Checkbox label={tr("Только часовые снимки")} checked={hourlyOnly} onChange={(_, chosen) => {
+                setHourlyOnly(chosen.checked);
+                setPages(undefined);
+              }} />
+            )}
             <Muted>
-              {source.totalLabel}: {formatNumber(Number(data.data?.total ?? source.total ?? 0))}
+              {source.totalLabel}: {formatNumber(Number(sourceData?.total ?? source.total ?? 0))}
             </Muted>
           </Filters>
         </span>
@@ -267,9 +317,23 @@ export function Viewer({ source, access, onExpired }: { source: PictureSource; a
           {tr("На весь экран")}
         </Button>
       </div>
-      {data.data?.truncated && <Note intent="warning">{tr("За этот период снимков больше, чем помещается в один просмотр. Показаны первые")} {formatNumber(moments.length)} {tr("моментов — выберите отдельный день.")}</Note>}
-      {!data.data && !data.error && <Busy />}
-      {data.data && !current && <EmptyState title={tr("За этот период снимков нет")} hint={tr("Выберите другой день: запись ведётся только пока пользователь работает в сеансе.")} />}
+      {(nextCursor || pages) && (
+        <Actions>
+          <Button disabled={pageNumber === 1 || data.loading} onClick={() => setPages((current) => current && { ...current, cursors: current.cursors.slice(0, -1) })}>
+            {tr("Предыдущая часть")}
+          </Button>
+          <Muted>{tr("Часть {0}", pageNumber)}</Muted>
+          <Button disabled={!nextCursor || data.loading} onClick={() => {
+            if (!nextCursor || !timeline) return;
+            setPages({ from: timeline.from, to: timeline.to, cursors: [...(pages?.cursors ?? []), nextCursor] });
+          }}>
+            {tr("Следующая часть")}
+          </Button>
+        </Actions>
+      )}
+      {timeline?.truncated && !nextCursor && <Note intent="warning">{tr("За этот период снимков больше, чем помещается в один просмотр. Показаны первые")} {formatNumber(moments.length)} {tr("моментов — выберите отдельный день.")}</Note>}
+      {!timeline && !data.error && <Busy />}
+      {timeline && !current && <EmptyState title={tr("За этот период снимков нет")} />}
       {current && (
         <>
           <div className="dlp-viewer-stage">
@@ -408,7 +472,15 @@ function Recordings({ order }: { order: Row }) {
     return (
       <Stack>
         <Viewer
-          source={{ id: order.id, timeline: `/watch/orders/${order.id}/timeline`, picture: (frame) => '/watch/frames/' + frame, totalLabel: tr("Всего снимков по постановке"), total: order.frames }}
+          source={{
+            id: order.id,
+            timeline: `/watch/orders/${order.id}/timeline`,
+            picture: (frame) => '/watch/frames/' + frame,
+            totalLabel: tr("Всего снимков по постановке"),
+            total: order.frames,
+            framePages: true,
+            hourlySnapshots: order.hourly_snapshots,
+          }}
           access={access}
           onExpired={() => {
             setAccess('');
@@ -523,7 +595,7 @@ function AccessLog({ orderId }: { orderId: string }) {
 function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; onClose: () => void; onChanged: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
   const { can, notify, refreshCounters } = useApp();
-  const order = useLoader<Row>(() => api('/watch/orders/' + orderId), [orderId]);
+  const order = useLoader<Row>(() => api('/watch/orders/' + orderId), [orderId], 15);
   const incidents = useLoader<Row[]>(() => (can('watch') && can('read') ? api('/incidents') : Promise.resolve([])), []);
   const [tab, setTab] = useState('order');
   const [dialog, setDialog] = useState<'' | 'end' | 'extend' | 'incident'>('');
@@ -631,7 +703,8 @@ function OrderSheet({ orderId, onClose, onChanged, step }: { orderId: string; on
                     ),
                   ],
                   [tr("Срок"), tr("{0} дн.", data.days)],
-                  [tr("Интервал снимков"), tr("{0} с", data.interval_seconds)],
+                  [tr("Запись экрана"), data.interval_seconds === 1 ? tr("Непрерывная видеозапись") : tr("{0} с", data.interval_seconds)],
+                  [tr("Часовые снимки"), data.hourly_snapshots ? tr("Включены") : ''],
                   [tr("Подал"), `${data.requested_by} · ${formatDateTime(data.requested_at)}`],
                   [tr("Решение"), data.approver ? `${data.approver} · ${formatDateTime(data.decided_at)} · ${data.decision_comment}` : ''],
                   [tr("Действует"), data.starts_at ? `${formatDateTime(data.starts_at)} — ${formatDateTime(data.expires_at)}` : ''],

@@ -87,9 +87,11 @@ type Endpoint struct {
 	// UninstallAllowedUntil: the officer allowed this agent to be stopped and removed without the password until then.
 	UninstallAllowedUntil string `db:"uninstall_allowed_until"`
 	// The latest event the agent itself sent: its type, its own time and when the server received it (see Ingest).
-	LastEventType     string `db:"last_event_type"`
-	LastEventAt       string `db:"last_event_at"`
-	LastEventReceived string `db:"last_event_received"`
+	LastEventType       string `db:"last_event_type"`
+	LastEventAt         string `db:"last_event_at"`
+	LastEventReceived   string `db:"last_event_received"`
+	LastAgentContactAt  string `db:"last_agent_contact_at"`
+	LastAgentRejectedAt string `db:"last_agent_rejected_at"`
 	// ProtectionIncident: an incident of self-protection of the computer is open. Filled by LoadEndpoints, not a column.
 	ProtectionIncident bool
 	// Groups holds the memberships (sorted). Filled by LoadEndpoint / LoadEndpoints, not a column.

@@ -161,7 +161,14 @@ func corpusTest(c *core.Ctx) (any, error) {
 			unread++
 		}
 		kind := config.Channel + ".inspected"
-		if config.Channel == "web" {
+		switch config.Channel {
+		case "clipboard":
+			// Files stand in for text pasted into the test form, so paths and file containers are not evaluated.
+			kind = core.ClipboardCopyEvent
+			delete(details, "filename")
+			delete(details, "path")
+			delete(details, "key_containers")
+		case "web":
 			// A document sent through the browser is the event «web.upload» of the agent, to a site of the rule.
 			kind = "web.upload"
 			if site := corpusSite(&config); site != "" {

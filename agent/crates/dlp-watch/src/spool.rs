@@ -16,7 +16,7 @@
 //! runs under, whatever its parent allows. Names and layouts are those of the C# agent: what it left unsent on
 //! an upgraded computer is sent.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -87,8 +87,51 @@ impl RecordingRef {
 pub struct RecordingUnit {
     pub unit: RecordingRef,
     pub interval_seconds: i32,
+    pub starts_at: Option<OffsetDateTime>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub hourly_snapshots: bool,
     pub show_indicator: bool,
     pub exclusions: WatchExclusions,
+}
+
+impl RecordingUnit {
+    pub(crate) fn in_effect(&self, now: OffsetDateTime) -> bool {
+        self.starts_at.is_none_or(|start| now >= start) && self.expires_at.is_none_or(|end| now < end)
+    }
+}
+
+/// What the capture helper last observed. The order also ranks simultaneous sessions for the same order.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CaptureHealth {
+    Recording,
+    Failed,
+    Paused,
+    Locked,
+}
+
+/// Capture state for one order on the endpoint, sent with the heartbeat.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct RecordingStatus {
+    pub order_id: String,
+    pub username: String,
+    pub(crate) status: CaptureHealth,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RecordingMarker {
+    agent_pid: u32,
+    #[serde(with = "stamp::text")]
+    at: OffsetDateTime,
+    username: String,
+    status: CaptureHealth,
+}
+
+#[derive(Deserialize, Serialize)]
+struct HourlyCheckpoint {
+    slot: i64,
+    seed: String,
+    complete: bool,
 }
 
 /// The fields of a frame that travel with it: the same for an order and for a session.
@@ -121,7 +164,11 @@ pub struct ActivityItem {
 impl ActivityItem {
     /// An entry made now.
     pub fn now(kind: &str, process: &str, title: &str) -> ActivityItem {
-        ActivityItem { id: uuid::Uuid::new_v4().to_string(), at: clock::now_iso(), kind: kind.to_string(), process: process.to_string(), title: title.to_string() }
+        Self::at(clock::now(), kind, process, title)
+    }
+
+    pub(crate) fn at(moment: OffsetDateTime, kind: &str, process: &str, title: &str) -> ActivityItem {
+        ActivityItem { id: uuid::Uuid::new_v4().to_string(), at: clock::iso(moment), kind: kind.to_string(), process: process.to_string(), title: title.to_string() }
     }
 }
 
@@ -235,8 +282,10 @@ pub struct WatchSpool {
 }
 
 impl WatchSpool {
-    /// The spool keeps at most this much unsent…
-    pub const MAX_BYTES: u64 = 500 * 1024 * 1024;
+    /// Space for roughly a day at one frame per second on three 480p monitors, at 25 KiB per frame.
+    pub const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+    #[cfg(windows)]
+    const DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
     /// …and nothing older than this.
     pub const MAX_AGE: Duration = Duration::days(7);
     /// The largest batch of journal entries the server takes.
@@ -244,21 +293,57 @@ impl WatchSpool {
     /// The largest copy of a file kept (WT-04): what is larger is copied up to this size and marked cut.
     pub const MAX_SHADOW_BYTES: usize = 25 * 1024 * 1024;
 
-    pub fn new(data_root: &Path) -> io::Result<WatchSpool> {
+    /// The agent can retry preparing this location without restarting its other channels.
+    pub fn at(data_root: &Path) -> WatchSpool {
         let root = data_root.join("watch");
-        if !root.is_dir() {
-            fs::create_dir_all(data_root)?;
-            crate::acl::create_closed(&root)?;
-        }
         let spool = root.join("spool");
         let active = root.join("active");
-        fs::create_dir_all(&spool)?;
-        fs::create_dir_all(&active)?;
-        Ok(WatchSpool { root, spool, active })
+        WatchSpool { root, spool, active }
+    }
+
+    pub fn new(data_root: &Path) -> io::Result<WatchSpool> {
+        let spool = Self::at(data_root);
+        spool.prepare()?;
+        Ok(spool)
+    }
+
+    pub(crate) fn prepare(&self) -> io::Result<()> {
+        if !self.root.is_dir() {
+            if let Some(parent) = self.root.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            crate::acl::create_closed(&self.root)?;
+        }
+        fs::create_dir_all(&self.spool)?;
+        fs::create_dir_all(&self.active)
+    }
+
+    #[cfg(windows)]
+    fn disk_budget(&self, occupied: u64, limit: u64) -> u64 {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let path: Vec<u16> = self.spool.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        // The path is null-terminated and the output lives until the call returns.
+        if unsafe { GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), Some(&mut free), None, None) }.is_ok() {
+            occupied.saturating_add(free).saturating_sub(Self::DISK_RESERVE).min(limit)
+        } else {
+            limit
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn disk_budget(&self, _occupied: u64, limit: u64) -> u64 {
+        limit
     }
 
     fn write(&self, unit: &RecordingRef, name: &str, clear: &[u8]) -> io::Result<()> {
         // The agent removes the folder of a unit that is over; a helper that is still finishing makes it anew.
+        if !self.spool.is_dir() {
+            self.prepare()?;
+        }
         let directory = self.spool.join(unit.folder());
         fs::create_dir_all(&directory)?;
         fsx::write_protected(&directory.join(name), clear)
@@ -337,6 +422,7 @@ impl WatchSpool {
         let entries = self.pending()?;
         let oldest = stamp::ticks(now - max_age);
         let mut total: u64 = entries.iter().map(|entry| entry.length).sum();
+        let max_bytes = self.disk_budget(total, max_bytes);
         let mut dropped = 0;
         for entry in &entries {
             if entry.ticks >= oldest && total <= max_bytes {
@@ -371,6 +457,21 @@ impl WatchSpool {
                 // A helper that is still finishing may add an entry in between: the folder then goes on a later pass.
                 let _ = fs::remove_dir(directory.path());
             }
+        }
+        // A disconnected user can return to the same logon within an hour. Retain the last
+        // checkpoint for longer than that, including across a service restart.
+        match fs::read_dir(self.root.join("hourly")) {
+            Ok(checkpoints) => {
+                let oldest = SystemTime::from(now - Duration::days(7));
+                for file in checkpoints {
+                    let file = file?;
+                    if file.metadata().and_then(|metadata| metadata.modified()).is_ok_and(|written| written < oldest) {
+                        fsx::remove(&file.path())?;
+                    }
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
         Ok(())
     }
@@ -426,9 +527,96 @@ impl WatchSpool {
         self.active.join(format!("{}.{session}", unit.folder()))
     }
 
-    /// Notes that a session is recording a unit right now. The time is the last moment this was known to be true.
-    pub fn mark_active(&self, unit: &RecordingRef, session: u32, now: OffsetDateTime) -> io::Result<()> {
+    fn read_marker(path: &Path) -> Option<RecordingMarker> {
+        let clear = fsx::read_protected(path).ok()??;
+        serde_json::from_slice(&clear).ok()
+    }
+
+    fn parse_marker(path: &Path) -> Option<(RecordingRef, u32)> {
+        let (folder, session) = path.file_name()?.to_str()?.rsplit_once('.')?;
+        Some((RecordingRef::try_parse(folder)?, session.parse().ok()?))
+    }
+
+    /// Records the actual state seen by a capture helper for this session.
+    pub(crate) fn mark_recording(
+        &self,
+        unit: &RecordingRef,
+        session: u32,
+        agent_pid: u32,
+        now: OffsetDateTime,
+        username: &str,
+        status: CaptureHealth,
+    ) -> io::Result<()> {
+        let marker = RecordingMarker { agent_pid, at: now, username: username[..username.floor_char_boundary(200)].to_owned(), status };
+        let clear = serde_json::to_vec(&marker).map_err(io::Error::other)?;
+        fsx::write_protected(&self.marker(unit, session), &clear)
+    }
+
+    /// Fresh special-control observations from helpers of this agent process. When multiple
+    /// sessions are in scope, an order is recording as soon as one of its helpers confirms it.
+    pub fn recording_status(&self, now: OffsetDateTime) -> io::Result<Vec<RecordingStatus>> {
+        let mut orders: BTreeMap<String, RecordingStatus> = BTreeMap::new();
+        for marker in fs::read_dir(&self.active)? {
+            let path = marker?.path();
+            let Some((unit, _)) = Self::parse_marker(&path) else { continue };
+            if unit.is_session() {
+                continue;
+            }
+            let Some(marker) = Self::read_marker(&path) else { continue };
+            if marker.agent_pid != std::process::id() || marker.at > now || now - marker.at >= Duration::seconds(25) {
+                continue;
+            }
+            if orders.get(&unit.id).is_none_or(|existing| (marker.status, &marker.username) < (existing.status, &existing.username)) {
+                orders.insert(unit.id.clone(), RecordingStatus { order_id: unit.id, username: marker.username, status: marker.status });
+            }
+        }
+        let mut status: Vec<_> = orders.into_values().collect();
+        status.sort_by_key(|item| item.status);
+        status.truncate(64);
+        Ok(status)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_active(&self, unit: &RecordingRef, session: u32, now: OffsetDateTime) -> io::Result<()> {
         fs::write(self.marker(unit, session), clock::iso(now))
+    }
+
+    fn hourly_path(&self, unit: &RecordingRef, session: u32, logon_ticks: i64) -> PathBuf {
+        self.root.join("hourly").join(format!("{}.{session}.{logon_ticks}", unit.folder()))
+    }
+
+    fn read_checkpoint(path: &Path) -> Option<HourlyCheckpoint> {
+        serde_json::from_slice(&fs::read(path).ok()?).ok()
+    }
+
+    fn write_checkpoint(path: &Path, slot: i64, seed: uuid::Uuid, complete: bool) -> io::Result<()> {
+        let checkpoint = HourlyCheckpoint { slot, seed: seed.to_string(), complete };
+        let bytes = serde_json::to_vec(&checkpoint).map_err(io::Error::other)?;
+        fsx::atomic_write(path, &bytes)
+    }
+
+    pub(crate) fn last_hourly_slot(&self, unit: &RecordingRef, session: u32, logon_ticks: i64) -> Option<i64> {
+        let checkpoint = Self::read_checkpoint(&self.hourly_path(unit, session, logon_ticks))?;
+        checkpoint.complete.then_some(checkpoint.slot)
+    }
+
+    /// Keep the frame IDs stable if a helper gets interrupted partway through writing the monitors.
+    pub(crate) fn reserve_hourly_slot(&self, unit: &RecordingRef, session: u32, logon_ticks: i64, slot: i64) -> io::Result<uuid::Uuid> {
+        let path = self.hourly_path(unit, session, logon_ticks);
+        if let Some(seed) = Self::read_checkpoint(&path)
+            .filter(|checkpoint| checkpoint.slot == slot)
+            .and_then(|checkpoint| uuid::Uuid::parse_str(&checkpoint.seed).ok())
+        {
+            return Ok(seed);
+        }
+        let seed = uuid::Uuid::new_v4();
+        fs::create_dir_all(self.root.join("hourly"))?;
+        Self::write_checkpoint(&path, slot, seed, false)?;
+        Ok(seed)
+    }
+
+    pub(crate) fn complete_hourly_slot(&self, unit: &RecordingRef, session: u32, logon_ticks: i64, slot: i64, seed: uuid::Uuid) -> io::Result<()> {
+        Self::write_checkpoint(&self.hourly_path(unit, session, logon_ticks), slot, seed, true)
     }
 
     pub fn unmark(&self, unit: &RecordingRef, session: u32) -> io::Result<()> {
@@ -441,19 +629,28 @@ impl WatchSpool {
     pub fn close_abandoned(&self, session_has_helper: impl Fn(u32) -> bool) -> io::Result<()> {
         for marker in fs::read_dir(&self.active)? {
             let marker = marker?.path();
-            let name = marker.file_name().and_then(|name| name.to_str()).unwrap_or("");
-            let parsed = name.rsplit_once('.').and_then(|(folder, session)| Some((RecordingRef::try_parse(folder)?, session.parse::<u32>().ok()?)));
-            let Some((unit, session)) = parsed else {
+            if marker.extension().is_some_and(|ext| ext == "tmp") {
+                // An atomic marker write may be in progress.
+                if fs::metadata(&marker).and_then(|meta| meta.modified()).ok().and_then(|time| time.elapsed().ok()).is_some_and(|age| age.as_secs() > 30) {
+                    fsx::remove(&marker)?;
+                }
+                continue;
+            }
+            let Some((unit, session)) = Self::parse_marker(&marker) else {
                 fsx::remove(&marker)?;
                 continue;
             };
             if session_has_helper(session) {
                 continue;
             }
-            let noted = fs::read_to_string(&marker).ok().and_then(|text| stamp::parse(&text));
+            let noted = Self::read_marker(&marker).map(|note| note.at).or_else(|| fs::read_to_string(&marker).ok().and_then(|text| stamp::parse(&text)));
             let last = match noted {
                 Some(last) => last,
-                None => fs::metadata(&marker).and_then(|metadata| metadata.modified()).map(OffsetDateTime::from)?,
+                None => match fs::metadata(&marker).and_then(|metadata| metadata.modified()) {
+                    Ok(modified) => OffsetDateTime::from(modified),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                },
             };
             let stopped = ActivityItem { id: uuid::Uuid::new_v4().to_string(), at: clock::iso(last), kind: "stopped".into(), process: String::new(), title: String::new() };
             self.add_activity(&unit, &[stopped])?;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { inBackground } from './api';
+import { downloadReport, inBackground } from './api';
+import { tr } from './i18n';
 
 export interface Loader<T> {
   data: T | undefined;
@@ -15,40 +16,71 @@ export interface Loader<T> {
  * A slower earlier answer never overwrites a later one; `interval` (seconds) re-fetches in the background, and those
  * requests are not activity of the person (see inBackground): opening the page and `reload` are.
  */
-export function useLoader<T>(fetcher: () => Promise<T>, deps: unknown[], interval = 0): Loader<T> {
+export function useLoader<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: unknown[], interval = 0): Loader<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
-  const sequence = useRef(0);
+  const active = useRef<AbortController | null>(null);
   const latest = useRef(fetcher);
   latest.current = fetcher;
 
   const reload = useCallback(async () => {
-    const mine = ++sequence.current;
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
     setLoading(true);
     try {
-      const result = await latest.current();
-      if (mine !== sequence.current) return;
+      const result = await latest.current(request.signal);
+      if (request.signal.aborted) return;
       setData(result);
       setError('');
       setLoadedAt(new Date());
     } catch (problem) {
-      if (mine === sequence.current) setError((problem as Error).message);
+      if (!request.signal.aborted) setError((problem as Error).message);
     } finally {
-      if (mine === sequence.current) setLoading(false);
+      if (active.current === request) {
+        active.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void reload();
-    if (!interval) return;
-    const timer = window.setInterval(() => void inBackground(reload), interval * 1000);
-    return () => window.clearInterval(timer);
+    const timer = interval ? window.setInterval(() => {
+      if (!active.current) void inBackground(reload);
+    }, interval * 1000) : undefined;
+    return () => {
+      if (timer !== undefined) window.clearInterval(timer);
+      active.current?.abort();
+      active.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   return { data, error, loading, reload, loadedAt };
+}
+
+export function useReportDownload() {
+  const active = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const download = async (path: string) => {
+    if (active.current) return;
+    active.current = true;
+    setPending(true);
+    setError('');
+    try {
+      await downloadReport(path);
+    } catch (problem) {
+      setError(problem instanceof TypeError || (problem instanceof DOMException && problem.name === 'TimeoutError') ? tr("Не удалось скачать отчёт. Повторите попытку.") : (problem as Error).message);
+    } finally {
+      active.current = false;
+      setPending(false);
+    }
+  };
+  return { download, pending, error };
 }
 
 /**

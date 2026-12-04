@@ -22,7 +22,7 @@ test('programs and messengers, a deployment token, a staged rollout that stops i
   const computers = page.getByRole('table', { name: 'Устройства' });
   await expect(computers.locator('tbody tr')).toHaveCount(1);
   await expect(computers.locator('tbody tr').first()).toContainText('DEMO-PC-024');
-  await expect(computers.locator('tbody tr').first()).toContainText('Агент удалён или остановлен');
+  await expect(computers.locator('tbody tr').first()).toContainText('Сообщено об остановке');
   await computers.locator('tbody tr').first().click();
   const stopped = page.getByRole('dialog');
   await expect(stopped.getByText('Агент остановлен или удалён с разрешения', { exact: true })).toBeVisible();

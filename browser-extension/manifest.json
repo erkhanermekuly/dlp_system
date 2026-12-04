@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "University DLP",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Проверяет файлы, письма и текст перед отправкой на сайты (веб-мессенджеры, почта, ИИ-сервисы, облачные диски) по политикам University DLP. Работает вместе с агентом на этом компьютере.",
   "minimum_chrome_version": "111",
   "permissions": [
@@ -26,7 +26,8 @@
         "https://*/*"
       ],
       "js": [
-        "bridge.js"
+        "bridge.js",
+        "text.js"
       ],
       "run_at": "document_start",
       "all_frames": true,
@@ -39,8 +40,7 @@
       ],
       "js": [
         "page.js",
-        "mail.js",
-        "text.js"
+        "mail.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

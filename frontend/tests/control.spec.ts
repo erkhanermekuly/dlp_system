@@ -5,6 +5,53 @@ import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErro
 // open, so the viewing says the agent is connecting. The pictures themselves are covered by the contract tests and
 // by the check with the real agent.
 
+test('live control: the empty list links to enrollment and a newly connected agent appears with its recording state', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'UI-CONTROL-' + Date.now();
+  // Keep the demo computers out of this list while exercising the real enrollment and live control APIs.
+  await page.route((url) => url.pathname === '/api/v1/control', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    await route.fulfill({ response, json: { ...overview, endpoints: overview.endpoints.filter((endpoint: { hostname: string }) => endpoint.hostname === hostname) } });
+  });
+  await open(page, 'Контроль');
+  await expect(page.getByText('Компьютеров нет')).toBeVisible();
+  await page.getByRole('button', { name: 'Подключить устройство' }).click();
+  await expect(page.getByRole('dialog', { name: 'Подключить устройство' })).toBeVisible();
+  await page.goto('/#/control');
+  await expect(page.getByText('Компьютеров нет')).toBeVisible();
+
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic live control' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.9.11' } });
+  expect(enrollment.ok()).toBe(true);
+  const { agent_token: agentToken } = await enrollment.json();
+  const headers = { Authorization: 'Bearer ' + agentToken };
+  expect((await page.request.post('/api/v1/agents/heartbeat', { headers, data: { username: 'test-user', capabilities: ['live.screen'] } })).ok()).toBe(true);
+  expect((await page.request.get('/api/v1/agents/live?wait=0', { headers })).ok()).toBe(true);
+  const row = page.locator('tbody tr').filter({ hasText: hostname });
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.getByRole('switch', { name: 'Контроль ' + hostname }).click();
+  const dialog = page.getByRole('dialog', { name: 'Контроль компьютера ' + hostname });
+  await dialog.getByLabel('Основание').fill('Проверка записи на новом тестовом устройстве');
+  await dialog.getByRole('button', { name: 'Включить и смотреть' }).click();
+  await page.getByRole('button', { name: 'Записать видео', exact: true }).click();
+  await expect(row.getByText('Ожидает начала записи')).toBeVisible();
+
+  const jpeg = await page.screenshot({ type: 'jpeg' });
+  expect((await page.request.post('/api/v1/agents/live-frame', {
+    headers,
+    multipart: {
+      state: 'streaming', captured_at: new Date().toISOString(), width: '1440', height: '1000', monitors: '1',
+      frame: { name: 'frame.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+    },
+  })).ok()).toBe(true);
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await expect(row.getByText('Идёт запись экрана')).toBeVisible();
+  await row.getByRole('switch', { name: 'Контроль ' + hostname }).click();
+  await expect(row.getByRole('switch', { name: 'Контроль ' + hostname })).not.toBeChecked();
+});
+
 test('live control: switching a computer on opens its screen, the switch and the stop button end it', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
@@ -84,10 +131,18 @@ test('live control: the row says why a computer cannot be watched, a newer conso
 test('live control: a computer with an old agent opens a viewing that says what to do, not an error', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
+  const hostname = 'UI-LEGACY-CONTROL-' + Date.now();
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic legacy agent' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.5.0' } });
+  expect(enrollment.ok()).toBe(true);
+
   await open(page, 'Контроль');
-  const row = page.locator('tbody tr').filter({ hasText: 'DEMO-PC-001' });
-  await row.getByRole('switch', { name: 'Контроль DEMO-PC-001' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Контроль компьютера DEMO-PC-001' });
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  const row = page.locator('tbody tr').filter({ hasText: hostname });
+  const toggle = row.getByRole('switch', { name: 'Контроль ' + hostname });
+  await toggle.click();
+  const dialog = page.getByRole('dialog', { name: 'Контроль компьютера ' + hostname });
   await dialog.getByLabel('Основание').fill('Проверка работы контроля на старом агенте');
   await dialog.getByRole('button', { name: 'Включить и смотреть' }).click();
   await expect(dialog).toBeHidden();
@@ -96,7 +151,7 @@ test('live control: a computer with an old agent opens a viewing that says what 
   await expect(screen.getByText(/Запустите на компьютере агент 0\.7\.0 или новее/)).toBeVisible();
   await expect(page.locator('.ant-notification-notice-error')).toHaveCount(0);
   await screen.getByRole('button', { name: 'Остановить', exact: true }).click();
-  await row.getByRole('switch', { name: 'Контроль DEMO-PC-001' }).click();
+  await toggle.click();
   expect(errors).toEqual([]);
 });
 
@@ -167,16 +222,32 @@ test('live control: a recording goes on while the officer is on other pages and 
   await dialog.getByRole('button', { name: 'Включить и смотреть' }).click();
   await expect(dialog).toBeHidden();
   const screen = page.locator('.dlp-panel').filter({ hasText: 'Трансляция в реальном времени' });
-  await screen.getByRole('button', { name: 'Записать видео' }).click();
-  await expect(screen.getByText(/Запись продолжится, если перейти на другую страницу/)).toBeVisible();
-
-  // Another page: the recording goes on behind it.
-  await open(page, 'Инциденты');
+  let releaseStart = () => {};
+  const held = new Promise<void>((resolve) => { releaseStart = resolve; });
+  await page.route('**/api/v1/control/views/*/recording', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  try {
+    await screen.getByRole('button', { name: 'Записать видео' }).click();
+    await expect.poll(async () => {
+      const overview = await (await page.request.get('/api/v1/control')).json();
+      return overview.recording_views.some((view: { hostname: string }) => view.hostname === 'DEMO-PC-003');
+    }).toBe(true);
+    // Both closing the tab and leaving through the console can happen before the start response arrives.
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    await open(page, 'Инциденты');
+  } finally {
+    releaseStart();
+  }
   await expect(screen).toBeHidden();
   await open(page, 'Контроль');
   // Back on the page the recording is shown again at once, with the button to stop it.
   await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Запись экрана DEMO-PC-003 продолжается' })).toBeVisible();
   await expect(screen.getByRole('heading', { name: /DEMO-PC-003/ })).toBeVisible();
+  await expect(screen.getByText(/Запись продолжится, если перейти на другую страницу/)).toBeVisible();
   await expect(screen.locator('.dlp-recording')).toContainText(/Запись \d+:\d\d/);
   await capture(page, 'control-recording-resumed');
   await screen.getByRole('button', { name: 'Остановить запись' }).click();

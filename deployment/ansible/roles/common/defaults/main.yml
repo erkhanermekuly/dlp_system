@@ -35,6 +35,9 @@ dlp_app_port: 8000
 # dlp_server_names; give the agents /etc/university-dlp/tls/ca.pem.
 dlp_tls_certificate: ""
 dlp_tls_private_key: ""
+# Optional CA PEM on the controller for a university-issued certificate. When empty, use the host trust store
+# for a supplied certificate and the generated CA for the default certificate.
+dlp_tls_ca_certificate: ""
 
 # ---- Database ----------------------------------------------------------------------------------------------------
 # PostgreSQL on this host. The owner role holds the schema and runs the migrations; the server works as the
@@ -48,6 +51,8 @@ dlp_nginx_stream: "1.24"
 # ---- Server settings ---------------------------------------------------------------------------------------------
 # Two-factor authentication: required (recommended), optional or off.
 dlp_mfa: required
+# Default mTLS mode for agents on a newly initialized database. Existing installations keep their mode.
+dlp_agent_mtls_default: required
 dlp_monitor_enabled: true
 dlp_monitor_interval_seconds: 60
 # Ready-made policies: "" (only on an installation without policies), recommended or off.
@@ -76,25 +81,26 @@ dlp_inspect_cpu: 100%
 dlp_server_extra_env: {}
 
 # ---- Backups and retention ---------------------------------------------------------------------------------------
-# Encrypted daily database backup (dlp-backup-report seal). Keep this folder on another disk or copy it away.
+# Encrypted daily database and recordings pair. Keep this folder on another disk or copy the pair away together.
 dlp_backup_dir: /var/backups/university-dlp
 dlp_backup_on_calendar: "*-*-* 02:00:00"
 # Archives older than this are removed after a successful backup; 0 keeps every archive.
 dlp_backup_keep_days: 30
 # Continuous archiving of the write-ahead log of PostgreSQL (DP-03): every finished segment is sealed into this folder
-# (key in dlp_wal_key_dir, readable by PostgreSQL only); a segment is closed at the latest after archive_timeout seconds.
-# With the daily base backup it restores the database to any moment. false switches the archiving off.
+# with the PostgreSQL-only WAL key. archive_timeout asks PostgreSQL to switch segments during database activity.
+# false turns off the installed DLP archive command and leaves separately configured archive commands alone.
 dlp_wal_archive: true
 dlp_wal_dir: /var/backups/university-dlp-wal
 dlp_wal_key_dir: /etc/university-dlp/wal
 dlp_wal_archive_timeout: 300
-# Proof that the backups restore (DP-05): after the installation and then every quarter the newest base backup is
-# restored with the archived log into a temporary PostgreSQL and checked; the result is shown in the console.
+# Proof that the backups restore (DP-05): check the paired dump and recordings in isolated PostgreSQL and also the
+# physical base backup with the archived log when enabled. The result is shown in the console.
 dlp_restore_check_on_calendar: "*-01,04,07,10-01 04:30:00"
 dlp_restore_check_at_install: true
 # Retention maintenance ("dlp-server maintenance --apply") deletes data past the periods set in the console
-# (Администрирование → Хранение данных) every night. It deletes for good, so it is off until you switch it on.
-dlp_maintenance_timer_enabled: false
+# (Администрирование → Хранение данных) every night. null enables the timer on a new database and preserves the
+# timer state on an existing database. Set true or false explicitly to change an existing installation.
+dlp_maintenance_timer_enabled: null
 dlp_maintenance_on_calendar: "*-*-* 03:30:00"
 
 # ---- Firewall ----------------------------------------------------------------------------------------------------

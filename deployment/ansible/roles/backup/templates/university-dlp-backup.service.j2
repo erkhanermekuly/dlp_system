@@ -1,16 +1,18 @@
 # Managed by the University DLP installation (deployment/ansible).
 [Unit]
-Description=University DLP encrypted database backup
+Description=University DLP encrypted database and recordings backup
 After={{ dlp_postgresql_service }}.service university-dlp.service
 Requires={{ dlp_postgresql_service }}.service
 
 [Service]
 Type=oneshot
 # Runs as root (no User=: with it systemd would also take away the right to switch to postgres): it reads the
-# backup key and runs pg_dump as the postgres account; nothing else of root's powers is kept.
+# backup key, runs pg_dump as postgres and reads recording files as the DLP service account.
 Environment=DLP_BACKUP_KEY_FILE={{ dlp_keys_dir }}/backup.key
 Environment=DLP_DB_NAME={{ dlp_db_name }}
 Environment=DLP_BACKUP_KEEP_DAYS={{ dlp_backup_keep_days }}
+Environment="DLP_RECORDINGS_DIR={{ dlp_recordings_dir }}"
+Environment=DLP_RECORDINGS_USER={{ dlp_user }}
 {% if dlp_wal_archive | bool %}
 Environment=DLP_WAL_DIR={{ dlp_wal_dir }}
 {% endif %}

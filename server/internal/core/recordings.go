@@ -30,6 +30,10 @@ func recordingSealer() (cipher.AEAD, error) {
 	if err != nil {
 		return nil, err
 	}
+	return recordingCipher(secret)
+}
+
+func recordingCipher(secret []byte) (cipher.AEAD, error) {
 	key, err := hex.DecodeString(strings.TrimSpace(string(secret)))
 	if err != nil || len(key) != 32 {
 		// A key given in another form is still a secret: derive the 32 bytes from it.
@@ -41,12 +45,20 @@ func recordingSealer() (cipher.AEAD, error) {
 // RecordingPath resolves a storage key ("<order>/<day>/<frame>.bin", "live/<recording>/<seq>.bin") inside the
 // recordings folder.
 func RecordingPath(key string) (string, error) {
+	clean, err := recordingRelativePath(key)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(RecordingsRoot(), clean), nil
+}
+
+func recordingRelativePath(key string) (string, error) {
 	clean := filepath.Clean(filepath.FromSlash(key))
 	// Local means: not empty, not rooted, no drive or device name, and not climbing out with "..".
 	if clean == "." || !filepath.IsLocal(clean) {
 		return "", errors.New("recordings: invalid storage key")
 	}
-	return filepath.Join(RecordingsRoot(), clean), nil
+	return clean, nil
 }
 
 // PutRecording seals data and stores it under the key.
@@ -81,6 +93,10 @@ func GetRecording(key string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openRecording(aead, key, sealed)
+}
+
+func openRecording(aead cipher.AEAD, key string, sealed []byte) ([]byte, error) {
 	if len(sealed) < aead.NonceSize() {
 		return nil, errors.New("recordings: the file is damaged")
 	}

@@ -190,6 +190,9 @@ func buildTallyVectors(t *testing.T, withLongTexts bool) tallyVectors {
 	add("an IBAN glued to letters, digits or an underscore", "X"+iban+" "+iban+"X 7"+iban+" "+iban+"7 _"+iban+" "+iban+"_ я"+iban)
 	add("an IBAN between signs", "("+iban+"); «"+iban+"»: IBAN:"+iban+".")
 	add("an IBAN written in groups", "KZ"+iban[2:4]+" "+iban[4:8]+" "+iban[8:12]+" "+iban[12:16]+" "+iban[16:])
+	add("a grouped IBAN with nonbreaking spaces and its compact duplicate", iban[:4]+"\u00a0"+iban[4:8]+"\u202f"+iban[8:12]+"\t"+iban[12:16]+"  "+iban[16:]+"; "+strings.ToLower(iban))
+	add("an IBAN in groups with a wrong check number", "KZ00 125K ZT50 0410 0100")
+	add("an IBAN split between lines", iban[:4]+" "+iban[4:8]+"\n"+iban[8:12]+" "+iban[12:16]+" "+iban[16:])
 	add("an IBAN after a letter outside the basic plane, a Roman numeral and a superscript", "\U0001d400"+iban+" \u2167"+ibanS+" \u00b2"+iban)
 	add("an IBAN with the Kelvin sign for K and a long s for S", "\u212a"+iban[1:]+" "+strings.Replace(ibanS, "S", "\u017f", 1))
 
@@ -418,6 +421,14 @@ func TestTallyVectors(t *testing.T) {
 		case "the cards of the self-test of the agent":
 			if vector.Counts["payment_card"] != 2 {
 				t.Errorf("%s: %v", vector.Name, vector.Counts)
+			}
+		case "an IBAN written in groups", "a grouped IBAN with nonbreaking spaces and its compact duplicate":
+			if vector.Counts["iban_kz"] != 1 {
+				t.Errorf("%s: %v, want one IBAN", vector.Name, vector.Counts)
+			}
+		case "an IBAN in groups with a wrong check number", "an IBAN split between lines":
+			if vector.Counts["iban_kz"] != 0 {
+				t.Errorf("%s: %v, want no IBAN", vector.Name, vector.Counts)
 			}
 		// A card next to another number is found; groups that only look like cards are not.
 		case "a card after an IIN on the same line", "a card before its expiry date and its code":

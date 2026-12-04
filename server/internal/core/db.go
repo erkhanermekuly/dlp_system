@@ -40,6 +40,10 @@ const ApplicationName = "dlp-server"
 // Open understands the addresses the installation scripts already use:
 // sqlite:///./data/local.db, postgresql+psycopg://user:password@host/name, postgres://...
 func Open(address string) (*DB, error) {
+	return openDB(address, false)
+}
+
+func openDB(address string, readOnly bool) (*DB, error) {
 	switch {
 	case strings.HasPrefix(address, "sqlite:"):
 		path := strings.TrimPrefix(strings.TrimPrefix(address, "sqlite:///"), "sqlite://")
@@ -50,8 +54,10 @@ func Open(address string) (*DB, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
-			return nil, err
+		if !readOnly {
+			if err := os.MkdirAll(filepath.Dir(absolute), 0o700); err != nil {
+				return nil, err
+			}
 		}
 		slashed := filepath.ToSlash(absolute)
 		if !strings.HasPrefix(slashed, "/") {
@@ -59,7 +65,11 @@ func Open(address string) (*DB, error) {
 		}
 		// _txlock=immediate: a transaction takes the write lock when it begins, so two writers queue
 		// (busy_timeout) instead of failing halfway through.
-		dsn := (&url.URL{Scheme: "file", Path: slashed}).String() + "?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_txlock=immediate"
+		query := "_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_txlock=immediate"
+		if readOnly {
+			query = "mode=ro&_pragma=busy_timeout(10000)"
+		}
+		dsn := (&url.URL{Scheme: "file", Path: slashed, RawQuery: query}).String()
 		handle, err := sql.Open("sqlite", dsn)
 		if err != nil {
 			return nil, err
@@ -68,7 +78,11 @@ func Open(address string) (*DB, error) {
 		handle.SetMaxOpenConns(1)
 		return &DB{SQL: handle, Dialect: "sqlite", Path: absolute}, handle.Ping()
 	case strings.HasPrefix(address, "postgres"):
-		rest := address[strings.Index(address, "://"):]
+		_, target, found := strings.Cut(address, "://")
+		if !found {
+			return nil, errors.New("DATABASE_URL: укажите адрес PostgreSQL")
+		}
+		rest := "://" + target
 		// The sessions of the server name themselves: the database tells them from direct access by people (PV-03).
 		if !strings.Contains(rest, "application_name=") {
 			separator := "?"

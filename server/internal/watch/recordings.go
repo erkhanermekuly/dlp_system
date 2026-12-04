@@ -2,7 +2,10 @@ package watch
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -20,13 +23,14 @@ const (
 	lateDelivery = 7 * 24 * time.Hour
 	// An opened viewing lasts half an hour; after that the reason is asked again.
 	viewingTime = 30 * time.Minute
-	// The viewer receives at most this many frames in one answer; a longer span is narrowed.
+	// The viewer receives at most this many frames in one page.
 	framesAtOnce = 6000
 	// How far a workstation clock may be behind the server's.
 	clockTolerance = 10 * time.Minute
 )
 
 var orderIsOver = core.Fail(http.StatusConflict, "Постановка не действует для этого компьютера или пользователя")
+var duplicateFrame = errors.New("the recording frame is already stored")
 
 // acceptable decides whether something an agent recorded at a moment belongs to an order: the order covers
 // this device and user, and the moment lies inside the time the order was in force.
@@ -112,7 +116,7 @@ func readFrame(c *core.Ctx, owner, ownerProblem string, triggers ...string) (*fr
 }
 
 func uploadFrame(c *core.Ctx) (any, error) {
-	f, err := readFrame(c, "order_id", "Неверный идентификатор постановки", "interval", "window", "policy", "media", "print")
+	f, err := readFrame(c, "order_id", "Неверный идентификатор постановки", "interval", "window", "policy", "media", "print", "hourly")
 	if err != nil {
 		return nil, err
 	}
@@ -124,6 +128,9 @@ func uploadFrame(c *core.Ctx) (any, error) {
 	if !acceptable(order, c.Endpoint.ID, f.Username, f.Moment) {
 		return nil, orderIsOver
 	}
+	if f.Trigger == "hourly" && !order.HourlySnapshots {
+		return nil, core.Invalid("trigger", "Для этой постановки не включены ежечасные снимки")
+	}
 	known, err := core.Scalar[string](t, "SELECT id FROM recording_frames WHERE id=?", f.FrameID)
 	if err != nil {
 		return nil, err
@@ -133,6 +140,9 @@ func uploadFrame(c *core.Ctx) (any, error) {
 	}
 	if err := storeFrame(t, picture{ID: f.FrameID, OrderID: order.ID, EndpointID: c.Endpoint.ID, Username: f.Username, Moment: f.Moment, Trigger: f.Trigger,
 		Monitor: f.Monitor, Process: f.Process, Title: f.Title, Width: f.Width, Height: f.Height}, f.Image); err != nil {
+		if errors.Is(err, duplicateFrame) {
+			return core.M{"duplicate": true}, nil
+		}
 		return nil, err
 	}
 	return core.M{"stored": true}, nil
@@ -152,21 +162,42 @@ func storeFrame(t *core.Tx, f picture, image []byte) error {
 	if err != nil {
 		return err
 	}
+	newRecording := false
 	if recordingID == "" {
-		recordingID = core.UID()
-		if _, err := t.Exec("INSERT INTO session_recordings (id, order_id, endpoint_id, username, day, started_at, ended_at, frames, bytes, storage) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)",
-			recordingID, f.OrderID, f.EndpointID, user, day, f.Moment, f.Moment, f.OrderID+"/"+day); err != nil {
+		id := core.UID()
+		created, err := t.Exec(`INSERT INTO session_recordings (id, order_id, endpoint_id, username, day, started_at, ended_at, frames, bytes, storage)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?) ON CONFLICT (order_id, endpoint_id, username, day) DO NOTHING`,
+			id, f.OrderID, f.EndpointID, user, day, f.Moment, f.Moment, f.OrderID+"/"+day)
+		if err != nil {
 			return err
+		}
+		recordingID = id
+		newRecording = created != 0
+		if created == 0 {
+			recordingID, err = core.Scalar[string](t, "SELECT id FROM session_recordings WHERE order_id=? AND endpoint_id=? AND username=? AND day=?", f.OrderID, f.EndpointID, user, day)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	key := f.OrderID + "/" + day + "/" + f.ID + ".bin"
-	if err := putRecording(key, image); err != nil {
+	sum := cryptomod.Sum(image)
+	created, err := t.Exec(`INSERT INTO recording_frames (id, recording_id, order_id, captured_at, trigger_kind, monitor, process, window_title, width, height, size, sha256, storage_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		f.ID, recordingID, f.OrderID, f.Moment, f.Trigger, f.Monitor, core.Truncate(f.Process, 200), core.Truncate(f.Title, 300),
+		f.Width, f.Height, len(image), hex.EncodeToString(sum[:]), key)
+	if err != nil {
 		return err
 	}
-	sum := cryptomod.Sum(image)
-	if _, err := t.Exec("INSERT INTO recording_frames (id, recording_id, order_id, captured_at, trigger_kind, monitor, process, window_title, width, height, size, sha256, storage_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		f.ID, recordingID, f.OrderID, f.Moment, f.Trigger, f.Monitor, core.Truncate(f.Process, 200), core.Truncate(f.Title, 300),
-		f.Width, f.Height, len(image), hex.EncodeToString(sum[:]), key); err != nil {
+	if created == 0 {
+		if newRecording {
+			if _, err := t.Exec("DELETE FROM session_recordings WHERE id=?", recordingID); err != nil {
+				return err
+			}
+		}
+		return duplicateFrame
+	}
+	if err := putRecording(key, image); err != nil {
 		return err
 	}
 	_, err = t.Exec("UPDATE session_recordings SET frames=frames+1, bytes=bytes+?, started_at=CASE WHEN started_at>? THEN ? ELSE started_at END, ended_at=CASE WHEN ended_at<? THEN ? ELSE ended_at END WHERE id=?",
@@ -331,17 +362,25 @@ type frameRow struct {
 	Hostname    string `db:"hostname"`
 }
 
+type frameCursor struct {
+	Order, From, To, Trigger, At, ID string
+	Monitor                          int
+}
+
 // timeline returns what happened on the watched computer in a span of time: frames, the activity journal,
 // events and incidents. Without a span it shows the day of the last frame.
 func timeline(c *core.Ctx) (any, error) {
-	order, err := findOrder(c, c.Param("order_id"))
+	t := c.Tx
+	order, err := core.Get[core.WatchOrder](t, "SELECT * FROM watch_orders WHERE id=?", c.Param("order_id"))
 	if err != nil {
 		return nil, err
+	}
+	if order == nil {
+		return nil, core.NotFound()
 	}
 	if _, err := checkAccess(c, order.ID); err != nil {
 		return nil, err
 	}
-	t := c.Tx
 	var first, last *string
 	var total int
 	if err := t.Row("SELECT min(captured_at), max(captured_at), count(*) FROM recording_frames WHERE order_id=?", order.ID).Scan(&first, &last, &total); err != nil {
@@ -359,16 +398,54 @@ func timeline(c *core.Ctx) (any, error) {
 	} else {
 		start, errFrom := core.ParseTime(from)
 		end, errTo := core.ParseTime(to)
-		if errFrom != nil || errTo != nil || end.Sub(start) > 32*24*time.Hour {
+		if errFrom != nil || errTo != nil || !start.Before(end) || end.Sub(start) > 32*24*time.Hour {
 			return nil, core.Invalid("from", "Укажите промежуток не длиннее месяца в формате ISO 8601")
 		}
 		from, to = core.Stamp(start), core.Stamp(end)
 	}
+	trigger := c.Query("trigger")
+	where := "f.order_id=? AND f.captured_at>=? AND f.captured_at<?"
+	frameArgs := []any{order.ID, from, to}
+	if trigger != "" {
+		if trigger != "hourly" {
+			return nil, core.Invalid("trigger", "Допустим фильтр ежечасных снимков")
+		}
+		where += " AND f.trigger_kind=?"
+		frameArgs = append(frameArgs, trigger)
+	}
+	if cursor := c.Query("frame_cursor"); cursor != "" {
+		data, err := base64.RawURLEncoding.DecodeString(cursor)
+		var anchor frameCursor
+		if err != nil || json.Unmarshal(data, &anchor) != nil || anchor.Order != order.ID || anchor.From != from || anchor.To != to || anchor.Trigger != trigger ||
+			anchor.At < from || anchor.At >= to || !core.IsUUID(anchor.ID) || anchor.Monitor < 0 || anchor.Monitor > 15 {
+			return nil, core.Invalid("frame_cursor", "Недействительный указатель страницы записи")
+		}
+		where += " AND (f.captured_at, f.monitor, f.id)>(?, ?, ?)"
+		frameArgs = append(frameArgs, anchor.At, anchor.Monitor, anchor.ID)
+	}
 	frames, err := core.Select[frameRow](t, `SELECT f.id, f.order_id, f.captured_at, f.trigger_kind, f.monitor, f.process, f.window_title, f.width, f.height, x.hostname AS hostname
 		FROM recording_frames f JOIN session_recordings r ON r.id = f.recording_id JOIN endpoints x ON x.id = r.endpoint_id
-		WHERE f.order_id=? AND f.captured_at>=? AND f.captured_at<? ORDER BY f.captured_at, f.monitor LIMIT ?`, order.ID, from, to, framesAtOnce)
+		WHERE `+where+` ORDER BY f.captured_at, f.monitor, f.id LIMIT ?`, append(frameArgs, framesAtOnce+1)...)
 	if err != nil {
 		return nil, err
+	}
+	nextCursor := ""
+	if len(frames) > framesAtOnce {
+		// Keep the monitors of a capture together when possible. An oversized group still needs to advance the cursor.
+		end := framesAtOnce
+		for end > 0 && frames[end-1].CapturedAt == frames[framesAtOnce].CapturedAt {
+			end--
+		}
+		if end == 0 {
+			end = framesAtOnce
+		}
+		frames = frames[:end]
+		anchor := frames[end-1]
+		data, err := json.Marshal(frameCursor{Order: order.ID, From: from, To: to, Trigger: trigger, At: anchor.CapturedAt, ID: anchor.ID, Monitor: anchor.Monitor})
+		if err != nil {
+			return nil, err
+		}
+		nextCursor = base64.RawURLEncoding.EncodeToString(data)
 	}
 	frameList := []core.M{}
 	for _, frame := range frames {
@@ -416,7 +493,7 @@ func timeline(c *core.Ctx) (any, error) {
 			continue
 		}
 		eventList = append(eventList, core.M{"id": event.ID, "occurred_at": event.OccurredAt, "event_type": event.EventType, "severity": event.Severity,
-			"outcome": event.Outcome, "hostname": names[event.EndpointID].Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
+			"outcome": core.EventOutcome(&event), "hostname": names[event.EndpointID].Hostname, "details": event.Details.Map(), "matches": event.Matches.List()})
 	}
 	incidents, err := core.Select[core.Incident](t, "SELECT * FROM incidents WHERE endpoint_id IN ("+list+") AND created_at>=? AND created_at<? ORDER BY created_at LIMIT 500", append(args, from, to)...)
 	if err != nil {
@@ -427,7 +504,7 @@ func timeline(c *core.Ctx) (any, error) {
 		incidentList = append(incidentList, core.M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
 			"status": incident.Status, "created_at": incident.CreatedAt})
 	}
-	return core.M{"from": from, "to": to, "first": first, "last": last, "total": total, "truncated": len(frames) == framesAtOnce,
+	return core.M{"from": from, "to": to, "first": first, "last": last, "total": total, "truncated": nextCursor != "", "next_frame_cursor": nextCursor,
 		"frames": frameList, "activity": activity, "events": eventList, "incidents": incidentList}, nil
 }
 
@@ -530,7 +607,7 @@ func runOrders(t *core.Tx, clock time.Time) (core.M, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, table := range []string{"recording_frames", "session_recordings", "watch_activity", "watch_shadow_copies"} {
+		for _, table := range []string{"recording_frames", "session_recordings", "watch_activity", "watch_shadow_copies", "watch_capture_reports"} {
 			if _, err := t.Exec("DELETE FROM "+table+" WHERE order_id=?", order.ID); err != nil {
 				return nil, err
 			}

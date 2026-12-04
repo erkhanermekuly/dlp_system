@@ -12,6 +12,8 @@
 # installation makes its own certificate authority: give the agents /etc/university-dlp/tls/ca.pem.
 # dlp_tls_certificate: /root/tls/fullchain.pem
 # dlp_tls_private_key: /root/tls/privkey.pem
+# dlp_tls_ca_certificate: /root/tls/university-ca.pem  # needed when the host does not already trust this CA
+# dlp_agent_mtls_default: optional  # for a staged rollout on a new database
 
 # Administration network allowed to reach SSH. Empty: the firewall closes SSH (only HTTPS stays open).
 # A run of Ansible over SSH refuses to start while this is empty.
@@ -26,7 +28,8 @@
 # dlp_backup_dir: /var/backups/university-dlp
 # dlp_backup_keep_days: 30
 
-# Nightly deletion of data past the periods set in the console (Хранение данных). Deletes for good; off by default.
+# Nightly deletion of data past the periods set in the console (Хранение данных). Enabled for new databases.
+# Set this explicitly to change the schedule status on an existing installation.
 # dlp_maintenance_timer_enabled: true
 
 # E-mail warnings about new incidents.

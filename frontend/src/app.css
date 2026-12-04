@@ -686,6 +686,102 @@ body {
   padding: 0;
 }
 
+.dlp-assistant {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 1120px);
+  min-width: 0;
+}
+
+.dlp-assistant-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+}
+
+.dlp-assistant-prompts {
+  display: grid;
+  gap: 8px;
+}
+
+.dlp-assistant-prompts .ant-btn {
+  min-width: 0;
+  height: auto;
+  min-height: 34px;
+  justify-content: flex-start;
+  padding-block: 6px;
+  text-align: start;
+  white-space: normal;
+}
+
+.dlp-assistant-question,
+.dlp-assistant-answer,
+.dlp-assistant-status,
+.dlp-assistant-progress {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dlp-assistant-question {
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--dlp-primary);
+  border-radius: var(--dlp-radius);
+  background: var(--dlp-surface-2);
+  font-weight: 600;
+}
+
+.dlp-assistant-answer {
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.dlp-assistant-coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.dlp-assistant-coverage > div {
+  padding: 8px 12px;
+  border: 1px solid var(--dlp-line);
+  border-radius: var(--dlp-radius);
+}
+
+.dlp-assistant-coverage dt {
+  color: var(--dlp-text-2);
+  font-size: 12px;
+}
+
+.dlp-assistant-coverage dd {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dlp-assistant-sources h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dlp-assistant-sources ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .dlp-assistant-inputs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .dlp-muted {
   color: var(--dlp-text-3);
   font-size: 12px;

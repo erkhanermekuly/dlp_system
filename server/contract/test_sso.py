@@ -6,13 +6,18 @@ deployment/keycloak/stand-realm.py): client "university-dlp" with secret "Stand-
   kc.aliya, kc.marat  in dlp-admins
   kc.student          in no group
   admin               in dlp-admins, a namesake of the local administrator of the console
+  kc.otp              in dlp-admins, required to set up its authenticator on a fresh stand
 """
 
 import html
 import os
 import re
+import ssl
+import time
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import pyotp
 import pytest
 
 from harness import TestClient, rate_windows
@@ -21,6 +26,7 @@ from test_system import audited
 from app.main import app
 
 ISSUER = os.getenv("DLP_TEST_OIDC_ISSUER", "")
+CA_FILE = os.getenv("DLP_TEST_OIDC_CA", "")
 pytestmark = pytest.mark.skipif(not ISSUER, reason="no test identity provider (DLP_TEST_OIDC_ISSUER)")
 
 PASSWORD = "Stand-User-Pass-1!"
@@ -35,7 +41,7 @@ def settings(**changes):
         "claim": "groups",
         "value": "dlp-admins",
         "label": "Войти через Keycloak",
-        "ca_pem": "",
+        "ca_pem": Path(CA_FILE).read_text(encoding="ascii") if CA_FILE else "",
     } | changes
 
 
@@ -50,13 +56,14 @@ def sso(client):
 
 def loopback(c):
     """Keycloak marks its cookies Secure even on http://127.0.0.1: browsers treat the loopback as secure, httpx does not."""
-    for cookie in c.cookies.jar:
-        cookie.secure = False
+    if urlsplit(ISSUER).scheme == "http":
+        for cookie in c.cookies.jar:
+            cookie.secure = False
 
 
-def sign_in(username, password=PASSWORD, tamper=None):
+def sign_in(username, password=PASSWORD, tamper=None, second_factor=None):
     """Goes through the provider as a browser would; returns the client and where the console finally sent it."""
-    c = TestClient(app)
+    c = TestClient(app, verify=ssl.create_default_context(cafile=CA_FILE)) if CA_FILE else TestClient(app)
     r = c.get("/api/v1/auth/sso/start", follow_redirects=False)
     assert r.status_code == 302, r.text
     to = r.headers["location"]
@@ -73,6 +80,8 @@ def sign_in(username, password=PASSWORD, tamper=None):
     action = html.unescape(re.search(r'action="([^"]+)"', form.group(0)).group(1))
     r = c.post(action, data={"username": username, "password": password, "credentialId": ""}, follow_redirects=False)
     loopback(c)
+    if second_factor:
+        r = second_factor(c, r)
     if r.status_code != 302:
         return c, None  # the provider kept the person on its own page: a wrong password
     back = r.headers["location"]
@@ -95,6 +104,15 @@ def asks_password(c):
     return True
 
 
+def keycloak_form(page, identifier):
+    assert page.status_code == 200, page.status_code
+    form = re.search(r'<form[^>]*\bid="' + re.escape(identifier) + r'"[^>]*>', page.text)
+    assert form, identifier
+    action = html.unescape(re.search(r'action="([^"]+)"', form.group(0)).group(1))
+    assert action.startswith(ISSUER + "/login-actions/")
+    return action
+
+
 def test_settings_are_checked(client):
     for bad in ({"issuer": "http://sso.kaztbu.edu.kz/realms/kaztbu"}, {"issuer": "sso.kaztbu.edu.kz"}, {"client_id": ""}, {"value": ""},
                 {"label": "x" * 61}):
@@ -113,6 +131,12 @@ def test_settings_are_checked(client):
 
 def test_sign_in_through_keycloak(sso):
     client = sso
+    if CA_FILE:
+        # An isolated TLS provider uses a private CA. The server should require that trust explicitly.
+        assert client.put("/api/v1/sso/settings", json=settings(ca_pem="")).status_code == 200
+        probe = client.post("/api/v1/sso/test")
+        assert probe.status_code == 200 and probe.json()["ok"] is False, probe.text
+        assert client.put("/api/v1/sso/settings", json=settings()).status_code == 200
     probe = client.post("/api/v1/sso/test").json()
     assert probe["ok"] is True and probe["end_session_endpoint"].startswith(ISSUER), probe
     assert TestClient(app).get("/api/v1/auth/sso").json() == {"enabled": True, "label": "Войти через Keycloak"}
@@ -171,3 +195,46 @@ def test_who_is_not_let_in(sso):
     assert client.patch("/api/v1/users/" + marat["id"], json={"enabled": True}).status_code == 200
     local_admin = next(u for u in client.get("/api/v1/users").json() if u["username"] == "admin")
     assert local_admin["source"] == "local" and audited("auth.sso_conflict", local_admin["id"]) >= 1
+
+
+@pytest.mark.skipif(os.getenv("DLP_TEST_OIDC_OTP_ENROLLMENT") != "1", reason="requires a fresh OTP account in Keycloak")
+def test_keycloak_requires_otp_before_opening_a_session(sso):
+    otp = None
+    enrolled_at = 0.0
+
+    def configure(c, page):
+        nonlocal otp, enrolled_at
+        assert c.get("/api/v1/auth/me").status_code == 401
+        if page.is_redirect:
+            location = page.headers["location"]
+            assert location.startswith(ISSUER + "/login-actions/")
+            page = c.get(location, follow_redirects=False)
+        manual = re.search(r'<a href="([^"]+)" id="mode-manual"', page.text)
+        assert manual, "Keycloak did not offer manual authenticator setup"
+        link = html.unescape(manual.group(1))
+        assert link.startswith(ISSUER + "/login-actions/")
+        page = c.get(link, follow_redirects=False)
+        action = keycloak_form(page, "kc-totp-settings-form")
+        encoded = re.search(r'<span id="kc-totp-secret-key">([^<]+)</span>', page.text)
+        raw = re.search(r'<input[^>]*name="totpSecret" value="([^"]+)"', page.text)
+        assert encoded and raw, "Keycloak did not render the authenticator enrollment fields"
+        otp = pyotp.TOTP("".join(html.unescape(encoded.group(1)).split()))
+        enrolled_at = time.time()
+        return c.post(action, data={"totp": otp.at(enrolled_at), "totpSecret": html.unescape(raw.group(1)),
+                                    "userLabel": "Contract test", "mode": "manual"}, follow_redirects=False)
+
+    def challenge(c, page):
+        assert c.get("/api/v1/auth/me").status_code == 401
+        action = keycloak_form(page, "kc-otp-login-form")
+        return c.post(action, data={"otp": otp.now()}, follow_redirects=False)
+
+    c, landed = sign_in("kc.otp", second_factor=configure)
+    assert landed == "/"
+    me = c.get("/api/v1/auth/me").json()
+    assert me["username"] == "kc.otp" and me["source"] == "sso" and me["mfa_required"] is False
+    # Keycloak has already consumed the enrollment code. Sign in with a code from the next time step.
+    next_step = (int(enrolled_at) // otp.interval + 1) * otp.interval
+    time.sleep(max(0, next_step + 0.2 - time.time()))
+
+    c, landed = sign_in("kc.otp", second_factor=challenge)
+    assert landed == "/" and c.get("/api/v1/auth/me").json()["id"] == me["id"]

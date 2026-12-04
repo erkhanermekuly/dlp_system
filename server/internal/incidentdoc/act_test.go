@@ -115,6 +115,23 @@ func TestTheActFollowsTheFormOfTheUniversity(t *testing.T) {
 // An incident the records say little about (an agent that was stopped: no rule, no file, nobody named) still gets the
 // whole form, with what is unknown said so or left to be written by hand; the order of the Rector that the requisites
 // name is written in.
+func TestActReactionUsesConfirmedBulkOutcome(t *testing.T) {
+	partial := core.Event{EventType: core.BulkExportEvent, Outcome: "blocked",
+		Details: core.ToJSON(core.M{"channel": "usb", "files": 20, "taken_back": 19})}
+	if got := result(&partial); got != "блокировка не удалась" {
+		t.Errorf("partial bulk result: %q", got)
+	}
+	unverified := core.Event{EventType: core.BulkTakenEvent, Outcome: "unverified",
+		Details: core.ToJSON(core.M{"enforcement_status": "quarantined"})}
+	if got := result(&unverified); got != "блокировка не подтверждена" {
+		t.Errorf("unverified quarantine result: %q", got)
+	}
+	f := facts{events: []core.Event{partial, unverified}}
+	if got := f.reaction(); got != "Блокировка не удалась — 1; блокировка не подтверждена — 1" {
+		t.Errorf("reaction for incomplete and unverified events: %q", got)
+	}
+}
+
 func TestAnIncidentWithoutEventsStillGetsTheWholeForm(t *testing.T) {
 	f := &facts{incident: &core.Incident{Number: "INC-2026-000043", Title: "Служба агента остановлена без разрешения", Severity: "critical", Status: "false_positive",
 		Resolution: "Плановое обслуживание компьютера", CreatedAt: "2026-11-24T07:00:00+00:00"}, policy: "Служба агента остановлена без разрешения", mode: "system",

@@ -74,6 +74,10 @@ def test_diagnostics_name_the_event_store_and_the_crypto_module(client):
 
 
 def test_breach_notice(client):
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
     department = "Breach " + uuid4().hex[:6]
     identity, headers, _ = make_agent(client, department=department)
     rule = iin_policy(client, department)
@@ -90,12 +94,18 @@ def test_breach_notice(client):
         assert info["volume"]["events"] == 2 and info["volume"]["files"] == 2 and info["volume"]["personal_data_values"] == 18
         assert info["when"]["first_event"] <= info["when"]["last_event"] and info["when"]["detected"] == incident["created_at"]
         assert info["what"]["users"] == ["KAZTBU\\ivanov"] and info["personal_data_found"] is True
-        saved = client.put(url, json={"description": "Ведомость с ИИН скопирована на флешку", "measures": "Флешка изъята, доступ отозван",
+        assert all("передача" not in outcome for outcome in info["measures"]["outcomes"])
+        assert client.get(url, params={"format": "xlsx"}).status_code == 422
+        description = "Ведомость с ИИН скопирована на флешку\n" + "Место хранения установлено.\n" * 130 + "Конец описания."
+        saved = client.put(url, json={"description": description, "measures": "Флешка изъята, доступ отозван",
                                       "contact": "Специалист ИБ, ib@kaztbu.edu.kz", "subjects": "Студенты 2 курса"})
         assert saved.status_code == 200, saved.text
         assert saved.json()["officer"]["measures"] == "Флешка изъята, доступ отозван" and saved.json()["updated"]["by"] == "admin"
         pdf = client.get(url, params={"format": "pdf"})
         assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF-")
+        text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(pdf.content)).pages)
+        assert text.count("Место хранения установлено.") == 130
+        assert "Конец описания." in text and "Флешка изъята, доступ отозван" in text
         assert audit_rows("incident.breach_notice_exported", incident["id"])
         assert client.put(url, json={"measures": "x" * 5001}).status_code == 422
         assert client.get("/api/v1/incidents/" + str(uuid4()) + "/breach-notice").status_code == 404
@@ -150,6 +160,7 @@ def test_quarterly_report_on_privileged_roles(client):
     assert any(ch["action"] == "user.created" and ch["target"] == name for ch in body["changes"]), body["changes"][-5:]
     assert set(body["usage"]) == {"emergency_actions", "break_glass", "direct_database_access"}
     assert client.get("/api/v1/reports/privileged-roles", params={"period": "2026-Q5"}).status_code == 422
+    assert client.get("/api/v1/reports/privileged-roles", params={"period": "9999-Q1"}).status_code == 422
     csv = client.get("/api/v1/reports/privileged-roles", params={"format": "csv"})
     assert csv.status_code == 200 and name in csv.text
     pdf = client.get("/api/v1/reports/privileged-roles", params={"format": "pdf"})
@@ -168,6 +179,8 @@ def test_quarterly_report_on_privileged_roles(client):
         db.execute(text("UPDATE report_snapshots SET payload=:p WHERE period=:q"), {"p": json.dumps(kept | {"accounts": []}), "q": period})
         db.commit()
     assert client.get("/api/v1/reports/privileged-roles", params={"period": period}).json()["seal_valid"] is False
+    for format in ("csv", "pdf"):
+        assert client.get("/api/v1/reports/privileged-roles", params={"period": period, "format": format}).status_code == 409
 
 
 @pytest.mark.skipif(not POSTGRES, reason="direct access is watched on PostgreSQL; the local SQLite database is a file of the server's account")

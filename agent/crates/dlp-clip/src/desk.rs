@@ -1,9 +1,8 @@
 //! The desktop of Windows for the watch: the program of the window in front, the clipboard of the session.
 //!
-//! Nothing is hooked and no window is made: the window in front and the number of the clipboard are asked a few
-//! dozen times a second, which costs next to nothing, and the clipboard is opened only when an AI application is
-//! in front and its content is new. What is put back is marked so that Windows keeps it neither in the history
-//! of the clipboard nor for other devices: it was there once already.
+//! The separate copy worker listens for clipboard updates and checks the sequence as a fallback. The foreground
+//! watcher uses the foreground window and clipboard sequence for its own policies. Restored entries are excluded
+//! from clipboard history and synchronization because they were there once already.
 //!
 //! Emptying the clipboard destroys every form of its content. So before it is emptied, the forms a person would
 //! miss and that were not read are kept beside what was: the formatting of a text (RTF, HTML), the mark of files
@@ -21,6 +20,7 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, Global
 use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetForegroundWindow, GetWindowThreadProcessId};
 
 use dlp_protect::programs;
+use dlp_gate::{ClipboardDecision, MAX_LETTER_TEXT};
 
 use crate::apps::{self, Extras, Front};
 use crate::clip::{self, Clip, FILES, PICTURE, TEXT};
@@ -100,6 +100,16 @@ fn beginning(open: &Open, format: u32, most: usize) -> Option<(Vec<u8>, bool)> {
     locked(open, format, |bytes| (bytes[..bytes.len().min(most)].to_vec(), bytes.len() > most))
 }
 
+/// An absent text form is complete. An advertised form may need to be rendered by its owner later.
+fn copy_form(open: &Open, format: u32, decode: impl FnOnce(&[u8], bool) -> (String, bool)) -> Result<(String, bool), ()> {
+    // SAFETY: the clipboard is open and the format number was registered by this process or is standard.
+    if format == 0 || unsafe { IsClipboardFormatAvailable(format) }.is_err() {
+        return Ok((String::new(), false));
+    }
+    let (bytes, more) = beginning(open, format, MAX_TEXT).ok_or(())?;
+    Ok(decode(&bytes, more))
+}
+
 /// Puts one form on the open clipboard; the clipboard owns the memory from then on.
 fn place(_open: &Open, format: u32, bytes: &[u8]) -> bool {
     // SAFETY: the memory is allocated here, filled while locked, and handed to the clipboard or freed.
@@ -154,6 +164,9 @@ pub struct WindowsDesk {
     seen: Option<(isize, u32, Front)>,
     /// The mark that keeps a content out of the history of the clipboard and off other devices.
     private_mark: u32,
+    /// Identifies an individual restore when Windows adds derived formats during CloseClipboard.
+    restore_mark: u32,
+    html_format: u32,
     /// The forms kept to be put back beside what is read: «Rich Text Format» and «HTML Format» (the formatting of
     /// a text), «Preferred DropEffect» (files cut in Explorer are moved where they are pasted, copied ones copied).
     kept_forms: Vec<u32>,
@@ -163,11 +176,28 @@ impl WindowsDesk {
     /// `history`: clear the history of the clipboard when a content is refused (it would hold a copy of it).
     pub fn new(extras: Extras, history: bool) -> WindowsDesk {
         // SAFETY: constant names; the numbers are the same for every program of the session.
-        let (private_mark, kept_forms) = unsafe {
-            let kept = [RegisterClipboardFormatW(w!("Rich Text Format")), RegisterClipboardFormatW(w!("HTML Format")), RegisterClipboardFormatW(w!("Preferred DropEffect"))];
-            (RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), kept.into_iter().filter(|form| *form != 0).collect())
+        let (private_mark, restore_mark, html_format, kept_forms) = unsafe {
+            let html_format = RegisterClipboardFormatW(w!("HTML Format"));
+            let kept = [RegisterClipboardFormatW(w!("Rich Text Format")), html_format, RegisterClipboardFormatW(w!("Preferred DropEffect"))];
+            (RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing")), RegisterClipboardFormatW(w!("University DLP Clipboard Restore")),
+                html_format, kept.into_iter().filter(|form| *form != 0).collect())
         };
-        WindowsDesk { extras, history, seen: None, private_mark, kept_forms }
+        WindowsDesk { extras, history, seen: None, private_mark, restore_mark, html_format, kept_forms }
+    }
+
+    fn written(&mut self, sequence: u32, mark: Option<uuid::Uuid>) -> Put {
+        if self.sequence() == sequence {
+            return Put::Written(sequence);
+        }
+        // CloseClipboard can synthesize formats for our write. Use its newer sequence only after verifying
+        // the mark with the clipboard open. A later copy must get its own policy decision.
+        let Some(mark) = mark else { return Put::Written(sequence) };
+        let Some(open) = Open::new() else { return Put::Written(sequence) };
+        if locked(&open, self.restore_mark, |bytes| bytes.starts_with(mark.as_bytes())) == Some(true) {
+            Put::Written(self.sequence())
+        } else {
+            Put::Newer
+        }
     }
 
     /// What of the content of the open clipboard is kept to be put back and was not read: the other forms a person
@@ -189,6 +219,12 @@ impl WindowsDesk {
         }
         forms
     }
+}
+
+fn copy_limit(mut text: String) -> (String, bool) {
+    let Some((end, _)) = text.char_indices().nth(MAX_LETTER_TEXT) else { return (clip::normalize_copy(&text), false) };
+    text.truncate(end);
+    (clip::normalize_copy(&text), true)
 }
 
 impl Desk for WindowsDesk {
@@ -252,36 +288,67 @@ impl Desk for WindowsDesk {
         programs::describe(process).map(|program| program.program).unwrap_or_default()
     }
 
+    fn inspect_copy(&mut self, inspect: impl FnOnce(&str, &str, bool) -> Option<ClipboardDecision>) -> Option<(u32, Option<ClipboardDecision>)> {
+        // Keep the clipboard open from the read to a confirmed clear. A newer clipboard update cannot be
+        // mistaken for the one examined here, and a blocked event is emitted only after EmptyClipboard works.
+        let open = Open::new()?;
+        let plain = copy_form(&open, TEXT, |bytes, more| {
+            let (plain, cut) = copy_limit(clip::parse_text(bytes));
+            (plain, cut || (more && !clip::text_closed(bytes)))
+        });
+        let html = copy_form(&open, self.html_format, |bytes, more| {
+            let (text, cut) = copy_limit(crate::html::text(bytes));
+            (text, cut || more)
+        });
+        let complete = plain.is_ok() && html.is_ok();
+        let (plain, plain_cut) = plain.unwrap_or_default();
+        let (html, html_cut) = html.unwrap_or_default();
+        // Some applications render formats on request. Take the sequence after the reads, still under the lock.
+        let sequence = self.sequence();
+        let decision = inspect(&plain, &html, !complete || plain_cut || html_cut);
+        if decision.as_ref().is_some_and(ClipboardDecision::blocks) {
+            // SAFETY: this thread still owns the open clipboard.
+            unsafe { EmptyClipboard() }.ok()?;
+        } else if !complete {
+            // Leave this sequence eligible for retry. Delay audit events so a successful retry reports it once.
+            return None;
+        }
+        Some((sequence, decision))
+    }
+
+    fn held_text(&self, clip: &Clip) -> (String, String) {
+        let html = clip.forms.iter().find(|(format, _)| *format == self.html_format)
+            .map_or_else(String::new, |(_, bytes)| crate::html::text(&bytes[..bytes.len().min(MAX_TEXT)]));
+        (copy_limit(clip.text.clone()).0, copy_limit(html).0)
+    }
+
     fn read(&mut self) -> Option<(u32, Clip)> {
         let open = Open::new()?;
-        // The number is read with the clipboard open: nobody changes it meanwhile.
-        let sequence = self.sequence();
         // A text longer than is read is judged by its beginning, never taken for no text at all.
         let (text, cut) = beginning(&open, TEXT, MAX_TEXT).map(|(bytes, more)| (clip::parse_text(&bytes), more && !clip::text_closed(&bytes))).unwrap_or_default();
         let files = block(&open, FILES, MAX_FILES).map(|bytes| clip::parse_files(&bytes)).unwrap_or_default();
         // A picture beside a text or files is their rendering; asking for it would make the program that copied
         // them draw it for nothing.
         let image = if text.trim().is_empty() && !cut && files.is_empty() { block(&open, PICTURE, MAX_PICTURE).unwrap_or_default() } else { Vec::new() };
-        Some((sequence, Clip { text, cut, files, image, forms: Vec::new() }))
+        // Reading a delayed format can itself change the sequence. Read it while nobody else can open the clipboard.
+        Some((self.sequence(), Clip { text, cut, files, image, forms: Vec::new() }))
     }
 
     fn empty(&mut self, clip: &mut Clip, sequence: u32) -> Option<u32> {
-        {
-            let open = Open::new()?;
-            if self.sequence() != sequence {
-                return None;
-            }
-            // Once emptied, the forms that were not read are gone: what is put back with the content is kept first.
-            clip.forms = self.kept(&open, clip.cut);
-            // SAFETY: the clipboard is open.
-            unsafe { EmptyClipboard() }.ok()?;
+        let open = Open::new()?;
+        if self.sequence() != sequence {
+            return None;
         }
-        // Windows numbers a change when the clipboard is closed: the number is read at once after.
+        // Keep the forms needed for restoration before emptying removes them.
+        clip.forms = self.kept(&open, clip.cut);
+        // SAFETY: the clipboard is open.
+        unsafe { EmptyClipboard() }.ok()?;
+        // EmptyClipboard advances the sequence before the lock is released. A later read could identify a new copy.
         Some(self.sequence())
     }
 
     fn put(&mut self, clip: &Clip, sequence: u32) -> Put {
-        {
+        let (written, mark) = {
             let Some(open) = Open::new() else { return Put::Busy };
             if self.sequence() != sequence {
                 return Put::Newer;
@@ -307,13 +374,14 @@ impl Desk for WindowsDesk {
             for (form, bytes) in &clip.forms {
                 whole &= place(&open, *form, bytes);
             }
+            let mark = uuid::Uuid::new_v4();
+            let marked = self.restore_mark != 0 && place(&open, self.restore_mark, mark.as_bytes());
             if !whole {
                 log::warn!("A content taken off the clipboard was not put back whole");
             }
-        }
-        // Windows numbers the content when the clipboard is closed, after it adds the forms it makes of those
-        // written (the text in the older code pages): the number is read at once after.
-        Put::Written(self.sequence())
+            (self.sequence(), marked.then_some(mark))
+        };
+        self.written(written, mark)
     }
 
     fn forget(&mut self) {
@@ -350,6 +418,7 @@ mod tests {
         CreateDesktopW, CreateWindowStationW, GetProcessWindowStation, GetUserObjectInformationW, SetProcessWindowStation, SetThreadDesktop, DESKTOP_CONTROL_FLAGS,
         UOI_NAME,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP};
 
     /// The name of the check that works on a clipboard of its own, and the mark by which it knows it was started
     /// for that.
@@ -475,9 +544,27 @@ mod tests {
         let (number, read) = desk.read().unwrap();
         assert!(read.is_empty() && number == emptied && emptied != written);
 
+        // A restore may pick up Windows-generated formats at close, but never the sequence of another copy.
+        let mark = uuid::Uuid::new_v4();
+        let restored = {
+            let open = Open::new().unwrap();
+            // SAFETY: the private clipboard is open on this thread.
+            unsafe { EmptyClipboard() }.unwrap();
+            assert!(place(&open, TEXT, &clip::text_block("temporary restore")));
+            assert!(place(&open, desk.restore_mark, mark.as_bytes()));
+            desk.sequence()
+        };
+        let finished = desk.sequence();
+        assert_eq!(desk.written(restored, Some(mark)), Put::Written(finished));
+        let newer = Clip { text: "a later copy".into(), ..Clip::default() };
+        assert!(matches!(desk.put(&newer, finished), Put::Written(_)));
+        assert_eq!(desk.written(restored, Some(mark)), Put::Newer);
+        assert_eq!(desk.read().unwrap().1, newer);
+
         // A text longer than is read: its beginning is read, and it is not taken for an empty clipboard.
         let long = format!("Студент Иванов, ИИН {IIN}\n{}", "а".repeat(MAX_TEXT / 2 + 512 * 1024));
-        let Put::Written(_) = desk.put(&Clip { text: long.clone(), ..Clip::default() }, emptied) else { panic!("the clipboard is free") };
+        let before_long = desk.sequence();
+        let Put::Written(_) = desk.put(&Clip { text: long.clone(), ..Clip::default() }, before_long) else { panic!("the clipboard is free") };
         let (_, read) = desk.read().unwrap();
         assert!(read.cut && !read.is_empty(), "a text longer than is read was taken for no text");
         assert!(read.text.len() > 1 << 20 && long.starts_with(&read.text));
@@ -634,6 +721,77 @@ mod tests {
         shooter.step(now);
         assert_eq!((desk.sequence(), desk.read().unwrap().1), (written, iin_text), "a text was touched by the watch of screenshots");
         assert_eq!(events.lock().unwrap().len(), before + 1);
+
+        // A standalone HTML format with protected text is inspected without an AI application in front.
+        let copies = Policies::new();
+        copies.set(vec![json!({"id":"copy-iin", "name":"ИИН в буфере", "version":1, "channel":"clipboard", "mode":"block", "condition":"classifier", "value":"kz_iin"})]);
+        let emit: Emit = {
+            let events = events.clone();
+            Arc::new(move |kind: &str, details: Value, _| events.lock().unwrap().push((kind.to_string(), details)))
+        };
+        let judge = ContentJudge::new(Decider::new(copies.clone(), emit, Arc::new(Digits)), &folder, StopToken::new());
+        let mut copy_guard = Guard::new(WindowsDesk::new(Extras::default(), false), judge, |_| ());
+        let listener = crate::updates::Listener::new().expect("clipboard update listener");
+        let fragment = format!("<b>{}</b>&#{};{}", &IIN[..6], IIN.as_bytes()[6], &IIN[7..]);
+        let html_only = Clip { forms: vec![(html, fragment.into_bytes())], ..Clip::default() };
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&html_only, sequence), Put::Written(_)));
+        assert!(listener.wait(Duration::from_millis(250)), "Windows did not post a clipboard notification");
+        copy_guard.watch_copy_notified(true);
+        assert!(raw(html).is_none(), "refused HTML stayed on the real clipboard");
+        copy_guard.release();
+        assert!(raw(html).is_none(), "refused HTML was restored");
+        let last = events.lock().unwrap().last().unwrap().clone();
+        assert_eq!(last.0, "clipboard.copy");
+        assert_eq!(last.1["enforcement_status"], "blocked");
+
+        // A producer may announce a text format but fail to supply its bytes when first asked. A static
+        // window, which doesn't render clipboard formats, makes the error repeatable in this private station.
+        let owner = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None) }
+            .expect("clipboard owner window");
+        let put_with_pending_html = |text: &str| {
+            // SAFETY: this window and clipboard belong to the private station of this test.
+            unsafe { OpenClipboard(Some(owner)) }.expect("the clipboard is free");
+            let open = Open;
+            unsafe { EmptyClipboard() }.expect("the clipboard can be emptied");
+            assert!(place(&open, TEXT, &clip::text_block(text)));
+            // Delayed rendering uses a null handle, so success is checked by the advertised format.
+            let _ = unsafe { SetClipboardData(html, None) };
+            assert!(unsafe { IsClipboardFormatAvailable(html) }.is_ok(), "HTML format was not advertised");
+        };
+        put_with_pending_html("Обычный текст");
+        let mut saw_plain = false;
+        assert!(desk.inspect_copy(|plain, html, partial| {
+            saw_plain = plain == "Обычный текст" && html.is_empty() && partial;
+            None
+        }).is_none(), "failed rendering was cached as a successful inspection");
+        assert!(saw_plain, "the available representation should still be checked");
+
+        let before = events.lock().unwrap().len();
+        put_with_pending_html(IIN);
+        copy_guard.step(now);
+        assert!(raw(TEXT).is_none(), "a known refusal should clear the clipboard without waiting for another format");
+        assert!(unsafe { IsClipboardFormatAvailable(html) }.is_err());
+        copy_guard.step(now);
+        {
+            let events = events.lock().unwrap();
+            assert_eq!(events.len(), before + 1);
+            assert_eq!(events[before].1["partial"], true);
+        }
+        // SAFETY: the window is owned by this thread and is no longer needed.
+        let _ = unsafe { DestroyWindow(owner) };
+
+        copies.set(vec![json!({"id":"copy-iin", "version":2, "channel":"clipboard", "mode":"audit", "condition":"classifier", "value":"kz_iin"})]);
+        let before = events.lock().unwrap().len();
+        let sequence = desk.sequence();
+        assert!(matches!(desk.put(&text, sequence), Put::Written(_)));
+        copy_guard.watch_copy_notified(false);
+        assert!(listener.wait(Duration::from_millis(250)));
+        // A delayed or duplicate notification may arrive after polling checked the same content.
+        copy_guard.watch_copy_notified(true);
+        copy_guard.watch_copy_notified(true);
+        assert_eq!(events.lock().unwrap().len(), before + 1);
+        assert_eq!(desk.read().unwrap().1, text);
         std::fs::remove_dir_all(&folder).unwrap();
         true
     }

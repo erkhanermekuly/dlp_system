@@ -3,6 +3,7 @@ package core
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,7 +22,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+$`)
+var eventTypeShape = regexp.MustCompile(`^(?:(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+|clipboard\.copy)$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -136,6 +137,8 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	if err != nil {
 		return nil, err
 	}
+	bulkAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && slices.Contains(endpoint.Capabilities.Strings(), BulkCapability)
+	clipboardAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsClipboard(endpoint)
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
@@ -173,10 +176,19 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			continue
 		}
 		owners[item.EventID] = endpoint.ID // the same identifier repeated inside one batch is a duplicate too
-		details, _ := MinimizeMetadata(item.Details, 0).(M)
+		reported := item.Details
+		if item.EventType == ClipboardCopyEvent {
+			reported = clipboardEventDetails(reported)
+		}
+		details, _ := MinimizeMetadata(reported, 0).(M)
 		rule := M{}
-		for key, value := range item.Details {
+		for key, value := range reported {
 			rule[key] = value
+		}
+		isBulk := bulkEvent(item.EventType, rule)
+		if isBulk && !bulkAgent {
+			// An external collector can report its observations, but cannot create entries in an agent's quarantine.
+			delete(details, "quarantine_id")
 		}
 		serial := ""
 		if value := rule["serial"]; value != nil {
@@ -283,14 +295,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		// The agent only asks; "blocked" is recorded as unverified until a block mechanism confirms it. A file moved
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
-		switch requested, _ := item.Details["enforcement_status"].(string); {
-		case (requested == "quarantined" || requested == "blocked") && bulkEvent(item.EventType, rule):
-			// What the counting of the agent took off a medium or refused in the browser is a block when the rule of mass
-			// export in force stops exports on that channel.
-			outcome = "unverified"
-			if bulk.Blocks(bulkChannel(item.EventType, rule)) {
-				outcome = "blocked"
-			}
+		switch requested, _ := reported["enforcement_status"].(string); {
+		case isBulk && (requested == "quarantined" || requested == "blocked" || requested == "failed"):
+			outcome = bulkEnforcement(bulk, item, bulkAgent)
 		case requested == "quarantined":
 			outcome = "unverified"
 			for _, policy := range matching {
@@ -320,6 +327,15 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			for _, policy := range matching {
 				if policy.Config.BlocksPrograms() {
 					outcome = "blocked"
+				}
+			}
+		case requested == "blocked" && item.EventType == ClipboardCopyEvent:
+			outcome = "unverified"
+			if clipboardAgent && reported["enforcement_mechanism"] == ClipboardMechanism && reported["inspection_status"] == "inspected" {
+				for _, policy := range matching {
+					if policy.Config.BlocksClipboard() {
+						outcome = "blocked"
+					}
 				}
 			}
 		case requested == "blocked" && (item.Details["enforcement_mechanism"] == BrowserMechanism || item.Details["enforcement_mechanism"] == ClipboardMechanism):
@@ -366,6 +382,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		case requested == "failed" || timedOut:
 			outcome = "failed"
 		}
+		if item.EventType == ClipboardCopyEvent && outcome == "unverified" {
+			details["enforcement_status"] = "unverified"
+		}
 		// Self-protection (SP-04): an attempt to stop, change, cut off or remove the agent is of high severity whatever
 		// the policies say, and opens an incident below.
 		tamper := strings.HasPrefix(item.EventType, TamperPrefix)
@@ -373,7 +392,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			severity = "high"
 		}
 		// A mass export is of the severity the officer set for it, and opens an incident of the person below.
-		massExport := item.EventType == BulkExportEvent
+		massExport := item.EventType == BulkExportEvent && bulkAgent
 		if massExport && severityRank[severity] < severityRank[bulk.Severity] {
 			severity = bulk.Severity
 		}
@@ -400,9 +419,9 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 		}
 		if massExport {
-			comment := "Агент сообщил о массовой выгрузке; выгрузка остановлена, файлы сохранены в карантине"
-			if outcome != "blocked" {
-				comment = "Агент сообщил о массовой выгрузке; требует проверки"
+			comment := "Агент сообщил о массовой выгрузке; требует проверки"
+			if outcome == "blocked" {
+				comment = "Агент сообщил о массовой выгрузке. Файлы сохранены в карантине на компьютере"
 			}
 			incident, isNew, err := BulkIncident(t, endpoint, item.Username, BulkTitle(rule), bulk.Severity, comment, item.EventID)
 			if err != nil {

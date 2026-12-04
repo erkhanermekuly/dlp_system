@@ -16,17 +16,8 @@ import (
 
 const evidenceLimit = 1 << 20
 
-// requireIncident answers 404 unless the incident named in the path exists.
-func requireIncident(c *core.Ctx) error {
-	id, err := core.Scalar[string](c.Tx, "SELECT id FROM incidents WHERE id=?", c.Param("incident_id"))
-	if err == nil && id == "" {
-		return core.NotFound()
-	}
-	return err
-}
-
 func evidenceList(c *core.Ctx) (any, error) {
-	if err := requireIncident(c); err != nil {
+	if _, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), false); err != nil {
 		return nil, err
 	}
 	rows, err := core.Select[core.Evidence](c.Tx, "SELECT id, filename, sha256, size, created_at, author, legal_hold FROM evidence WHERE incident_id=?", c.Param("incident_id"))
@@ -55,11 +46,11 @@ func evidenceName(filename string) string {
 }
 
 func evidenceUpload(c *core.Ctx) (any, error) {
-	filename, data, err := upload(c, evidenceLimit)
-	if err != nil {
+	if _, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true); err != nil {
 		return nil, err
 	}
-	if err := requireIncident(c); err != nil {
+	filename, data, err := upload(c, evidenceLimit)
+	if err != nil {
 		return nil, err
 	}
 	if len(data) == 0 || len(data) > evidenceLimit {
@@ -100,6 +91,19 @@ func quote(text string) string {
 	return out.String()
 }
 
+func evidenceForAccess(c *core.Ctx, columns string) (*core.Evidence, error) {
+	filter, args, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return nil, err
+	}
+	row, err := core.Get[core.Evidence](c.Tx, "SELECT "+columns+" FROM evidence e JOIN incidents i ON i.id=e.incident_id WHERE e.id=?"+filter,
+		append([]any{c.Param("evidence_id")}, args...)...)
+	if err == nil && row == nil {
+		return nil, core.NotFound()
+	}
+	return row, err
+}
+
 // evidenceDownload opens a piece of evidence. AC-04: the officer states why (?reason=), and the reason is written
 // to the audit log with the download.
 func evidenceDownload(c *core.Ctx) (any, error) {
@@ -110,12 +114,9 @@ func evidenceDownload(c *core.Ctx) (any, error) {
 	if n := utf8.RuneCountInString(reason); n < 3 || n > 500 {
 		return nil, core.Invalid("reason", "Укажите основание просмотра доказательства (от 3 до 500 символов)")
 	}
-	row, err := core.Get[core.Evidence](c.Tx, "SELECT * FROM evidence WHERE id=?", c.Param("evidence_id"))
+	row, err := evidenceForAccess(c, "e.*")
 	if err != nil {
 		return nil, err
-	}
-	if row == nil {
-		return nil, core.NotFound()
 	}
 	var data []byte
 	key, err := core.EvidenceKey()
@@ -152,13 +153,11 @@ func evidenceHold(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	id, err := core.Scalar[string](c.Tx, "SELECT id FROM evidence WHERE id=?", c.Param("evidence_id"))
+	row, err := evidenceForAccess(c, "e.id")
 	if err != nil {
 		return nil, err
 	}
-	if id == "" {
-		return nil, core.NotFound()
-	}
+	id := row.ID
 	if !*body.LegalHold {
 		protocol, err := core.Scalar[string](c.Tx, "SELECT id FROM enforcement_tests WHERE evidence_id=? LIMIT 1", id)
 		if err != nil {

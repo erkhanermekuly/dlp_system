@@ -121,6 +121,7 @@ interface InputProps {
   value?: string;
   defaultValue?: string | number;
   placeholder?: string;
+  title?: string;
   required?: boolean;
   disabled?: boolean;
   readOnly?: boolean;
@@ -390,19 +391,20 @@ interface MenuItem {
  * A button that opens a short menu. An item with an address is a link (a download), one without it runs `onClick`.
  * With `sections` the menu is several headed lists (the files of an export by their kind) under one button.
  */
-export function MenuButton({ label, icon, items = [], sections }: { label: string; icon?: ReactNode; items?: MenuItem[]; sections?: Array<{ title: string; items: MenuItem[] }> }) {
+export function MenuButton({ label, icon, items = [], sections, disabled = false, loading = false }: { label: string; icon?: ReactNode; items?: MenuItem[]; sections?: Array<{ title: string; items: MenuItem[] }>; disabled?: boolean; loading?: boolean }) {
   const entry = (item: MenuItem) => ({ key: item.key, label: item.href ? <a href={item.href}>{item.label}</a> : item.label });
   const all = sections ? sections.flatMap((section) => section.items) : items;
   return (
     <Dropdown
       trigger={['click']}
       placement="bottomRight"
+      disabled={disabled || loading}
       menu={{
         items: sections ? sections.map((section) => ({ type: 'group' as const, key: section.title, label: section.title, children: section.items.map(entry) })) : items.map(entry),
         onClick: ({ key }) => all.find((item) => item.key === key)?.onClick?.(),
       }}
     >
-      <AntButton icon={decor(icon)} aria-haspopup="menu">
+      <AntButton icon={decor(icon)} aria-haspopup="menu" disabled={disabled} loading={loading}>
         {label} <Icon name="expand_more" aria-hidden />
       </AntButton>
     </Dropdown>

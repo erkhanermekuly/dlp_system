@@ -16,7 +16,7 @@ test('mass export: the rule is set, an export is listed with the person who did 
   const person = 'KAZTBU\\aigerim.' + suffix;
 
   await open(page, 'Массовая выгрузка');
-  await expect(page.getByText('Файлов: 20 за 10 мин — выгрузка останавливается. Каналы: Съёмный носитель, Браузер.')).toBeVisible();
+  await expect(page.getByText('Файлов: 20 за 10 мин — Блокировать. Каналы: Съёмный носитель, Браузер.')).toBeVisible();
 
   // The rule: fifteen files, the folders of cloud drives counted too.
   await page.getByRole('tab', { name: 'Правило' }).click();
@@ -53,7 +53,7 @@ test('mass export: the rule is set, an export is listed with the person who did 
   await expect(row).toContainText(person);
   await expect(row).toContainText('Съёмный носитель');
   await expect(row).toContainText('STICK-' + suffix);
-  await expect(row).toContainText('Остановлена');
+  await expect(row).toContainText('Убрано в карантин');
   await expect(row).toContainText('в карантине: 21');
   await capture(page, 'bulk-found');
 

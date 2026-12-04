@@ -41,6 +41,9 @@ def test_a_screenshot_with_an_iin_taken_away_by_the_agent_is_a_block_and_an_inci
     event = next(e for e in events if e["id"] == event_id)
     assert event["outcome"] == "blocked" and event["details"]["program"] == "SnippingTool.exe", event
     assert "900515300018" not in str(event) and "text" not in event["details"]
+    overview = client.get("/api/v1/reports/summary", params={"department": department})
+    assert overview.status_code == 200, overview.text
+    assert overview.json()["channels"].get("screen") == 1
     incident = next(i for i in client.get("/api/v1/incidents").json() if i["policy_id"] == policy["id"])
     assert incident["severity"] == "high"
     # The agent says how it keeps the rule; the server reads it as carried out.

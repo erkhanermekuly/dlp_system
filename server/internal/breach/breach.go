@@ -3,7 +3,7 @@
 // what its records show — the kinds of personal data the agents found, how many values, files and events, the
 // moments, the computer and the user, what was blocked and what the investigation did; the officer adds what only a
 // person knows (the description, the consequences, the measures, the contact person) and downloads the result as PDF.
-// Whether and when the authorised body is notified is decided by the university; the system only prepares the text.
+// The university checks the information and submits the notice through its established procedure.
 package breach
 
 import (
@@ -37,8 +37,8 @@ var channelLabel = map[string]string{"usb": "съёмный носитель", "
 var statusLabel = map[string]string{"new": "новый", "assigned": "назначен", "investigating": "расследуется", "waiting": "ожидает", "confirmed": "подтверждён",
 	"false_positive": "ложное срабатывание", "closed": "закрыт"}
 
-var outcomeLabel = map[string]string{"blocked": "заблокирована", "audit": "зарегистрирована без блокировки", "unverified": "заблокирована (без подтверждения механизмом)",
-	"failed": "блокировка не удалась", "allowed": "разрешена", "approval_pending": "ожидает согласования"}
+var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано без блокировки", "unverified": "блокировка не подтверждена",
+	"failed": "блокировка не удалась", "allowed": "разрешено", "approval_pending": "ожидает согласования"}
 
 func number(value any) int64 {
 	switch v := value.(type) {
@@ -63,12 +63,9 @@ func label(id string) string {
 
 // prepare reads the incident and its events into the information of the notice.
 func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
-	incident, err := core.Get[core.Incident](c.Tx, "SELECT * FROM incidents WHERE id=?", c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), false)
 	if err != nil {
 		return nil, nil, err
-	}
-	if incident == nil {
-		return nil, nil, core.NotFound()
 	}
 	// Through the links of the incident: it may hold more events than one statement may list.
 	events, err := core.Events().Find(c.Tx, core.EventQuery{Incident: incident.ID, Order: core.OldestFirst})
@@ -93,7 +90,7 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 			last = event.OccurredAt
 		}
 		channels[strings.SplitN(event.EventType, ".", 2)[0]]++
-		outcomes[event.Outcome]++
+		outcomes[core.EventOutcome(event)]++
 		if event.Username != "" {
 			users[event.Username] = true
 		}
@@ -125,11 +122,18 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 		kindList = append(kindList, core.M{"id": id, "name": label(id), "count": count})
 		values += count
 	}
-	sort.Slice(kindList, func(i, j int) bool { return kindList[i]["count"].(int64) > kindList[j]["count"].(int64) })
+	sort.Slice(kindList, func(i, j int) bool {
+		a, b := kindList[i], kindList[j]
+		if a["count"] != b["count"] {
+			return a["count"].(int64) > b["count"].(int64)
+		}
+		return field(a, "id") < field(b, "id")
+	})
 	otherList := []core.M{}
 	for id, count := range other {
 		otherList = append(otherList, core.M{"id": id, "name": label(id), "count": count})
 	}
+	sort.Slice(otherList, func(i, j int) bool { return field(otherList[i], "id") < field(otherList[j], "id") })
 	channelList := []string{}
 	for channel, count := range channels {
 		name := channelLabel[channel]
@@ -145,7 +149,7 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 		if name == "" {
 			name = outcome
 		}
-		outcomeList = append(outcomeList, "передача "+name+": "+strconv.Itoa(count))
+		outcomeList = append(outcomeList, name+": "+strconv.Itoa(count))
 	}
 	sort.Strings(outcomeList)
 	history := []core.M{}
@@ -170,7 +174,11 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 		updated = core.M{"by": saved.UpdatedBy, "at": saved.UpdatedAt}
 	}
 	if officer.Organization == "" {
-		officer.Organization = "Казахский университет технологии и бизнеса"
+		requisites, err := core.ReadRequisites(c.Tx)
+		if err != nil {
+			return nil, nil, err
+		}
+		officer.Organization = requisites.Organization
 	}
 	return core.M{
 		"incident": core.M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
@@ -192,11 +200,15 @@ func anyList(value any) []any {
 }
 
 func notice(c *core.Ctx) (any, error) {
+	format := c.Query("format")
+	if format != "" && format != "json" && format != "pdf" {
+		return nil, core.Invalid("format", "Допустимые форматы: json, pdf")
+	}
 	out, incident, err := prepare(c)
 	if err != nil {
 		return nil, err
 	}
-	if c.Query("format") != "pdf" {
+	if format != "pdf" {
 		return out, nil
 	}
 	issue := core.Issue{Series: core.SeriesNotice, Kind: "notice.breach", Title: "Сведения о нарушении безопасности персональных данных: инцидент " + incident.Number,
@@ -217,23 +229,20 @@ func saveNotice(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	exists, err := core.Scalar[int](c.Tx, "SELECT count(*) FROM incidents WHERE id=?", c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true)
 	if err != nil {
 		return nil, err
 	}
-	if exists == 0 {
-		return nil, core.NotFound()
-	}
-	changed, err := c.Tx.Exec("UPDATE breach_notices SET fields=?, updated_by=?, updated_at=? WHERE incident_id=?", core.ToJSON(body), c.User.Username, core.Now(), c.Param("incident_id"))
+	changed, err := c.Tx.Exec("UPDATE breach_notices SET fields=?, updated_by=?, updated_at=? WHERE incident_id=?", core.ToJSON(body), c.User.Username, core.Now(), incident.ID)
 	if err != nil {
 		return nil, err
 	}
 	if changed == 0 {
-		if _, err := c.Tx.Exec("INSERT INTO breach_notices (incident_id, fields, updated_by, updated_at) VALUES (?, ?, ?, ?)", c.Param("incident_id"), core.ToJSON(body), c.User.Username, core.Now()); err != nil {
+		if _, err := c.Tx.Exec("INSERT INTO breach_notices (incident_id, fields, updated_by, updated_at) VALUES (?, ?, ?, ?)", incident.ID, core.ToJSON(body), c.User.Username, core.Now()); err != nil {
 			return nil, err
 		}
 	}
-	if err := c.Audit(c.User.Username, "incident.breach_notice_saved", c.Param("incident_id"), nil); err != nil {
+	if err := c.Audit(c.User.Username, "incident.breach_notice_saved", incident.ID, nil); err != nil {
 		return nil, err
 	}
 	out, _, err := prepare(c)
@@ -277,7 +286,7 @@ func document(p core.Paper, info core.M) ([]byte, error) {
 		kinds = append(kinds, "агентами не найдены (проверьте содержимое вручную)")
 	}
 	doc.Fields([][2]string{{"Описание", officer.Description}, {"Категории персональных данных (найдено значений)", strings.Join(kinds, "\n")},
-		{"Каналы передачи", strings.Join(strings0(what["channels"]), "\n")}, {"Пользователи", strings.Join(strings0(what["users"]), ", ")},
+		{"Каналы событий", strings.Join(strings0(what["channels"]), "\n")}, {"Пользователи", strings.Join(strings0(what["users"]), ", ")},
 		{"Компьютеры", strings.Join(strings0(what["computers"]), ", ")}, {"Субъекты персональных данных", officer.Subjects}})
 	doc.Heading("2. Когда")
 	doc.Fields([][2]string{{"Первое событие", p.Moment(field(when, "first_event"))}, {"Последнее событие", p.Moment(field(when, "last_event"))},

@@ -31,7 +31,7 @@ function ChartHint({ active, payload, label }: { active?: boolean; payload?: Rea
 }
 
 /**
- * Events and incidents per day (UTC). Two charts with a common time axis, not two series on one scale:
+ * Events and incidents per calendar day. Two charts with a common time axis, not two series on one scale:
  * there are dozens of events for every incident, and on a shared axis the incidents lie flat along zero.
  */
 export function TrendChart({ trend }: { trend: Row[] }) {
@@ -154,7 +154,7 @@ export function TopPolicies({ policies, limit }: { policies: Row[]; limit: numbe
 export function PeriodSelect({ days, onChange }: { days: number; onChange: (days: number) => void }) {
   return (
     <FilterSelect emphasize={false} aria-label={tr("Период")} value={String(days)} onChange={(_, data) => onChange(Number(data.value))}>
-      <option value="1">{tr("Последние 24 часа")}</option>
+      <option value="1">{tr("Сегодня")}</option>
       <option value="7">{tr("Последние 7 дней")}</option>
       <option value="30">{tr("Последние 30 дней")}</option>
       <option value="90">{tr("Последние 90 дней")}</option>

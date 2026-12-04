@@ -164,7 +164,7 @@ func collect(t *core.Tx, target *Target, settle time.Duration) (items []Item, ne
 			}
 			items = append(items, Item{Stream: "events", Kind: r.EventType, ID: r.ID, At: parse(r.OccurredAt), Severity: severity,
 				Title: r.EventType, Fields: core.M{"hostname": devices[r.EndpointID].Hostname, "endpoint_id": r.EndpointID, "username": r.Username,
-					"outcome": r.Outcome, "enforcement_status": core.EnforcementStatus(&r), "received_at": r.ReceivedAt, "details": details, "matches": matches}})
+					"outcome": core.EventOutcome(&r), "enforcement_status": core.EnforcementStatus(&r), "received_at": r.ReceivedAt, "details": details, "matches": matches}})
 		}
 	}
 	slices.SortStableFunc(items, func(a, b Item) int { return a.At.Compare(b.At) })
@@ -287,7 +287,12 @@ func send(ctx context.Context, target *Target, items []Item) error {
 	return fmt.Errorf("unknown kind %q", target.Kind)
 }
 
-var client = &http.Client{Timeout: 20 * time.Second}
+var client = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 func consoleLink(item Item) string {
 	base := strings.TrimRight(os.Getenv("DLP_PUBLIC_URL"), "/")

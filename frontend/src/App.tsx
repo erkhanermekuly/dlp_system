@@ -60,6 +60,7 @@ function section<K extends string>(load: () => Promise<Record<K, ComponentType>>
 const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   dashboard: section(async () => ({ DashboardPage: (await import('./pages/DashboardPage')).DashboardPage }), 'DashboardPage'),
   incidents: section(async () => ({ IncidentsPage: (await import('./pages/IncidentsPage')).IncidentsPage }), 'IncidentsPage'),
+  assistant: section(async () => ({ AssistantPage: (await import('./pages/AssistantPage')).AssistantPage }), 'AssistantPage'),
   events: section(async () => ({ EventsPage: (await import('./pages/EventsPage')).EventsPage }), 'EventsPage'),
   people: section(async () => ({ PeoplePage: (await import('./modules/people')).PeoplePage }), 'PeoplePage'),
   approvals: section(async () => ({ ApprovalsPage: (await import('./modules/approvals')).ApprovalsPage }), 'ApprovalsPage'),

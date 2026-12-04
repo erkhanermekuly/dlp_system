@@ -2,6 +2,7 @@ package oversight
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,9 +11,8 @@ import (
 	"universitydlp/internal/core"
 )
 
-// PV-05: the quarterly report on privileged roles for the auditor. In the console every account holds the role
-// «Администратор» (the owner's decision of 12.11.2026), so every account is privileged; the report lists them with
-// how they sign in, MFA and the emergency mark, every change of accounts and rights in the quarter from the sealed
+// PV-05: the quarterly report on privileged roles for the auditor. The report lists the actual role assignments,
+// including those preserved during upgrade, with sign-in method, MFA, emergency status and changes in the sealed
 // audit log, the register of privileged accounts of the protected servers (PV-01) and how often the emergency
 // account and direct access to the database were used. When a quarter ends the server keeps the report as it was
 // then (report_snapshots, sealed with the audit key) and mails the auditor; a later request for that quarter returns
@@ -95,7 +95,9 @@ func buildReport(t *core.Tx, q quarter) (core.M, error) {
 			return nil, err
 		}
 		roles := []string{}
+		privileged := user.Emergency
 		for _, id := range core.Keys(held) {
+			privileged = privileged || core.Privileged[id]
 			if name := roleName[id]; name != "" {
 				roles = append(roles, name)
 			} else {
@@ -111,7 +113,7 @@ func buildReport(t *core.Tx, q quarter) (core.M, error) {
 			source = "local"
 		}
 		accounts = append(accounts, core.M{"username": user.Username, "name": user.Name, "roles": roles, "source": source,
-			"enabled": user.Enabled, "mfa": user.MFAEnabled, "emergency": user.Emergency, "last_login": lastLogin})
+			"enabled": user.Enabled, "privileged": privileged, "mfa": user.MFAEnabled, "emergency": user.Emergency, "last_login": lastLogin})
 	}
 	from, to := core.Stamp(q.From), core.Stamp(q.To)
 	list, args := core.In(accountActions)
@@ -158,7 +160,7 @@ func buildReport(t *core.Tx, q quarter) (core.M, error) {
 		"period": q.Name, "title": q.title(), "from": from, "to": to, "accounts_as_of": core.Now(),
 		"accounts": accounts, "changes": changes, "server_accounts": serverAccounts,
 		"usage": core.M{"emergency_actions": emergency, "break_glass": breakGlass, "direct_database_access": direct},
-		"note":  "Все учётные записи консоли имеют роль «Администратор» (единственная роль по решению владельца проекта), поэтому все они привилегированные.",
+		"note":  "Показаны действующие назначения ролей и аварийные учётные записи. При обновлении сохраняются прежние назначения.",
 	}, nil
 }
 
@@ -178,8 +180,9 @@ func SnapshotQuarter(t *core.Tx, now time.Time) (bool, error) {
 		return false, err
 	}
 	stored := core.Now()
-	if _, err := t.Exec("INSERT INTO report_snapshots (id, kind, period, created_at, payload, seal) VALUES (?, ?, ?, ?, ?, ?)",
-		core.UID(), reportKind, ended.Name, stored, core.ToJSON(payload), seal); err != nil {
+	changed, err := t.Exec("INSERT INTO report_snapshots (id, kind, period, created_at, payload, seal) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (kind, period) DO NOTHING",
+		core.UID(), reportKind, ended.Name, stored, core.ToJSON(payload), seal)
+	if err != nil || changed == 0 {
 		return false, err
 	}
 	if err := core.SignedAudit(t, "system", "report.privileged_roles_kept", ended.Name, core.M{"seal": seal}); err != nil {
@@ -213,11 +216,14 @@ func report(t *core.Tx, q quarter) (core.M, error) {
 	}
 	if kept != nil {
 		payload := kept.Payload.Map()
+		if payload == nil {
+			payload = core.M{}
+		}
 		check, err := core.AuditHMAC(payload)
 		if err != nil {
 			return nil, err
 		}
-		payload["kept_at"], payload["seal"], payload["seal_valid"] = kept.CreatedAt, kept.Seal, check == kept.Seal
+		payload["kept_at"], payload["seal"], payload["seal_valid"] = kept.CreatedAt, kept.Seal, core.SameText(check, kept.Seal)
 		return payload, nil
 	}
 	payload, err := buildReport(t, q)
@@ -225,6 +231,7 @@ func report(t *core.Tx, q quarter) (core.M, error) {
 		return nil, err
 	}
 	payload["kept_at"] = ""
+	payload["snapshot_missing"] = !q.To.After(time.Now())
 	return payload, nil
 }
 
@@ -236,6 +243,9 @@ func privilegedReport(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 	}
+	if q.From.After(time.Now()) {
+		return nil, core.Invalid("period", "Отчёт за будущий квартал недоступен")
+	}
 	payload, err := report(c.Tx, q)
 	if err != nil {
 		return nil, err
@@ -246,6 +256,9 @@ func privilegedReport(c *core.Ctx) (any, error) {
 	}
 	if format != "csv" && format != "pdf" {
 		return nil, core.Invalid("format", "Формат: json, csv или pdf")
+	}
+	if valid, kept := payload["seal_valid"].(bool); kept && !valid {
+		return nil, core.Fail(http.StatusConflict, "Контрольное значение сохранённого отчёта не совпадает")
 	}
 	accounts, _ := payload["accounts"].([]any)
 	changes, _ := payload["changes"].([]any)
@@ -308,6 +321,8 @@ func privilegedReport(c *core.Ctx) (any, error) {
 		kept := "отчёт текущего квартала, сформирован по запросу"
 		if stamp := text(payload["kept_at"]); stamp != "" {
 			kept = "сохранён по окончании квартала " + p.Moment(stamp) + ", контрольное значение " + text(payload["seal"])
+		} else if payload["snapshot_missing"] == true {
+			kept = "архивная копия за квартал отсутствует. Назначения учётных записей показаны на текущий момент."
 		}
 		doc.Heading("1. Общие сведения")
 		doc.Fields([][2]string{{"Период", "с " + p.Day(text(payload["from"])) + " до " + p.Day(text(payload["to"])) + " (конец не включён)"}, {"Состояние отчёта", kept},

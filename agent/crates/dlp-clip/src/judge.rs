@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dlp_core::stop::StopToken;
-use dlp_gate::{Answer, Decider, Desktop, Letter, Screenshot, Upload};
+use dlp_gate::{Answer, ClipboardDecision, Decider, Desktop, Letter, Screenshot, Upload};
 use serde_json::Value;
 
 use crate::apps::Application;
@@ -24,22 +24,59 @@ const MAX_DEPTH: usize = 5;
 /// The folder under the data of the agent where a picture of the clipboard is kept while it is read.
 const FOLDER: &str = "clipboard";
 
+type RuleCache = Arc<Mutex<Option<(Arc<Vec<Value>>, Option<u64>)>>>;
+
+#[derive(Clone)]
 pub struct ContentJudge {
     decider: Decider,
     root: PathBuf,
     stop: StopToken,
     /// The set of rules last seen and its number: counted anew only when the set is another one. The set itself
     /// is kept, so that a later set can never stand at the same place in memory and be taken for it.
-    rules: Mutex<Option<(Arc<Vec<Value>>, u64)>>,
+    rules: RuleCache,
+    copy_rules: RuleCache,
+    screen_rules: RuleCache,
 }
 
 impl ContentJudge {
     /// `data_root`: where the agent keeps its data; a picture of the clipboard lives in its folder «clipboard»
     /// for the time it is read, never longer.
     pub fn new(decider: Decider, data_root: &Path, stop: StopToken) -> ContentJudge {
-        let judge = ContentJudge { decider, root: data_root.join(FOLDER), stop, rules: Mutex::new(None) };
+        Self::with_spool(decider, data_root.join(FOLDER), stop)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn in_session(decider: Decider, data_root: &Path, stop: StopToken, session: u32) -> ContentJudge {
+        Self::with_spool(decider, data_root.join(FOLDER).join(session.to_string()), stop)
+    }
+
+    fn with_spool(decider: Decider, root: PathBuf, stop: StopToken) -> ContentJudge {
+        let judge = ContentJudge { decider, root, stop, rules: RuleCache::default(), copy_rules: RuleCache::default(), screen_rules: RuleCache::default() };
         judge.tidy();
         judge
+    }
+
+    fn rule_generation(&self, cache: &RuleCache, applies: fn(&Value) -> bool) -> Option<u64> {
+        let rules = self.decider.rules();
+        let mut known = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((seen, generation)) = known.as_ref() {
+            if Arc::ptr_eq(seen, &rules) {
+                return *generation;
+            }
+        }
+        // The same rules may be received anew on every exchange.
+        let mut matching = rules.iter().filter(|rule| applies(rule)).peekable();
+        let generation = if matching.peek().is_some() {
+            let mut hasher = DefaultHasher::new();
+            for rule in matching {
+                rule.to_string().hash(&mut hasher);
+            }
+            Some(hasher.finish())
+        } else {
+            None
+        };
+        *known = Some((rules, generation));
+        generation
     }
 
     /// Removes what an agent that was ended in the middle of a reading left behind.
@@ -144,21 +181,19 @@ impl Judge for ContentJudge {
     }
 
     fn generation(&self) -> u64 {
-        let rules = self.decider.rules();
-        let mut known = self.rules.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((seen, number)) = known.as_ref() {
-            if Arc::ptr_eq(seen, &rules) {
-                return *number;
-            }
-        }
-        // The agent is given its rules anew at every exchange; they are other rules only when they read otherwise.
-        let mut hasher = DefaultHasher::new();
-        for rule in rules.iter().filter(|rule| dlp_gate::rules::for_web(rule)) {
-            Value::to_string(rule).hash(&mut hasher);
-        }
-        let number = hasher.finish();
-        *known = Some((rules, number));
-        number
+        self.rule_generation(&self.rules, dlp_gate::rules::for_web).unwrap_or_default()
+    }
+
+    fn copy_generation(&self) -> Option<u64> {
+        self.rule_generation(&self.copy_rules, dlp_gate::rules::for_clipboard)
+    }
+
+    fn judge_copy(&self, plain: &str, html: &str, partial: bool) -> Option<ClipboardDecision> {
+        self.decider.check_clipboard(plain, html, partial)
+    }
+
+    fn report_copy(&self, decision: ClipboardDecision) {
+        self.decider.report_clipboard(decision);
     }
 
     fn judge(&self, clip: &Clip, application: &Application) -> Answer {
@@ -207,6 +242,10 @@ impl Judge for ContentJudge {
         self.decider.watches_screen()
     }
 
+    fn screen_generation(&self) -> u64 {
+        self.rule_generation(&self.screen_rules, dlp_gate::rules::for_screen).unwrap_or_default()
+    }
+
     fn judge_shot(&self, clip: &Clip, program: &str) -> Answer {
         let Some(picture) = clip::picture_file(&clip.image) else { return allowed() };
         if std::fs::create_dir_all(&self.root).is_err() {
@@ -230,11 +269,13 @@ impl Judge for ContentJudge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guard::{tests::FakeDesk, Guard};
     use dlp_core::content::{ContentAnalysis, Counts, Inspection};
     use dlp_core::policy::Policies;
     use dlp_core::Emit;
     use serde_json::json;
     use std::io;
+    use std::time::Instant;
 
     const IIN: &str = "900515300018";
 
@@ -303,6 +344,75 @@ mod tests {
 
     fn chatgpt() -> Application {
         Application { id: "chatgpt".into(), name: "ChatGPT".into(), site: "chatgpt.com".into() }
+    }
+
+    fn clipboard_rule(mode: &str) -> Value {
+        json!({"id": "c-iin", "name": "ИИН в буфере обмена", "version": 1, "channel": "clipboard", "mode": mode, "condition": "classifier", "value": "kz_iin", "inspect_content": true})
+    }
+
+    #[test]
+    fn any_app_copy_blocks_both_text_representations_and_never_restores_them() {
+        let stand = Stand::new("");
+        stand.policies.set(vec![clipboard_rule("block")]);
+        let event_log = stand.events.clone();
+        let judge = ContentJudge::new(stand.judge.decider.clone(), &stand.root, StopToken::new());
+        let desk = FakeDesk::default();
+        let mut guard = Guard::new(desk.clone(), judge, |_| ());
+        let now = Instant::now();
+        desk.0.borrow_mut().copy(Clip { text: "Обычное сообщение".into(), ..Clip::default() });
+        guard.step(now);
+        assert_eq!(desk.0.borrow().clip.text, "Обычное сообщение");
+        assert!(event_log.lock().unwrap().is_empty());
+
+        desk.0.borrow_mut().copy(Clip { text: format!("ИИН {IIN}"), ..Clip::default() });
+        guard.step(now);
+        assert!(desk.0.borrow().clip.is_empty());
+        guard.release();
+        assert!(desk.0.borrow().clip.is_empty());
+
+        let html = format!("<b>{}</b>{}", &IIN[..6], &IIN[6..]);
+        desk.0.borrow_mut().copy(Clip { text: "другая текстовая форма".into(), forms: vec![(65000, html.into_bytes())], ..Clip::default() });
+        guard.step(now);
+        assert!(desk.0.borrow().clip.forms.is_empty());
+        assert_eq!(desk.0.borrow().forgotten, 2);
+        let events = event_log.lock().unwrap();
+        assert_eq!(events.len(), 2);
+        for (kind, details) in events.iter() {
+            assert_eq!(kind, "clipboard.copy");
+            assert_eq!(details["enforcement_status"], "blocked");
+            assert_eq!(details["enforcement_mechanism"], "agent.clipboard");
+            assert_eq!(details["classifications"], json!([{"id":"kz_iin", "count":1}]));
+            assert_eq!(details["local_rule_matches"], json!([{"policy_id":"c-iin", "version":1}]));
+            assert!(!details.to_string().contains(IIN));
+        }
+    }
+
+    #[test]
+    fn no_block_is_reported_when_the_clipboard_was_replaced_or_could_not_be_cleared() {
+        let stand = Stand::new("");
+        stand.policies.set(vec![clipboard_rule("block")]);
+        let event_log = stand.events.clone();
+        let judge = ContentJudge::new(stand.judge.decider.clone(), &stand.root, StopToken::new());
+        let desk = FakeDesk::default();
+        let mut guard = Guard::new(desk.clone(), judge, |_| ());
+        let now = Instant::now();
+        let sensitive = Clip { text: format!("ИИН {IIN}"), ..Clip::default() };
+        desk.0.borrow_mut().copy(sensitive.clone());
+        desk.0.borrow_mut().after_read = Some(Clip { text: "new copy".into(), ..Clip::default() });
+        guard.step(now);
+        assert_eq!(desk.0.borrow().clip.text, "new copy");
+        assert!(event_log.lock().unwrap().is_empty());
+
+        desk.0.borrow_mut().copy(sensitive);
+        desk.0.borrow_mut().clear_fails = true;
+        guard.step(now);
+        assert!(desk.0.borrow().clip.text.contains(IIN));
+        assert!(event_log.lock().unwrap().is_empty());
+        desk.0.borrow_mut().clear_fails = false;
+        guard.step(now);
+        assert!(desk.0.borrow().clip.is_empty());
+        guard.step(now);
+        assert_eq!(event_log.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -450,6 +560,59 @@ mod tests {
         assert!(stand.judge.judge(&cells, &chatgpt()).allowed);
         // What is not a bitmap is not a picture to read.
         assert!(stand.judge.judge(&Clip { image: vec![1, 2, 3], ..Clip::default() }, &chatgpt()).allowed);
+    }
+
+    #[test]
+    fn a_screen_policy_update_rechecks_a_screenshot_already_on_the_clipboard() {
+        let stand = Stand::new(IIN);
+        let mut rule = json!({"id": "screen", "name": "ИИН на снимках", "version": 1, "channel": "screen", "mode": "audit",
+            "condition": "classifier", "value": "kz_iin", "inspect_content": true});
+        stand.policies.set(vec![rule.clone()]);
+        let desk = FakeDesk::default();
+        let screenshot = Clip { image: crate::clip::tests::bitmap(8, 8), ..Clip::default() };
+        desk.0.borrow_mut().copy(screenshot.clone());
+        let mut guard = Guard::new(desk.clone(), stand.judge.clone(), |_| {});
+        let now = Instant::now();
+        guard.step(now);
+        assert_eq!(desk.0.borrow().clip, screenshot);
+        assert_eq!(stand.events()[0].1["enforcement_status"], "audit");
+        // On Windows a restored image no longer has the original clipboard owner.
+        desk.0.borrow_mut().owner = Some(String::new());
+
+        stand.policies.set(vec![rule.clone()]);
+        guard.step(now);
+        assert_eq!(stand.events().len(), 1, "the same rule was received anew");
+
+        rule["mode"] = json!("block");
+        rule["version"] = json!(2);
+        stand.policies.set(vec![rule]);
+        guard.step(now);
+        assert!(desk.0.borrow().clip.is_empty(), "the current picture must be checked against the new policy");
+        let events = stand.events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].1["program"], "SnippingTool.exe");
+        assert_eq!(events[1].1["blocked_by"], json!([{"policy_id": "screen", "version": 2}]));
+    }
+
+    #[test]
+    fn a_screenshot_allowance_does_not_apply_to_a_different_copying_program() {
+        let stand = Stand::new(IIN);
+        stand.policies.set(vec![json!({"id": "screen", "name": "ИИН на снимках", "version": 1, "channel": "screen", "mode": "block",
+            "condition": "classifier", "value": "kz_iin", "inspect_content": true, "exceptions": ["snippingtool"]})]);
+        let desk = FakeDesk::default();
+        let screenshot = Clip { image: crate::clip::tests::bitmap(8, 8), ..Clip::default() };
+        desk.0.borrow_mut().copy(screenshot.clone());
+        let mut guard = Guard::new(desk.clone(), stand.judge.clone(), |_| {});
+        let now = Instant::now();
+        guard.step(now);
+        assert_eq!(desk.0.borrow().clip, screenshot);
+        assert!(stand.events().is_empty());
+
+        desk.0.borrow_mut().owner = Some("mspaint.exe".into());
+        desk.0.borrow_mut().copy(screenshot);
+        guard.step(now);
+        assert!(desk.0.borrow().clip.is_empty(), "the prior owner was the only exception");
+        assert_eq!(stand.events()[0].1["program"], "mspaint.exe");
     }
 
     #[test]

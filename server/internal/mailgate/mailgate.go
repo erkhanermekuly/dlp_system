@@ -16,6 +16,7 @@ package mailgate
 import (
 	"context"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -60,7 +61,7 @@ func register(app *core.App) {
 	app.Route("POST /api/v1/mail-gateways", core.Permission("settings"), createGateway)
 	app.Route("PATCH /api/v1/mail-gateways/{gateway_id}", core.Permission("settings"), changeGateway)
 	app.Route("POST /api/v1/mail-gateways/{gateway_id}/token", core.Permission("settings"), renewToken)
-	app.Route("POST /api/v1/mail-gateway/check", core.Public, check)
+	app.Route("POST /api/v1/mail-gateway/check", core.PublicStream, check)
 	app.Route("GET /api/v1/mail/status", core.Permission("read"), mailStatus)
 	app.Route("GET /api/v1/settings/mail-relay", core.Permission("settings"), getRelay)
 	app.Route("PUT /api/v1/settings/mail-relay", core.Permission("settings"), putRelay)
@@ -272,49 +273,21 @@ func authenticate(c *core.Ctx) (*Gateway, error) {
 }
 
 // envelope reads the addresses the mail server gives with a letter: X-DLP-Mail-Rcpt, one header per address or a list.
-func envelope(r *http.Request) (from, user string, recipients []string) {
+func envelope(r *http.Request) (from, user string, recipients []string, complete bool) {
 	from = strings.ToLower(strings.Trim(strings.TrimSpace(r.Header.Get("X-DLP-Mail-From")), "<>"))
 	user = strings.TrimSpace(r.Header.Get("X-DLP-Mail-User"))
 	for _, line := range r.Header.Values("X-DLP-Mail-Rcpt") {
 		for _, address := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
-			if address = strings.ToLower(strings.Trim(strings.TrimSpace(address), "<>")); address != "" && len(recipients) < 5000 {
-				recipients = append(recipients, address)
+			if address = strings.ToLower(strings.Trim(strings.TrimSpace(address), "<>")); address == "" {
+				continue
 			}
+			if len(recipients) >= 5000 {
+				return from, user, recipients, false
+			}
+			recipients = append(recipients, address)
 		}
 	}
-	return from, user, recipients
-}
-
-// releaseKey signs the mark of a letter let go; it is derived from the key of the evidence and never leaves the server.
-func releaseMark(id string) (string, error) {
-	key, err := core.EvidenceKey()
-	if err != nil {
-		return "", err
-	}
-	return id + "." + core.HMACHex(key, []byte("mail-release:"+id))[:32], nil
-}
-
-// released tells whether a letter carries the mark of a letter let go, and which.
-func released(raw []byte) (string, bool) {
-	head := raw
-	if end := strings.Index(string(head[:min(len(head), 64<<10)]), "\r\n\r\n"); end >= 0 {
-		head = head[:end]
-	} else if end := strings.Index(string(head[:min(len(head), 64<<10)]), "\n\n"); end >= 0 {
-		head = head[:end]
-	}
-	for _, line := range strings.Split(string(head), "\n") {
-		name, value, found := strings.Cut(strings.TrimRight(line, "\r"), ":")
-		if !found || !strings.EqualFold(strings.TrimSpace(name), ReleaseHeader) {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		id, _, _ := strings.Cut(value, ".")
-		expected, err := releaseMark(id)
-		if err == nil && core.SameText(expected, value) {
-			return id, true
-		}
-	}
-	return "", false
+	return from, user, recipients, true
 }
 
 // contentKey names a letter by what decides about it, so that the second scan of one letter is known as such.
@@ -328,7 +301,7 @@ func contentKey(gateway, sender string, letter *Letter) string {
 	return hex.EncodeToString(cryptomod.Sum([]byte(strings.Join(parts, "\x00"))))
 }
 
-// repeatWindow: a scan of the same letter within this time gets the answer of the first one.
+// repeatWindow keeps the response for repeated checks of the same letter under the same decision.
 const repeatWindow = 30 * time.Minute
 
 // inspected is what the reader of documents found in one attachment.
@@ -338,41 +311,69 @@ type inspected struct {
 	result inspect.Result
 }
 
+func readLetter(r *http.Request) ([]byte, int, error) {
+	const maxRequestBytes = 100 << 20
+	tooLarge := core.Fail(http.StatusRequestEntityTooLarge, "Запрос превышает 100 МиБ")
+	if r.ContentLength > maxRequestBytes {
+		return nil, 0, tooLarge
+	}
+	if r.ContentLength > MaxLetterBytes {
+		return nil, int(r.ContentLength), nil
+	}
+	limited := &io.LimitedReader{R: r.Body, N: maxRequestBytes + 1}
+	raw, err := io.ReadAll(io.LimitReader(limited, MaxLetterBytes+1))
+	if err != nil {
+		return nil, 0, core.Fail(http.StatusBadRequest, "Не удалось прочитать письмо")
+	}
+	if len(raw) <= MaxLetterBytes {
+		return raw, len(raw), nil
+	}
+	// Oversized letters still go through the policies for unread content. Count without retaining their bytes.
+	rest, err := io.Copy(io.Discard, limited)
+	if err != nil {
+		return nil, 0, core.Fail(http.StatusBadRequest, "Не удалось прочитать письмо")
+	}
+	if limited.N == 0 {
+		return nil, 0, tooLarge
+	}
+	return nil, len(raw) + int(rest), nil
+}
+
 func check(c *core.Ctx) (any, error) {
-	gateway, err := authenticate(c)
+	if _, err := authenticate(c); err != nil {
+		return nil, err
+	}
+	if err := c.Tx.Commit(); err != nil {
+		return nil, err
+	}
+	c.Tx = nil
+	raw, size, err := readLetter(c.R)
 	if err != nil {
 		return nil, err
 	}
-	raw := c.Body
-	if len(raw) == 0 {
+	if size == 0 {
 		return nil, core.Invalid("", "Нужен текст письма (message/rfc822)")
 	}
-	if len(raw) > MaxLetterBytes {
-		// Larger than any letter the mail server accepts: it is read by nothing here, so it is decided as unread.
-		raw = nil
+	if c.Tx, err = c.App.DB.Begin(); err != nil {
+		return nil, err
+	}
+	// The gateway might have been disabled or its token renewed while the request was being read.
+	gateway, err := authenticate(c)
+	if err != nil {
+		return nil, err
 	}
 	version := core.Truncate(strings.TrimSpace(c.R.Header.Get("X-DLP-Gateway-Version")), 100)
 	if _, err := c.Tx.Exec("UPDATE mail_gateways SET last_seen=?, last_version=?, checked=checked+1 WHERE id=?", core.Now(), version, gateway.ID); err != nil {
 		return nil, err
 	}
-	// A letter the DLP server sent on itself after the officer let it go.
-	if raw != nil {
-		if id, ok := released(raw); ok {
-			held, err := core.Get[Held](c.Tx, "SELECT * FROM mail_held WHERE id=?", id)
-			if err != nil {
-				return nil, err
-			}
-			if held != nil && held.Status == "released" {
-				if _, err := c.Tx.Exec("UPDATE mail_held SET delivery='passed' WHERE id=? AND delivery IN ('sent','sending')", id); err != nil {
-					return nil, err
-				}
-				return core.M{"action": "accept", "released": held.Number, "message": ""}, nil
-			}
+	from, user, recipients, completeEnvelope := envelope(c.R)
+	if raw != nil && completeEnvelope && from != "" && len(recipients) > 0 {
+		if number, err := acceptRelease(c.Tx, gateway.ID, from, recipients, raw); err != nil {
+			return nil, err
+		} else if number != "" {
+			return core.M{"action": "accept", "released": number, "message": ""}, nil
 		}
 	}
-	from, user, recipients := envelope(c.R)
-	enforcing := gateway.Enforce && c.R.Header.Get("X-DLP-Mail-Enforce") != "0"
-
 	// Reading the letter takes time (archives, OCR): the database is not held meanwhile (SQLite has one connection).
 	if err := c.Tx.Commit(); err != nil {
 		return nil, err
@@ -384,7 +385,7 @@ func check(c *core.Ctx) (any, error) {
 		letter, parseError = Parse(raw, recipients)
 	}
 	if letter == nil {
-		letter = &Letter{Recipients: recipients, Size: len(c.Body)}
+		letter = &Letter{Recipients: recipients, Size: size}
 	}
 	sender := from
 	if sender == "" {
@@ -408,18 +409,12 @@ func check(c *core.Ctx) (any, error) {
 	if c.Tx, err = c.App.DB.Begin(); err != nil {
 		return nil, err
 	}
-
-	// The second scan of one letter (the web mail checks it before it takes it, the delivery checks it again).
-	if previous, err := core.Get[struct {
-		Answer    string `db:"answer"`
-		CheckedAt string `db:"checked_at"`
-	}](c.Tx, "SELECT answer, checked_at FROM mail_checks WHERE content_key=?", key); err != nil {
+	// Judge with the gateway configuration that is current after the inspection.
+	gateway, err = authenticate(c)
+	if err != nil {
 		return nil, err
-	} else if previous != nil && previous.CheckedAt >= core.Stamp(time.Now().Add(-repeatWindow)) {
-		out := core.JSON(previous.Answer).Map()
-		out["repeat"] = true
-		return out, nil
 	}
+	enforcing := gateway.Enforce && c.R.Header.Get("X-DLP-Mail-Enforce") != "0"
 
 	endpoint, err := core.EndpointByID(c.Tx, gateway.EndpointID)
 	if err != nil {
@@ -567,6 +562,9 @@ func check(c *core.Ctx) (any, error) {
 			deciding = appendOnce(deciding, hit.policy.Name)
 		}
 	}
+	if decision == "hold" && raw == nil {
+		decision = "reject" // An unread oversized letter has no complete copy that the relay could send.
+	}
 	for _, event := range batch.Events {
 		found, _ := event.Details["classifications"].([]any)
 		for _, item := range found {
@@ -591,6 +589,30 @@ func check(c *core.Ctx) (any, error) {
 	action := decision
 	if !enforcing {
 		action = "accept"
+	}
+	// Evaluate every delivery against current policy and inspection results. Only reuse the reporting and
+	// approval response when the current decision agrees with the previous one for this sender and mode.
+	checkKey := ""
+	if raw != nil && parseError == nil && completeEnvelope {
+		if _, err := core.Scalar[string](c.Tx, "SELECT id FROM endpoints WHERE id=?"+c.Tx.ForUpdate(), endpoint.ID); err != nil {
+			return nil, err
+		}
+		inspection := make([][]any, 0, len(batch.Events))
+		for _, event := range batch.Events {
+			inspection = append(inspection, []any{event.Details["inspection_status"], event.Details["reason"]})
+		}
+		checkKey = hex.EncodeToString(cryptomod.Sum(core.Canonical([]any{"mail-check-v2", key, account, enforcing, decision, mailPolicies, deciding,
+			options, inspection, letter.TextCut, letter.FilesCut, letter.Problems})))
+		if previous, err := core.Get[struct {
+			Answer    string `db:"answer"`
+			CheckedAt string `db:"checked_at"`
+		}](c.Tx, "SELECT answer, checked_at FROM mail_checks WHERE content_key=?", checkKey); err != nil {
+			return nil, err
+		} else if previous != nil && previous.CheckedAt >= core.Stamp(time.Now().Add(-repeatWindow)) {
+			out := core.JSON(previous.Answer).Map()
+			out["repeat"] = true
+			return out, nil
+		}
 	}
 	// What each part of the letter tells about the decision: a part a deciding rule matched is the one refused or held.
 	for n := range batch.Events {
@@ -634,8 +656,10 @@ func check(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 	}
-	if err := rememberAnswer(c.Tx, key, gateway.ID, answer); err != nil {
-		return nil, err
+	if checkKey != "" {
+		if err := rememberAnswer(c.Tx, checkKey, gateway.ID, answer); err != nil {
+			return nil, err
+		}
 	}
 	return answer, nil
 }

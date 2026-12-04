@@ -18,7 +18,7 @@
       <string id="UserNotices">Show policy notices to the user</string>
       <string id="UserNotices_Help">Enabled: the agent shows the user a short notice when a policy marked «notify the user» matches. Messages about a blocked medium and a closed program are always shown.</string>
       <string id="UsbEnforcement">Let the agent manage the removable storage policy of Windows</string>
-      <string id="UsbEnforcement_Help">Enabled: the agent sets the standard Windows policy «Removable Storage Access» (deny write or deny all) by the policies of the server and checks the result. Enable it only on computers where the restriction passed its test.</string>
+      <string id="UsbEnforcement_Help">Enabled — the agent configures Windows restrictions on access to removable storage and on installation of USB storage devices according to server policies. Use this setting only on computers where the restrictions passed a physical test. Disabled — after the agent service restarts, it restores the registry values it changed and reports any conflicts. Not configured — the agent falls back to its local settings.</string>
       <string id="NoticeLanguage">Language of the agent notices</string>
       <string id="NoticeLanguage_Help">The language of the messages of the agent to the user. When not set, the display language of the user's Windows is used: Russian, Kazakh or English.</string>
       <string id="Language_ru">Русский</string>

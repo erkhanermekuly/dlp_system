@@ -185,16 +185,55 @@ func reviewPolicy(c *core.Ctx) (any, error) {
 }
 
 func enforcementTests(c *core.Ctx) (any, error) {
-	tests, err := core.Select[core.EnforcementTest](c.Tx, "SELECT * FROM enforcement_tests ORDER BY tested_at DESC LIMIT 500")
+	t := c.Tx
+	tests, err := core.Select[core.EnforcementTest](t, "SELECT * FROM enforcement_tests ORDER BY tested_at DESC LIMIT 500")
 	if err != nil {
 		return nil, err
 	}
 	out := []core.M{}
+	if len(tests) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(tests))
+	for i := range tests {
+		ids[i] = tests[i].EndpointID
+	}
+	placeholders, args := core.In(ids)
+	endpoints, err := core.Select[core.Endpoint](t, "SELECT * FROM endpoints WHERE id IN ("+placeholders+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*core.Endpoint, len(endpoints))
+	for i := range endpoints {
+		byID[endpoints[i].ID] = &endpoints[i]
+	}
+	offline, err := core.OfflineSeconds(t)
+	if err != nil {
+		return nil, err
+	}
+	clock := time.Now()
 	for _, test := range tests {
 		out = append(out, core.M{"id": test.ID, "endpoint_id": test.EndpointID, "mechanism": test.Mechanism, "os": test.OS, "agent_version": test.AgentVersion,
-			"tested_at": test.TestedAt, "expires_at": test.ExpiresAt, "tester": test.Tester, "evidence_id": test.EvidenceID, "notes": test.Notes})
+			"tested_at": test.TestedAt, "expires_at": test.ExpiresAt, "tester": test.Tester, "evidence_id": test.EvidenceID, "notes": test.Notes,
+			"state": enforcementTestState(&test, byID[test.EndpointID], offline, clock)})
 	}
 	return out, nil
+}
+
+func enforcementTestState(test *core.EnforcementTest, endpoint *core.Endpoint, offline int, clock time.Time) string {
+	expires, err := core.ParseTime(test.ExpiresAt)
+	switch {
+	case err != nil || !expires.After(clock):
+		return "expired"
+	case !core.EndpointReachable(endpoint, offline, clock):
+		return "agent_unavailable"
+	case endpoint.OS != test.OS || endpoint.AgentVersion != test.AgentVersion:
+		return "environment_changed"
+	case !endpoint.HasCapability("usb.policy"):
+		return "usb_capability_unreported"
+	default:
+		return "current_protocol"
+	}
 }
 
 // certifyEnforcement records the protocol of a physical test of the USB prohibition on one device.
@@ -233,11 +272,14 @@ func certifyEnforcement(c *core.Ctx) (any, error) {
 	if endpoint == nil || !endpoint.Enabled || evidence == nil {
 		return nil, core.Fail(http.StatusUnprocessableEntity, "Требуются активное устройство и сохранённый протокол испытания")
 	}
-	capable := false
-	for _, capability := range endpoint.Capabilities.Strings() {
-		capable = capable || capability == "usb.policy"
+	offline, err := core.OfflineSeconds(t)
+	if err != nil {
+		return nil, err
 	}
-	if endpoint.OS == "" || !capable {
+	if !core.EndpointReachable(endpoint, offline, time.Now()) {
+		return nil, core.Fail(http.StatusUnprocessableEntity, "Требуется актуальная связь с агентом")
+	}
+	if endpoint.OS == "" || !endpoint.HasCapability("usb.policy") {
 		return nil, core.Fail(http.StatusUnprocessableEntity, "Агент должен сообщить ОС и локально включённую возможность usb.policy")
 	}
 	owner, err := core.Scalar[string](t, "SELECT endpoint_id FROM incidents WHERE id=?", evidence.IncidentID)

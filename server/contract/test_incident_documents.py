@@ -193,17 +193,17 @@ def test_every_incident_is_a_line_of_the_journal_and_its_review_gives_the_code(c
     assert line_of(first)["number"] == lines[0]["number"], "the number of a line does not change"
     assert client.get("/api/v1/incidents/no-such-incident/journal").status_code == 404
 
-    # The review: people tell the code; the notification of the authorised body goes with an incident only.
+    # Both a breach without transfer and an incident with transfer can have a registered notification.
     address = f"/api/v1/incidents/{first['id']}/journal"
-    for wrong in ({"code": "false"}, {"code": "violation", "notice_date": "2026-11-27"}, {"code": "incident", "notice_date": "27.11.2026"},
+    for wrong in ({"code": "false"}, {"code": "violation", "notice_date": "2026-02-30"}, {"code": "incident", "notice_date": "27.11.2026"},
                   {"code": "", "notice_number": "01-15/342"}):
         assert client.put(address, json=wrong).status_code == 422, wrong
     r = client.put(address, json={"code": "incident", "notice_date": "2026-11-27", "notice_number": "01-15/342"})
     assert r.status_code == 200, r.text
     assert r.json()["letter"] == "И" and r.json()["code"] == "incident" and r.json()["notice_number"] == "01-15/342"
     assert audited("incident.review_recorded", first["id"]) == 1
-    r = client.put(f"/api/v1/incidents/{second['id']}/journal", json={"code": "violation"})
-    assert r.status_code == 200 and r.json()["letter"] == "Н", r.text
+    r = client.put(f"/api/v1/incidents/{second['id']}/journal", json={"code": "violation", "notice_date": "2026-11-28", "notice_number": "01-15/343"})
+    assert r.status_code == 200 and r.json()["letter"] == "Н" and r.json()["notice_number"] == "01-15/343", r.text
 
     # A false positive is «Л» by the state of the incident, and takes no other code.
     r = client.post(f"/api/v1/incidents/{third['id']}/actions", json={"status": "false_positive", "comment": "Учебный носитель кафедры"})
@@ -225,8 +225,11 @@ def test_every_incident_is_a_line_of_the_journal_and_its_review_gives_the_code(c
     for expected in ("КАЗАХСКИЙ УНИВЕРСИТЕТ ТЕХНОЛОГИИ И БИЗНЕСА", "ЖУРНАЛ", "учёта событий и инцидентов DLP-системы", "Выписка № DLP-Ж-",
                      "Реквизит Значение", "Начат", "Окончен", "Ответственный за ведение (ФИО, должность)", "Индекс дела по номенклатуре", "Срок хранения",
                      "Таблица регистрации", "Коды итога рассмотрения", "Ложное срабатывание", "Инцидент: информация фактически передана третьим лицам",
-                     first["number"], second["number"], third["number"], "27.11.2026", "01-15/342", "не составляется", "не направляется", "Всего записей:"):
+                     first["number"], second["number"], third["number"], "27.11.2026", "01-15/342", "28.11.2026", "01-15/343",
+                     "Не составляется", "не направляется", "Всего записей:"):
         assert expected in text, expected
+    # The rubric gives the ordinary rule for false positives. An act that was actually registered remains in the journal.
+    assert act.json()["number"] in "".join(text.split())
     assert audited("report.exported", "incident-journal.pdf") >= 1
     found = client.post("/api/v1/incident-documents/verify", files={"file": ("journal.pdf", r.content, "application/pdf")}).json()
     assert found["found"] is True and found["issued"]["number"].startswith("DLP-Ж-"), found

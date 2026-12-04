@@ -1,11 +1,12 @@
 import json
 from datetime import datetime, timezone, timedelta
 from uuid import uuid4
+import pytest
 from sqlalchemy import select
 from harness import TestClient
 from test_system import client, make_agent, make_policy
 from test_enterprise import user, login
-from app.database import Session, Endpoint, Incident, Event, OperationalAlert, Publication, now
+from app.database import Session, Endpoint, Incident, Event, OperationalAlert, Publication, Role, RolePermission, User, UserRole, now
 from app.watchdog import evaluate
 from app.main import app
 
@@ -200,6 +201,41 @@ def test_one_role_only_and_own_details(client):
                                               "role": "auditor"}).status_code == 422
 
 
+def test_editing_details_preserves_legacy_access_roles(client):
+    _, _, user_id = user(client)
+    suffix = uuid4().hex[:8]
+    primary, extra = "legacy-primary-" + suffix, "legacy-extra-" + suffix
+    with Session() as db:
+        db.add_all([Role(id=primary, name="Legacy primary"), Role(id=extra, name="Legacy extra")])
+        db.flush()
+        db.query(UserRole).filter_by(user_id=user_id).delete()
+        db.get(User, user_id).role = primary
+        db.add_all([UserRole(user_id=user_id, role_id=primary), UserRole(user_id=user_id, role_id=extra),
+                    RolePermission(role_id=primary, permission_id="audit"), RolePermission(role_id=extra, permission_id="reports")])
+        db.commit()
+    try:
+        row = next(r for r in client.get("/api/v1/users").json() if r["id"] == user_id)
+        path = "/api/v1/users/" + user_id + "/access"
+        edit = {"name": "Legacy officer", "department": "Audit Department", "reason": "Record updated department"}
+        result = client.put(path, json=edit | {"expected_version": row["access_version"]})
+        assert result.status_code == 200, result.text
+        preserved = result.json()
+        assert preserved["role"] == primary
+        assert set(preserved["roles"]) == {primary, extra}
+        assert set(preserved["permissions"]) == {"audit", "reports"}
+
+        result = client.put(path, json=edit | {"expected_version": preserved["access_version"], "role": "admin"})
+        assert result.status_code == 200, result.text
+        assert result.json()["roles"] == ["admin"]
+    finally:
+        with Session() as db:
+            db.get(User, user_id).role = "admin"
+            db.query(UserRole).filter(UserRole.role_id.in_([primary, extra])).delete()
+            db.query(RolePermission).filter(RolePermission.role_id.in_([primary, extra])).delete()
+            db.query(Role).filter(Role.id.in_([primary, extra])).delete()
+            db.commit()
+
+
 def test_readiness_export_integrity(client):
     report = client.get("/api/v1/operations/readiness/download")
     assert report.status_code == 200, report.text
@@ -247,6 +283,86 @@ def test_readiness_counts_registered_agents_only(client):
     finally:
         client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "paused"})
         assert client.put("/api/v1/operations/monitor-config", json=settings).status_code == 200
+
+
+@pytest.mark.parametrize(("channel", "capability"), [("screen", "screen.capture"), ("web", "web.upload")])
+def test_readiness_counts_channel_policies_and_observers(client, channel, capability):
+    def channel_coverage():
+        response = client.get("/api/v1/operations/readiness")
+        assert response.status_code == 200, response.text
+        return next(row for row in response.json()["coverage"] if row["channel"] == channel)
+
+    before = channel_coverage()
+    department = f"{channel} coverage " + uuid4().hex
+    device, headers, _ = make_agent(client, department)
+    policy = make_policy(client, department=department, channel=channel, condition="classifier", value="kz_iin", mode="audit", inspect_content=True)
+    path = "/api/v1/policies/" + policy["id"] + "/status"
+    try:
+        published = client.post(path, json={"status": "active"})
+        assert published.status_code == 200, published.text
+        heartbeat = client.post("/api/v1/agents/heartbeat", headers=headers, json={"agent_version": "0.9.13", "capabilities": [capability]})
+        assert heartbeat.status_code == 200, heartbeat.text
+        after = channel_coverage()
+        assert after["published_policies"] == before["published_policies"] + 1
+        assert after["targeted_endpoints"] == before["targeted_endpoints"] + 1
+        assert after["online_agent_observers"] >= 1
+    finally:
+        client.post(path, json={"status": "archived"})
+        client.post("/api/v1/endpoints/" + device["endpoint_id"] + "/unregister", json={"reason": "End of the coverage test"})
+
+
+def test_clipboard_observers_need_current_acknowledgement(client):
+    def observers():
+        response = client.get("/api/v1/operations/readiness")
+        assert response.status_code == 200, response.text
+        return next(row["online_agent_observers"] for row in response.json()["coverage"] if row["channel"] == "clipboard")
+
+    baseline = observers()
+    department = "Clipboard readiness " + uuid4().hex
+    device, headers, _ = make_agent(client, department)
+    policy = make_policy(client, department=department, channel="clipboard", condition="classifier", value="kz_iin",
+                         mode="audit", inspect_content=True)
+    path = f"/api/v1/policies/{policy['id']}/status"
+    try:
+        published = client.post(path, json={"status": "active"})
+        assert published.status_code == 200, published.text
+
+        def heartbeat(receipt=None):
+            body = {"agent_version": "0.9.15", "capabilities": ["clipboard.copy"]}
+            if receipt is not None:
+                body["policy_state"] = {policy["id"]: receipt}
+            response = client.post("/api/v1/agents/heartbeat", headers=headers, json=body)
+            assert response.status_code == 200, response.text
+
+        def check(state, confirmed):
+            assert observers() == baseline + confirmed
+            endpoint = client.get(f"/api/v1/endpoints/{device['endpoint_id']}").json()
+            detail = next(row for row in endpoint["policies"] if row["id"] == policy["id"])
+            assert detail["delivery_state"] == state
+            report = client.get("/api/v1/reports/operational", params={"department": department}).json()
+            delivery = next(row for row in report["policy_application"] if row["policy_id"] == policy["id"])
+            assert delivery["targeted"] == 1 and delivery["confirmed"] == confirmed
+
+        heartbeat()
+        check("not_reported", 0)
+        heartbeat({"version": policy["version"], "status": "failed"})
+        check("failed", 0)
+        heartbeat({"version": policy["version"], "status": "audit"})
+        check("audit", 1)
+        edited = client.put(f"/api/v1/policies/{policy['id']}?expected_version={policy['version']}",
+                            json=policy | {"value": "iban_kz"})
+        assert edited.status_code == 200, edited.text
+        check("audit", 1)
+        published = client.post(path, json={"status": "active"})
+        assert published.status_code == 200, published.text
+        check("version_mismatch", 0)
+        heartbeat({"version": edited.json()["version"], "status": "audit"})
+        check("audit", 1)
+        heartbeat()
+        check("not_reported", 0)
+    finally:
+        client.post(path, json={"status": "archived"})
+        client.post(f"/api/v1/endpoints/{device['endpoint_id']}/unregister", json={"reason": "End of the coverage test"})
 
 
 def test_monitor_settings_validate_priorities(client):

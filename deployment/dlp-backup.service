@@ -1,5 +1,5 @@
 [Unit]
-Description=University DLP PostgreSQL backup
+Description=University DLP database and recordings backup
 After=docker.service
 
 [Service]

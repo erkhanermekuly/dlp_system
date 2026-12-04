@@ -12,6 +12,15 @@ test('ready-made policies: the set is switched on with one button and becomes or
   await page.getByRole('button', { name: 'Готовые политики' }).click();
   const dialog = page.getByRole('dialog', { name: 'Готовые политики' });
   await expect(dialog.getByText('ИИН на съёмном носителе: блокировка')).toBeVisible();
+  for (const name of [
+    'ИИН в буфере обмена: блокировка',
+    'Удостоверения личности и паспорта в буфере обмена: блокировка',
+    'Банковские счета в буфере обмена: блокировка',
+    'Номера платёжных карт в буфере обмена: блокировка',
+    'Телефоны РК в буфере обмена: блокировка',
+  ]) {
+    await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+  }
   await expect(dialog.getByText('Не включена').first()).toBeVisible();
   await capture(page, 'ready-policies');
   await dialog.getByRole('button', { name: /Включить недостающие/ }).click();
@@ -27,6 +36,17 @@ test('ready-made policies: the set is switched on with one button and becomes or
   await expect(row).toContainText('BLOCK');
   await row.click();
   await expect(page.getByRole('dialog').getByText('Block для файлов действует на съёмных носителях')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click();
+
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill('Банковские счета в буфере обмена');
+  await expect(row).toContainText('Банковские счета в буфере обмена: блокировка');
+  await expect(row).toContainText('Все устройства');
+  await expect(row).toContainText('действует v1');
+  await expect(row).toContainText('BLOCK');
+  await row.click();
+  const clipboardPolicy = page.getByRole('dialog');
+  await expect(clipboardPolicy.getByText('Агент Windows версии 0.9.12 и новее проверяет текст после копирования', { exact: false })).toBeVisible();
+  await expect(clipboardPolicy.getByText('Режим Block требует явный список испытанных устройств.', { exact: true })).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

@@ -12,7 +12,7 @@
 #   deployment\agent-kit.ps1 -ServerUrl https://192.168.1.10:8443
 #   deployment\agent-kit.ps1 -SkipBuild            не собирать агент заново: взять готовый agent\dist
 #
-# Перед этим сервер запускают с доступом из сети: start.cmd -Lan (он создаёт data\tls\ca.pem).
+# Перед этим сервер запускают с доступом для агентов из сети: start.cmd -AgentLan (он создаёт data\tls\ca.pem).
 param(
     [string]$ServerUrl = '',
     [int]$Port = 8443,
@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $authority = Join-Path $root 'data\tls\ca.pem'
-if (!(Test-Path $authority)) { throw 'Нет data\tls\ca.pem: сначала запустите сервер с доступом из сети: start.cmd -Lan' }
+if (!(Test-Path $authority)) { throw 'Нет data\tls\ca.pem: сначала запустите сервер с доступом для агентов: start.cmd -AgentLan' }
 if (!$ServerUrl) {
     # Адрес сетевого подключения, через которое этот компьютер выходит в сеть (Wi-Fi или кабель), а не виртуальных адаптеров.
     $address = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
@@ -83,7 +83,7 @@ University DLP: установка агента на этот компьютер
 
 ЕСЛИ ОКНО УСТАНОВКИ ПИШЕТ «СЕРВЕР DLP НЕ ОТВЕЧАЕТ» (агент при этом не ставится)
  - компьютер в другой сети: подключите его к тому же Wi-Fi или роутеру, что и сервер;
- - сервер DLP остановлен: администратор запускает его командой start.cmd -Lan;
+ - сервер DLP остановлен: администратор запускает его командой start.cmd -AgentLan;
  - адрес сервера изменился (его выдаёт роутер): спросите новый адрес у администратора и исправьте его в окне
    установки;
  - на компьютере с сервером брандмауэр должен разрешать входящие подключения на порт сервера.

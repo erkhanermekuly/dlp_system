@@ -60,7 +60,8 @@ static DETECTORS: LazyLock<Detectors> = LazyLock::new(|| Detectors {
     document: expression(&unicode_space(
         r"(?i)(?:удостоверени[еяю]\s+личности|уд\.\s*личн\.?|жеке\s+куәлі[кг]\S*|төлқұжат\S*|паспорт\S*|identity\s+card|id\s+card|passport)[^0-9]{0,40}?(?:№\s*)?(N?[0-9]{8,9})",
     )),
-    iban: expression(r"(?i)KZ[0-9]{2}[A-Z0-9]{16}"),
+    // Digital form and bank statements with the account printed in groups of four.
+    iban: expression(r"(?i)KZ[0-9]{2}(?:[\p{Zs}\t]*[A-Z0-9]{4}){4}"),
     private_key: expression(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
     // Around the sign of an assignment any space of Unicode may stand, and the value ends at one.
     secret: expression(&unicode_space(r"(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}")),
@@ -200,7 +201,7 @@ impl Tally {
             if char_before(text, found.start()).is_some_and(is_word) || char_after(text, found.end()).is_some_and(is_word) {
                 continue;
             }
-            let candidate: String = found.as_str().chars().map(upper_char).collect();
+            let candidate: String = found.as_str().chars().filter(|c| !c.is_whitespace()).map(upper_char).collect();
             if valid_iban(&candidate) {
                 self.value("iban_kz", candidate);
             }

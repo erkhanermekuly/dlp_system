@@ -11,6 +11,7 @@ use dlp_core::http::{Client, HttpError, Reply};
 use dlp_core::identity::AgentIdentity;
 use dlp_core::queue::{DurableQueue, Telemetry};
 use dlp_core::{dpapi, fsx, json, AGENT_VERSION};
+use dlp_watch::spool::RecordingStatus;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Map, Value};
 
@@ -23,6 +24,7 @@ const BATCH_BYTES: usize = 1 << 20;
 const MAX_GROUPS: usize = 500;
 const MAX_GROUP_BYTES: usize = 256;
 const MAX_RECEIPTS: usize = 200;
+const MAX_WATCH_RECORDINGS: usize = 64;
 
 #[derive(Debug)]
 pub enum ExchangeError {
@@ -242,14 +244,17 @@ impl Exchange {
     /// Tells the server the agent is alive, who is at the computer and in which groups of the directory, which
     /// version of each policy it applies and with what result, and what it is able to do — as much of it as the
     /// server takes.
-    pub fn heartbeat(&self, username: &str, groups: &[String], policy_state: &Map<String, Value>, capabilities: &[String]) -> Result<Value, ExchangeError> {
+    pub fn heartbeat(
+        &self, username: &str, groups: &[String], policy_state: &Map<String, Value>, capabilities: &[String], recordings: Option<&[RecordingStatus]>,
+    ) -> Result<Value, ExchangeError> {
         // A name longer than the server keeps is dropped there anyway: it takes the place of no name it keeps.
         let groups: Vec<&String> = groups.iter().filter(|group| group.len() <= MAX_GROUP_BYTES).take(MAX_GROUPS).collect();
         let receipts: Map<String, Value> = policy_state.iter().take(MAX_RECEIPTS).map(|(policy, receipt)| (policy.clone(), receipt.clone())).collect();
-        let reply = self.client.post_json(
-            "api/v1/agents/heartbeat",
-            &json!({ "username": username, "user_groups": groups, "agent_version": AGENT_VERSION, "policy_state": receipts, "capabilities": capabilities }),
-        )?;
+        let mut body = json!({ "username": username, "user_groups": groups, "agent_version": AGENT_VERSION, "policy_state": receipts, "capabilities": capabilities });
+        if let Some(recordings) = recordings {
+            body["watch_recordings"] = json!(&recordings[..recordings.len().min(MAX_WATCH_RECORDINGS)]);
+        }
+        let reply = self.client.post_json("api/v1/agents/heartbeat", &body)?;
         if !reply.ok() {
             return Err(refused("Heartbeat refused", &reply));
         }
@@ -453,9 +458,10 @@ mod tests {
         let mut groups: Vec<String> = (0..520).map(|n| format!(r"KAZTBU\group-{n:03}")).collect();
         groups.insert(3, format!(r"KAZTBU\{}", "g".repeat(300)));
         let receipts: Map<String, Value> = (0..230).map(|n| (format!("policy-{n:03}"), json!({"version": 1, "status": "audit"}))).collect();
-        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()]).unwrap();
+        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()], Some(&[])).unwrap();
         assert_eq!(stub.to("/api/v1/agents/heartbeat")[0].method, "POST");
         let told = stub.to("/api/v1/agents/heartbeat")[0].json();
+        assert_eq!(told["watch_recordings"], json!([]));
         let named = told["user_groups"].as_array().unwrap();
         assert_eq!(named.len(), 500);
         assert!(named.iter().all(|group| group.as_str().unwrap().len() <= 256));
@@ -476,7 +482,7 @@ mod tests {
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана", "agent": "disabled"}))), ExchangeError::Server(_)));
         // An older server says only why.
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана"}))), ExchangeError::Server(_)));
-        let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder).heartbeat("", &[], &Map::new(), &[]).unwrap_err();
+        let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder).heartbeat("", &[], &Map::new(), &[], None).unwrap_err();
         assert!(matches!(heartbeat, ExchangeError::Unknown(_)));
         let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let away = Arc::new(Client::new(&format!("http://{nobody}"), Duration::from_secs(5), Arc::new(NoIdentity)).unwrap());

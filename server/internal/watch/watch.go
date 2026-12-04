@@ -210,7 +210,7 @@ func orderJSON(row *orderRow) core.M {
 		"id": row.ID, "number": row.Number, "username": row.Username, "endpoint_id": row.EndpointID, "hostname": text(row.Hostname),
 		"department": text(row.Department), "incident_id": row.IncidentID, "incident_number": text(row.IncidentNumber),
 		"incident_status": text(row.IncidentStatus), "extends_id": row.ExtendsID, "basis": row.Basis, "reason": row.Reason,
-		"days": row.Days, "interval_seconds": row.IntervalSeconds, "status": row.Status,
+		"days": row.Days, "interval_seconds": row.IntervalSeconds, "hourly_snapshots": row.HourlySnapshots, "status": row.Status,
 		"requested_by": row.RequestedBy, "requested_at": row.RequestedAt, "approver": row.Approver, "decided_at": row.DecidedAt,
 		"decision_comment": row.DecisionComment, "starts_at": row.StartsAt, "expires_at": row.ExpiresAt, "ended_at": row.EndedAt,
 		"ended_by": row.EndedBy, "outcome": row.Outcome, "purged_at": row.PurgedAt, "history": row.History.List(),
@@ -302,6 +302,7 @@ func createOrder(c *core.Ctx) (any, error) {
 		Reason          string `json:"reason"`
 		Days            int    `json:"days"`
 		IntervalSeconds int    `json:"interval_seconds"`
+		HourlySnapshots bool   `json:"hourly_snapshots"`
 	}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
@@ -327,7 +328,7 @@ func createOrder(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	order := core.WatchOrder{ID: core.UID(), Number: "OK-" + strings.ToUpper(core.UID()[:8]), Username: body.Username, ExtendsID: body.ExtendsID,
-		Basis: body.Basis, Reason: body.Reason, Days: body.Days, IntervalSeconds: body.IntervalSeconds, Status: "pending",
+		Basis: body.Basis, Reason: body.Reason, Days: body.Days, IntervalSeconds: body.IntervalSeconds, HourlySnapshots: body.HourlySnapshots, Status: "pending",
 		RequestedBy: c.User.Username, RequestedAt: core.Now()}
 	if body.EndpointID != "" {
 		endpoint, err := core.EndpointByID(t, body.EndpointID)
@@ -380,7 +381,7 @@ func createOrder(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "watch.requested", order.ID, core.M{"number": order.Number, "username": order.Username,
-		"endpoint_id": order.EndpointID, "incident_id": order.IncidentID, "basis": order.Basis, "days": order.Days}); err != nil {
+		"endpoint_id": order.EndpointID, "incident_id": order.IncidentID, "basis": order.Basis, "days": order.Days, "hourly_snapshots": order.HourlySnapshots}); err != nil {
 		return nil, err
 	}
 	// One role, no separation of duties (decision of the project owner, 12 Nov 2026): the administrator who places

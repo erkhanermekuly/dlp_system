@@ -1,7 +1,8 @@
 //! The decisions of the watch over the clipboard, apart from Windows: a desk tells who is in front and what
 //! lies on the clipboard, a judge says whether it may be pasted there.
 //!
-//! * While another program is in front nothing is read and nothing is touched.
+//! * The `clipboard` channel checks new text regardless of the program in front. A refused copy is cleared and
+//!   never restored. Its decision is reported only after the desktop confirms the clear.
 //! * When the application of an AI service comes to the front, or something is copied while it is there, the
 //!   content of the clipboard is judged by the rules for the site of that service. A text is judged at once, in
 //!   memory. Files and pictures take time to read: the clipboard is emptied first and filled again when they may
@@ -18,8 +19,9 @@
 //!   a bank account on it) is taken away for good and the person is told why; nothing else on the clipboard is read.
 
 use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 
-use dlp_gate::Answer;
+use dlp_gate::{Answer, ClipboardDecision};
 
 use crate::apps::{Application, Front};
 use crate::clip::Clip;
@@ -30,9 +32,9 @@ pub const REMIND: Duration = Duration::from_secs(120);
 /// What came of putting a content on the clipboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Put {
-    /// It is there; the clipboard has this number now, read at once after it was written.
+    /// The clipboard was written under this number. The next look checks any subsequent sequence change.
     Written(u32),
-    /// Something was copied since: nothing was written and nothing is owed. What is there now is judged in its turn.
+    /// Something newer was copied; nothing is owed. What is there now is judged in its turn.
     Newer,
     /// Another program holds the clipboard: try again.
     Busy,
@@ -63,6 +65,14 @@ pub trait Desk {
     fn owner(&mut self) -> String {
         String::new()
     }
+    /// Checks the text of one update. A refused update is cleared while the clipboard is still open.
+    fn inspect_copy(&mut self, _inspect: impl FnOnce(&str, &str, bool) -> Option<ClipboardDecision>) -> Option<(u32, Option<ClipboardDecision>)> {
+        None
+    }
+    /// The text representations of a temporary clipboard entry, for a policy check before restoration.
+    fn held_text(&self, clip: &Clip) -> (String, String) {
+        (crate::clip::normalize_copy(&clip.text), String::new())
+    }
 }
 
 /// Says whether a content may be pasted into an application.
@@ -73,9 +83,20 @@ pub trait Judge {
     fn generation(&self) -> u64;
     /// Judges and reports. Called once for one content, one application and one set of rules.
     fn judge(&self, clip: &Clip, application: &Application) -> Answer;
+    fn copy_generation(&self) -> Option<u64> {
+        None
+    }
+    fn judge_copy(&self, _plain: &str, _html: &str, _partial: bool) -> Option<ClipboardDecision> {
+        None
+    }
+    fn report_copy(&self, _decision: ClipboardDecision) {}
     /// Whether a rule concerns screenshots.
     fn screens(&self) -> bool {
         false
+    }
+    /// Changes when the rules for screenshots change.
+    fn screen_generation(&self) -> u64 {
+        self.generation()
     }
     /// Judges a picture on the clipboard as a screenshot and reports. Called once for one picture and one set of rules.
     fn judge_shot(&self, _clip: &Clip, _program: &str) -> Answer {
@@ -111,6 +132,22 @@ struct Last {
     told: Instant,
 }
 
+struct CheckedShot {
+    sequence: u32,
+    generation: u64,
+    program: String,
+}
+
+/// The copied text watcher and the foreground watcher share the last checked and reported updates.
+#[derive(Clone, Default)]
+pub(crate) struct CopyUpdates(Arc<Mutex<CopyState>>);
+
+#[derive(Default)]
+struct CopyState {
+    checked: Option<(u32, u64)>,
+    reported: Option<(u32, u64)>,
+}
+
 pub struct Guard<D: Desk, J: Judge> {
     desk: D,
     judge: J,
@@ -118,8 +155,10 @@ pub struct Guard<D: Desk, J: Judge> {
     held: Option<Held>,
     passed: Option<Passed>,
     last: Option<Last>,
-    /// The number of the clipboard last looked at for a screenshot.
-    shot: Option<u32>,
+    /// Last clipboard update inspected by the all-application text policy, and its rules.
+    copied: CopyUpdates,
+    /// The last clipboard sequence checked for a screenshot and the source of any restored picture.
+    shot: Option<CheckedShot>,
     /// The last screenshot judged, by what it was.
     last_shot: Option<Last>,
 }
@@ -127,12 +166,23 @@ pub struct Guard<D: Desk, J: Judge> {
 impl<D: Desk, J: Judge> Guard<D, J> {
     /// `tell`: how the person is told that something was taken off the clipboard.
     pub fn new(desk: D, judge: J, tell: impl Fn(&str) + Send + 'static) -> Guard<D, J> {
-        Guard { desk, judge, tell: Box::new(tell), held: None, passed: None, last: None, shot: None, last_shot: None }
+        Guard { desk, judge, tell: Box::new(tell), held: None, passed: None, last: None, copied: CopyUpdates::default(), shot: None, last_shot: None }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn with_updates(mut self, copied: CopyUpdates) -> Self {
+        self.copied = copied;
+        self
     }
 
     /// Whether any rule concerns the clipboard: without one the watch need not look at the desktop at all.
     pub fn watching(&self) -> bool {
-        self.judge.watching() || self.judge.screens() || self.held.is_some()
+        self.copies() || self.judge.watching() || self.judge.screens() || self.held.is_some()
+    }
+
+    /// Whether copied text is inspected independently of the current program.
+    pub fn copies(&self) -> bool {
+        self.judge.copy_generation().is_some()
     }
 
     /// Whether a rule concerns screenshots.
@@ -157,6 +207,7 @@ impl<D: Desk, J: Judge> Guard<D, J> {
 
     /// One look at the desktop.
     pub fn step(&mut self, now: Instant) {
+        self.watch_copy();
         // Content that may be pasted but could not be put back at once is owed before anything else.
         if self.held.as_ref().is_some_and(|held| !held.refused) {
             self.release();
@@ -174,68 +225,149 @@ impl<D: Desk, J: Judge> Guard<D, J> {
     /// Gives back what was taken away: another program is in front, the rules are gone, the agent stops.
     pub fn release(&mut self) {
         let Some(held) = self.held.take() else { return };
-        match self.desk.put(&held.clip, held.sequence) {
+        match self.restore(&held.clip, held.sequence) {
             // A content that may be pasted, owed since its answer: it is there now under its new number.
             Put::Written(sequence) if !held.refused => {
-                self.passed = Some(Passed { sequence, application: held.application, generation: held.generation });
+                if held.application.is_empty() {
+                    if let Some(shot) = self.shot.as_mut().filter(|shot| shot.sequence == held.sequence) {
+                        shot.sequence = sequence;
+                    }
+                } else {
+                    self.passed = Some(Passed { sequence, application: held.application, generation: held.generation });
+                }
             }
             Put::Written(_) | Put::Newer => {}
             Put::Busy => self.held = Some(held),
         }
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn finish(&mut self) {
+        let deadline = Instant::now() + Duration::from_millis(250);
+        self.release();
+        while self.held.is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            self.release();
+        }
+    }
+
+    pub(crate) fn watch_copy(&mut self) {
+        self.watch_copy_notified(false);
+    }
+
+    pub(crate) fn watch_copy_notified(&mut self, notified: bool) {
+        let mut copied = self.copied.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(generation) = self.judge.copy_generation() else {
+            *copied = CopyState::default();
+            return;
+        };
+        if notified {
+            // Windows can announce a change before the owner has rendered it and advanced the sequence.
+            // Invalidate the cache even if that rendering fails for now, so the next poll will retry.
+            copied.checked = None;
+        } else if copied.checked == Some((self.desk.sequence(), generation)) {
+            return;
+        }
+        let Some((sequence, decision)) = self.desk.inspect_copy(|plain, html, partial| self.judge.judge_copy(plain, html, partial)) else { return };
+        let update = Some((sequence, generation));
+        copied.checked = update;
+        let Some(decision) = decision else { return };
+        if copied.reported == update && !decision.blocks() {
+            return;
+        }
+        copied.reported = update;
+        drop(copied);
+        self.report_copy(decision);
+    }
+
+    fn report_copy(&mut self, decision: ClipboardDecision) {
+        if decision.blocks() {
+            self.desk.forget();
+            (self.tell)(&decision.message);
+        }
+        self.judge.report_copy(decision);
+    }
+
+    fn restore(&mut self, clip: &Clip, sequence: u32) -> Put {
+        if self.copies() {
+            if self.desk.sequence() != sequence {
+                return Put::Newer;
+            }
+            let (plain, html) = self.desk.held_text(clip);
+            if let Some(decision) = self.judge.judge_copy(&plain, &html, clip.cut).filter(ClipboardDecision::blocks) {
+                // The text is already off the clipboard. It must not be restored when the general rules now forbid it.
+                self.report_copy(decision);
+                return Put::Newer;
+            }
+        }
+        self.desk.put(clip, sequence)
+    }
+
     /// A picture that reached the clipboard, whatever program is in front: judged as a screenshot before it can be
     /// pasted anywhere; one the rules refuse is taken away for good.
     fn screenshot(&mut self, now: Instant) {
         let sequence = self.desk.sequence();
-        if self.shot == Some(sequence) || self.held.as_ref().is_some_and(|held| held.sequence == sequence) {
+        let generation = self.judge.screen_generation();
+        let checked = self.shot.as_ref().filter(|shot| shot.sequence == sequence);
+        if checked.is_some_and(|shot| shot.generation == generation) || self.held.as_ref().is_some_and(|held| held.sequence == sequence) {
             return;
         }
         if !self.desk.picture() {
-            self.shot = Some(sequence);
+            self.shot = Some(CheckedShot { sequence, generation, program: String::new() });
             return;
         }
-        let program = self.desk.owner();
-        let Some((sequence, mut clip)) = self.desk.read() else { return };
+        let program = checked.map_or_else(|| self.desk.owner(), |shot| shot.program.clone());
+        let Some((read_sequence, mut clip)) = self.desk.read() else { return };
+        if read_sequence != sequence {
+            return;
+        }
+        let mut shot = CheckedShot { sequence, generation, program };
         if clip.image.is_empty() {
             // A picture beside a text or files is their rendering, not a screenshot: they are judged as what they are.
-            self.shot = Some(sequence);
+            self.shot = Some(shot);
             return;
         }
-        let generation = self.judge.generation();
         let fingerprint = clip.fingerprint();
-        let known = self.last_shot.as_ref().filter(|last| last.fingerprint == fingerprint && last.generation == generation).map(|last| (last.answer.clone(), last.told));
+        let known = self.last_shot.as_ref()
+            .filter(|last| last.fingerprint == fingerprint && last.generation == generation && last.application == shot.program)
+            .map(|last| (last.answer.clone(), last.told));
         if known.as_ref().is_some_and(|(answer, _)| answer.allowed) {
-            self.shot = Some(sequence);
+            self.shot = Some(shot);
             return;
         }
         // Until the answer the picture cannot be pasted anywhere. Another program holding the clipboard: next look.
         let Some(emptied) = self.desk.empty(&mut clip, sequence) else { return };
         let (answer, told) = match known {
             Some((answer, told)) => (answer, Some(told)),
-            None => (self.judge.judge_shot(&clip, &program), None),
+            None => (self.judge.judge_shot(&clip, &shot.program), None),
         };
+        let program = shot.program.clone();
         if answer.allowed {
             match self.desk.put(&clip, emptied) {
-                Put::Written(number) => self.shot = Some(number),
+                Put::Written(number) => {
+                    shot.sequence = number;
+                    self.shot = Some(shot);
+                }
                 // Something was copied meanwhile: that is judged at the next look.
                 Put::Newer => self.shot = None,
                 // Owed: the next looks put it back.
                 Put::Busy => {
                     self.held = Some(Held { clip, sequence: emptied, application: String::new(), generation, refused: false });
-                    self.shot = Some(emptied);
+                    shot.sequence = emptied;
+                    self.shot = Some(shot);
                 }
             }
-            self.last_shot = Some(Last { fingerprint, application: String::new(), generation, answer, told: now });
+            self.last_shot = Some(Last { fingerprint, application: program, generation, answer, told: now });
             return;
         }
         self.desk.forget();
-        self.shot = Some(emptied);
+        shot.sequence = emptied;
+        self.shot = Some(shot);
         let remind = told.is_none_or(|told| now.saturating_duration_since(told) >= REMIND);
         if remind && !answer.message.is_empty() {
             (self.tell)(&answer.message);
         }
-        self.last_shot = Some(Last { fingerprint, application: String::new(), generation, answer, told: if remind { now } else { told.unwrap_or(now) } });
+        self.last_shot = Some(Last { fingerprint, application: program, generation, answer, told: if remind { now } else { told.unwrap_or(now) } });
     }
 
     fn watch(&mut self, application: &Application, now: Instant) {
@@ -288,7 +420,7 @@ impl<D: Desk, J: Judge> Guard<D, J> {
         };
         if answer.allowed {
             if emptied {
-                match self.desk.put(&clip, sequence) {
+                match self.restore(&clip, sequence) {
                     Put::Written(number) => sequence = number,
                     // Something was copied while this was judged: that is not what was judged, nothing of it is
                     // passed, and the next look judges it.
@@ -317,8 +449,9 @@ impl<D: Desk, J: Judge> Guard<D, J> {
         // A clipboard another program holds open could not be emptied: the next look tries again, and the answer
         // kept below keeps the content from being judged and reported twice.
         let remind = told.is_none_or(|told| now.saturating_duration_since(told) >= REMIND);
-        if remind && !answer.message.is_empty() {
-            (self.tell)(&answer.message);
+        if remind && !answer.message.is_empty() && emptied {
+            let hint = dlp_core::texts::say(" В других программах это содержимое снова будет в буфере обмена.", &[]);
+            (self.tell)(&format!("{}{hint}", answer.message));
         }
         self.last = Some(Last { fingerprint, application: application.id.clone(), generation, answer, told: if remind { now } else { told.unwrap_or(now) } });
     }
@@ -336,10 +469,15 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Stage {
         pub front: Option<Front>,
+        pub owner: Option<String>,
         pub clip: Clip,
         pub sequence: u32,
         /// Another program holds the clipboard: it cannot be read, emptied or filled.
         pub busy: bool,
+        /// Number of attempts to put content that will fail before the other program lets go.
+        pub busy_puts: usize,
+        /// The desktop refuses an otherwise valid attempt to clear a copied text.
+        pub clear_fails: bool,
         pub forgotten: u32,
         pub reads: u32,
         /// Copied by the person right after the next reading, before the watch can do anything with what it read.
@@ -390,6 +528,10 @@ pub(crate) mod tests {
             if stage.busy {
                 return Put::Busy;
             }
+            if stage.busy_puts > 0 {
+                stage.busy_puts -= 1;
+                return Put::Busy;
+            }
             if stage.sequence != sequence {
                 return Put::Newer;
             }
@@ -403,7 +545,21 @@ pub(crate) mod tests {
             !self.0.borrow().clip.image.is_empty()
         }
         fn owner(&mut self) -> String {
-            "SnippingTool.exe".into()
+            self.0.borrow().owner.clone().unwrap_or_else(|| "SnippingTool.exe".into())
+        }
+        fn inspect_copy(&mut self, inspect: impl FnOnce(&str, &str, bool) -> Option<ClipboardDecision>) -> Option<(u32, Option<ClipboardDecision>)> {
+            let (sequence, clip) = self.read()?;
+            let plain = crate::clip::normalize_copy(&clip.text);
+            let html = self.0.borrow().clip.forms.iter().find(|(format, _)| *format == 65000)
+                .map_or_else(String::new, |(_, bytes)| crate::html::text(bytes));
+            let decision = inspect(&plain, &html, clip.cut);
+            if decision.as_ref().is_some_and(ClipboardDecision::blocks) {
+                if self.0.borrow().clear_fails {
+                    return None;
+                }
+                self.empty(&mut Clip::default(), sequence)?;
+            }
+            Some((sequence, decision))
         }
     }
 
@@ -506,7 +662,7 @@ pub(crate) mod tests {
         bench.copy(text("Иванов, ИИН 900515300018"));
         bench.front(Front::Ai(chatgpt()));
         assert!(bench.clipboard().is_empty() && bench.guard.holds());
-        assert_eq!(*bench.told.lock().unwrap(), ["убрано для ChatGPT"]);
+        assert!(bench.told.lock().unwrap()[0].starts_with("убрано для ChatGPT"));
         assert_eq!(bench.stage.borrow().forgotten, 1);
         // While the application stays in front the clipboard stays empty and nothing is asked again.
         for _ in 0..5 {
@@ -529,6 +685,19 @@ pub(crate) mod tests {
         bench.now += REMIND;
         bench.front(Front::Ai(chatgpt()));
         assert_eq!((bench.asked(), bench.told()), (1, 2));
+    }
+
+    #[test]
+    fn shutdown_restores_a_web_scoped_hold_after_a_briefly_busy_clipboard() {
+        let mut bench = Bench::new(Words::default());
+        let entry = text("ИИН 900515300018");
+        bench.copy(entry.clone());
+        bench.front(Front::Ai(chatgpt()));
+        assert!(bench.clipboard().is_empty() && bench.guard.holds());
+
+        bench.stage.borrow_mut().busy_puts = 2;
+        bench.guard.finish();
+        assert_eq!(bench.clipboard(), entry);
     }
 
     #[test]

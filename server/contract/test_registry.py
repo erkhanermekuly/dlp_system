@@ -1,9 +1,14 @@
 """0.4.0: regression tests for the audited defects and the specification section 10 entities."""
 
+import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
+from time import monotonic, sleep
 from uuid import uuid4
 
-from sqlalchemy import insert, select, func
+import pytest
+from sqlalchemy import insert, select, func, text
+from harness import TestClient
 from test_system import client, make_agent, make_policy
 from test_enterprise import user, login, future
 from app.database import (
@@ -444,6 +449,45 @@ def test_agent_version_registry_and_target(client):
         assert db.scalar(select(func.count()).select_from(AgentVersion).where(AgentVersion.status == "target")) == 1
 
 
+def test_concurrent_agent_targets_leave_one_version_and_contiguous_audit(client):
+    with Session() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            pytest.skip("PostgreSQL concurrency; SQLite serializes all writes")
+    route = "/api/v1/agent-versions/target"
+    original = client.get("/api/v1/agent-versions").json()["target"]
+    first, second = (f"0.0.{uuid4().int % 10**12}" for _ in range(2))
+    try:
+        with TestClient() as other, ThreadPoolExecutor(max_workers=2) as workers:
+            login(other, "admin", os.environ["DLP_ADMIN_PASSWORD"])
+            # Hold the old target until both HTTP requests are waiting to change it.
+            with Session() as gate, Session() as activity:
+                gate.execute(text("SELECT version FROM agent_versions WHERE status='target' FOR UPDATE")).one()
+                changes = [workers.submit(browser.put, route, json={"version": version})
+                           for browser, version in ((client, first), (other, second))]
+                deadline = monotonic() + 10
+                waiting = 0
+                while waiting < 2 and monotonic() < deadline:
+                    waiting = activity.execute(text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' "
+                        "AND (query LIKE 'UPDATE agent_versions SET status=%' OR query='SELECT pg_advisory_xact_lock(841935020)')")).scalar_one()
+                    activity.rollback()
+                    if waiting < 2:
+                        sleep(0.05)
+            assert waiting == 2, "Both requests must start before the old target is released"
+            for change in changes:
+                response = change.result(timeout=15)
+                assert response.status_code == 200, response.text
+
+        with Session() as db:
+            targets = list(db.scalars(select(AgentVersion.version).where(AgentVersion.status == "target")))
+            history = dict(db.execute(text("SELECT target, details FROM audit_log WHERE action='agent.target_version_changed' "
+                                           "AND target IN (:first,:second)"), {"first": first, "second": second}).all())
+        assert len(targets) == 1 and targets[0] in (first, second), targets
+        previous = first if targets[0] == second else second
+        assert history[targets[0]]["before"] == previous and history[previous]["before"] == original
+    finally:
+        assert client.put(route, json={"version": original}).status_code == 200
+
+
 def test_duplicate_hostname_raises_operational_alert(client):
     dept = department()
     host = "DUP-" + uuid4().hex[:8]
@@ -712,6 +756,57 @@ def test_full_removable_ban_needs_its_own_protocol(client):
     assert client.post("/api/v1/policies/" + p["id"] + "/status", json={"status": "active"}).status_code == 200
     delivered = next(x for x in client.get("/api/v1/agents/policy", headers=h).json()["policies"] if x["id"] == p["id"])
     assert delivered["usb_action"] == "deny_all" and delivered["mode"] == "block"
+
+    endpoint_id = i["endpoint_id"]
+    detail = "/api/v1/endpoints/" + endpoint_id
+    test_url = "/api/v1/enforcement-tests"
+    mechanism = "windows.removable_storage.deny_all"
+
+    def heartbeat(status, capability=True, version="0.1.0", receipt_version=1):
+        response = client.post("/api/v1/agents/heartbeat", headers=h, json={
+            "agent_version": version,
+            "capabilities": ["usb.audit"] + (["usb.policy"] if capability else []),
+            "policy_state": {p["id"]: {"version": receipt_version, "status": status}},
+        })
+        assert response.status_code == 200, response.text
+
+    def check(protocol_state, delivery_state, reachable, confirmed):
+        endpoint = client.get(detail).json()
+        assert endpoint["agent_reachable"] is reachable
+        row = next(item for item in endpoint["policies"] if item["id"] == p["id"])
+        assert row["delivery_state"] == delivery_state
+        attestation = next(item for item in client.get(test_url).json() if item["endpoint_id"] == endpoint_id and item["mechanism"] == mechanism)
+        assert attestation["state"] == protocol_state
+        report = client.get("/api/v1/reports/operational", params={"department": dept}).json()
+        receipt = next(item for item in report["policy_application"] if item["policy_id"] == p["id"])
+        assert receipt["targeted"] == 1 and receipt["confirmed"] == confirmed and receipt["configuration_only"]
+        errors = [item for item in report["policy_errors"] if item["policy_id"] == p["id"]]
+        assert [item["delivery_state"] for item in errors] == ([delivery_state] if reachable and not confirmed else [])
+
+    heartbeat("configured_pending_test")
+    check("current_protocol", "configured_pending_test", True, 1)
+    heartbeat("configured_pending_test", receipt_version=2)
+    check("current_protocol", "version_mismatch", True, 0)
+    heartbeat("blocked")
+    check("current_protocol", "unexpected_receipt", True, 0)
+    heartbeat("configured_pending_test", capability=False)
+    check("usb_capability_unreported", "usb_capability_unreported", True, 0)
+    heartbeat("unsupported", capability=False)
+    check("usb_capability_unreported", "unsupported", True, 0)
+    heartbeat("configured_pending_test", version="0.1.1")
+    check("environment_changed", "configured_pending_test", True, 1)
+
+    heartbeat("configured_pending_test")
+    send(client, h, "agent.stop_authorized", {"purpose": "stop", "by": "password"})
+    check("agent_unavailable", "agent_unavailable", False, 0)
+    assert client.post(test_url, json=protocol).status_code == 422
+    assert client.get(detail).json()["policy_state"][p["id"]]["status"] == "configured_pending_test"
+    heartbeat("configured_pending_test")
+    check("current_protocol", "configured_pending_test", True, 1)
+    with Session() as db:
+        db.get(Endpoint, endpoint_id).last_seen = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+        db.commit()
+    check("agent_unavailable", "agent_unavailable", False, 0)
 
 
 def test_agent_update_report_is_kept_per_device(client):

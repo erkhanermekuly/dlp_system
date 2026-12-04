@@ -4,8 +4,10 @@
 const AGENT = 'http://127.0.0.1:47600';
 // How often the page is told that the agent is still at work: it waits as long as it hears so.
 const PROGRESS = 2000;
-
-let known = { at: 0, agent: null };
+const HELLO_TIMEOUT = 8000;
+// The gate allows one request up to 60 seconds, including its wait for an inspection slot.
+const INSPECTION_TIMEOUT = 65000;
+const UNAVAILABLE = { allowed: false, status: 'unavailable' };
 
 // Asks the agent, telling the page meanwhile that the agent is at work: a document read with OCR takes seconds, and
 // files wait for their turn behind others.
@@ -29,25 +31,37 @@ function show(agent) {
   chrome.action.setBadgeText({ text: agent ? '' : '!' });
   chrome.action.setTitle({
     title: !agent
-      ? 'University DLP: агент на этом компьютере не отвечает — файлы не проверяются'
+      ? 'University DLP: агент не отвечает. Повторите отправку, когда проверка снова будет доступна.'
       : agent.inspect
         ? `University DLP: файлы проверяются перед отправкой (агент ${agent.agent})`
         : `University DLP: политик для браузера нет (агент ${agent.agent})`,
   });
 }
 
-// What the agent says about itself; asked again after a quarter of a minute, sooner while it does not answer.
-async function agent(force) {
-  const age = Date.now() - known.at;
-  if (!force && age < (known.agent ? 15000 : 4000)) return known.agent;
+// Only a current answer can establish that this workstation has no active web policy.
+async function agent() {
+  let state = null;
   try {
-    const response = await fetch(AGENT + '/v1/hello', { method: 'POST' });
-    known = { at: Date.now(), agent: response.ok ? await response.json() : null };
+    const response = await fetch(AGENT + '/v1/hello', { method: 'POST', signal: AbortSignal.timeout(HELLO_TIMEOUT), cache: 'no-store', redirect: 'error' });
+    state = response.ok ? await response.json() : null;
   } catch {
-    known = { at: Date.now(), agent: null };
+    // A failed handshake cannot establish that web inspection is disabled.
   }
-  show(known.agent);
-  return known.agent;
+  if (!state || typeof state.inspect !== 'boolean') state = null;
+  show(state);
+  return state;
+}
+
+async function inspect(path, request) {
+  const response = await fetch(AGENT + path, { ...request, method: 'POST', signal: AbortSignal.timeout(INSPECTION_TIMEOUT), cache: 'no-store', redirect: 'error' });
+  const verdict = response.ok ? await response.json() : null;
+  if (!verdict || typeof verdict.allowed !== 'boolean' || typeof verdict.status !== 'string') throw new Error('Invalid inspection response');
+  return verdict;
+}
+
+function inspectionUnavailable(answer) {
+  show(null);
+  answer(UNAVAILABLE);
 }
 
 // Tabs opened before the extension was installed or updated have none of its scripts: the browser puts them only
@@ -67,7 +81,7 @@ async function protectOpenTabs() {
       ['bridge.js', 'ISOLATED'],
       ['page.js', 'MAIN'],
       ['mail.js', 'MAIN'],
-      ['text.js', 'MAIN'],
+      ['text.js', 'ISOLATED'],
     ]) {
       try {
         await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: [file], world, injectImmediately: true });
@@ -80,14 +94,14 @@ async function protectOpenTabs() {
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create('hello', { periodInMinutes: 1 });
-  agent(true);
+  agent();
   protectOpenTabs();
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create('hello', { periodInMinutes: 1 });
-  agent(true);
+  agent();
 });
-chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'hello' && agent(true));
+chrome.alarms.onAlarm.addListener((alarm) => alarm.name === 'hello' && agent());
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'letter') {
@@ -100,26 +114,21 @@ chrome.runtime.onConnect.addListener((port) => {
           // the page is gone
         }
       };
-      const state = await agent(false);
-      // Without the agent, without a policy for the browser, or with an older agent that does not read letters,
-      // nothing is inspected and nothing is held.
-      if (!state) return answer({ allowed: true, status: 'no_agent' });
-      if (!state.inspect) return answer({ allowed: true, status: 'off' });
-      if (!state.letters) return answer({ allowed: true, status: 'no_letters' });
       try {
         const verdict = await asking(port, async () => {
-          const response = await fetch(AGENT + '/v1/message', {
-            method: 'POST',
+          const state = await agent();
+          if (!state) return UNAVAILABLE;
+          if (!state.inspect) return { allowed: true, status: 'off' };
+          if (message.unreadable === true) return { allowed: false, status: 'unreadable' };
+          if (state.letters !== true) return UNAVAILABLE;
+          return inspect('/v1/message', {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(message.letter),
           });
-          return response.ok ? await response.json() : { allowed: true, status: 'agent_error' };
         });
         answer(verdict);
       } catch {
-        known = { at: 0, agent: null };
-        show(null);
-        answer({ allowed: true, status: 'no_agent' });
+        inspectionUnavailable(answer);
       }
     });
     return;
@@ -135,38 +144,32 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   };
   port.onMessage.addListener(async (message) => {
-    if (message.kind === 'begin') {
-      file = message;
-      const state = await agent(false);
-      // Without the agent, or without a policy for the browser, nothing is inspected and nothing is held.
-      if (!state) return answer({ allowed: true, status: 'no_agent' });
-      if (!state.inspect) return answer({ allowed: true, status: 'off' });
-      port.postMessage({ kind: 'ready', max: state.max_bytes });
-    } else if (message.kind === 'chunk') {
-      pieces.push(Uint8Array.from(atob(message.data), (character) => character.charCodeAt(0)));
-    } else if (message.kind === 'end' && file) {
-      try {
-        const verdict = await asking(port, async () => {
-          const response = await fetch(AGENT + '/v1/inspect', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'X-DLP-Name': encodeURIComponent(file.name),
-              'X-DLP-Site': file.site,
-              'X-DLP-How': file.how,
-              'X-DLP-Size': String(file.size),
-              'X-DLP-Truncated': message.truncated ? '1' : '0',
-            },
-            body: new Blob(pieces),
-          });
-          return response.ok ? await response.json() : { allowed: true, status: 'agent_error' };
-        });
+    try {
+      if (message.kind === 'begin') {
+        file = message;
+        const state = await agent();
+        if (!state) return answer(UNAVAILABLE);
+        if (!state.inspect) return answer({ allowed: true, status: 'off' });
+        if (!Number.isSafeInteger(state.max_bytes) || state.max_bytes < 1) return answer(UNAVAILABLE);
+        port.postMessage({ kind: 'ready', max: state.max_bytes });
+      } else if (message.kind === 'chunk') {
+        pieces.push(Uint8Array.from(atob(message.data), (character) => character.charCodeAt(0)));
+      } else if (message.kind === 'end' && file) {
+        const verdict = await asking(port, () => inspect('/v1/inspect', {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-DLP-Name': encodeURIComponent(file.name),
+            'X-DLP-Site': file.site,
+            'X-DLP-How': file.how,
+            'X-DLP-Size': String(file.size),
+            'X-DLP-Truncated': message.truncated ? '1' : '0',
+          },
+          body: new Blob(pieces),
+        }));
         answer(verdict);
-      } catch {
-        known = { at: 0, agent: null };
-        show(null);
-        answer({ allowed: true, status: 'no_agent' });
       }
+    } catch {
+      inspectionUnavailable(answer);
     }
   });
 });

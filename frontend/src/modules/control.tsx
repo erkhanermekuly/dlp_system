@@ -3,7 +3,7 @@ import { Switch } from 'antd';
 import { Icon } from '../components/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader } from '../services/hooks';
-import { endpointStatusLabel, endpointStatusTone, formatBytes, formatDateTime, formatNumber, type Tone } from '../services/labels';
+import { endpointStatusLabel, endpointStatusTone, formatBytes, formatDateTime, formatNumber, screenRecordingLabel, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Busy,
@@ -60,6 +60,15 @@ const liveStateTone: Record<string, Tone> = {
   failed: 'danger',
 };
 
+const activeRecordingLabel: Record<string, string> = {
+  ...liveStateLabel,
+  streaming: screenRecordingLabel.recording,
+  connecting: screenRecordingLabel.waiting,
+  starting: screenRecordingLabel.waiting,
+  paused: screenRecordingLabel.paused,
+  failed: screenRecordingLabel.failed,
+};
+
 /** States in which no picture comes for a while: said as what is going on, not as a spinner. */
 const liveStateExplained: Record<string, string> = {
   agent_offline: tr("Компьютер выключен или агент не запущен. Трансляция начнётся сама, как только агент выйдет на связь."),
@@ -105,7 +114,7 @@ const recordedStateLabel: Record<string, string> = {
 const recordingEndLabel: Record<string, string> = {
   stopped: tr("запись остановлена"),
   abandoned: tr("страница просмотра закрылась"),
-  unattended: tr("запись шла 8 часов без открытой страницы «Контроль»"),
+  unattended: tr("период записи без открытого просмотра истёк"),
   signed_out: tr("записавший вышел из системы"),
   control_off: tr("компьютер сняли с контроля"),
   disabled: tr("компьютер отключили в «Устройствах»"),
@@ -209,11 +218,12 @@ function LiveScreen({
   ended.current = onEnded;
   const recorded = useRef(recording);
   recorded.current = recording;
+  const startingRecording = useRef(false);
   // When the recording was last started or stopped here: the answer to a question asked before tells the old state.
   const changed = useRef(0);
   const told = useRef(onRecording);
   told.current = onRecording;
-  useEffect(() => told.current(recording !== null), [recording]);
+  useEffect(() => told.current(recording !== null || startingRecording.current), [recording]);
 
   useEffect(() => {
     let stopped = false;
@@ -247,7 +257,7 @@ function LiveScreen({
     })();
     // A closed tab ends the viewing, unless it is being recorded: the recording goes on until it is stopped.
     const onHide = () => {
-      if (!recorded.current) endViewing(watching.view_id);
+      if (!recorded.current && !startingRecording.current) endViewing(watching.view_id);
     };
     window.addEventListener('pagehide', onHide);
     return () => {
@@ -266,11 +276,18 @@ function LiveScreen({
 
   const record = async (on: boolean) => {
     setSwitching(true);
+    if (on) {
+      // Leaving before the start response arrives must not stop the viewing on the server.
+      startingRecording.current = true;
+      told.current(true);
+    }
     try {
       if (on) {
         const started = await api<Row>(`/control/views/${watching.view_id}/recording`, 'POST');
         changed.current = performance.now();
-        setRecording({ id: String(started.recording_id), since: Date.now() });
+        const next = { id: String(started.recording_id), since: Date.now() };
+        recorded.current = next;
+        setRecording(next);
       } else {
         await api(`/control/views/${watching.view_id}/recording`, 'DELETE');
         changed.current = performance.now();
@@ -286,6 +303,10 @@ function LiveScreen({
         onRecorded();
       } else notify((error as Error).message, 'error');
     } finally {
+      if (on) {
+        startingRecording.current = false;
+        told.current(recorded.current !== null);
+      }
       setSwitching(false);
     }
   };
@@ -732,7 +753,7 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
 }
 
 export function ControlPage() {
-  const { notify } = useApp();
+  const { can, navigate, notify } = useApp();
   const [search, setSearch] = useState('');
   // The server searches all registered computers; the list in the page narrows at once while the answer comes.
   const searched = useDebounced(search.trim(), 300);
@@ -795,6 +816,7 @@ export function ControlPage() {
     resumed.current = true;
     const going = [...recordedViews.values()];
     if (going.length && !current.current) {
+      recordingNow.current = true;
       setWatching(going[0]);
       notify(
         going.length > 1
@@ -890,6 +912,16 @@ export function ControlPage() {
       ),
     },
     {
+      key: 'recording',
+      title: tr("Запись экрана"),
+      width: '180px',
+      render: (row) => {
+        if (!row.recording && !recordedViews.has(String(row.id))) return <Muted>—</Muted>;
+        const state = String(row.recording_state ?? '');
+        return <ToneBadge tone={state === 'streaming' ? 'danger' : liveStateTone[state] ?? 'informative'}>{activeRecordingLabel[state] ?? screenRecordingLabel.waiting}</ToneBadge>;
+      },
+    },
+    {
       key: 'watch',
       title: '',
       width: '150px',
@@ -944,7 +976,7 @@ export function ControlPage() {
               void data.reload();
             }}
             onRecording={(on) => {
-              recordingNow.current = on;
+              if (current.current?.view_id === watching.view_id) recordingNow.current = on;
             }}
             onEnded={(recorded) => {
               recordingNow.current = false;
@@ -990,7 +1022,16 @@ export function ControlPage() {
                       }
                     />
                   ) : (
-                    <EmptyState icon={<Icon name="desktop_windows" />} title={tr("Компьютеров нет")} hint={tr("Здесь появятся компьютеры, на которых агент зарегистрирован токеном из «Устройств».")} />
+                    <EmptyState
+                      icon={<Icon name="desktop_windows" />}
+                      title={tr("Компьютеров нет")}
+                      hint={tr("Здесь появятся компьютеры, на которых агент зарегистрирован токеном из «Устройств».")}
+                      action={can('devices') && (
+                        <Button appearance="primary" onClick={() => navigate('endpoints?enroll=1')}>
+                          {tr("Подключить устройство")}
+                        </Button>
+                      )}
+                    />
                   )
                 }
               />

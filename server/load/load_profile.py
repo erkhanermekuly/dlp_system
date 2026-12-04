@@ -70,6 +70,7 @@ DEPARTMENTS = [("REK", "Ректорат"), ("BUH", "Бухгалтерия"), (
                ("ECO", "Деканат экономики"), ("ADM", "Приёмная комиссия"), ("LIB", "Библиотека"),
                ("LAB1", "Компьютерный класс 1"), ("LAB2", "Компьютерный класс 2"), ("SCI", "Научный отдел")]
 POLICY_TAG = "Нагрузка"
+PROFILE_GROUP = "Нагрузочный профиль"
 POLICIES = [
     # The classifier of individual identification numbers on files anywhere: the agent reports counts per document.
     {"key": "iin", "name": POLICY_TAG + ": ИИН в документах", "description": "Синтетическая политика нагрузочного профиля",
@@ -839,6 +840,7 @@ class Run:
         published = []
         for policy in POLICIES:
             body = {k: v for k, v in policy.items() if k != "key"}
+            body["group"] = PROFILE_GROUP
             current = known.get(policy["name"])
             if current is None:
                 created = await admin.post(API + "/policies", json=body)
@@ -848,8 +850,7 @@ class Run:
             if current.get("status") != "active":
                 answer = await admin.post(f"{API}/policies/{current['id']}/status", json={"status": "active"})
                 if answer.status_code != 200:
-                    self.say(f"policy «{policy['name']}» not published: HTTP {answer.status_code} {answer.text[:200]}")
-                    continue
+                    raise RuntimeError(f"policy {policy['name']} not published: HTTP {answer.status_code} {answer.text[:300]}")
             self.policies[policy["key"]] = current["id"]
             published.append(policy["name"])
         self.report["policies"] = published
@@ -857,7 +858,7 @@ class Run:
     async def token_for(self, admin: httpx.AsyncClient, code: str, name: str) -> str:
         tokens = self.tokens[code]
         if not tokens or tokens[-1][1] == 0:
-            answer = await admin.post(API + "/enrollment-tokens", json={"department": name, "group": "Нагрузочный профиль", "max_uses": 1000, "valid_hours": 24})
+            answer = await admin.post(API + "/enrollment-tokens", json={"department": name, "group": PROFILE_GROUP, "max_uses": 1000, "valid_hours": 24})
             if answer.status_code != 200:
                 raise RuntimeError(f"enrolment token refused: HTTP {answer.status_code} {answer.text[:300]}")
             tokens.append([answer.json()["token"], 1000])

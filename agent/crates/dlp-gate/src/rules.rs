@@ -13,6 +13,17 @@ pub fn for_web(policy: &Value) -> bool {
     json::text(policy, "channel") == "web"
 }
 
+/// A policy on copied clipboard text, independent of the current or destination application.
+pub fn for_clipboard(policy: &Value) -> bool {
+    json::text(policy, "channel") == "clipboard"
+}
+
+pub fn matches_clipboard(policy: &Value, sending: &Sending) -> bool {
+    for_clipboard(policy)
+        && matches!(json::text(policy, "condition"), "any" | "classifier" | "keyword" | "regex" | "fingerprint" | "edm")
+        && decide(policy, sending)
+}
+
 /// A policy that refuses what is sent through a browser.
 pub fn blocks(policy: &Value) -> bool {
     for_web(policy) && json::text(policy, "mode") == "block"
@@ -74,34 +85,7 @@ fn decide(policy: &Value, sending: &Sending) -> bool {
     if sending.letter && matches!(condition, "any" | "extension") {
         return false;
     }
-    // WB-04: a rule limited to sites (domains, and the categories the server expanded into domains) concerns only
-    // those sites and their subdomains.
-    if !on_listed_site(policy, sending.site) {
-        return false;
-    }
-    let haystack = rules::lower(&format!("{} {}", sending.filename, sending.site));
-    let exceptions = rules::exceptions(policy);
-    // «@domain» names a domain of recipients or of sites, never a part of a name: a file called
-    // «счёт@kaztbu.edu.kz.pdf» is not sent to the university.
-    if exceptions.iter().any(|exception| !exception.starts_with('@') && haystack.contains(exception.as_str())) {
-        return false;
-    }
-    // A file sent to a site is spared by «@domain» when the site is that domain (the university portal, its web
-    // mail); a letter or a message only by its recipients.
-    if !sending.letter && on_domains(sending.site, &exceptions) {
-        return false;
-    }
-    // A recipient is spared only when an exception matches the end of the address (its domain): «@kaztbu.edu.kz»
-    // spares «dean@kaztbu.edu.kz», not a crafted «x@kaztbu.edu.kz.evil.com».
-    if let Some(recipients) = sending.recipients.filter(|recipients| !recipients.is_empty() && !exceptions.is_empty()) {
-        let spared = |recipient: &String| {
-            let address = rules::lower(recipient);
-            exceptions.iter().any(|exception| address.ends_with(exception.as_str()))
-        };
-        if recipients.iter().all(spared) {
-            return false;
-        }
-    }
+    let Some(haystack) = applicable(policy, sending) else { return false };
     let rule = json::text(policy, "value");
     match condition {
         "any" => true,
@@ -114,6 +98,46 @@ fn decide(policy: &Value, sending: &Sending) -> bool {
         "regex" => rules::expression_found(rule, &haystack, sending.content),
         _ => false,
     }
+}
+
+/// Whether a failed inspection prevents an in-scope protective rule from deciding on the file.
+pub(crate) fn needs_file_content(policy: &Value, sending: &Sending) -> bool {
+    !sending.letter && (blocks(policy) || holds(policy))
+        && matches!(json::text(policy, "condition"), "classifier" | "fingerprint" | "edm" | "keyword" | "regex")
+        && applicable(policy, sending).is_some()
+}
+
+/// The normalized name and site for a rule whose scope and exceptions let it apply.
+fn applicable(policy: &Value, sending: &Sending) -> Option<String> {
+    // WB-04: a rule limited to sites (domains, and the categories the server expanded into domains) concerns only
+    // those sites and their subdomains.
+    if !on_listed_site(policy, sending.site) {
+        return None;
+    }
+    let haystack = rules::lower(&format!("{} {}", sending.filename, sending.site));
+    let exceptions = rules::exceptions(policy);
+    // «@domain» names a domain of recipients or of sites, never a part of a name: a file called
+    // «счёт@kaztbu.edu.kz.pdf» is not sent to the university.
+    if exceptions.iter().any(|exception| !exception.starts_with('@') && haystack.contains(exception.as_str())) {
+        return None;
+    }
+    // A file sent to a site is spared by «@domain» when the site is that domain (the university portal, its web
+    // mail); a letter or a message only by its recipients.
+    if !sending.letter && on_domains(sending.site, &exceptions) {
+        return None;
+    }
+    // A recipient is spared only when an exception matches the end of the address (its domain): «@kaztbu.edu.kz»
+    // spares «dean@kaztbu.edu.kz», not a crafted «x@kaztbu.edu.kz.evil.com».
+    if let Some(recipients) = sending.recipients.filter(|recipients| !recipients.is_empty() && !exceptions.is_empty()) {
+        let spared = |recipient: &String| {
+            let address = rules::lower(recipient);
+            exceptions.iter().any(|exception| address.ends_with(exception.as_str()))
+        };
+        if recipients.iter().all(spared) {
+            return None;
+        }
+    }
+    Some(haystack)
 }
 
 /// Whether a site is one of the «@domain» exceptions or a subdomain of one: «@kaztbu.edu.kz» covers

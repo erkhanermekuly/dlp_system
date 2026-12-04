@@ -2,9 +2,6 @@
 // Russian text is the key of its Kazakh and English translations (locales/kk.json, locales/en.json, kept complete
 // by `node scripts/i18n.mjs check`). The language is chosen once per page load: changing it reloads the page, so
 // every label made when a module loads is in the chosen language too.
-import kk from '../locales/kk.json';
-import en from '../locales/en.json';
-
 export type Language = 'ru' | 'kk' | 'en';
 
 /** `short` is the language on a narrow switch: the three letters by which it is known in Kazakhstan. */
@@ -32,7 +29,13 @@ export const language: Language = chosen();
 /** The locale of dates and numbers of the language. */
 export const locale = language === 'kk' ? 'kk-KZ' : language === 'en' ? 'en-GB' : 'ru-RU';
 
-const table: Record<string, string> = language === 'kk' ? (kk as Record<string, string>) : language === 'en' ? (en as Record<string, string>) : {};
+let table: Record<string, string> = {};
+
+/** Load the selected dictionary before modules evaluate their translated labels. Russian uses the source text. */
+export async function loadTranslations(): Promise<void> {
+  if (language === 'kk') table = (await import('../locales/kk.json')).default;
+  if (language === 'en') table = (await import('../locales/en.json')).default;
+}
 
 /**
  * The text in the language of the console. Placeholders {0}, {1}… take the values given after the text. A text

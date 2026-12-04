@@ -122,6 +122,8 @@ func main() {
 		switch os.Args[1] {
 		case "keygen", "seal", "open":
 			os.Exit(sealCommand(os.Args[1], os.Args[2:]))
+		case "pack-recordings", "unpack-recordings":
+			os.Exit(recordingsCommand(os.Args[1], os.Args[2:]))
 		}
 	}
 	flags := flag.NewFlagSet("dlp-backup-report", flag.ExitOnError)

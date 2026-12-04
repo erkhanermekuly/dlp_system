@@ -74,6 +74,49 @@ func TestPasswordHash(t *testing.T) {
 	}
 }
 
+func TestSyncRBACPreservesLegacyAccountGrants(t *testing.T) {
+	db := scratchDB(t)
+	err := db.InTx(func(tx *Tx) error {
+		if err := SyncRBAC(tx); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO roles (id, name) VALUES ('auditor', 'Auditor'), ('manager', 'Manager')"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES ('auditor', 'audit'), ('manager', 'reports')"); err != nil {
+			return err
+		}
+		legacy := &User{ID: UID(), Username: "legacy-auditor", Name: "Legacy Auditor", Role: "auditor", Enabled: true, Source: "local"}
+		if err := Insert(tx, "users", legacy); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO user_roles (user_id, role_id) VALUES (?, 'manager')", legacy.ID); err != nil {
+			return err
+		}
+		if err := SyncRBAC(tx); err != nil {
+			return err
+		}
+		stored, err := Get[User](tx, "SELECT * FROM users WHERE id=?", legacy.ID)
+		if err != nil {
+			return err
+		}
+		if stored == nil || stored.Role != "auditor" || !stored.Enabled {
+			t.Fatalf("legacy account assignment changed: %+v", stored)
+		}
+		roles, permissions, err := Effective(tx, stored)
+		if err != nil {
+			return err
+		}
+		if strings.Join(Keys(roles), ",") != "auditor,manager" || strings.Join(Keys(permissions), ",") != "audit,reports" {
+			t.Fatalf("legacy account access changed: roles %v, permissions %v", roles, permissions)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCanonicalJSON(t *testing.T) {
 	got := string(Canonical(M{"b": 1, "a": "я \"x\"\n", "c": []any{true, nil, 1.5}, "d": M{"z": 0, "y": "</a>"}}))
 	want := `{"a":"я \"x\"\n","b":1,"c":[true,null,1.5],"d":{"y":"</a>","z":0}}`

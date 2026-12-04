@@ -2,7 +2,6 @@ package incidentdoc
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +15,7 @@ import (
 // what the records of the system said when it was written. The result of the review — the code of the form — is told
 // by people: «Л», a false positive, is read from the state of the incident; «Н» (the regulation was broken, nothing
 // went to third parties) and «И» (an incident: the information did go to third parties) are set in the card of the
-// incident, with the notification of the authorised body when personal data went out. The act about an incident
+// incident, with the notification of the authorised body when personal data security was breached. The act
 // names its line of the journal as its ground.
 
 // Entry is a line of the journal.
@@ -47,7 +46,6 @@ const (
 var (
 	codeOf   = map[string]string{"": "", "violation": codeViolation, "incident": codeIncident}
 	codeName = map[string]string{"": "", codeViolation: "violation", codeIncident: "incident"}
-	dayShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
 // codeLetter is the code of the form for an incident: «Л», «Н», «И», or nothing while the review has not said.
@@ -231,20 +229,9 @@ func entryJSON(entry *Entry, status string) core.M {
 		"letter": codeLetter(status, entry.Code), "notice_date": entry.NoticeDate, "notice_number": entry.NoticeNumber, "updated_at": entry.UpdatedAt, "updated_by": entry.UpdatedBy}
 }
 
-func incidentStatus(t *core.Tx, incidentID string) (string, error) {
-	incident, err := core.Get[core.Incident](t, "SELECT * FROM incidents WHERE id=?", incidentID)
-	if err != nil {
-		return "", err
-	}
-	if incident == nil {
-		return "", core.NotFound()
-	}
-	return incident.Status, nil
-}
-
 // journalEntry is the line of an incident, for its card.
 func journalEntry(c *core.Ctx) (any, error) {
-	status, err := incidentStatus(c.Tx, c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), false)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +243,7 @@ func journalEntry(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return entryJSON(entry, status), nil
+	return entryJSON(entry, incident.Status), nil
 }
 
 // review writes the result of the review of an incident into its line: the code people set and, for an incident, the
@@ -273,17 +260,19 @@ func review(c *core.Ctx) (any, error) {
 	body.NoticeDate, body.NoticeNumber = strings.TrimSpace(body.NoticeDate), strings.TrimSpace(body.NoticeNumber)
 	var v core.Check
 	v.OneOf("code", body.Code, "", "violation", "incident")
-	v.That(body.NoticeDate == "" || dayShape.MatchString(body.NoticeDate), "notice_date", "Дата уведомления: ГГГГ-ММ-ДД")
+	_, dateErr := time.Parse("2006-01-02", body.NoticeDate)
+	v.That(body.NoticeDate == "" || dateErr == nil, "notice_date", "Дата уведомления: ГГГГ-ММ-ДД")
 	v.Len("notice_number", body.NoticeNumber, 0, 100)
-	v.That(body.Code == "incident" || (body.NoticeDate == "" && body.NoticeNumber == ""), "notice_date",
-		"Уведомление уполномоченного органа указывается для инцидента (код «И»)")
+	v.That(body.Code != "" || (body.NoticeDate == "" && body.NoticeNumber == ""), "notice_date",
+		"Уведомление уполномоченного органа указывается для кода «Н» или «И»")
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	status, err := incidentStatus(c.Tx, c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true)
 	if err != nil {
 		return nil, err
 	}
+	status := incident.Status
 	if status == "false_positive" && body.Code != "" {
 		return nil, core.Invalid("code", "Инцидент отмечен как ложное срабатывание: его код — «Л». Чтобы поставить другой код, смените состояние инцидента")
 	}
@@ -310,8 +299,8 @@ func review(c *core.Ctx) (any, error) {
 // The codes of the form, as its last table explains them.
 var codeTable = [][]string{
 	{"Л", "Ложное срабатывание", "Не составляется", "Не направляется"},
-	{"Н", "Нарушение Положения без передачи информации третьим лицам", "Составляется", "Не направляется"},
-	{"И", "Инцидент: информация фактически передана третьим лицам", "Составляется", "Направляется, если переданы персональные данные"},
+	{"Н", "Нарушение Положения без передачи информации третьим лицам", "Составляется", "Направляется при нарушении безопасности персональных данных"},
+	{"И", "Инцидент: информация фактически передана третьим лицам", "Составляется", "Направляется при нарушении безопасности персональных данных"},
 }
 
 // dayText writes a day kept as «2026-11-27» the way documents do: «27.11.2026».
@@ -343,6 +332,10 @@ func journalOfEvents(c *core.Ctx) (any, error) {
 	if year < 2000 || year > now.Year() {
 		return nil, core.Invalid("year", "Год журнала: от 2000 до текущего")
 	}
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
 	if err := registerMissing(c.Tx, zone); err != nil {
 		return nil, err
 	}
@@ -352,12 +345,17 @@ func journalOfEvents(c *core.Ctx) (any, error) {
 	}
 	type line struct {
 		Entry
-		Number string `db:"number"`
-		Status string `db:"status"`
+		Number    string `db:"number"`
+		Status    string `db:"status"`
+		ActNumber string `db:"act_number"`
+		ActDate   string `db:"act_date"`
 	}
-	from := " FROM incident_journal j JOIN incidents i ON i.id = j.incident_id WHERE j.year=?" + restricted
-	args := append([]any{year}, restrictedArgs...)
-	lines, err := core.Select[line](c.Tx, "SELECT j.*, i.number AS number, i.status AS status"+from+" ORDER BY j.sequence LIMIT "+strconv.Itoa(journalRows), args...)
+	timeFilter, timeArgs := period.SQL("j.registered_at")
+	from := " FROM incident_journal j JOIN incidents i ON i.id = j.incident_id WHERE j.year=?" + restricted + timeFilter
+	args := append(append([]any{year}, restrictedArgs...), timeArgs...)
+	const latestAct = " FROM incident_documents d WHERE d.incident_id=j.incident_id ORDER BY d.created_at DESC, d.id DESC LIMIT 1"
+	lines, err := core.Select[line](c.Tx, "SELECT j.*, i.number AS number, i.status AS status, COALESCE((SELECT d.number"+latestAct+"),'') AS act_number, "+
+		"COALESCE((SELECT d.created_at"+latestAct+"),'') AS act_date"+from+" ORDER BY j.sequence LIMIT "+strconv.Itoa(journalRows), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -367,25 +365,18 @@ func journalOfEvents(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 	}
-	// The latest act of every incident of the year.
-	acts, err := core.Select[struct {
-		IncidentID string `db:"incident_id"`
-		Number     string `db:"number"`
-		CreatedAt  string `db:"created_at"`
-	}](c.Tx, `SELECT d.incident_id, d.number, d.created_at FROM incident_documents d JOIN incident_journal j ON j.incident_id = d.incident_id
-		WHERE j.year=? ORDER BY d.created_at`, year)
-	if err != nil {
-		return nil, err
-	}
-	actOf := map[string]string{}
-	for _, act := range acts {
-		actOf[act.IncidentID] = "№ " + act.Number + "\nот " + core.OfficialDay(act.CreatedAt, zone)
-	}
 	issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.events", Title: fmt.Sprintf("Журнал учёта событий и инцидентов DLP-системы за %d год", year),
 		File: "Журнал учёта событий и инцидентов", Action: "report.exported", Target: "incident-journal.pdf", Details: core.M{"year": year, "rows": len(lines), "total": total}}
 	return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
+		context := []string{p.Extract(), fmt.Sprintf("за %d год, %s", year, p.AsOf())}
+		if period.Since != "" {
+			context = append(context, "Регистрация с "+p.Moment(period.Since))
+		}
+		if period.Until != "" {
+			context = append(context, "Регистрация по "+p.Moment(period.Until))
+		}
 		doc := pdfdoc.NewOfficial(pdfdoc.Official{Organization: p.Organization, Title: "ЖУРНАЛ", Subject: "учёта событий и инцидентов DLP-системы",
-			Lines:  []string{p.Extract(), fmt.Sprintf("за %d год, %s", year, p.AsOf())},
+			Lines:  context,
 			Footer: "Журнал учёта событий и инцидентов DLP-системы № " + p.Number, Landscape: true, Size: 12, TableSize: 9})
 		// Begun with its first line; ended when its year is over.
 		begun, ended := blankDate, blankDate
@@ -412,15 +403,22 @@ func journalOfEvents(c *core.Ctx) (any, error) {
 		for i := range lines {
 			entry := &lines[i]
 			code := codeLetter(entry.Status, entry.Code)
-			act, notice := actOf[entry.IncidentID], ""
-			switch code {
-			case "Л":
-				act, notice = "не составляется", "не направляется"
-			case "Н":
-				notice = "не направляется"
-			case "И":
-				if entry.NoticeDate != "" || entry.NoticeNumber != "" {
-					notice = strings.TrimSpace(dayText(entry.NoticeDate) + "\nисх. № " + entry.NoticeNumber)
+			act, notice := "", ""
+			if entry.ActNumber != "" {
+				act = "№ " + entry.ActNumber + "\nот " + p.Day(entry.ActDate)
+			}
+			if entry.NoticeDate != "" {
+				notice = dayText(entry.NoticeDate)
+			}
+			if entry.NoticeNumber != "" {
+				notice = strings.TrimSpace(notice + "\nисх. № " + entry.NoticeNumber)
+			}
+			if code == "Л" {
+				if notice == "" {
+					notice = "не направляется"
+				}
+				if act == "" {
+					act = "не составляется"
 				}
 			}
 			rows = append(rows, []string{strconv.Itoa(entry.Sequence), p.Moment(entry.RegisteredAt), entry.Number, entry.Channel + "\n«" + entry.Policy + "»",
@@ -430,8 +428,8 @@ func journalOfEvents(c *core.Ctx) (any, error) {
 			"Действие системы", "Код итога (Л, Н, И)", "Акт: № и дата", "Уведомление уполномоченного органа: дата, исх. №", "Подпись ответственного"},
 			[]float64{9, 22.5, 26, 28, 25, 24, 28, 12, 30, 30, 28}, rows)
 		doc.Text(core.Counted(len(rows)), "L", false)
-		if note := core.ExportCut(len(rows), max(total, int64(len(rows)))); note != "" {
-			doc.Text(note, "L", false)
+		if int64(len(rows)) < total {
+			doc.Text(fmt.Sprintf("В выписку вошли первые %d строк журнала из %d подходящих. Чтобы получить остальные, уточните период регистрации.", len(rows), total), "L", false)
 		}
 		doc.Heading("Коды итога рассмотрения")
 		doc.Table([]string{"Код", "Значение", "Акт", "Уведомление уполномоченного органа"}, []float64{8, 46, 20, 36}, codeTable)

@@ -22,7 +22,7 @@ const MAXIMUM_ALLOWED: TOKEN_ACCESS_MASK = TOKEN_ACCESS_MASK(0x0200_0000);
 
 /// What the helper needs to run; nothing else of the environment of the agent (the enrolment token, for one)
 /// is handed to a process on the desktop of a person.
-const INHERITED: [&str; 9] = ["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATH", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMDATA", "DLP_WATCH_CPU_PERCENT"];
+const INHERITED: [&str; 10] = ["SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATH", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMDATA", "DLP_WATCH_CPU_PERCENT", "DLP_CLIPBOARD_HISTORY"];
 
 /// Another process, held by a handle: the handle keeps naming that process even after its number is used again.
 pub struct Process {

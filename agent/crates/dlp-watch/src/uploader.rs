@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use time::OffsetDateTime;
@@ -120,7 +120,7 @@ fn activity_body(unit: &RecordingRef, items: &[ActivityItem]) -> Value {
 }
 
 pub struct WatchUploader {
-    client: Arc<Client>,
+    client: Arc<OnceLock<Arc<Client>>>,
     spool: Arc<WatchSpool>,
     router: SpoolRouter,
     emit: Emit,
@@ -128,13 +128,15 @@ pub struct WatchUploader {
 
 impl WatchUploader {
     /// How many entries one pass sends before it lets the loop breathe.
-    const PASS_LIMIT: usize = 100;
+    const PASS_LIMIT: usize = 1_000;
+    const PASS_TIME: Duration = Duration::from_secs(15);
     const IDLE: Duration = Duration::from_millis(3000);
     const BUSY: Duration = Duration::from_millis(100);
+    const MAINTENANCE_MILLISECONDS: u64 = 30_000;
     /// The server hears of entries dropped unsent at most this often.
     const REPORT_MILLISECONDS: u64 = 600_000;
 
-    pub fn new(client: Arc<Client>, spool: Arc<WatchSpool>, router: SpoolRouter, emit: Emit) -> WatchUploader {
+    pub fn new(client: Arc<OnceLock<Arc<Client>>>, spool: Arc<WatchSpool>, router: SpoolRouter, emit: Emit) -> WatchUploader {
         WatchUploader { client, spool, router, emit }
     }
 
@@ -142,10 +144,10 @@ impl WatchUploader {
     pub fn run(&self, stop: &StopToken) {
         let mut backoff = 5u64;
         let mut dropped = 0usize;
-        let (mut retry_at, mut report_at) = (0u64, 0u64);
+        let (mut retry_at, mut report_at, mut maintain_at) = (0u64, 0u64, 0u64);
         while !stop.stopped() {
             let mut more = false;
-            match self.pass(&mut dropped, &mut report_at, retry_at, stop) {
+            match self.pass(&mut dropped, &mut report_at, &mut maintain_at, retry_at, stop) {
                 Ok(Some(waiting)) => {
                     more = waiting;
                     backoff = 5;
@@ -167,38 +169,42 @@ impl WatchUploader {
     }
 
     /// One look at the spool. `Ok(None)`: nothing was sent (a retry pause, no token yet).
-    fn pass(&self, dropped: &mut usize, report_at: &mut u64, retry_at: u64, stop: &StopToken) -> io::Result<Option<bool>> {
-        let now = clock::now();
+    fn pass(&self, dropped: &mut usize, report_at: &mut u64, maintain_at: &mut u64, retry_at: u64, stop: &StopToken) -> io::Result<Option<bool>> {
         // The limits hold whether or not the server can be reached.
-        *dropped += self.spool.enforce(now, WatchSpool::MAX_BYTES, WatchSpool::MAX_AGE)?;
-        self.spool.tidy(&self.router.folders_in_force(), now)?;
+        if clock::ticks() >= *maintain_at {
+            *maintain_at = clock::ticks() + Self::MAINTENANCE_MILLISECONDS;
+            let now = clock::now();
+            self.spool.prepare()?;
+            *dropped += self.spool.enforce(now, WatchSpool::MAX_BYTES, WatchSpool::MAX_AGE)?;
+            self.spool.tidy(&self.router.folders_in_force(), now)?;
+        }
         if *dropped > 0 && clock::ticks() >= *report_at {
             log::warn!("Recording spool limit: {dropped} unsent entries dropped");
             (self.emit)("agent.capability_error", json!({"channel": "watch", "reason": "spool_limit", "dropped": *dropped}), None);
             *dropped = 0;
             *report_at = clock::ticks() + Self::REPORT_MILLISECONDS;
         }
-        if clock::ticks() < retry_at || !self.client.has_token() {
+        if clock::ticks() < retry_at || !self.client.get().is_some_and(|client| client.has_token()) {
             return Ok(None);
         }
         self.send_pending(stop).map(Some)
     }
 
-    fn send(&self, entry: &Entry) -> io::Result<Reply> {
+    fn send(&self, client: &Client, entry: &Entry) -> io::Result<Reply> {
         let reply = match entry.kind {
             EntryKind::Shadow => {
                 let (info, content) = self.spool.read_shadow(&entry.path)?;
                 let (content_type, body) = shadow_form(&entry.unit, &info, &content);
-                self.client.post_bytes("api/v1/agents/shadow-copies", &content_type, &body, &[])
+                client.post_bytes("api/v1/agents/shadow-copies", &content_type, &body, &[])
             }
             EntryKind::Frame => {
                 let (info, jpeg) = self.spool.read_frame(&entry.path)?;
                 let (content_type, body) = frame_form(&entry.unit, &info, &jpeg);
-                self.client.post_bytes(SpoolRouter::frame_path(&entry.unit), &content_type, &body, &[])
+                client.post_bytes(SpoolRouter::frame_path(&entry.unit), &content_type, &body, &[])
             }
             EntryKind::Activity => {
                 let items = self.spool.read_activity(&entry.path)?;
-                self.client.post_json(SpoolRouter::activity_path(&entry.unit), &activity_body(&entry.unit, &items))
+                client.post_json(SpoolRouter::activity_path(&entry.unit), &activity_body(&entry.unit, &items))
             }
         };
         Ok(reply?)
@@ -208,7 +214,9 @@ impl WatchUploader {
     /// be reached or answers with an error that may pass; the entry then stays for the next attempt. A pass ends
     /// between two entries when the agent stops.
     pub fn send_pending(&self, stop: &StopToken) -> io::Result<bool> {
+        let Some(client) = self.client.get() else { return Ok(false) };
         let entries = self.spool.pending()?;
+        let started = Instant::now();
         let mut over: HashSet<String> = HashSet::new();
         let mut considered = 0;
         for entry in &entries {
@@ -222,11 +230,11 @@ impl WatchUploader {
             if !self.router.deliverable(&entry.unit) {
                 continue;
             }
-            if considered == Self::PASS_LIMIT {
+            if considered == Self::PASS_LIMIT || (considered > 0 && started.elapsed() >= Self::PASS_TIME) {
                 return Ok(true);
             }
             considered += 1;
-            let reply = match self.send(entry) {
+            let reply = match self.send(client, entry) {
                 Ok(reply) => reply,
                 Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                     // Damaged or written on another computer: it can never be sent.
@@ -378,7 +386,7 @@ mod tests {
         }
 
         fn uploader(&self, stub: &Stub, emit: Emit) -> WatchUploader {
-            WatchUploader::new(stub.client(), self.spool.clone(), SpoolRouter::new(self.orders.clone(), self.sessions.clone()), emit)
+            WatchUploader::new(Arc::new(OnceLock::from(stub.client())), self.spool.clone(), SpoolRouter::new(self.orders.clone(), self.sessions.clone()), emit)
         }
 
         fn session_id(&self, wts: u32, logon_ticks: i64, now: OffsetDateTime) -> String {
@@ -509,7 +517,7 @@ mod tests {
         let gone = Stub::new(|_| (200, String::new()));
         let client = gone.client();
         drop(gone);
-        let uploader = WatchUploader::new(client, bench.spool.clone(), SpoolRouter::new(bench.orders.clone(), bench.sessions.clone()), silent());
+        let uploader = WatchUploader::new(Arc::new(OnceLock::from(client)), bench.spool.clone(), SpoolRouter::new(bench.orders.clone(), bench.sessions.clone()), silent());
         assert!(uploader.send_pending(&StopToken::new()).is_err());
         assert_eq!(bench.spool.pending().unwrap().len(), 2);
         // An agent that is stopping sends nothing more and loses nothing.
@@ -594,16 +602,24 @@ mod tests {
         let seen = events.clone();
         let emit: Emit = Arc::new(move |event_type: &str, details: Value, _: Option<i32>| seen.lock().unwrap().push((event_type.to_string(), details)));
         let stub = Stub::new(|_| (200, "{\"stored\":true}".to_string()));
-        let uploader = bench.uploader(&stub, emit);
+        let connection = Arc::new(OnceLock::new());
+        let router = SpoolRouter::new(bench.orders.clone(), bench.sessions.clone());
+        let uploader = WatchUploader::new(connection.clone(), bench.spool.clone(), router, emit);
         let stop = StopToken::new();
         let signal = stop.clone();
         let running = std::thread::spawn(move || uploader.run(&signal));
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while events.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let maintained_offline = !events.lock().unwrap().is_empty();
+        assert!(connection.set(stub.client()).is_ok());
         while stub.received().is_empty() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
         stop.stop();
         running.join().unwrap();
+        assert!(maintained_offline, "the spool was checked before the server connection existed");
         assert_eq!(stub.received().len(), 1);
         drop(stub);
         assert!(bench.spool.pending().unwrap().is_empty());

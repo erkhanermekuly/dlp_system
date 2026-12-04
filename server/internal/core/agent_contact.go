@@ -1,0 +1,113 @@
+package core
+
+import "time"
+
+// RevokedAgentContactKey derives a reporting-only fingerprint from an agent token hash.
+func RevokedAgentContactKey(tokenHash string) string {
+	return Digest("revoked-agent-contact:" + tokenHash)
+}
+
+func agentContactRequest(path string) bool {
+	switch path {
+	case "/api/v1/agents/heartbeat", "/api/v1/agents/policy", "/api/v1/agents/events:batch":
+		return true
+	}
+	return false
+}
+
+func recordAgentContact(c *Ctx) error {
+	now := Now()
+	_, err := c.Tx.Exec("UPDATE endpoints SET last_agent_contact_at=? WHERE id=? AND registered=? AND enabled=? AND token_hash=? AND last_agent_contact_at<?",
+		now, c.Endpoint.ID, true, true, c.Endpoint.TokenHash, now)
+	return err
+}
+
+// revokedAgentContact identifies a revoked record for reporting. Only the normal token lookup authorizes agent requests.
+func revokedAgentContact(c *Ctx, tokenHash string) (*Endpoint, error) {
+	const revoked = "SELECT id, cert_sha256 FROM endpoints WHERE registered=? AND "
+	rows, err := Select[Endpoint](c.Tx, revoked+"revoked_agent_contact_key=? AND revoked_agent_contact_key<>'' LIMIT 2",
+		false, RevokedAgentContactKey(tokenHash))
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 1 {
+		if err := checkAgentCertificate(c, &rows[0]); err != nil {
+			return nil, err
+		}
+		return &rows[0], nil
+	}
+	mode, err := AgentMTLSMode(c.Tx)
+	if err != nil || mode == "off" {
+		return nil, err
+	}
+	fingerprint, presented, err := presentedCertificate(c)
+	if err != nil || !presented {
+		return nil, err
+	}
+	rows, err = Select[Endpoint](c.Tx, revoked+"cert_sha256=? LIMIT 2", false, fingerprint)
+	if err != nil || len(rows) != 1 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// Rejected contact is kept apart from accepted heartbeats, policy receipts and endpoint metadata.
+func rememberRejectedAgentContact(c *Ctx, endpoint *Endpoint) {
+	clock := time.Now()
+	stamp := Stamp(clock)
+	changed, err := c.Tx.Exec(`UPDATE endpoints SET last_agent_rejected_at=? WHERE id=? AND (registered=? OR enabled=?)
+		AND last_agent_rejected_at<? AND (last_agent_rejected_at<? OR last_agent_rejected_at<last_seen OR last_agent_rejected_at<last_agent_contact_at)`,
+		stamp, endpoint.ID, false, false, stamp, Stamp(clock.Add(-5*time.Second)))
+	if err == nil && changed > 0 {
+		err = c.FinishTransaction()
+	}
+	if err != nil {
+		c.App.Log.Warn("could not record rejected agent contact", "id", c.ID)
+	}
+}
+
+func agentContactState(endpoint *Endpoint, offlineSeconds int, clock time.Time) (string, *string) {
+	parse := func(value string) time.Time {
+		at, err := ParseTime(value)
+		if err != nil || at.After(clock) {
+			return time.Time{}
+		}
+		return at
+	}
+	heartbeat := parse(endpoint.LastSeen)
+	received := parse(endpoint.LastEventReceived)
+	accepted := heartbeat
+	if heartbeat.Equal(parse(endpoint.EnrolledAt)) {
+		// Enrollment sets a compatibility timestamp for the registry but the agent has not sent a heartbeat yet.
+		accepted = time.Time{}
+	}
+	for _, at := range []time.Time{parse(endpoint.LastAgentContactAt), received} {
+		if at.After(accepted) {
+			accepted = at
+		}
+	}
+	rejected := parse(endpoint.LastAgentRejectedAt)
+	freshness := time.Duration(offlineSeconds) * time.Second
+	if rejected.After(accepted) {
+		stamp := Stamp(rejected)
+		if clock.Sub(rejected) <= freshness {
+			return "rejected", &stamp
+		}
+		return "offline", &stamp
+	}
+	if accepted.IsZero() {
+		return "unknown", nil
+	}
+	stamp := Stamp(accepted)
+	switch endpoint.LastEventType {
+	case "agent.stop_authorized", "agent.tamper.stopped", "agent.tamper.killed":
+		stopped, err := ParseTime(endpoint.LastEventAt)
+		if err == nil && !received.IsZero() && !accepted.After(received) && !heartbeat.After(stopped) {
+			return "stopped", &stamp
+		}
+	}
+	if clock.Sub(accepted) > freshness {
+		return "offline", &stamp
+	}
+	return "online", &stamp
+}

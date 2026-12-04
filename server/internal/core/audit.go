@@ -143,3 +143,39 @@ func AuditHMAC(value any) (string, error) {
 	}
 	return HMACHex(key, Canonical(value)), nil
 }
+
+// SealedDocumentIssue finds and verifies the audit entry that registered the exact document bytes.
+// It verifies the entry's HMAC. Use AuditIntegrity to check the continuity of the full audit chain.
+func SealedDocumentIssue(t *Tx, action, number, checksum, actor, createdAt, target string) (*Audit, error) {
+	type entry struct {
+		Audit
+		Previous  string `db:"previous"`
+		Signature string `db:"signature"`
+	}
+	match := "json_extract(a.details, '$.number')=? AND json_extract(a.details, '$.sha256')=?"
+	if t.Postgres() {
+		match = "a.details->>'number'=? AND a.details->>'sha256'=?"
+	}
+	where := "a.action=? AND a.actor=? AND a.created_at>=? AND " + match
+	args := []any{action, actor, createdAt, number, checksum}
+	if target != "" {
+		where += " AND a.target=?"
+		args = append(args, target)
+	}
+	rows, err := Select[entry](t, "SELECT a.*, s.previous, s.signature FROM audit_log a JOIN audit_seals s ON s.audit_id=a.id WHERE "+where, args...)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	key, err := auditKey()
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		row := &rows[i]
+		expected := HMACHex(key, append([]byte(row.Previous), auditPayload(&row.Audit)...))
+		if SameText(expected, row.Signature) {
+			return &row.Audit, nil
+		}
+	}
+	return nil, nil
+}

@@ -110,6 +110,10 @@ fn hosted(name: &'static str, journal: &str, kind: &'static str, body: service::
 /// update on probation — when the new version never confirms itself and the script that installed it is gone
 /// (the computer was restarted meanwhile), the watchdog starts the way back to the previous version (AG-07).
 fn watchdog(stop: dlp_core::stop::StopToken) -> u32 {
+    if !dlp_core::session::is_system() {
+        log::warn!("The watchdog requires the LocalSystem service account");
+        return 1;
+    }
     let root = fsx::data_root();
     let probation = {
         let (root, stop) = (root.clone(), stop.clone());
@@ -220,7 +224,7 @@ fn main() {
             None => 2,
         },
         Some(dlp_clip::HELPER_ARGUMENT) => match second.and_then(|process| process.parse::<u32>().ok()) {
-            Some(agent) => clipboard::helper(agent),
+            Some(agent) => clipboard::helper(agent, arguments.get(2).map(String::as_str)),
             None => 2,
         },
         #[cfg(windows)]

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +27,7 @@ import (
 //	off        certificates are not looked at
 //	optional   a certificate presented must be the one of this agent; an agent without one is still served
 //	required   every agent request carries the certificate of its agent; only the first issue of a certificate
-//	           (with the token of the agent) and the plain loopback address of the server itself are exempt
+//	           (with the token of the agent) and plain loopback in the local profile are exempt
 //
 // The key of the authority is kept in the settings sealed with the key of the evidence, never in clear.
 
@@ -169,7 +170,23 @@ func IssueAgentCertificate(t *Tx, endpoint *Endpoint, requestDER []byte) (string
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), hex.EncodeToString(sum[:]), Stamp(template.NotAfter), nil
 }
 
-// AgentMTLSMode is «off», «optional» (the default) or «required».
+// initializeAgentMTLS sets the default for a newly bootstrapped database. An explicit stored choice takes precedence.
+func initializeAgentMTLS(t *Tx) error {
+	switch os.Getenv("DLP_AGENT_MTLS_DEFAULT") {
+	case "", "optional":
+		return nil
+	case "required":
+		_, found, err := GetSetting(t, "agent_mtls")
+		if err != nil || found {
+			return err
+		}
+		return PutSetting(t, "agent_mtls", "required")
+	default:
+		return errors.New("DLP_AGENT_MTLS_DEFAULT must be required or optional")
+	}
+}
+
+// AgentMTLSMode is «off», «optional» or «required». An unset value is optional for existing and local installations.
 func AgentMTLSMode(t *Tx) (string, error) {
 	raw, found, err := GetSetting(t, "agent_mtls")
 	if err != nil || !found {
@@ -216,10 +233,9 @@ func presentedCertificate(c *Ctx) (fingerprint string, presented bool, err error
 	return hex.EncodeToString(cryptomod.Sum(der)), true, nil
 }
 
-// plainLoopback: a request to the plain address of the server from this very computer (the agent of the server
-// host, start.ps1 without TLS); it never passed a gateway.
+// plainLoopback applies only to installations that do not use the trusted gateway, such as start.ps1 without TLS.
 func plainLoopback(c *Ctx) bool {
-	if c.R.TLS != nil || c.R.Header.Get("X-Forwarded-For") != "" || c.R.Header.Get("X-SSL-Client-Verify") != "" {
+	if c.App.Cfg.TrustProxy || c.R.TLS != nil || c.R.Header.Get("X-Forwarded-For") != "" || c.R.Header.Get("X-SSL-Client-Verify") != "" {
 		return false
 	}
 	host, _, err := net.SplitHostPort(c.R.RemoteAddr)

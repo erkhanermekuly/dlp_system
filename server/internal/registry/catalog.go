@@ -85,11 +85,8 @@ func setTargetVersion(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	before, err := core.TargetVersion(c.Tx)
+	before, err := core.SetTargetVersion(c.Tx, body.Version)
 	if err != nil {
-		return nil, err
-	}
-	if err := core.SetTargetVersion(c.Tx, body.Version); err != nil {
 		return nil, err
 	}
 	if err := c.Audit(c.User.Username, "agent.target_version_changed", body.Version, core.M{"before": before}); err != nil {

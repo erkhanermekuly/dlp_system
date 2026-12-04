@@ -225,11 +225,22 @@ mod tests {
         let storage = StandardStorage::new();
         let deny = [json!({"channel": "usb", "mode": "block", "usb_action": "deny_all"})];
         assert_eq!(storage.apply(&deny, &folder), "unsupported");
-        // Values an earlier run wrote are still in force: the receipt must not hide that they need restoring.
+        assert_eq!(install_policy::apply(&install_policy::Plan { deny: true, allow: Vec::new() }, &folder).unwrap(), "unsupported");
+        // Invalid settings leave backups pending and do not authorize registry writes.
+        std::env::set_var(storage_policy::ENFORCEMENT_SWITCH, "unknown");
         fs::write(folder.join(storage_policy::BACKUP_NAME), "synthetic pending restore marker").unwrap();
+        fs::write(folder.join(install_policy::BACKUP_NAME), "synthetic pending restore marker").unwrap();
         assert_eq!(storage.apply(&[], &folder), "restore_required");
+        assert_eq!(install_policy::apply(&install_policy::Plan::default(), &folder).unwrap(), "restore_required");
         assert_eq!(storage.last_failure(), None);
         assert_eq!(feedback::status(&json!({"channel": "usb", "mode": "audit"}), &storage.apply(&[], &folder), false), "failed");
+        #[cfg(windows)]
+        {
+            std::env::set_var(storage_policy::ENFORCEMENT_SWITCH, "false");
+            assert_eq!(storage.apply(&deny, &folder), "failed");
+            assert_eq!(storage.last_failure(), Some("CryptographicException"));
+            assert_eq!(install_policy::apply(&install_policy::Plan::default(), &folder).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        }
 
         for (days, kept) in [("7", 7), ("0", 1), ("9000", 365), ("soon", 30), ("", 30)] {
             std::env::set_var(quarantine::KEEP_DAYS_SWITCH, days);

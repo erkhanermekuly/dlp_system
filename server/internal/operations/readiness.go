@@ -60,6 +60,25 @@ type findingSummary struct {
 
 var findingOrder = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
 
+// clipboardObserver counts an online agent only after the clipboard helper acknowledges an assigned current policy.
+func clipboardObserver(endpoint *core.Endpoint, publications []core.ActivePolicy) bool {
+	if !core.SupportsClipboard(endpoint) {
+		return false
+	}
+	state := endpoint.PolicyState.Map()
+	for i := range publications {
+		policy := &publications[i]
+		if policy.Config.Channel != "clipboard" || !core.Assigned(&policy.Config, endpoint) {
+			continue
+		}
+		receipt, _ := state[policy.ID].(core.M)
+		if core.PolicyDeliveryState(policy, receipt, endpoint, true) == core.ExpectedPolicyReceipt(&policy.Config) {
+			return true
+		}
+	}
+	return false
+}
+
 func readiness(c *core.Ctx) (*report, error) {
 	t := c.Tx
 	config, err := core.MonitorConfiguration(t)
@@ -82,11 +101,7 @@ func readiness(c *core.Ctx) (*report, error) {
 			continue
 		}
 		enabled = append(enabled, e)
-		lastSeen, err := timestamp("last contact", e.LastSeen)
-		if err != nil {
-			return nil, err
-		}
-		if clock.Sub(lastSeen).Seconds() <= float64(config["offline_seconds"]) {
+		if core.EndpointReachable(e, config["offline_seconds"], clock) {
 			online = append(online, e)
 		}
 	}
@@ -128,7 +143,7 @@ func readiness(c *core.Ctx) (*report, error) {
 	for range gateways {
 		sources = append(sources, "email")
 	}
-	for _, channel := range []string{"usb", "file", "email", "web", "print", "app"} {
+	for _, channel := range core.PolicyChannels() {
 		row := channelCoverage{Channel: channel, TargetedEndpoints: targeted(channel),
 			Enforcement: "Требует отдельного подтверждения; показатели назначения/наблюдения не доказывают предотвращение"}
 		for i := range publications {
@@ -137,12 +152,19 @@ func readiness(c *core.Ctx) (*report, error) {
 			}
 		}
 		watcher := observer(channel)
+		if channel == "web" {
+			// Browser extensions provide agent observations for web traffic. Sites can also use a log collector.
+			watcher = "web.upload"
+		}
 		for _, e := range online {
-			for _, capability := range e.Capabilities.Strings() {
-				if capability == watcher {
+			if channel == "clipboard" {
+				if clipboardObserver(e, publications) {
 					row.OnlineObservers++
-					break
 				}
+				continue
+			}
+			if watcher != "" && e.HasCapability(watcher) {
+				row.OnlineObservers++
 			}
 		}
 		for _, source := range sources {

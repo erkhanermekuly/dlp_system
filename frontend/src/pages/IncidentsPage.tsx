@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, ensureConfirmed, fileUrl, formValues, query, type Row } from '../services/api';
-import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
+import { useReportPeriod } from '../services/report-period';
 import {
   eventFacts,
   eventSubject,
@@ -303,6 +304,11 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               <StatusBadge value={data.status} labels={incidentStatusLabel} tones={incidentStatusTone} />
             </Actions>
             <Actions>
+              {can('read') && (
+                <Button icon={<Icon name="find_in_page" />} onClick={() => navigate('assistant' + query({ incident: incidentId, number: data.number }))}>
+                  {tr("Разобрать с ассистентом")}
+                </Button>
+              )}
               <Button onClick={() => setActs(true)}>{tr("Акт об инциденте…")}</Button>
               {can('investigate') && <Button onClick={() => setBreach(true)}>{tr("Сведения для уполномоченного органа…")}</Button>}
               {can('watch') && isActive(data) && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
@@ -350,7 +356,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                     body: (
                       <>
                         <Actions>
-                          <Caption1>{eventSubject(event.details)}</Caption1>
+                          <Caption1>{eventSubject(event.details, event.event_type)}</Caption1>
                           <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
                         </Actions>
                         {facts.length > 0 && <Muted>{facts.map(([label, value]) => `${label}: ${value}`).join(' · ')}</Muted>}
@@ -489,13 +495,14 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
 }
 
 export function IncidentsPage() {
-  const { can, me, notify, refreshCounters } = useApp();
+  const { can, me, navigate, notify, refreshCounters } = useApp();
   // A link from the overview, the search or a notification may say what to show first.
   const [params] = useState(routeParams);
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState(params.get('severity') ?? '');
   const [status, setStatus] = useState(params.get('status') ?? '');
   const [device, setDevice] = useState(params.get('endpoint_id') ?? '');
+  const period = useReportPeriod(params);
   const [view, setView] = useState(params.get('view') ?? (params.get('open') ? 'all' : 'open'));
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [offset, setOffset] = useState(0);
@@ -503,14 +510,15 @@ export function IncidentsPage() {
   const [taking, setTaking] = useState(false);
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
-  useEffect(() => setOffset(0), [q, severity, status, device, view]);
+  const filter = { severity, status, endpoint_id: device, view, since: period.since, until: period.until };
+  useEffect(() => setOffset(0), [q, severity, status, device, view, period.since, period.until]);
   // The boxes belong to the rows on screen: another page, view or filter starts with none picked.
-  useEffect(() => setPicked([]), [q, severity, status, device, view, offset]);
+  useEffect(() => setPicked([]), [q, severity, status, device, view, period.since, period.until, offset]);
   // The server pages the list and counts every view itself: an open incident older than any page is still counted
   // and found, however many incidents there are.
   const list = useLoader<Row>(
-    () => api('/incidents' + query({ q, severity, status, endpoint_id: device, view, offset, limit: PAGE })),
-    [q, severity, status, device, view, offset],
+    (signal) => period.invalid ? Promise.resolve({ items: [], total: 0 }) : api('/incidents' + query({ q, ...filter, offset, limit: PAGE }), 'GET', undefined, { signal }),
+    [q, severity, status, device, view, period.since, period.until, offset],
     60,
   );
   const devices = useLoader<Row[]>(() => api('/endpoints'), []);
@@ -519,7 +527,8 @@ export function IncidentsPage() {
   // Only an open incident nobody has taken can be taken; the box of any other row is left out.
   const takeable = (incident: Row) => can('investigate') && isActive(incident) && !incident.assignee;
   const columns = incidentColumns(list.reload);
-  const filters = { severity, status, endpoint_id: device };
+  const files = useReportDownload();
+  const exportQuery = query({ q: search.trim(), ...filter });
   return (
     <Page
       title={tr("Инциденты")}
@@ -527,13 +536,18 @@ export function IncidentsPage() {
       actions={
         <>
           <RefreshButton onClick={list.reload} />
+          <Button icon={<Icon name="find_in_page" />} onClick={() => navigate('assistant')}>
+            {tr("ИИ-ассистент")}
+          </Button>
           {can('export') && (
             <MenuButton
               label={tr("Экспорт")}
               icon={<Icon name="download" />}
+              disabled={period.invalid}
+              loading={files.pending}
               items={[
-                { key: 'csv', label: tr("Таблица CSV"), href: fileUrl('/reports/incidents.csv' + query(filters)) },
-                { key: 'pdf', label: tr("Документ PDF"), href: fileUrl('/reports/incidents.pdf' + query(filters)) },
+                { key: 'csv', label: tr("Таблица CSV"), onClick: () => files.download('/reports/incidents.csv' + exportQuery) },
+                { key: 'pdf', label: tr("Документ PDF"), onClick: () => files.download('/reports/incidents.pdf' + exportQuery) },
               ]}
             />
           )}
@@ -541,6 +555,8 @@ export function IncidentsPage() {
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <ErrorBar message={period.invalid ? tr("Дата окончания периода не может быть раньше даты начала") : ''} />
+      <ErrorBar message={files.error} />
       <ViewCards
         label={tr("Вид списка")}
         value={view}
@@ -592,6 +608,8 @@ export function IncidentsPage() {
           ) : (
             <Filters>
               <Search placeholder={tr("Номер или название")} value={search} onChange={setSearch} />
+              <Input type="date" aria-label={tr("Период с")} title={period.from.exact ? formatDateTime(period.since) : undefined} value={period.from.date} onChange={(_, data) => period.changeFrom(data.value)} />
+              <Input type="date" aria-label={tr("Период по")} title={period.to.exact ? formatDateTime(period.until) : undefined} value={period.to.date} onChange={(_, data) => period.changeTo(data.value)} />
               <FilterSelect aria-label={tr("Критичность")} prefix={tr("Критичность")} idle={tr("Критичность: любая")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
                 <option value="">{tr("Любая критичность")}</option>
                 {Object.entries(severityLabel).map(([value, label]) => (

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, fileUrl, query, type Row } from '../services/api';
-import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { api, query, type Row } from '../services/api';
+import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
+import { useReportPeriod } from '../services/report-period';
 import { eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
@@ -42,11 +43,12 @@ const channelFilters = [
   { value: 'print', label: tr("Печать") },
   { value: 'app', label: tr("Программы") },
   { value: 'screen', label: tr("Снимки экрана") },
+  { value: 'clipboard', label: tr("Буфер обмена") },
 ];
 
 const columns: Column<Row>[] = [
   { key: 'time', title: tr("Время"), render: (e) => formatDateTime(e.occurred_at, true), width: '130px' },
-  { key: 'event', title: tr("Событие"), render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details)} /> },
+  { key: 'event', title: tr("Событие"), render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details, e.event_type)} /> },
   { key: 'device', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} />, width: '190px' },
   { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '168px' },
   { key: 'outcome', title: tr("Результат"), render: (e) => <StatusBadge value={e.outcome} labels={outcomeLabel} tones={outcomeTone} />, width: '230px' },
@@ -54,6 +56,7 @@ const columns: Column<Row>[] = [
 
 function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
   const facts = eventFacts(event.event_type, event.details);
+  const clipboard = event.event_type === 'clipboard.copy';
   return (
     <SideSheet title={eventTypeName(event.event_type)} onClose={onClose} step={step}>
       <Stack>
@@ -79,7 +82,7 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
         )}
         {facts.length > 0 && (
           <>
-            <SectionTitle>{event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента")}</SectionTitle>
+            <SectionTitle>{clipboard ? tr("Буфер обмена") : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента")}</SectionTitle>
             <KeyValues items={facts} />
           </>
         )}
@@ -90,24 +93,13 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
           </>
         )}
         <SectionTitle>{tr("Метаданные")}</SectionTitle>
-        <Muted>{tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>
+        <Muted>{clipboard ? tr("На сервер передаются типы обнаруженных данных и число совпадений.") : tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>
         <Json value={event.details} />
       </Stack>
     </SideSheet>
   );
 }
 
-/** A moment in the form the server stores it (UTC, microseconds): the bounds are compared with stored moments as text. */
-const stamp = (moment: Date) => moment.toISOString().replace('Z', '000+00:00');
-/** Midnight at the start of a day of a date field, in the time zone of the browser — the one the list shows times in. */
-const midnight = (day: string, after = 0) => {
-  const moment = new Date(day + 'T00:00:00');
-  moment.setDate(moment.getDate() + after);
-  return moment;
-};
-/** A day of a date field as the bounds of the stored moments: from its first to its last microsecond, local time. */
-const dayStart = (day: string) => (day ? stamp(midnight(day)) : '');
-const dayEnd = (day: string) => (day ? stamp(new Date(midnight(day, 1).getTime() - 1)).replace(/\.\d{6}\+/, '.999999+') : '');
 const hashShape = /^[0-9a-fA-F]{8,64}$/;
 
 export function EventsPage() {
@@ -119,8 +111,7 @@ export function EventsPage() {
   const [person, setPerson] = useState(params.get('username') ?? '');
   const [hashText, setHashText] = useState(params.get('hash') ?? '');
   const [policy, setPolicy] = useState(params.get('policy_id') ?? '');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const period = useReportPeriod(params);
   const [offset, setOffset] = useState(0);
   const [open, setOpen] = useState<Row | null>(null);
   const order = useRef<Row[]>([]);
@@ -130,9 +121,16 @@ export function EventsPage() {
   // A hash is sent once it has the shape the server accepts; a shorter one waits for more characters.
   const hash = hashShape.test(typedHash) ? typedHash : '';
   const policies = useLoader<Row[]>(() => api('/policies'), [], 0);
-  const filter = { q, severity, channel, username, hash, policy_id: policy, since: dayStart(from), until: dayEnd(to) };
-  useEffect(() => setOffset(0), [q, severity, channel, username, hash, policy, from, to]);
-  const list = useLoader<Row>(() => api('/events' + query({ ...filter, offset, limit: PAGE })), [q, severity, channel, username, hash, policy, from, to, offset], 60);
+  const filter = { q, severity, channel, username, hash, policy_id: policy, since: period.since, until: period.until };
+  const files = useReportDownload();
+  const fileHash = hashText.trim();
+  const exportQuery = query({ ...filter, q: search.trim(), username: person.trim(), hash: fileHash });
+  useEffect(() => setOffset(0), [q, severity, channel, username, hash, policy, period.since, period.until]);
+  const list = useLoader<Row>(
+    (signal) => period.invalid ? Promise.resolve({ items: [], total: 0 }) : api('/events' + query({ ...filter, offset, limit: PAGE }), 'GET', undefined, { signal }),
+    [q, severity, channel, username, hash, policy, period.since, period.until, offset],
+    60,
+  );
   return (
     <Page
       title={tr("События")}
@@ -144,9 +142,11 @@ export function EventsPage() {
             <MenuButton
               label={tr("Экспорт")}
               icon={<Icon name="download" />}
+              disabled={period.invalid || Boolean(fileHash && !hashShape.test(fileHash))}
+              loading={files.pending}
               items={[
-                { key: 'csv', label: tr("Таблица CSV"), href: fileUrl('/reports/events.csv' + query(filter)) },
-                { key: 'pdf', label: tr("Документ PDF"), href: fileUrl('/reports/events.pdf' + query(filter)) },
+                { key: 'csv', label: tr("Таблица CSV"), onClick: () => files.download('/reports/events.csv' + exportQuery) },
+                { key: 'pdf', label: tr("Документ PDF"), onClick: () => files.download('/reports/events.pdf' + exportQuery) },
               ]}
             />
           )}
@@ -154,6 +154,8 @@ export function EventsPage() {
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <ErrorBar message={period.invalid ? tr("Дата окончания периода не может быть раньше даты начала") : ''} />
+      <ErrorBar message={files.error} />
       <Panel
         flush
         lead={<QuickFilters label={tr("Канал")} value={channel} onChange={setChannel} options={[{ value: '', label: tr("Все"), count: channel ? undefined : list.data?.total }, ...channelFilters]} />}
@@ -170,8 +172,8 @@ export function EventsPage() {
                 </option>
               ))}
             </FilterSelect>
-            <Input type="date" aria-label={tr("Период с")} value={from} onChange={(_, data) => setFrom(data.value)} />
-            <Input type="date" aria-label={tr("Период по")} value={to} onChange={(_, data) => setTo(data.value)} />
+            <Input type="date" aria-label={tr("Период с")} title={period.from.exact ? formatDateTime(period.since) : undefined} value={period.from.date} onChange={(_, data) => period.changeFrom(data.value)} />
+            <Input type="date" aria-label={tr("Период по")} title={period.to.exact ? formatDateTime(period.until) : undefined} value={period.to.date} onChange={(_, data) => period.changeTo(data.value)} />
             <FilterSelect aria-label={tr("Критичность")} value={severity} onChange={(_, data) => setSeverity(data.value)}>
               <option value="">{tr("Любая критичность")}</option>
               {Object.entries(severityLabel).map(([value, label]) => (

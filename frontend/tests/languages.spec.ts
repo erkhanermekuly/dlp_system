@@ -11,25 +11,38 @@ const en = JSON.parse(readFileSync(new URL('../src/locales/en.json', import.meta
  */
 test('three languages: the choice is remembered and the console speaks it, messages of the server too', async ({ page }) => {
   const errors = watchErrors(page);
+  const dictionaries = new Set<string>();
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    const bundled = /^\/assets\/(kk|en|locales)-[^/]+\.js$/.exec(path);
+    const source = /^\/src\/locales\/(kk|en)\.json$/.exec(path);
+    const dictionary = bundled?.[1] ?? source?.[1];
+    if (dictionary) dictionaries.add(dictionary);
+  });
   await signIn(page);
+  expect([...dictionaries]).toEqual([]);
   for (const [code, table, label] of [
     ['kk', kk as Record<string, string>, 'Қазақша'],
     ['en', en as Record<string, string>, 'English'],
   ] as const) {
+    dictionaries.clear();
     await page.getByRole('button', { name: /^(Язык|Тіл|Language)/ }).click();
     await page.getByRole('menuitem', { name: label }).click();
     await page.waitForLoadState('load');
     await expect(page.getByRole('navigation', { name: table['Группы разделов'] })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', code);
+    expect([...dictionaries]).toEqual([code]);
     await showSection(page, table['Политики'], { rail: table['Группы разделов'], pane: table['Разделы консоли'] });
     await page.getByRole('navigation', { name: table['Разделы консоли'] }).getByRole('button', { name: table['Политики'], exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: table['Политики'], exact: true })).toBeVisible();
     await capture(page, 'language-' + code);
   }
   // Back to Russian for the scenarios that follow.
+  dictionaries.clear();
   await page.getByRole('button', { name: /^(Язык|Тіл|Language)/ }).click();
   await page.getByRole('menuitem', { name: 'Русский' }).click();
   await expect(page.getByRole('navigation', { name: 'Группы разделов' })).toBeVisible();
+  expect([...dictionaries]).toEqual([]);
   expect(errors).toEqual([]);
 });
 

@@ -17,7 +17,7 @@ use serde_json::Value;
 pub const KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}";
 /// The file that remembers what was in the registry before the agent wrote there.
 pub const BACKUP_NAME: &str = "usb-policy-original.bin";
-/// The switch chosen at installation: without it the agent never touches the policy of the system.
+/// The local switch grants enforcement when true and authorizes restoration of saved values when false.
 pub const ENFORCEMENT_SWITCH: &str = "DLP_USB_ENFORCEMENT_ENABLED";
 
 #[cfg(any(windows, test))]
@@ -44,20 +44,30 @@ fn desired(policies: &[Value]) -> Vec<&'static str> {
     names
 }
 
-/// Whether the agent was allowed at installation to write the removable-storage policy of this computer.
-pub fn enforcement_enabled() -> bool {
-    std::env::var(ENFORCEMENT_SWITCH).is_ok_and(|value| value == "true")
+/// Unspecified settings do not authorize changing the system policy.
+pub(crate) fn enforcement_setting() -> Option<bool> {
+    parse_setting(std::env::var(ENFORCEMENT_SWITCH).ok().as_deref())
 }
 
-/// Brings the policy of this computer in line with the rules and tells the state: «unsupported» (the agent may
-/// not write the policy), «restore_required» (it may not, yet values it wrote earlier are still in force),
+fn parse_setting(value: Option<&str>) -> Option<bool> {
+    value.and_then(|value| value.parse().ok())
+}
+
+/// Whether the agent is authorized to enforce the removable-storage policy of this computer.
+pub fn enforcement_enabled() -> bool {
+    enforcement_setting() == Some(true)
+}
+
+/// Brings the policy of this computer in line with the rules and tells the state: «unsupported» (enforcement
+/// is disabled), «restore_required» (the setting is unknown and a backup still needs attention),
 /// «audit» (nothing is restricted), «configured_pending_test», «conflict», «failed». An error means the registry
 /// or the record of the former values could not be read or written.
 pub fn apply(policies: &[Value], data_root: &Path) -> io::Result<&'static str> {
-    if !enforcement_enabled() {
-        return Ok(if data_root.join(BACKUP_NAME).exists() { "restore_required" } else { "unsupported" });
+    match enforcement_setting() {
+        Some(true) => imp::apply_to_system(policies, data_root),
+        Some(false) => imp::restore_to_system(data_root),
+        None => Ok(if data_root.join(BACKUP_NAME).try_exists()? { "restore_required" } else { "unsupported" }),
     }
-    imp::apply_to_system(policies, data_root)
 }
 
 #[cfg(windows)]
@@ -138,6 +148,57 @@ mod imp {
         let _ = unsafe { RegFlushKey(HKEY(key.raw_handle() as _)) };
     }
 
+    /// Restore each value we still own. Recognize values already restored before an interruption.
+    pub(super) fn restore_when_disabled(hive: &RegKey, path: &str, data_root: &Path) -> io::Result<&'static str> {
+        let backup = data_root.join(BACKUP_NAME);
+        let Some(mut state) = read(&backup)? else { return Ok("unsupported") };
+        let mut originals = Vec::new();
+        for name in &state.applied {
+            let before = match state.original.get(name) {
+                Some(Value::Null) => None,
+                Some(value) if matches!(value.as_i64(), Some(0 | 1)) => value.as_i64().map(|value| value as i32),
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid original removable-storage value")),
+            };
+            if !NAMES.contains(&name.as_str()) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown removable-storage value"));
+            }
+            originals.push((name, before));
+        }
+        let key = match hive.open_subkey_with_flags(path, KEY_READ | KEY_WRITE) {
+            Ok(key) => Some(key),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let mut remaining = Vec::new();
+        for (name, before) in originals {
+            let current = match &key {
+                Some(key) => number(key, name)?,
+                None => Ok(None),
+            };
+            if current == Ok(before) {
+                continue;
+            }
+            if current == Ok(Some(1)) {
+                if let Some(key) = &key {
+                    restore(key, name, state.original.get(name))?;
+                }
+            } else {
+                remaining.push(name.clone());
+            }
+        }
+        if let Some(key) = &key {
+            flush(key);
+        }
+        if !remaining.is_empty() {
+            state.applied = remaining;
+            write(&backup, &state)?;
+            return Ok("conflict");
+        }
+        fsx::remove(&backup)?;
+        log::info!("Restored the saved removable-storage values after disabling USB registry enforcement");
+        Ok("unsupported")
+    }
+
     /// The same logic against an explicit place in the registry; the tests run it in a sandbox key of the user.
     pub fn apply_to(hive: &RegKey, path: &str, policies: &[Value], data_root: &Path) -> io::Result<&'static str> {
         let desired = desired(policies);
@@ -202,6 +263,10 @@ mod imp {
     pub fn apply_to_system(policies: &[Value], data_root: &Path) -> io::Result<&'static str> {
         apply_to(&RegKey::predef(HKEY_LOCAL_MACHINE), KEY, policies, data_root)
     }
+
+    pub fn restore_to_system(data_root: &Path) -> io::Result<&'static str> {
+        restore_when_disabled(&RegKey::predef(HKEY_LOCAL_MACHINE), KEY, data_root)
+    }
 }
 
 #[cfg(not(windows))]
@@ -215,12 +280,25 @@ mod imp {
     pub fn apply_to_system(_policies: &[Value], _data_root: &Path) -> io::Result<&'static str> {
         Ok("unsupported")
     }
+
+    pub fn restore_to_system(_data_root: &Path) -> io::Result<&'static str> {
+        Ok("unsupported")
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_explicit_false_authorizes_rollback() {
+        assert_eq!(parse_setting(Some("true")), Some(true));
+        assert_eq!(parse_setting(Some("false")), Some(false));
+        for unknown in [None, Some(""), Some("off"), Some("invalid")] {
+            assert_eq!(parse_setting(unknown), None);
+        }
+    }
 
     #[test]
     fn the_rules_ask_for_each_value_once() {
@@ -269,6 +347,10 @@ mod system_tests {
 
         fn set(&self, name: &str, value: u32) {
             Self::hive().create_subkey(&self.key).unwrap().0.set_value(name, &value).unwrap();
+        }
+
+        fn disable(&self) -> &'static str {
+            imp::restore_when_disabled(&Self::hive(), &self.key, &self.folder).unwrap()
         }
 
         fn backup(&self) -> std::path::PathBuf {
@@ -325,6 +407,34 @@ mod system_tests {
         sandbox.set("Deny_Write", 7);
         assert_eq!(sandbox.apply("block", "deny_write"), "conflict");
         assert_eq!(sandbox.value("Deny_Write"), Some(7));
+    }
+
+    #[test]
+    fn disabling_restores_owned_values_and_preserves_an_administrators_change() {
+        let sandbox = Sandbox::new();
+        assert_eq!(sandbox.disable(), "unsupported");
+        assert!(Sandbox::hive().open_subkey(&sandbox.key).is_err());
+        sandbox.set(DENY_WRITE, 0);
+        assert_eq!(sandbox.apply("block", "deny_all"), "configured_pending_test");
+        sandbox.set(DENY_READ, 7);
+        assert_eq!(sandbox.disable(), "conflict");
+        assert_eq!((sandbox.value(DENY_WRITE), sandbox.value(DENY_READ)), (Some(0), Some(7)));
+        assert!(sandbox.backup().exists());
+
+        // The operator removes the foreign value. A retry recognizes both values as restored.
+        Sandbox::hive().open_subkey_with_flags(&sandbox.key, winreg::enums::KEY_WRITE).unwrap().delete_value(DENY_READ).unwrap();
+        assert_eq!(sandbox.disable(), "unsupported");
+        assert!(!sandbox.backup().exists());
+    }
+
+    #[test]
+    fn disabling_restores_the_legacy_backup() {
+        let sandbox = Sandbox::new();
+        sandbox.set(DENY_WRITE, 1);
+        fsx::write_protected(&sandbox.backup(), br#"{"existed":true,"value":0}"#).unwrap();
+        assert_eq!(sandbox.disable(), "unsupported");
+        assert_eq!(sandbox.value(DENY_WRITE), Some(0));
+        assert!(!sandbox.backup().exists());
     }
 
     #[test]

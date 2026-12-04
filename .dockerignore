@@ -2,6 +2,10 @@
 .env
 .venv
 data
+output
+frontend/dist
+frontend/*.tsbuildinfo
+agent/dist
 **/node_modules
 **/__pycache__
 **/.pytest_cache

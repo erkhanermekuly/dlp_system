@@ -3,7 +3,7 @@ Cyrillic, a period asked for in local time, an incident that holds more events t
 
 from uuid import uuid4
 
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 
 from app.database import Event, Incident, IncidentEvent, Session, now
 from test_system import client, make_agent, make_policy  # noqa: F401
@@ -101,6 +101,10 @@ def test_an_incident_of_more_events_than_one_statement_may_list(client):
             for n in range(total)]
     added = [row["id"] for row in rows]
     with Session() as db:
+        if db.get_bind().dialect.name == "postgresql":
+            # The report must stay fast when statistics still describe the incident's first event.
+            db.execute(text("ANALYZE dlp_events"))
+            db.execute(text("ANALYZE incident_events"))
         for start in range(0, total, 5000):
             db.execute(insert(Event), rows[start:start + 5000])
             db.execute(insert(IncidentEvent), [{"incident_id": incident["id"], "event_id": event} for event in added[start:start + 5000]])

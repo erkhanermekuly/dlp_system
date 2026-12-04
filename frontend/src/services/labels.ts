@@ -65,13 +65,14 @@ export const channelLabel: Record<string, string> = {
   print: tr("Печать"),
   app: tr("Программы и мессенджеры"),
   screen: tr("Снимки экрана"),
+  clipboard: tr("Буфер обмена"),
   command: tr("Команды администраторов"),
   device: tr("Телефоны, Bluetooth, диски"),
   agent: tr("Агент"),
 };
 
 /** The channels a policy may be written for, in the order the forms and filters offer them. */
-export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app', 'screen'];
+export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app', 'screen', 'clipboard'];
 
 /**
  * Desktop messengers and desktop applications of AI services a policy of the channel «app» names by identifier; any
@@ -93,7 +94,7 @@ export const applicationLabel: Record<string, string> = {
   deepseek: 'DeepSeek',
 };
 
-/** The mechanism of an event the agent raised over the clipboard, for the desktop application of an AI service. */
+/** Clipboard enforcement for text copied in Windows or for a desktop AI application. */
 const clipboardMechanism = 'agent.clipboard';
 
 /** The AI application an event about the clipboard names. */
@@ -113,6 +114,7 @@ export const outcomeLabel: Record<string, string> = {
   eject: tr("Действует: носители без разрешения извлекаются"),
   program: tr("Действует: запрещённые программы закрываются"),
   screen: tr("Действует: снимки экрана проверяются"),
+  clipboard: tr("Действует: буфер обмена проверяется"),
   mail: tr("Действует: почтовый сервер"),
   held: tr("Задержано до решения"),
   no_browser_extension: tr("Не действует: в браузере нет расширения"),
@@ -130,9 +132,23 @@ export const outcomeTone: Record<string, Tone> = {
   eject: 'success',
   program: 'success',
   screen: 'success',
+  clipboard: 'success',
+  clipboard_capability_unreported: 'warning',
   mail: 'success',
   held: 'warning',
   no_browser_extension: 'danger',
+};
+
+export const policyDeliveryLabel: Record<string, string> = {
+  ...outcomeLabel,
+  audit: tr("Подтверждена агентом"),
+  agent_unavailable: tr("Нет актуальной связи с агентом"),
+  configured_pending_test: tr("Настройка USB подтверждена агентом"),
+  not_reported: tr("нет подтверждения от агента"),
+  unexpected_receipt: tr("Агент сообщил неожиданный статус"),
+  usb_capability_unreported: tr("Агент не подтвердил локальное включение запрета USB"),
+  clipboard_capability_unreported: tr("Агент не подтвердил поддержку проверки буфера обмена"),
+  version_mismatch: tr("Агент не подтвердил текущую версию"),
 };
 
 export const roleLabel: Record<string, string> = {
@@ -305,6 +321,7 @@ export const eventTypeLabel: Record<string, string> = {
   'agent.update_failed': tr("Сбой обновления агента"),
   'app.launch_blocked': tr("Запуск программы заблокирован"),
   'screen.capture': tr("Снимок экрана"),
+  'clipboard.copy': tr("Копирование текста в буфер обмена"),
   'app.launched': tr("Запуск программы"),
   'app.file_transfer': tr("Передача файла в мессенджере"),
   'print.document': tr("Печать документа"),
@@ -524,6 +541,24 @@ export const auditActionLabel: Record<string, string> = {
 
 /* Special control (specification 7.18). */
 export const watchPermissions = 'watch|watch_approve|recordings|watch_audit';
+export const screenRecordingLabel: Record<string, string> = {
+  recording: tr("Идёт запись экрана"),
+  paused: tr("Запись экрана приостановлена"),
+  locked: tr("Экран заблокирован"),
+  failed: tr("Сбой записи экрана"),
+  waiting: tr("Ожидает начала записи"),
+  offline: tr("Устройство вне сети"),
+  unconfirmed: tr("Запись экрана не подтверждена"),
+};
+export const screenRecordingTone: Record<string, Tone> = {
+  recording: 'success',
+  paused: 'warning',
+  locked: 'warning',
+  failed: 'danger',
+  waiting: 'subtle',
+  offline: 'warning',
+  unconfirmed: 'warning',
+};
 export const watchStatusLabel: Record<string, string> = {
   pending: tr("Ждёт утверждения"),
   active: tr("Действует"),
@@ -535,6 +570,7 @@ export const watchStatusLabel: Record<string, string> = {
 export const watchStatusTone: Record<string, Tone> = { pending: 'warning', active: 'brand', rejected: 'subtle', cancelled: 'subtle', ended: 'success', expired: 'success' };
 export const watchBasisLabel: Record<string, string> = { internal_review: tr("Служебная проверка"), open_incident: tr("Открытый инцидент"), dismissal: tr("Предстоящее увольнение") };
 export const watchTriggerLabel: Record<string, string> = {
+  hourly: tr("часовой снимок"),
   interval: tr("по интервалу"),
   window: tr("смена окна"),
   policy: tr("срабатывание политики"),
@@ -698,6 +734,13 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     add(tr("Идентификатор"), details?.device_id);
     return rows;
   }
+  if (type === 'clipboard.copy') {
+    const found = Array.isArray(details?.classifications) ? (details.classifications as Record<string, unknown>[]) : [];
+    add(tr("Типы обнаруженных данных"), found.map((item) => `${classifierLabel[String(item.id)] ?? item.id} × ${item.count}`).join(', '));
+    if (details?.enforcement_status === 'blocked') add(tr("Что сделал агент"), tr("Очистил буфер обмена"));
+    if (details?.enforcement_status === 'failed') add(tr("Что сделал агент"), tr("Очистить буфер обмена не удалось"));
+    return rows;
+  }
   if (details?.enforcement_mechanism === clipboardMechanism) {
     // WB-05: what was about to be pasted into the desktop application of an AI service, judged on the clipboard.
     add(tr("ИИ-приложение"), aiApplicationName(details));
@@ -731,7 +774,8 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
 }
 
 /** The most telling detail of an event for a one-line summary. */
-export function eventSubject(details: Record<string, unknown>): string {
+export function eventSubject(details: Record<string, unknown>, type?: string): string {
+  if (type === 'clipboard.copy') return tr("Текст из буфера обмена");
   // A screenshot the agent read (the channel «screen»): from the clipboard or a saved file, and the program that took it.
   if (details?.enforcement_mechanism === 'agent.screen') {
     const taken = details?.how === 'file' ? tr("Файл снимка «{0}»", String(details?.filename ?? '')) : tr("Снимок в буфере обмена");

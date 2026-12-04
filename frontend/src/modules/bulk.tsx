@@ -39,13 +39,14 @@ const channelName: Record<string, string> = {
   web: tr("Браузер"),
 };
 
-/** What became of the export: stopped by the agent, only told, or a stop the rule in force does not confirm. */
+/** What the agent confirmed about the group of files. */
 const outcomeName: Record<string, string> = {
-  blocked: tr("Остановлена"),
-  audit: tr("Не остановлена"),
+  blocked: tr("Убрано в карантин"),
+  audit: tr("Обнаружено"),
+  failed: tr("Сбой применения запрета"),
   unverified: tr("Не подтверждено"),
 };
-const outcomeTone: Record<string, Tone> = { blocked: 'success', audit: 'danger', unverified: 'warning' };
+const outcomeTone: Record<string, Tone> = { blocked: 'success', audit: 'subtle', failed: 'danger', unverified: 'warning' };
 
 /** The medium, the client of cloud storage or the site the files went to. */
 function place(item: Row): string {
@@ -57,7 +58,7 @@ function place(item: Row): string {
 /** The rule in force, in one line. */
 function ruleLine(rule: Row): string {
   const channels = (rule.channels as string[]).map((channel) => channelName[channel] ?? channel).join(', ');
-  return tr("Файлов: {0} за {1} мин — {2}. Каналы: {3}.", rule.files, rule.minutes, rule.action === 'block' ? tr("выгрузка останавливается") : tr("только сообщение"), channels);
+  return tr("Файлов: {0} за {1} мин — {2}. Каналы: {3}.", rule.files, rule.minutes, rule.action === 'block' ? tr("Блокировать") : tr("только сообщение"), channels);
 }
 
 /** The mass exports the agents told of, latest first, each with the person who did it and its incident. */
@@ -236,7 +237,7 @@ function Rule() {
             </Muted>
           </Stack>
           <Note>
-            {tr("Если выгрузку нужно остановить, агент закрывает канал для сотрудника: файлы этой пачки, ещё лежащие на носителе или в папке облачного диска, и каждый следующий файл уходят в карантин, браузер отказывает в отправке. Через браузер файлы до порога уже ушли — их агент вернуть не может. Печать и почта, проверяемая почтовым сервером, не считаются. Работает на агентах 0.9.11 и новее.")}
+            {tr("В режиме блокировки браузер отклоняет отправку файлов начиная с порогового файла. На USB и в папках облачных дисков агент пытается убрать файлы в карантин после записи. Ранее отправленные файлы могут остаться у получателя. Печать и почта, проверяемая почтовым сервером, не считаются. Работает на агентах 0.9.11 и новее.")}
           </Note>
           <Actions>
             <Button appearance="primary" type="submit" disabled={busy}>

@@ -32,6 +32,15 @@
       no_log: true
       notify: Reload the gateway
 
+    - name: CA for verifying the provided server certificate
+      ansible.builtin.copy:
+        src: "{{ dlp_tls_ca_certificate }}"
+        dest: "{{ dlp_tls_dir }}/university-ca.pem"
+        owner: root
+        group: root
+        mode: "0644"
+      when: dlp_tls_ca_certificate | length > 0
+
 - name: Certificate authority of the installation and the server certificate (dlp-server tls-init)
   ansible.builtin.command:
     argv: "{{ [dlp_bin_dir ~ '/dlp-server', 'tls-init', dlp_tls_dir] + dlp_server_names }}"

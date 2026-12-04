@@ -13,8 +13,7 @@
   if (window[KEY]) return;
   window[KEY] = true;
 
-  // How long the bridge may stay silent before the letter goes without an answer: while the agent reads it (and
-  // while it waits its turn behind files being read) the bridge says so every few seconds.
+  // The bridge sends progress while the inspection is active. Silence ends the attempt without sending the letter.
   const SILENCE = 20000;
   const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
   let counter = 0;
@@ -30,11 +29,10 @@
     }
     if (data.kind !== 'letter-verdict') return;
     waiting.delete(data.id);
-    entry.resolve(data.allowed !== false);
+    entry.resolve(data.allowed === true ? 'allowed' : data.unavailable === true ? 'unavailable' : 'blocked');
   });
 
-  // Ask the agent (through bridge.js) about a letter. Returns true (send it) only when no extension answers at all —
-  // it was removed while the page stayed open; the page is never held for ever.
+  // Ask the agent through the bridge before this send attempt.
   function ask(letter) {
     return new Promise((resolve) => {
       const id = `${++counter}:${Math.random().toString(36).slice(2)}`;
@@ -46,7 +44,8 @@
         const quiet = Date.now() - entry.heard;
         if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
         waiting.delete(id);
-        resolve(true);
+        resolve('unavailable');
+        window.dispatchEvent(new Event(TAG + ':inspection-unavailable'));
       };
       setTimeout(wait, SILENCE);
     });
@@ -137,10 +136,14 @@
     };
   }
 
-  // A letter the agent refused: the request fails the way the mail page shows a send error, with the agent's message.
-  function refusal(message) {
-    const body = JSON.stringify({ error: { code: 'DLP_BLOCKED', message }, message, dlp: true });
-    return new Response(body, { status: 422, statusText: 'Blocked by University DLP', headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+  function refusal(result) {
+    const unavailable = result === 'unavailable';
+    const code = unavailable ? 'DLP_UNAVAILABLE' : 'DLP_BLOCKED';
+    const message = unavailable
+      ? 'Проверка University DLP недоступна. Повторите отправку позже.'
+      : 'Письмо не отправлено: это запрещено политикой защиты данных. Обратитесь в службу информационной безопасности.';
+    const body = JSON.stringify({ error: { code, message }, message, dlp: true });
+    return new Response(body, { status: unavailable ? 503 : 422, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
   }
 
   const urlOf = (input) =>
@@ -174,18 +177,18 @@
           // A Request carries its own body; read a text copy without disturbing the original. A body that is not text
           // (FormData, a Blob, a stream) is not a letter this reader knows — left untouched.
           if (typeof body !== 'string' && input && typeof input === 'object' && typeof input.clone === 'function') {
-            try {
-              body = await input.clone().text();
-            } catch {
-              body = null;
-            }
+            body = await input.clone().text();
           }
           if (typeof body === 'string') {
             const letter = letterOf(body);
-            if (letter && !(await ask(letter))) return refusal('Письмо не отправлено: это запрещено политикой защиты данных. Обратитесь в службу информационной безопасности.');
+            if (letter) {
+              const result = await ask(letter);
+              if (result !== 'allowed') return refusal(result);
+            }
           }
         } catch {
-          // nothing here may keep the page from sending its letter
+          window.dispatchEvent(new Event(TAG + ':inspection-unavailable'));
+          return refusal('unavailable');
         }
         return realFetch.apply(self, args);
       })();
@@ -208,8 +211,8 @@
     if (!letter) return realSend.apply(this, arguments);
     const xhr = this;
     const args = arguments;
-    ask(letter).then((allowed) => {
-      if (allowed) {
+    ask(letter).then((result) => {
+      if (result === 'allowed') {
         try {
           realSend.apply(xhr, args);
         } catch {
@@ -232,7 +235,9 @@
   // or Space on the button, or by Ctrl+Enter in the window), the subject, the text and the recipients are read out of
   // that window and the agent is asked; the press reaches Gmail only once the letter is let through, and a refused
   // letter stays in its window, unsent. Attachments are files: page.js checks them when they are chosen or dropped.
-  const gmail = location.hostname === 'mail.google.com' || new URLSearchParams(location.search).has('dlp-gmail-test');
+  const host = location.hostname;
+  const testPage = ['localhost', '127.0.0.1', '[::1]'].includes(host) && new URLSearchParams(location.search).has('dlp-gmail-test');
+  const gmail = host === 'mail.google.com' || testPage;
   if (gmail) watchCompose();
 
   function watchCompose() {
@@ -241,7 +246,6 @@
     // The Send buttons whose letter is being read, and until when the rest of a held press is still swallowed after the
     // verdict (Infinity while the agent reads): a mouseup or click of the same press must not reach Gmail on its own.
     const pending = new WeakMap();
-    const passed = new WeakMap(); // compose window -> the letter let through, as text
 
     // The Send button of Gmail: «Send (Ctrl-Enter)», «Отправить (Ctrl + Enter)», «Жіберу …» — not «More send
     // options», not «Отправить позже».
@@ -287,8 +291,6 @@
         recipients_truncated: recipients.length > RECIPIENTS,
       };
     };
-    const fingerprint = (letter) => JSON.stringify([letter.subject, letter.text, letter.html_text, letter.recipients]);
-
     // Holds a press of Send until the agent has read the letter; true when the press is held.
     function hold(event, button, again) {
       if (replayed.has(event)) return false;
@@ -302,15 +304,13 @@
       if (!root) return false;
       const letter = letterOfCompose(root);
       if (!letter.subject.trim() && !letter.text.trim() && !letter.html_text.trim()) return false;
-      if (passed.get(root) === fingerprint(letter)) return false;
       event.preventDefault();
       event.stopImmediatePropagation();
       pending.set(button, Infinity);
-      ask(letter).then((allowed) => {
+      ask(letter).then((result) => {
         // The rest of the press may still be on its way (a button held down a moment): it is swallowed a little longer.
         pending.set(button, Date.now() + 800);
-        if (!allowed || !button.isConnected) return;
-        passed.set(root, fingerprint(letter));
+        if (result !== 'allowed' || !button.isConnected || JSON.stringify(letterOfCompose(root)) !== JSON.stringify(letter)) return;
         again();
       });
       return true;

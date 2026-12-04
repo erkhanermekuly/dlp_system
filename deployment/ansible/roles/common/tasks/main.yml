@@ -18,12 +18,15 @@
   ansible.builtin.assert:
     that:
       - dlp_mfa in ['required', 'optional', 'off']
+      - dlp_agent_mtls_default in ['required', 'optional']
       - (dlp_tls_certificate | length > 0) == (dlp_tls_private_key | length > 0)
+      - (dlp_tls_ca_certificate | length == 0) or (dlp_tls_certificate | length > 0)
       - dlp_server_names | length > 0
       - (dlp_app_port | int) != (dlp_https_port | int)
       - dlp_binaries_dir | length > 0
     fail_msg: >-
-      Проверьте переменные: dlp_mfa — required, optional или off; dlp_tls_certificate и dlp_tls_private_key задаются
+      Проверьте переменные: dlp_mfa — required, optional или off, dlp_agent_mtls_default — required или optional,
+      dlp_tls_certificate и dlp_tls_private_key задаются
       вместе; dlp_server_names не пуст; dlp_app_port и dlp_https_port различны; dlp_binaries_dir — папка со сборками
       dlp-server для Linux (при установке из комплекта её задаёт install.sh).
     quiet: true

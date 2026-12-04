@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -86,12 +86,25 @@ pub struct Sent {
     pub size: u64,
     /// When, as events tell moments.
     pub at: String,
+    /// The original destination of a local write, kept with the file if the burst spans several destinations.
+    pub destination: Option<Destination>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Usb { identity: String },
+    Cloud { root: PathBuf, provider: String },
 }
 
 impl Sent {
     pub fn new(path: &str, size: u64) -> Sent {
         let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |name| name.to_string_lossy().into_owned());
-        Sent { path: path.to_string(), name, size, at: clock::now_iso() }
+        Sent { path: path.to_string(), name, size, at: clock::now_iso(), destination: None }
+    }
+
+    pub fn at_destination(mut self, destination: Destination) -> Self {
+        self.destination = Some(destination);
+        self
     }
 }
 
@@ -113,6 +126,8 @@ impl Burst {
     pub fn details(&self, place: &str, taken: usize) -> Value {
         let size: u64 = self.sent.iter().map(|sent| sent.size).sum();
         let names: Vec<&str> = self.sent.iter().take(NAMES_TOLD).map(|sent| sent.name.as_str()).collect();
+        // A browser can refuse the current file only. Its own web.upload event describes that refusal.
+        let status = if !self.blocks() || self.channel == "web" { "audit" } else if taken == self.sent.len() { "blocked" } else { "failed" };
         json!({
             "channel": self.channel,
             "files": self.sent.len(),
@@ -125,23 +140,23 @@ impl Burst {
             "first_at": self.sent.first().map(|sent| sent.at.as_str()).unwrap_or_default(),
             "last_at": self.sent.last().map(|sent| sent.at.as_str()).unwrap_or_default(),
             "taken_back": taken,
-            "enforcement_status": if self.blocks() { "blocked" } else { "audit" },
+            "enforcement_status": status,
             "enforcement_mechanism": MECHANISM,
         })
     }
 
     /// What the person is told when the export was stopped.
-    pub fn told(&self) -> String {
+    pub fn told(&self, taken: usize) -> String {
         let (files, minutes) = (self.sent.len().to_string(), self.limit.minutes.to_string());
         if self.channel == "web" {
             texts::say(
-                "Массовая выгрузка остановлена: слишком много файлов за короткое время ({0} за {1} мин) через браузер. Отправка файлов через браузер закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
+                "Массовая выгрузка через браузер: {0} файлов за {1} мин. Отправка текущего файла отклонена. Обратитесь в службу информационной безопасности.",
                 &[&files, &minutes],
             )
         } else {
             texts::say(
-                "Массовая выгрузка остановлена: слишком много файлов за короткое время ({0} за {1} мин) {2}. Они убраны и сохранены в карантине на этом компьютере, запись {2} закрыта на {1} мин. Обратитесь в службу информационной безопасности.",
-                &[&files, &minutes, &where_to(&self.channel)],
+                "Массовая выгрузка {2}: {0} файлов за {1} мин. В карантин на этом компьютере помещено файлов: {3}. Обратитесь в службу информационной безопасности.",
+                &[&files, &minutes, &where_to(&self.channel), &taken.to_string()],
             )
         }
     }
@@ -215,7 +230,7 @@ impl Counting {
         }
         // A file written again within the minutes is not a new file.
         let key = sent.path.to_lowercase();
-        if window.sent.iter().any(|(_, earlier)| earlier.path.to_lowercase() == key) {
+        if window.sent.iter().any(|(_, earlier)| earlier.path.to_lowercase() == key && earlier.destination == sent.destination) {
             return Verdict::Pass;
         }
         window.sent.push_back((now, sent));
@@ -296,7 +311,8 @@ mod tests {
         assert!(burst.blocks());
         let details = burst.details("SN123 Kingston", 2);
         assert_eq!((details["files"].as_u64(), details["taken_back"].as_u64()), (Some(3), Some(2)));
-        assert_eq!(details["enforcement_status"], "blocked");
+        assert_eq!(details["enforcement_status"], "failed");
+        assert_eq!(burst.details("SN123 Kingston", 3)["enforcement_status"], "blocked");
         assert_eq!(details["names"][0], "отчёт-1.docx");
         // Closed: every further try is refused and keeps it closed.
         assert!(matches!(counting.count("usb", "KAZTBU\\aigerim", file(4), start + Duration::from_secs(300)), Verdict::Refused(_)));

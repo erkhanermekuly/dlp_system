@@ -1,16 +1,17 @@
-// University DLP, in the world of the page. Text, not files: what a person pastes into a web messenger or an AI
+// University DLP, in the extension's own world. Text, not files: what a person pastes into a web messenger or an AI
 // service (WhatsApp Web, Telegram Web, ChatGPT and the like) and the message they send there with Enter or the send
-// button (ТЗ 2.1: MS-01, WB-05). The text is held until the agent on this computer has read it, the way mail.js holds
-// a letter: it goes to bridge.js as a «letter» with no subject and no recipients, and the agent decides it by the rules
-// of the channel «Веб и облака». A refused text never reaches the page.
+// button (ТЗ 2.1: MS-01, WB-05). The text is held until the local agent answers by the rules of «Веб и облака».
+// The isolated bridge carries a «letter» with no subject or recipients and keeps its text out of page messages.
 //
 // Only the sites below are watched: on them text is how data leaves; elsewhere a paste stays the site's business.
 (() => {
   'use strict';
   const TAG = 'university-dlp';
   const KEY = Symbol.for(TAG + ':text');
-  if (window[KEY]) return;
-  window[KEY] = true;
+  const gate = globalThis[Symbol.for(TAG + ':text-gate')];
+  if (!gate || (typeof globalThis[KEY] === 'function' && globalThis[KEY]())) return;
+  const active = () => gate.alive();
+  globalThis[KEY] = active;
 
   const SITES = [
     // messengers
@@ -20,57 +21,47 @@
     'perplexity.ai', 'chat.deepseek.com', 'chat.mistral.ai', 'poe.com', 'huggingface.co', 'giga.chat', 'alice.yandex.ru', 'chat.qwen.ai', 'grok.com',
   ];
   const host = location.hostname.toLowerCase();
-  const watched = SITES.some((site) => host === site || host.endsWith('.' + site)) || new URLSearchParams(location.search).has('dlp-text-test');
+  const testPage = ['localhost', '127.0.0.1', '[::1]'].includes(host) && new URLSearchParams(location.search).has('dlp-text-test');
+  const watched = testPage || SITES.some((site) => host === site || host.endsWith('.' + site));
   if (!watched) return;
 
-  const LIMIT = 120_000;
-  // How long the bridge may stay silent before the text goes without an answer: while the agent reads it the bridge
-  // says so every few seconds.
-  const SILENCE = 20000;
-  const waiting = new Map(); // request id -> { resolve, heard: when the bridge was last heard of }
-  const allowedTexts = new Set(); // texts the agent has let through in this page
+  // dlp-gate reads 100,000 characters including the three separators between letter fields. In JavaScript these
+  // limits are measured conservatively in UTF-16 units, so an allowed letter never loses an uninspected suffix.
+  const LIMIT = 100_000 - 3;
+  const HTML_LIMIT = LIMIT * 4;
+  const LARGE_TEXT = 'Текст слишком длинный для полной проверки. Разделите его на части и повторите.';
+  const UNREADABLE_HTML = 'Скопированный текст в этом формате не удалось проверить. Скопируйте его как обычный текст и повторите.';
   const replayed = new WeakSet(); // events this script sends again after a verdict
-  let counter = 0;
 
-  window.addEventListener('message', (event) => {
-    const data = event.data;
-    if (event.source !== window || !data || data.source !== TAG) return;
-    const entry = waiting.get(data.id);
-    if (!entry) return;
-    if (data.kind === 'progress') {
-      entry.heard = Date.now();
-      return;
-    }
-    if (data.kind !== 'letter-verdict') return;
-    waiting.delete(data.id);
-    entry.resolve(data.allowed !== false);
-  });
+  function ask(text, how, htmlText = '', unreadable = '') {
+    const alternate = htmlText === text ? '' : htmlText;
+    // The agent's approval digest covers Letter.text. Put the distinct clipboard representations in that field
+    // so an approval for a paste covers exactly the text that was checked in both forms.
+    const length = text.length + alternate.length + (text && alternate ? 1 : 0);
+    const problem = unreadable || (length > LIMIT ? LARGE_TEXT : '');
+    const inspected = problem ? '' : text && alternate ? `${text}\n${alternate}` : text || alternate;
+    const letter = { subject: '', text: inspected, html_text: '',
+      quoted_text: '', recipients: [], recipients_truncated: false, kind: how };
+    // In an installation with current confirmation that there is no web policy, even an oversized paste can proceed.
+    return gate.check(letter, problem);
+  }
 
-  function ask(text, how) {
-    const clean = text.length > LIMIT ? text.slice(0, LIMIT) : text;
-    if (allowedTexts.has(clean)) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const id = `t${++counter}:${Math.random().toString(36).slice(2)}`;
-      const entry = {
-        resolve: (allowed) => {
-          if (allowed) allowedTexts.add(clean);
-          resolve(allowed);
-        },
-        heard: Date.now(),
-      };
-      waiting.set(id, entry);
-      const letter = { subject: '', text: clean, html_text: '', quoted_text: '', recipients: [], recipients_truncated: false, kind: how };
-      window.postMessage({ source: TAG, kind: 'inspect-letter', id, letter }, '*');
-      // The extension was removed while the page stayed open: the page is not held for ever.
-      const wait = () => {
-        if (!waiting.has(id)) return;
-        const quiet = Date.now() - entry.heard;
-        if (quiet < SILENCE) return void setTimeout(wait, SILENCE - quiet);
-        waiting.delete(id);
-        resolve(true);
-      };
-      setTimeout(wait, SILENCE);
+  const blocks = new Set(['ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'BR', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'P', 'PRE', 'SECTION', 'TABLE', 'TD', 'TH', 'TR']);
+  const invisible = new Set(['HEAD', 'SCRIPT', 'STYLE', 'TEMPLATE']);
+  function textFromHtml(html) {
+    // A detached template parses the clipboard fragment without loading resources or executing its scripts.
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) => (invisible.has(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
     });
+    const parts = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === Node.TEXT_NODE) parts.push(node.nodeValue);
+      else if (blocks.has(node.nodeName)) parts.push('\n');
+    }
+    return parts.join('').trim();
   }
 
   const editable = (element) =>
@@ -86,17 +77,27 @@
 
   // 1. Pasted text: the paste is swallowed and given again once the text is let through.
   function onPaste(event) {
-    if (replayed.has(event)) return;
+    if (!active() || replayed.has(event)) return;
     const data = event.clipboardData;
     if (!data || (data.files && data.files.length)) return; // files are page.js's business
     const text = data.getData('text/plain') || '';
-    if (!text.trim() || allowedTexts.has(text)) return;
-    const target = composer(event.target) || event.target;
     const html = data.getData('text/html') || '';
+    if (!text.trim() && !html) return;
+    const target = composer(event.target) || event.target;
     event.preventDefault();
     event.stopImmediatePropagation();
-    ask(text, 'paste').then((allowed) => {
-      if (!allowed || !target || !target.isConnected) return;
+    let problem = text.length > LIMIT || html.length > HTML_LIMIT ? LARGE_TEXT : '';
+    let htmlText = '';
+    if (html && !problem) {
+      try {
+        htmlText = textFromHtml(html);
+      } catch {
+        // A site with a restrictive parser policy may reject even inert markup.
+      }
+      if (!htmlText) problem = UNREADABLE_HTML;
+    }
+    ask(text, 'paste', htmlText, problem).then((allowed) => {
+      if (!active() || !allowed || !target || !target.isConnected) return;
       const carry = new DataTransfer();
       carry.setData('text/plain', text);
       if (html) carry.setData('text/html', html);
@@ -106,21 +107,21 @@
       target.dispatchEvent(again);
       // An editor of the site handles a paste itself; a plain field does not take a paste a script sends, so the text
       // is typed in for it.
-      if (!again.defaultPrevented) document.execCommand('insertText', false, text);
+      if (!again.defaultPrevented) document.execCommand('insertText', false, text || htmlText);
     });
   }
 
   // 2. A message sent with Enter: the key is held while the agent reads what is written.
   function onKey(event) {
-    if (replayed.has(event) || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+    if (!active() || replayed.has(event) || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
     const target = composer(event.target);
     if (!target) return;
     const text = textOf(target);
-    if (!text || allowedTexts.has(text)) return;
+    if (!text) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     ask(text, 'message').then((allowed) => {
-      if (!allowed || !target.isConnected) return;
+      if (!active() || !allowed || !target.isConnected || textOf(target) !== text) return;
       const again = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true });
       replayed.add(again);
       target.focus();
@@ -136,17 +137,17 @@
     return /send|отправ|жіберу|submit/.test(name) ? button : null;
   };
   function onClick(event) {
-    if (replayed.has(event)) return;
+    if (!active() || replayed.has(event)) return;
     const button = sendButton(event.target);
     if (!button) return;
     const scope = button.closest('form, footer, [role="region"], main') || document;
     const field = composer(document.activeElement) || scope.querySelector('textarea, [contenteditable="true"]');
     const text = field ? textOf(field) : '';
-    if (!text || allowedTexts.has(text)) return;
+    if (!text) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     ask(text, 'message').then((allowed) => {
-      if (!allowed || !button.isConnected) return;
+      if (!active() || !allowed || !button.isConnected || !field.isConnected || textOf(field) !== text) return;
       const again = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window });
       replayed.add(again);
       button.dispatchEvent(again);

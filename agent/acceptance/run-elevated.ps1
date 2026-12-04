@@ -6,17 +6,21 @@
 # Что делает: поднимает отдельный проверочный сервер на 127.0.0.1 со своей пустой базой (рабочий сервер и его база
 # не затрагиваются), тихо ставит агент из MSI, проверяет службы и их защиту, пробует остановить, убить, испортить
 # и удалить агент без пароля, проверяет удаление с паролем и по разрешению из консоли, убирает за собой.
-# Протокол пишется в output\acceptance. Ничего, кроме служб агента, на компьютере не меняется; параметры проверки
-# задаются на время через HKLM\SOFTWARE\Policies\UniversityDlp\Agent и удаляются в конце.
+# Протокол пишется в output\acceptance. Параметры проверки в HKLM\SOFTWARE\Policies\UniversityDlp\Agent
+# восстанавливаются в конце. -IncludeUsbEnforcement включает проверку общей Windows-политики на выделенном стенде.
+# -IncludeClipboard включает сквозную проверку буфера в отдельном интерактивном сеансе стенда с пустым буфером.
 #
 # Перед запуском (без прав администратора): agent\acceptance\prepare.ps1 — собирает MSI и проверочный сервер.
 param(
     [string]$Msi = '',
     [string]$ServerExe = '',
     [switch]$IncludeScreenRecording,
+    [switch]$IncludeUsbEnforcement,
+    [switch]$IncludeClipboard,
     [switch]$KeepInstalled
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'registry-check.ps1')
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
@@ -30,13 +34,25 @@ if (-not (Test-Path $ServerExe)) { throw 'Нет проверочного сер
 foreach ($service in 'UniversityDlpAgent', 'UniversityDlpGuard') {
     if (Get-Service $service -ErrorAction SilentlyContinue) { throw "Служба $service уже установлена на этом компьютере. Проверка ставит и удаляет агент сама; на компьютере с рабочим агентом её не запускают." }
 }
+if ($IncludeClipboard) {
+    if ((Get-Process -Id $PID).SessionId -eq 0 -or [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+        throw 'Для проверки буфера запустите Windows PowerShell с ключом -STA в интерактивном сеансе выделенного стенда.'
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $initialClipboard = [Windows.Forms.Clipboard]::GetDataObject()
+    if ($initialClipboard -and $initialClipboard.GetFormats().Length -gt 0) {
+        throw 'Для проверки буфера нужен отдельный сеанс стенда с пустым буфером обмена.'
+    }
+}
 
-$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$work = Join-Path $env:ProgramData 'UniversityDlpAcceptance'
+$stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$work = Join-Path $env:ProgramData "UniversityDlpAcceptance-$stamp"
 $agentData = Join-Path $work 'agent-data'
 $installFolder = Join-Path $env:ProgramFiles 'UniversityDlp'
 $agentExe = Join-Path $installFolder 'dlp-agent.exe'
 $policyKey = 'HKLM:\SOFTWARE\Policies\UniversityDlp\Agent'
+$restrictions = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+$firewallRule = "University DLP acceptance $stamp"
 $protocol = Join-Path $out "agent-acceptance-$stamp.md"
 $results = New-Object System.Collections.ArrayList
 $started = Get-Date
@@ -114,7 +130,7 @@ function Service-State([string]$name) { (Get-Service $name -ErrorAction Silently
 function Service-Pid([string]$name) { (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId }
 
 function Run-Msi([string]$arguments, [string]$log) {
-    (Start-Process msiexec.exe -ArgumentList ($arguments + " /qn /norestart /l*v `"$log`"") -Wait -PassThru).ExitCode
+    (Start-Process msiexec.exe -ArgumentList ($arguments + " /qn /norestart /l*v `"$log`"") -WindowStyle Hidden -Wait -PassThru).ExitCode
 }
 
 # Режим командной строки агента (--unlock, --stop): нужен только код возврата. Отказ программа пишет в поток ошибок,
@@ -133,26 +149,30 @@ function Wait-Protection([datetime]$since, [string]$what) {
 }
 
 $uninstallPassword = 'Acceptance-Password-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
-$hadPolicyKey = Test-Path $policyKey
+$agentPolicyBefore = Get-AcceptanceRegistryValues $policyKey
+$agentPolicyWritten = @{}
+$script:usbPolicyBefore = $null
 try {
     Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер' | Out-Null
     Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
     $token = (Api POST '/api/v1/enrollment-tokens' @{ department = 'Приёмка' }).token
 
     # Параметры только на время проверки: свой каталог данных, частый опрос, свободный порт шлюза браузера.
-    New-Item -Path $policyKey -Force | Out-Null
-    Set-ItemProperty $policyKey -Name 'DLP_AGENT_DATA' -Value $agentData
-    Set-ItemProperty $policyKey -Name 'DLP_POLL_SECONDS' -Value '5'
-    Set-ItemProperty $policyKey -Name 'DLP_BROWSER_PORT' -Value ([string](Free-Port))
-    # Проверочная программа, которую агент считает настольным приложением ИИ-сервиса (см. проверку буфера обмена).
-    Set-ItemProperty $policyKey -Name 'DLP_AI_PROGRAMS' -Value 'dlp-acceptance-ai.exe=chatgpt.com'
-    # Наблюдаемая папка для проверки файловых операций (FL-01, FL-02).
+    if (!(Test-Path -LiteralPath $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }
     $watched = Join-Path $work 'watched'
     New-Item -ItemType Directory -Force $watched | Out-Null
-    Set-ItemProperty $policyKey -Name 'DLP_WATCH_DIRECTORIES' -Value $watched
-    # Агенту разрешено менять политики съёмных носителей Windows — на время проверки ограничений установки (US-02).
-    Set-ItemProperty $policyKey -Name 'DLP_USB_ENFORCEMENT_ENABLED' -Value 'true'
-    $restrictions = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall\Restrictions'
+    $settings = @{
+        DLP_AGENT_DATA = $agentData
+        DLP_POLL_SECONDS = '5'
+        DLP_BROWSER_PORT = [string](Free-Port)
+        DLP_AI_PROGRAMS = 'dlp-acceptance-ai.exe=chatgpt.com'
+        DLP_WATCH_DIRECTORIES = $watched
+        DLP_USB_ENFORCEMENT_ENABLED = ([bool]$IncludeUsbEnforcement).ToString().ToLowerInvariant()
+    }
+    foreach ($name in $settings.Keys) {
+        New-ItemProperty -LiteralPath $policyKey -Name $name -Value $settings[$name] -PropertyType String -Force | Out-Null
+        $agentPolicyWritten[$name] = $settings[$name]
+    }
 
     # Папку данных заранее «готовит» обычный пользователь (в ProgramData папку может создать любой): владелец — он,
     # доступ открыт всем, внутри ссылка, уводящая карантин наружу. Служба при первом запуске должна забрать папку
@@ -267,8 +287,9 @@ try {
         try { Wait-Incident 'Самозащита агента: изменены файлы агента' } finally { Remove-Item $foreign -Force -ErrorAction SilentlyContinue }
     }
     Check 'Правило брандмауэра против агента обнаруживается (SP-04)' {
-        & netsh.exe advfirewall firewall add rule name='University DLP acceptance' dir=out action=block program="$agentExe" enable=yes | Out-Null
-        try { Wait-Incident 'Самозащита агента: брандмауэр блокирует связь агента' } finally { & netsh.exe advfirewall firewall delete rule name='University DLP acceptance' | Out-Null }
+        & netsh.exe advfirewall firewall add rule "name=$firewallRule" dir=out action=block "program=$agentExe" enable=yes | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'не удалось добавить проверочное правило брандмауэра' }
+        try { Wait-Incident 'Самозащита агента: брандмауэр блокирует связь агента' } finally { & netsh.exe advfirewall firewall delete rule "name=$firewallRule" | Out-Null }
     }
 
     # --- MS-03: запрет запуска программы политикой ---
@@ -364,13 +385,19 @@ try {
         }
     }
 
-    # --- US-02: «только разрешённые носители» — Windows не устанавливает USB-накопитель не из списка ---
-    Check 'Политика «носители без разрешения: блокировка» включает ограничения установки устройств Windows, снятие политики возвращает реестр (US-02)' {
+    if ($IncludeUsbEnforcement) {
+      Check 'Ограничения установки USB-накопителей применяются и откатываются (US-02)' {
+        $before = Get-AcceptanceUsbState $restrictions
+        if (@($before.Denied.Values | Where-Object { $_.Value -in @('USBSTOR\Disk', 'USBSTOR\RAW') }).Count) {
+            throw 'В Windows уже заданы проверяемые USB-ограничения. Для испытания нужен исходный список без этих идентификаторов.'
+        }
+        $script:usbPolicyBefore = $before
+        $before | Export-Clixml -LiteralPath (Join-Path $work 'usb-policy-before.xml')
         $policy = Api POST '/api/v1/policies' @{ name = 'Приёмка: носители только разрешённые'; channel = 'usb'; condition = 'untrusted'; mode = 'block'; severity = 'medium'; department = 'Приёмка'; create_incident = $false }
-        Api POST "/api/v1/policies/$($policy.id)/review" @{ version = $policy.version; comment = 'Приёмочная проверка' } | Out-Null
-        Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
         $archived = $false
         try {
+            Api POST "/api/v1/policies/$($policy.id)/review" @{ version = $policy.version; comment = 'Приёмочная проверка' } | Out-Null
+            Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'active' } | Out-Null
             Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").capabilities -contains 'usb.install_policy' } 90 'возможность usb.install_policy' | Out-Null
             $applied = Wait-Until {
                 $key = Get-ItemProperty $restrictions -ErrorAction SilentlyContinue
@@ -379,14 +406,17 @@ try {
             } 90 'ограничения установки устройств в реестре'
             Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
             $archived = $true
-            Wait-Until {
-                $denied = @((Get-ItemProperty "$restrictions\DenyDeviceIDs" -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -match '^\d+$' } | ForEach-Object { $_.Value })
-                if ($denied -notcontains 'USBSTOR\Disk') { $true }
-            } 90 'снятие ограничений после снятия политики' | Out-Null
-            'запрещены: {0}; после снятия политики значения агента удалены. Проверка флешкой — вручную: не разрешённая не устанавливается, после разрешения в консоли устанавливается без переподключения' -f ($applied -join ', ')
+            'запрещены: {0}; проверка флешкой проводится отдельно на выделенном стенде' -f ($applied -join ', ')
         } finally {
             if (-not $archived) { Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null }
+            Wait-Until {
+                $denied = (Get-AcceptanceUsbState $restrictions).Denied.Values
+                !@($denied | Where-Object { $_.Value -in @('USBSTOR\Disk', 'USBSTOR\RAW') }).Count
+            } 90 'снятие ограничений после снятия политики' | Out-Null
         }
+      }
+    } else {
+        Write-Host 'US-02 пропущен. Для испытания ограничений Windows на выделенном стенде укажите -IncludeUsbEnforcement.'
     }
 
     # --- WB-05: настольные приложения ИИ-сервисов — буфер обмена проверяет помощник службы в сеансе человека ---
@@ -437,6 +467,93 @@ try {
             Remove-Item $probe -Force -ErrorAction SilentlyContinue
             Api POST "/api/v1/policies/$($policy.id)/status" @{ status = 'archived' } | Out-Null
             if ($kept) { Set-Clipboard -Value $kept } else { try { Set-Clipboard -Value $null } catch { } }
+        }
+    }
+
+    if ($IncludeClipboard) {
+        Check 'Установленный агент применяет правила буфера и передаёт события без скопированного текста' {
+            $examples = @(
+                @{ Key = 'clipboard_iin_block'; Classifier = 'kz_iin'; Label = 'ИИН'; Value = '900515300018' }
+                @{ Key = 'clipboard_id_document_block'; Classifier = 'kz_id_document'; Label = 'Удостоверение личности №'; Value = '123456789' }
+                @{ Key = 'clipboard_phone_block'; Classifier = 'kz_phone'; Label = 'Телефон'; Value = '+7 (700) 000-00-00' }
+                @{ Key = 'clipboard_iban_block'; Classifier = 'iban_kz'; Label = 'Счёт IBAN'; Value = 'KZ86 125K ZT50 0410 0100' }
+                @{ Key = 'clipboard_card_block'; Classifier = 'payment_card'; Label = 'Учебная карта'; Value = '4111 1111 1111 1111' }
+            )
+            $policies = @{}
+            $diagnosticTag = 'clipboard-acceptance-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+            $testedClipboard = $false
+            try {
+                $templates = (Api POST '/api/v1/policy-templates/apply' @{ keys = @($examples.Key) }).templates
+                $published = @(Api GET '/api/v1/policies')
+                foreach ($entry in $templates) {
+                    if ($entry.key -in $examples.Key -and $entry.state -eq 'active' -and $entry.policy_id) {
+                        $rule = $published | Where-Object { $_.id -eq $entry.policy_id } | Select-Object -First 1
+                        if ($rule.published_version) { $policies[$entry.key] = $rule }
+                    }
+                }
+                if ($policies.Count -ne $examples.Count) { throw 'Не все готовые политики буфера опубликованы.' }
+                $live = Wait-Until {
+                    $device = Api GET "/api/v1/endpoints/$script:endpointId"
+                    if ($device.agent_version -match '^\d+\.\d+\.\d+$' -and [version]$device.agent_version -ge [version]'0.9.13' -and
+                        $device.capabilities -contains 'clipboard.copy') {
+                        $applied = @($policies.Values | Where-Object {
+                            $receipt = $device.policy_state.($_.id)
+                            $receipt.version -eq $_.published_version -and $receipt.status -eq 'clipboard'
+                        })
+                        if ($applied.Count -eq $policies.Count) { $device }
+                    }
+                } 90 'агент 0.9.13 или новее подтвердил применение всех правил буфера'
+
+                $benign = 'Обычный текст для приёмочной проверки. ' + $diagnosticTag
+                Set-Clipboard -Value $benign
+                $testedClipboard = $true
+                Start-Sleep -Milliseconds 1500
+                if ((Get-Clipboard -Raw) -cne $benign) { throw 'Обычный текст отсутствует в буфере.' }
+
+                foreach ($example in $examples) {
+                    $ruleId = $policies[$example.Key].id
+                    $seen = @((Api GET "/api/v1/events?channel=clipboard&endpoint_id=$script:endpointId").items | ForEach-Object { $_.id })
+                    Set-Clipboard -Value "$diagnosticTag. $($example.Label) $($example.Value)"
+                    Wait-Until {
+                        try { [string]::IsNullOrEmpty((Get-Clipboard -Raw -ErrorAction Stop)) } catch { $false }
+                    } 10 'агент очистил буфер обмена' | Out-Null
+                    $event = Wait-Until {
+                        (Api GET "/api/v1/events?channel=clipboard&endpoint_id=$script:endpointId").items | Where-Object {
+                            $_.id -notin $seen -and $_.event_type -eq 'clipboard.copy' -and $_.outcome -eq 'blocked' -and
+                            $_.details.enforcement_status -eq 'blocked' -and $_.details.enforcement_mechanism -eq 'agent.clipboard' -and
+                            $_.matches.id -contains $ruleId -and
+                            (@($_.details.classifications | Where-Object { $_.id -eq $example.Classifier -and $_.count -eq 1 }).Count -eq 1)
+                        } | Select-Object -First 1
+                    } 45 'сервер зарегистрировал подтверждённую блокировку'
+                    $json = $event | ConvertTo-Json -Depth 8 -Compress
+                    $canonical = $example.Value -replace '[^A-Za-z0-9]', ''
+                    if ($json.Contains($diagnosticTag) -or $json.Contains($example.Value) -or $json.Contains($canonical)) {
+                        throw 'Скопированный текст или значение классификатора попало в событие.'
+                    }
+                    Wait-Until {
+                        (Api GET "/api/v1/incidents?endpoint_id=$script:endpointId&limit=100").items | Where-Object {
+                            $_.policy_id -eq $ruleId
+                        } | Select-Object -First 1
+                    } 45 'сервер зарегистрировал инцидент по политике' | Out-Null
+                }
+                "агент $($live.agent_version) подтвердил все пять правил; обычный текст доступен, тестовые значения удалены, события и инциденты найдены"
+            } finally {
+                try {
+                    foreach ($rule in $policies.Values) {
+                        Api POST "/api/v1/policies/$($rule.id)/status" @{ status = 'archived' } | Out-Null
+                    }
+                } finally {
+                    if ($testedClipboard) {
+                        Wait-Until {
+                            try {
+                                $remaining = [Windows.Forms.Clipboard]::GetText()
+                                if ($remaining.Contains($diagnosticTag)) { [Windows.Forms.Clipboard]::Clear() }
+                                $true
+                            } catch { $false }
+                        } 10 'очистка тестового буфера' | Out-Null
+                    }
+                }
+            }
         }
     }
 
@@ -505,15 +622,45 @@ catch {
 }
 finally {
     # Уборка: параметры проверки, правило брандмауэра, проверочный сервер, каталог проверки.
-    & netsh.exe advfirewall firewall delete rule name='University DLP acceptance' 2>$null | Out-Null
-    if (-not $KeepInstalled -and (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue)) {
-        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-cleanup-$stamp.log")
-        if ($code -ne 0) { Note 'Уборка: агент не удалён' $false "msiexec вернул $code; пароль удаления этой проверки: $uninstallPassword" }
+    & netsh.exe advfirewall firewall delete rule "name=$firewallRule" 2>$null | Out-Null
+    $preserveWork = [bool]$KeepInstalled
+    try {
+        if (-not $KeepInstalled -and (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue)) {
+            $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-cleanup-$stamp.log")
+            if ($code -ne 0) { throw "msiexec вернул $code; пароль удаления этой проверки: $uninstallPassword" }
+        }
+    } catch {
+        $preserveWork = $true
+        Note 'Уборка: удаление агента' $false $_.Exception.Message
     }
-    if ($hadPolicyKey) { 'DLP_AGENT_DATA', 'DLP_POLL_SECONDS', 'DLP_BROWSER_PORT', 'DLP_AI_PROGRAMS', 'DLP_WATCH_DIRECTORIES', 'DLP_USB_ENFORCEMENT_ENABLED' | ForEach-Object { Remove-ItemProperty $policyKey -Name $_ -ErrorAction SilentlyContinue } }
-    elseif (-not $KeepInstalled) { Remove-Item $policyKey -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($script:usbPolicyBefore) {
+        try { Restore-AcceptanceUsbState $restrictions $script:usbPolicyBefore }
+        catch {
+            $preserveWork = $true
+            Note 'Уборка: восстановление ограничений USB' $false ($_.Exception.Message + " Снимок исходных значений в $work\usb-policy-before.xml.")
+        }
+    }
+    try {
+        if (!$preserveWork) { Restore-AcceptanceRegistryValues $policyKey $agentPolicyBefore $agentPolicyWritten }
+        elseif ($agentPolicyWritten.ContainsKey('DLP_USB_ENFORCEMENT_ENABLED')) {
+            Restore-AcceptanceRegistryValues $policyKey $agentPolicyBefore @{ DLP_USB_ENFORCEMENT_ENABLED = $agentPolicyWritten.DLP_USB_ENFORCEMENT_ENABLED }
+        }
+    } catch {
+        $preserveWork = $true
+        Note 'Уборка: восстановление параметров агента' $false $_.Exception.Message
+    }
     if ($server -and -not $server.HasExited) { $server.Kill() }
-    if (-not $KeepInstalled) { Start-Sleep -Seconds 2; Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+    if (!$preserveWork) {
+        Start-Sleep -Seconds 2
+        $rootPath = (Resolve-Path -LiteralPath $env:ProgramData).Path
+        $workDir = Get-Item -LiteralPath $work
+        if ($workDir.FullName -ne (Join-Path $rootPath "UniversityDlpAcceptance-$stamp") -or
+            ($workDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Note 'Уборка: проверка пути каталога' $false "Проверьте каталог $work"
+        } else {
+            Remove-Item -LiteralPath $workDir.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # --- протокол ---
@@ -522,6 +669,8 @@ $lines = @(
     '# Протокол приёмочной проверки агента University DLP', '',
     ('Дата: {0:dd.MM.yyyy HH:mm}. Компьютер: {1}. Система: {2}.' -f $started, $env:COMPUTERNAME, (Get-CimInstance Win32_OperatingSystem).Caption),
     ('Пакет: {0} (SHA-256 {1}).' -f (Split-Path -Leaf $Msi), (Get-FileHash $Msi -Algorithm SHA256).Hash.ToLower()),
+    $(if (!$IncludeUsbEnforcement) { 'Проверка US-02 пропущена. Для запуска на выделенном стенде используется -IncludeUsbEnforcement.' }),
+    $(if (!$IncludeClipboard) { 'Проверка общих политик буфера пропущена. Для запуска в отдельном сеансе стенда используется -IncludeClipboard.' }),
     ('Итог: пройдено {0} из {1}.' -f ($results.Count - $failed.Count), $results.Count), '',
     '| № | Проверка | Итог | Подробности |', '|---|---|---|---|'
 )

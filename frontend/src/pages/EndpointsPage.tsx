@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, fileUrl, formValues, query, type Row } from '../services/api';
-import { routeParams, useDebounced, useLoader } from '../services/hooks';
+import { api, formValues, query, withRequestDeadline, type Row } from '../services/api';
+import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import {
   endpointStatusLabel,
   endpointStatusTone,
@@ -10,8 +10,12 @@ import {
   formatDateTime,
   outcomeLabel,
   outcomeTone,
+  policyDeliveryLabel,
   relativeTime,
+  screenRecordingLabel,
+  screenRecordingTone,
   watchPermissions,
+  type Tone,
 } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { PlaceWatchDialog } from '../modules/watch-place';
@@ -30,6 +34,7 @@ import {
   Filters,
   FormGrid,
   KeyValues,
+  MenuButton,
   Modal,
   Mono,
   Muted,
@@ -46,6 +51,7 @@ import {
   Tab,
   TabList,
   Timeline,
+  ToneBadge,
   rowStep,
   useFormStyles,
   type Column,
@@ -69,25 +75,86 @@ const updateStatusLabel: Record<string, string> = {
   rolled_back: tr("новая версия не запустилась, возвращена прежняя"),
 };
 
+const recordingRefreshSeconds = 15;
+const endpointRequestMilliseconds = 10_000;
+
+const agentContacts = {
+  online: { label: tr("На связи"), tone: 'success', order: 0 },
+  rejected: { label: tr("Недавний запрос отклонён"), tone: 'warning', order: 1 },
+  stopped: { label: tr("Сообщено об остановке"), tone: 'severe', order: 2 },
+  offline: { label: tr("Нет недавней связи"), tone: 'subtle', order: 3 },
+  unknown: { label: tr("Нет данных о связи"), tone: 'subtle', order: 4 },
+} satisfies Record<string, { label: string; tone: Tone; order: number }>;
+
+type AgentContactState = keyof typeof agentContacts;
+
+function agentContactState(endpoint: Row): AgentContactState {
+  const state = endpoint.agent_contact_state as AgentContactState;
+  if (Object.hasOwn(agentContacts, state)) return state;
+  // A console that was already open during an update may still talk to an older server.
+  if (endpoint.agent_reachable === true && endpoint.registered && endpoint.enabled) return 'online';
+  if (endpoint.status === 'offline') return 'offline';
+  return 'unknown';
+}
+
+function lastAgentContact(endpoint: Row): string | null | undefined {
+  return endpoint.agent_last_contact_at === undefined ? endpoint.last_seen : endpoint.agent_last_contact_at;
+}
+
+function registrationState(endpoint: Row) {
+  if (!endpoint.registered) return 'unregistered';
+  return endpoint.enabled ? 'registered' : 'disabled';
+}
+
+function RegistrationBadge({ endpoint }: { endpoint: Row }) {
+  const state = registrationState(endpoint);
+  return state === 'registered'
+    ? <ToneBadge tone="subtle">{tr("Зарегистрирован")}</ToneBadge>
+    : <StatusBadge value={state} labels={endpointStatusLabel} tones={endpointStatusTone} />;
+}
+
+function AgentContactBadge({ endpoint, unavailable = false }: { endpoint: Row; unavailable?: boolean }) {
+  if (unavailable) return <ToneBadge tone="subtle">{tr("Данные о связи недоступны")}</ToneBadge>;
+  const state = agentContactState(endpoint);
+  if (state === 'online' && (!endpoint.registered || !endpoint.enabled)) {
+    return <ToneBadge tone="subtle">{tr("Был на связи недавно")}</ToneBadge>;
+  }
+  const { label, tone } = agentContacts[state];
+  return <ToneBadge tone={tone}>{label}</ToneBadge>;
+}
+
+function ScreenRecordingStatus({ recording, unavailable }: { recording: Row; unavailable?: boolean }) {
+  const status = !unavailable && Object.hasOwn(screenRecordingLabel, recording.status) ? recording.status : 'unconfirmed';
+  return <StatusBadge value={status} labels={screenRecordingLabel} tones={screenRecordingTone} />;
+}
+
 /** Device card: registry fields, groups, policies, history and the administrative operations. */
 export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpointId: string; onClose: () => void; onChanged?: () => void; step?: SheetStepper }) {
   const form = useFormStyles();
   const { can, notify } = useApp();
+  const showRecording = can(watchPermissions);
   const detail = useLoader<Row>(
-    async () => {
-      const [endpoint, history] = await Promise.all([api<Row>('/endpoints/' + endpointId), api<Row>('/endpoints/' + endpointId + '/history')]);
+    (owner) => withRequestDeadline(async (signal) => {
+      const path = '/endpoints/' + endpointId;
+      const [endpoint, history] = await Promise.all([api<Row>(path, 'GET', undefined, { signal }), api<Row>(path + '/history', 'GET', undefined, { signal })]);
       return { ...endpoint, history };
-    },
+    }, endpointRequestMilliseconds, owner),
     [endpointId],
+    showRecording ? recordingRefreshSeconds : 60,
   );
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   const [confirm, setConfirm] = useState<'' | 'access' | 'unregister'>('');
   const [watch, setWatch] = useState(false);
   // Orders of special control placed on this computer, for those who may know about them.
-  const orders = useLoader<Row[]>(() => (can(watchPermissions) ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId]);
+  const orders = useLoader<Row[]>(() => (showRecording ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId, showRecording]);
   const [busy, setBusy] = useState(false);
   // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
   const data = detail.data?.id === endpointId ? detail.data : undefined;
+  const recording = showRecording ? data?.screen_recording : undefined;
+  const recordingDetails: Array<[string, string]> = [];
+  if (recording?.last_reported_at) recordingDetails.push([tr("Последний отчёт о записи"), formatDateTime(recording.last_reported_at)]);
+  if (recording?.last_frame_at) recordingDetails.push([tr("Последний кадр в архиве"), formatDateTime(recording.last_frame_at)]);
+  if (recording?.hourly_snapshots) recordingDetails.push([tr("Часовые снимки"), tr("Включены")]);
 
   const act = async (work: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -112,8 +179,16 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
         <Stack>
           <div className="dlp-sheet-head">
             <Actions>
-              <StatusBadge value={data.status} labels={endpointStatusLabel} tones={endpointStatusTone} />
-              {(orders.data ?? []).map((order) => (
+              <RegistrationBadge endpoint={data} />
+              <AgentContactBadge endpoint={data} unavailable={Boolean(detail.error)} />
+              {data.status === 'attention' && <StatusBadge value="attention" labels={endpointStatusLabel} tones={endpointStatusTone} />}
+              {recording && <ScreenRecordingStatus recording={recording} unavailable={Boolean(detail.error)} />}
+              {recording?.order_id && recording.expires_at && (
+                <Link href={'#/watch?open=' + recording.order_id}>
+                  {tr("Особый контроль до")} {formatDateTime(recording.expires_at, true)}
+                </Link>
+              )}
+              {(orders.data ?? []).filter((order) => order.endpoint_id === endpointId && order.id !== recording?.order_id && Date.parse(order.expires_at) > Date.now()).map((order) => (
                 <Link key={order.id} href={'#/watch?open=' + order.id}>
                   {tr("Особый контроль до")} {formatDateTime(order.expires_at, true)}
                 </Link>
@@ -121,20 +196,22 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             </Actions>
             {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
           </div>
+          {recording?.hourly_snapshots && data.agent_reachable && !(data.capabilities ?? []).includes('watch.hourly') && (
+            <Note intent="warning">{tr("Агент пока не подтвердил поддержку часовых снимков. Для этой функции нужна актуальная версия агента.")}</Note>
+          )}
           {!data.registered && (
-            // Revoking the registration tells the server to refuse this agent; nothing reaches the computer. An agent
-            // left installed keeps the policies it last received and goes on applying them without the server.
             <Note intent="warning" title={tr("Регистрация отозвана: сервер не принимает этот агент")}>
-              {tr("Агент на компьютере, если его не удалили, продолжает применять последние полученные политики и показывать окна о запретах, но события на сервер больше не попадают. Снять защиту можно только на самом компьютере — удалением агента (с паролем удаления агента, если он задан).")}
+              {tr("Если служба агента продолжает работать, она применяет последние полученные политики. Сервер отклоняет её запросы.")}
             </Note>
           )}
           <KeyValues
             items={[
+              ...recordingDetails,
               [tr("ID устройства"), <Mono key="id">{data.id}</Mono>],
               [tr("Пользователь"), data.username],
               [tr("IP-адрес"), data.ip],
               [tr("Операционная система"), data.os],
-              [tr("Версия агента"), data.agent_version],
+              [tr("Последняя известная версия агента"), data.agent_version],
               [
                 tr("Сертификат агента (mTLS)"),
                 data.certificate?.issued ? tr("действует до {0}", formatDateTime(data.certificate.expires_at)) : tr("не выдан"),
@@ -146,8 +223,8 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               [tr("Подразделение"), data.department],
               [tr("Группы устройств"), (data.groups ?? []).join(', ')],
               [tr("Зарегистрировано"), formatDateTime(data.enrolled_at)],
-              [tr("Последняя связь"), formatDateTime(data.last_seen)],
-              [tr("Возможности агента"), (data.capabilities ?? []).join(', ')],
+              [tr("Последний контакт агента"), formatDateTime(lastAgentContact(data))],
+              [tr("Возможности агента"), !detail.error && data.agent_reachable ? (data.capabilities ?? []).join(', ') : policyDeliveryLabel.agent_unavailable],
               [
                 tr("Обновление агента"),
                 data.update_state
@@ -191,28 +268,17 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           )}
 
           <SectionTitle>{tr("Назначенные политики")}</SectionTitle>
-          {!data.registered && data.policies.length > 0 && (
-            <Muted>{tr("Это последний отчёт агента до отзыва регистрации ({0}); новых отчётов сервер не получает.", formatDateTime(data.last_seen))}</Muted>
-          )}
           {data.policies.length ? (
             <KeyValues
-              items={data.policies.map((policy: Row) => {
-                const receipt = data.policy_state?.[policy.id];
-                return [
-                  `${policy.name} · v${policy.version}`,
-                  receipt ? (
-                    // A revoked device reports nothing any more: its last receipts are shown without colour.
-                    <StatusBadge
-                      key={policy.id}
-                      value={receipt.status}
-                      labels={{ ...outcomeLabel, audit: tr("Подтверждена агентом") }}
-                      tones={data.registered ? { ...outcomeTone, audit: 'success' } : {}}
-                    />
-                  ) : (
-                    tr("нет подтверждения от агента")
-                  ),
-                ];
-              })}
+              items={data.policies.map((policy: Row) => [
+                `${policy.name} · v${policy.version}`,
+                <StatusBadge
+                  key={policy.id}
+                  value={detail.error ? 'agent_unavailable' : policy.delivery_state ?? 'not_reported'}
+                  labels={policyDeliveryLabel}
+                  tones={{ ...outcomeTone, audit: 'success' }}
+                />,
+              ])}
             />
           ) : (
             <Muted>{tr("Действующих политик для этого устройства нет.")}</Muted>
@@ -241,7 +307,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               items={data.history.events.slice(0, 20).map((event: Row) => ({
                 key: event.id,
                 title: eventTypeName(event.event_type),
-                meta: `${formatDateTime(event.occurred_at)} · ${eventSubject(event.details)}`,
+                meta: `${formatDateTime(event.occurred_at)} · ${eventSubject(event.details, event.event_type)}`,
                 body: <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />,
               }))}
             />
@@ -318,9 +384,13 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
       )}
       {data && watch && (
         <PlaceWatchDialog
-          preset={{ endpointId: data.id, username: String(data.username ?? '').replace(/^.*\\/, '') }}
+          preset={{ endpointId: data.id }}
           onClose={() => setWatch(false)}
-          onSaved={() => void orders.reload()}
+          onSaved={() => {
+            void orders.reload();
+            void detail.reload();
+            onChanged?.();
+          }}
         />
       )}
     </SideSheet>
@@ -458,22 +528,50 @@ function PendingDevices({ tokens, onChanged }: { tokens: Row[]; onChanged: () =>
   );
 }
 
-const columns: Column<Row>[] = [
+const columns = (unavailable: boolean): Column<Row>[] => [
   { key: 'host', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || tr("пользователь не определён")} />, sort: (e) => e.hostname },
   { key: 'department', title: tr("Подразделение"), render: (e) => <Cell primary={e.department} secondary={(e.groups ?? [e.group]).join(', ')} />, sort: (e) => e.department },
   {
     key: 'status',
-    title: tr("Статус"),
-    render: (e) => <StatusBadge value={e.status} labels={endpointStatusLabel} tones={endpointStatusTone} />,
-    sort: (e) => e.status,
-    width: '250px',
+    title: tr("Регистрация"),
+    render: (e) => (
+      <Cell
+        primary={<RegistrationBadge endpoint={e} />}
+        secondary={e.status === 'attention' ? <StatusBadge value="attention" labels={endpointStatusLabel} tones={endpointStatusTone} /> : undefined}
+        plain
+      />
+    ),
+    sort: registrationState,
+    width: '180px',
   },
-  { key: 'agent', title: tr("Агент"), render: (e) => <Mono>v{e.agent_version}</Mono>, sort: (e) => e.agent_version, width: '100px' },
-  { key: 'seen', title: tr("Последняя связь"), render: (e) => relativeTime(e.last_seen), sort: (e) => e.last_seen, width: '160px' },
+  {
+    key: 'agent',
+    title: tr("Агент"),
+    render: (e) => (
+      <Cell
+        primary={<AgentContactBadge endpoint={e} unavailable={unavailable} />}
+        secondary={e.agent_version ? <span className="dlp-mono" title={tr("Последняя известная версия агента")}>v{e.agent_version}</span> : undefined}
+        plain
+      />
+    ),
+    sort: (e) => agentContacts[agentContactState(e)].order,
+    width: '212px',
+  },
+  {
+    key: 'seen',
+    title: tr("Последний контакт агента"),
+    render: (e) => {
+      const value = lastAgentContact(e);
+      return value ? <time dateTime={value} title={formatDateTime(value)}>{relativeTime(value)}</time> : '—';
+    },
+    sort: (e) => lastAgentContact(e) ?? '',
+    width: '160px',
+  },
 ];
 
 export function EndpointsPage() {
   const { can } = useApp();
+  const showRecording = can(watchPermissions);
   const [search, setSearch] = useState('');
   const [params] = useState(routeParams);
   const [status, setStatus] = useState(params.get('status') ?? '');
@@ -487,8 +585,14 @@ export function EndpointsPage() {
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);
   const q = useDebounced(search);
+  const files = useReportDownload();
+  const exportQuery = query({ q: search.trim(), department, group, status });
   // The status is applied here rather than on the server, so that every quick filter can show its count.
-  const list = useLoader<Row[]>(() => api('/endpoints' + query({ q, department, group })), [q, department, group], 60);
+  const list = useLoader<Row[]>(
+    (owner) => withRequestDeadline((signal) => api('/endpoints' + query({ q, department, group }), 'GET', undefined, { signal }), endpointRequestMilliseconds, owner),
+    [q, department, group, showRecording],
+    showRecording ? recordingRefreshSeconds : 60,
+  );
   // Added and not installed yet: the tokens in force nobody has registered with.
   const waiting = useLoader<Row[]>(() => (can('devices') ? api('/enrollment-tokens') : Promise.resolve([])), [], 60);
   const reload = () => Promise.all([list.reload(), waiting.reload()]);
@@ -499,6 +603,17 @@ export function EndpointsPage() {
     .filter((option) => option.count > 0 || option.value === status);
   const departments = useLoader<Row[]>(() => api('/departments'), []);
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
+  const visibleColumns = columns(Boolean(list.error));
+  if (showRecording) visibleColumns.push(
+    {
+      key: 'recording',
+      title: tr("Запись экрана"),
+      width: '180px',
+      render: (endpoint: Row) => endpoint.screen_recording
+        ? <ScreenRecordingStatus recording={endpoint.screen_recording} unavailable={Boolean(list.error)} />
+        : <Muted>—</Muted>,
+    },
+  );
   return (
     <Page
       title={tr("Устройства")}
@@ -507,10 +622,15 @@ export function EndpointsPage() {
         tab === 'devices' && (
         <>
           {can('export') && (
-            <Button as="a" href={fileUrl('/reports/endpoints.csv')} icon={<Icon name="download" />}>
-              
-              {tr("Экспорт CSV")}
-            </Button>
+            <MenuButton
+              label={tr("Экспорт")}
+              icon={<Icon name="download" />}
+              loading={files.pending}
+              items={[
+                { key: 'csv', label: tr("Таблица CSV"), onClick: () => files.download('/reports/endpoints.csv' + exportQuery) },
+                { key: 'pdf', label: tr("Документ PDF"), onClick: () => files.download('/reports/endpoints.pdf' + exportQuery) },
+              ]}
+            />
           )}
           <RefreshButton onClick={reload} />
           {can('devices') && (
@@ -537,6 +657,7 @@ export function EndpointsPage() {
       {tab === 'look' && <LookSettings />}
       {tab === 'license' && <LicenseTab />}
       {tab === 'devices' && <ErrorBar message={list.error} onRetry={list.reload} />}
+      {tab === 'devices' && <ErrorBar message={files.error} />}
       {/* Above the list: what was just added is seen at once, however long the list of computers is. */}
       {tab === 'devices' && (waiting.data ?? []).length > 0 && <PendingDevices tokens={waiting.data ?? []} onChanged={waiting.reload} />}
       {tab === 'devices' && (
@@ -567,7 +688,7 @@ export function EndpointsPage() {
       >
         <DataTable
           label={tr("Устройства")}
-          columns={columns}
+          columns={visibleColumns}
           rows={rows}
           rowKey={(row) => row.id}
           onOpen={(row) => setOpen(row.id)}

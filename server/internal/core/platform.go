@@ -7,7 +7,7 @@ import (
 )
 
 // AgentTargetDefault is the agent version built from this source tree. Administrators change the target in the console.
-const AgentTargetDefault = "0.5.0"
+const AgentTargetDefault = "0.9.15"
 
 // ---- endpoints ----
 
@@ -89,6 +89,35 @@ func EndpointByID(t *Tx, id string) (*Endpoint, error) { return FindEndpoint(t, 
 // service stopped, killed or removed against the rules of self-protection.
 var stopEvents = map[string]bool{"agent.stop_authorized": true, "agent.tamper.stopped": true, "agent.tamper.killed": true, "agent.tamper.uninstall_denied": true}
 
+// EndpointReachable reports whether recent agent data can be used as current telemetry.
+// An explicit authorised stop supersedes a heartbeat until the agent sends another one.
+func EndpointReachable(endpoint *Endpoint, offlineSeconds int, clock time.Time) bool {
+	if endpoint == nil || !endpoint.Registered || !endpoint.Enabled {
+		return false
+	}
+	seen, err := ParseTime(endpoint.LastSeen)
+	if err != nil || clock.Sub(seen) > time.Duration(offlineSeconds)*time.Second {
+		return false
+	}
+	if endpoint.LastEventType == "agent.stop_authorized" {
+		stopped, err := ParseTime(endpoint.LastEventAt)
+		received, receiptErr := ParseTime(endpoint.LastEventReceived)
+		if err == nil && receiptErr == nil && !seen.After(stopped) && !seen.After(received) {
+			return false
+		}
+	}
+	return true
+}
+
+func (endpoint *Endpoint) HasCapability(capability string) bool {
+	for _, name := range endpoint.Capabilities.Strings() {
+		if name == capability {
+			return true
+		}
+	}
+	return false
+}
+
 // EndpointStatus is the state shown in the registry.
 func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
 	switch {
@@ -115,12 +144,17 @@ func EndpointStatus(endpoint *Endpoint, offlineSeconds int) string {
 
 // EndpointJSON is the public form of a device.
 func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
+	clock := time.Now()
+	contactState, lastContact := agentContactState(endpoint, offlineSeconds, clock)
 	return M{
 		"id": endpoint.ID, "hostname": endpoint.Hostname, "username": endpoint.Username, "ip": endpoint.IP, "os": endpoint.OS,
 		"agent_version": endpoint.AgentVersion, "department": endpoint.Department, "group": endpoint.Group,
 		"enrolled_at": endpoint.EnrolledAt, "last_seen": endpoint.LastSeen, "enabled": endpoint.Enabled, "registered": endpoint.Registered,
 		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "user_groups": endpoint.UserGroups.Strings(), "update_state": endpoint.UpdateState,
 		"status": EndpointStatus(endpoint, offlineSeconds), "groups": endpoint.GroupNames(),
+		"agent_reachable":         EndpointReachable(endpoint, offlineSeconds, clock),
+		"agent_contact_state":     contactState,
+		"agent_last_contact_at":   lastContact,
 		"certificate":             M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
 		"uninstall_allowed_until": endpoint.UninstallAllowedUntil,
 	}
@@ -129,6 +163,15 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 // EnforcementStatuses are the values of «enforcement_status» in the API (ТЗ, AP-05).
 var EnforcementStatuses = []string{"audit", "allowed", "blocked", "approval_pending", "failed", "not_inspected"}
 
+// EventOutcome interprets historical reports of a complete mass export using the evidence that was recorded.
+// The stored event remains available without rewriting the incident history.
+func EventOutcome(event *Event) string {
+	if event.EventType == BulkExportEvent && event.Outcome == "blocked" {
+		return bulkRecovery(event.Details.Map())
+	}
+	return event.Outcome
+}
+
 // EnforcementStatus is what was done about an event, in the vocabulary of AP-05: «blocked» only when a block
 // mechanism confirmed it (the outcome the server recorded), «failed» when enforcement failed, «approval_pending» while a
 // person waits for the officer, «not_inspected» when the content could not be read, «audit» when a rule recorded the
@@ -136,16 +179,19 @@ var EnforcementStatuses = []string{"audit", "allowed", "blocked", "approval_pend
 // the agent claimed a block no published rule asked for; it reads as «audit» here).
 func EnforcementStatus(event *Event) string {
 	details := event.Details.Map()
+	outcome := EventOutcome(event)
 	switch {
-	case event.Outcome == "blocked":
+	case outcome == "blocked":
 		return "blocked"
-	case event.Outcome == "held":
+	case outcome == "held":
 		// A letter the mail server holds until the officer decides (PL-04): an approval that waits.
 		return "approval_pending"
-	case event.Outcome == "failed":
+	case outcome == "failed":
 		return "failed"
 	case event.EventType == "usb.access_requested" || details["enforcement_status"] == "approval_pending":
 		return "approval_pending"
+	case event.EventType == BulkExportEvent || (outcome == "unverified" && bulkEvent(event.EventType, details)):
+		return "audit"
 	case details["inspection_status"] == "not_inspected" && text(details["reason"]) != "":
 		return "not_inspected"
 	case len(event.Matches.List()) == 0:
@@ -158,7 +204,7 @@ func EnforcementStatus(event *Event) string {
 func EventJSON(event *Event, hostname, department string) M {
 	return M{
 		"id": event.ID, "endpoint_id": event.EndpointID, "event_type": event.EventType, "occurred_at": event.OccurredAt,
-		"received_at": event.ReceivedAt, "username": event.Username, "severity": event.Severity, "outcome": event.Outcome,
+		"received_at": event.ReceivedAt, "username": event.Username, "severity": event.Severity, "outcome": EventOutcome(event),
 		"enforcement_status": EnforcementStatus(event), "details": event.Details.Map(), "matches": event.Matches.List(), "hostname": hostname, "department": department,
 	}
 }
@@ -439,10 +485,18 @@ func (p *PolicyConfig) BlocksInCloud() bool {
 // inspects it and refuses it before the page ever receives it.
 const BrowserMechanism = "browser.extension"
 
-// ClipboardMechanism is the block of what is about to be pasted into the desktop application of an AI service: the
-// agent takes the text, the file or the picture off the clipboard while that application is in front. The rule is
-// one of the channel «web»: the event carries the site of the service.
+// ClipboardMechanism is used when the agent clears protected text from the system clipboard and when an existing
+// web rule removes clipboard contents while a desktop AI application is in front.
 const ClipboardMechanism = "agent.clipboard"
+
+// ClipboardCopyEvent reports the text decision without including the clipboard contents.
+const ClipboardCopyEvent = "clipboard.copy"
+
+// ClipboardCapability is advertised by agents able to inspect clipboard text across applications.
+const ClipboardCapability = "clipboard.copy"
+
+// BlocksClipboard is the channel that applies at copy time regardless of the current application.
+func (p *PolicyConfig) BlocksClipboard() bool { return p.Channel == "clipboard" && p.Mode == "block" }
 
 // BlocksInBrowser tells whether the rule asks to refuse matching files and text sent through a browser — and, by the
 // same rule, pasted into the desktop application of the service.
@@ -496,6 +550,8 @@ func AgentReceipt(config *PolicyConfig) string {
 		return "browser"
 	case config.BlocksScreenshots():
 		return "screen"
+	case config.BlocksClipboard():
+		return "clipboard"
 	case config.DeniesUntrustedMedia():
 		return "eject"
 	case config.BlocksPrograms():
@@ -524,6 +580,9 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	}
 	if config.BlocksScreenshots() {
 		return ScreenMechanism
+	}
+	if config.BlocksClipboard() {
+		return ClipboardMechanism
 	}
 	if config.BlocksInMail() || config.HoldsInMail() {
 		return MailMechanism
@@ -593,6 +652,9 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 	if config.Channel == "app" {
 		// Carried out by the agent itself: it closes a listed program when it starts and reports every launch.
 		return "", nil
+	}
+	if config.BlocksClipboard() {
+		return "", nil // the agent clears matching text and reports the result itself
 	}
 	if config.Channel == "screen" {
 		// Carried out by the agent itself (0.9.6 and newer): it reads the text of every screenshot and takes away a
@@ -805,8 +867,28 @@ func TargetVersion(t *Tx) (string, error) {
 	return version, err
 }
 
-// SetTargetVersion makes version the only target.
-func SetTargetVersion(t *Tx, version string) error {
+func lockTargetVersion(t *Tx) error {
+	if !t.Postgres() {
+		return nil
+	}
+	// Separate servers and simultaneous requests must see the previous target before replacing it.
+	_, err := t.Exec("SELECT pg_advisory_xact_lock(841935020)")
+	return err
+}
+
+// SetTargetVersion makes version the only target and returns the previous target for the audit log.
+func SetTargetVersion(t *Tx, version string) (string, error) {
+	if err := lockTargetVersion(t); err != nil {
+		return "", err
+	}
+	before, err := TargetVersion(t)
+	if err != nil {
+		return "", err
+	}
+	return before, writeTargetVersion(t, version)
+}
+
+func writeTargetVersion(t *Tx, version string) error {
 	if _, err := t.Exec("UPDATE agent_versions SET status='observed' WHERE status='target'"); err != nil {
 		return err
 	}
@@ -819,11 +901,14 @@ func SetTargetVersion(t *Tx, version string) error {
 
 // EnsureTargetVersion sets the default target on a fresh installation.
 func EnsureTargetVersion(t *Tx) error {
+	if err := lockTargetVersion(t); err != nil {
+		return err
+	}
 	version, err := Scalar[string](t, "SELECT version FROM agent_versions WHERE status='target'")
 	if err != nil || version != "" {
 		return err
 	}
-	return SetTargetVersion(t, AgentTargetDefault)
+	return writeTargetVersion(t, AgentTargetDefault)
 }
 
 // RecordDevice keeps the inventory of removable devices seen on a computer. A device with no identifier is not inventoried.

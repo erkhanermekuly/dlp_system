@@ -9,9 +9,8 @@
   every attachment (documents, archives, scans with OCR, key containers) are read on the DLP server, the letters and
   their attachments are events and incidents there, and held letters are in «Почта → Задержанные письма».
 
-  When the DLP server does not answer (DLP.unreachable): "local" — the detectors below decide on the subject and the
-  text, the same set the ready-made policies refuse (ИИН, удостоверение, IBAN, карта, пароли и ключи, гриф); "open" —
-  the letter goes; "tempfail" — the mail program of the sender is told to try again later.
+  When the DLP server does not answer, "tempfail" asks the sender to try again later. An installation can choose
+  "local" to check only the subject and body, or "open" to pass the letter.
 
   It adds the symbol KZ_DLP_OUTBOUND to a refused or held letter (the send-time check of Xatbox looks for it), and
   KZ_DLP_MARKERS to a letter that goes with findings. Nothing of the letter is logged here — only which detectors
@@ -35,7 +34,7 @@ local DLP = {
   -- Seconds to wait for the answer: archives and scans are read on the DLP server.
   timeout = 60,
   -- When the DLP server does not answer: "local", "open" or "tempfail" (see above).
-  unreachable = "local",
+  unreachable = "tempfail",
   -- false: the DLP server records what it would do and every letter goes (a pilot); true: its answers are done.
   enforce = true,
   version = "rspamd-dlp 2.0",
@@ -376,7 +375,7 @@ if rspamd_config and not rawget(_G, "DLP_NO_REGISTER") then
   if token then
     rspamd_logger.infox(rspamd_config, "university-dlp: asking %s about outbound letters", DLP.url)
   else
-    rspamd_logger.errx(rspamd_config, "university-dlp: no token in %s: letters are decided by the local detectors (%s)", DLP.token_file, DLP.unreachable)
+    rspamd_logger.errx(rspamd_config, "university-dlp: no token in %s, unavailable policy is %s", DLP.token_file, DLP.unreachable)
   end
 
   -- The DLP server did not answer, or answered nothing usable.

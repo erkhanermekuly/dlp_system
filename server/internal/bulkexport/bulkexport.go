@@ -65,7 +65,7 @@ func list(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 		item := core.M{"id": event.ID, "occurred_at": event.OccurredAt, "username": event.Username, "endpoint_id": event.EndpointID, "hostname": hostname,
-			"severity": event.Severity, "outcome": event.Outcome, "details": event.Details.Map(), "title": core.BulkTitle(event.Details.Map())}
+			"severity": event.Severity, "outcome": core.EventOutcome(event), "details": event.Details.Map(), "title": core.BulkTitle(event.Details.Map())}
 		if incident != nil {
 			item["incident"] = core.M{"id": incident.ID, "number": incident.Number, "status": incident.Status}
 		}

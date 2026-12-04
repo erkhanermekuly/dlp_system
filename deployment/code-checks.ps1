@@ -4,8 +4,8 @@ Static analysis and dependency checks of University DLP in one run (TZ 2.1, SC-0
 .DESCRIPTION
 Server (Go): go vet for the Windows and the Linux build, gofmt on the files changed since the given revision,
 govulncheck when it is installed (data\gopath\bin). Agent (Rust): cargo clippy over the whole workspace with every
-warning an error. Console: the TypeScript compiler in strict mode and the completeness of the three languages.
-Browser extension: syntax of every script. With -Online also the checks that need the internet: npm audit of the
+warning an error. Console: the TypeScript compiler in strict mode, the three languages and the server's export labels.
+Browser extension and Windows deployment: script syntax. With -Online also the checks that need the internet: npm audit of the
 console and cargo audit of the agent (RustSec database). Writes a summary and exits with 1 when a check fails.
 The review of every change by a second developer (SC-04) is a step of the merge, not of this script.
 .EXAMPLE
@@ -38,11 +38,21 @@ foreach ($os in 'windows', 'linux') {
     }
 }
 Step "gofmt (Go files changed since $Since)" {
-    $changed = @(git -C $root diff --name-only --diff-filter=ACMR $Since -- 'server/*.go' | Where-Object { $_ -like '*.go' })
+    $tracked = @(git -C $root diff --name-only --diff-filter=ACMR $Since -- 'server/*.go')
+    if ($LASTEXITCODE -ne 0) { return }
+    $untracked = @(git -C $root ls-files --others --exclude-standard -- 'server/*.go')
+    if ($LASTEXITCODE -ne 0) { return }
+    $changed = @(($tracked + $untracked) | Where-Object { $_ -like '*.go' } | Sort-Object -Unique)
     $unformatted = @()
     if ($changed.Count -gt 0) {
         $gofmt = Join-Path $root 'data\go\bin\gofmt.exe'
+        if (-not (Test-Path -LiteralPath $gofmt -PathType Leaf)) {
+            "Go formatter is missing: $gofmt"
+            $global:LASTEXITCODE = 1
+            return
+        }
         $unformatted = @(& $gofmt -l ($changed | ForEach-Object { Join-Path $root $_ }))
+        if ($LASTEXITCODE -ne 0) { return }
     }
     if ($unformatted.Count -gt 0) { $unformatted; $global:LASTEXITCODE = 1 } else { "$($changed.Count) files formatted"; $global:LASTEXITCODE = 0 }
 }
@@ -67,6 +77,7 @@ Step 'cargo clippy (agent, every warning is an error)' {
 Push-Location (Join-Path $root 'frontend')
 Step 'tsc --noEmit (strict TypeScript)' { & npx.cmd tsc --noEmit -p . }
 Step 'three languages complete' { & node scripts/i18n.mjs check }
+Step 'server export labels match the console' { & node scripts/server-words.mjs check }
 if ($Online) { Step 'npm audit (console dependencies)' { & npm.cmd audit --omit=dev } }
 Pop-Location
 
@@ -78,6 +89,20 @@ Step 'browser extension: syntax of every script' {
         if ($LASTEXITCODE -ne 0) { $failed++ }
     }
     $global:LASTEXITCODE = [int]($failed -gt 0)
+}
+
+Step 'PowerShell script syntax' {
+    $scripts = @(git -C $root ls-files --cached --others --exclude-standard -- '*.ps1' | Sort-Object -Unique)
+    if ($LASTEXITCODE -ne 0) { return }
+    $problems = foreach ($script in $scripts) {
+        $path = Join-Path $root $script
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $parseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$parseErrors)
+        $parseErrors
+    }
+    $problems | ForEach-Object { $_.ToString() }
+    $global:LASTEXITCODE = [int][bool]$problems
 }
 
 if ($Online) { Step 'cargo audit (agent dependencies, RustSec)' { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'agent\audit.ps1') } }

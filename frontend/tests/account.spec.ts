@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { adminPassword, capture, open, showSection, signIn, watchErrors } from './helpers';
+import { adminPassword, capture, clickAndWaitForPost, open, showSection, signIn, watchErrors } from './helpers';
 
 /** A toast with this text. The same text is repeated in a live region for screen readers, hence the class. */
 const toast = (page: Page, text: string): Locator => page.locator('.ant-notification-notice').filter({ hasText: text });
@@ -46,7 +46,7 @@ test('account: a locked account is told what to do, then password change and MFA
   // Changing the password ends the session; the new password opens the sections
   await page.getByLabel('Текущий пароль').fill(temporary);
   await page.getByLabel('Новый пароль').fill(chosen);
-  await page.getByRole('button', { name: 'Сменить пароль и завершить сессии' }).click();
+  await clickAndWaitForPost(page, page.getByRole('button', { name: 'Сменить пароль и завершить сессии' }), '/auth/password');
   await expect(page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
   await signIn(page, username, chosen);
   await open(page, 'Инциденты');
@@ -76,12 +76,12 @@ test('account: a locked account is told what to do, then password change and MFA
   await expect(page.getByLabel('Код подтверждения')).toHaveCount(0);
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(chosen);
-  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await clickAndWaitForPost(page, page.getByRole('button', { name: 'Войти', exact: true }), '/auth/login', 401);
   await expect(page.getByLabel('Код подтверждения')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await capture(page, 'sign-in-code');
   await page.getByLabel('Код подтверждения').fill('000000');
-  await page.getByRole('button', { name: 'Подтвердить и войти' }).click();
+  await clickAndWaitForPost(page, page.getByRole('button', { name: 'Подтвердить и войти' }), '/auth/login', 401);
   await expect(page.getByRole('alert')).toContainText('Неверные данные входа или код MFA');
 
   expect(errors).toEqual([]);

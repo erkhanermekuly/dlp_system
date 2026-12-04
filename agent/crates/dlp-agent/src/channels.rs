@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, TryS
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use dlp_core::bulk::{self, Sent, Verdict};
+use dlp_core::bulk::{self, Destination, Sent, Verdict};
 use dlp_core::content::{ContentAnalysis, Counts, Inspection};
 use dlp_core::intercept::{FileChange, Interception, Returned, VolumeWatch};
 use dlp_core::policy::{self, Policies};
@@ -65,6 +65,25 @@ enum Taken {
 /// How often the device installation restrictions are brought in line with the rules and the media Windows knows.
 #[cfg(windows)]
 const INSTALL_POLICY_EVERY: Duration = Duration::from_secs(5);
+
+#[cfg(windows)]
+pub(crate) fn apply_install_policy(plan: &dlp_media::install_policy::Plan, root: &Path, emit: &Emit) -> &'static str {
+    use dlp_media::install_policy as install;
+    let (state, reason) = match install::apply(plan, root) {
+        Ok(state) => (state, state.to_string()),
+        Err(error) => ("failed", error.kind().to_string()),
+    };
+    if matches!(state, "failed" | "conflict" | "restore_required") {
+        let operation = if plan.deny { "apply" } else { "rollback" };
+        log::warn!("Device installation policy {operation}: {state} ({reason})");
+        emit(
+            "agent.enforcement_failed",
+            json!({"channel": "usb", "mechanism": install::MECHANISM, "state": state, "reason": reason, "operation": operation}),
+            None,
+        );
+    }
+    state
+}
 
 /// How the mechanism that takes a file out of a folder of cloud storage is named in events (`CloudMechanism` on the
 /// server): the quarantine of the agent, as on a removable medium.
@@ -515,20 +534,18 @@ impl Channels {
         let mut forgotten: BTreeSet<String> = BTreeSet::new();
         let mut told: HashMap<String, OffsetDateTime> = HashMap::new();
         loop {
+            let Some(policies) = self.policies.snapshot() else {
+                // A missing or unreadable cache is not authorization to remove an existing restriction.
+                if stop.wait(INSTALL_POLICY_EVERY) {
+                    return;
+                }
+                continue;
+            };
             let instances = install::instances();
-            let plan = install::plan(&self.policies.get(), &instances, clock::now());
+            let plan = install::plan(&policies, &instances, clock::now());
             if last.as_ref() != Some(&plan) {
                 let before = last.as_ref().map(|plan| plan.allow.clone()).unwrap_or_default();
-                state = match install::apply(&plan, &self.root) {
-                    Ok(state) => state,
-                    Err(error) => {
-                        log::warn!("The device installation restrictions could not be applied ({})", error.kind());
-                        "failed"
-                    }
-                };
-                if state != "configured_pending_test" && plan.deny {
-                    (self.emit)("agent.enforcement_failed", json!({"channel": "usb", "mechanism": install::MECHANISM, "reason": state}), None);
-                }
+                state = apply_install_policy(&plan, &self.root, &self.emit);
                 // A medium allowed while it is plugged in is installed now, without being plugged in again.
                 if state == "configured_pending_test" && instances.iter().any(|instance| instance.present && plan.allow.contains(&instance.id) && !before.contains(&instance.id)) {
                     install::rescan();
@@ -690,11 +707,36 @@ impl Channels {
         self.take_off(details, path, &[bulk::NAME], json!([{"name": bulk::NAME}]))
     }
 
+    fn medium_identity(device: &Map<String, Value>) -> &str {
+        device.get("pnp_device_id").and_then(Value::as_str).filter(|id| !id.is_empty()).unwrap_or_else(|| dlp_media::serial(device))
+    }
+
+    fn bulk_destination(&self, sent: &Sent) -> Option<Map<String, Value>> {
+        let mut details = Map::new();
+        match sent.destination.as_ref()? {
+            Destination::Usb { identity } => {
+                let device = self.volume_of(&sent.path)?;
+                if identity.is_empty() || !Self::medium_identity(&device).eq_ignore_ascii_case(identity) {
+                    return None;
+                }
+                dlp_media::add_medium(&mut details, &device);
+            }
+            Destination::Cloud { root, provider } => {
+                let folder = self.cloud_of(&sent.path)?;
+                if folder.path != *root || folder.provider != *provider {
+                    return None;
+                }
+                Self::add_cloud(&mut details, &folder);
+            }
+        }
+        Some(details)
+    }
+
     /// A mass export was found with the file at `current` (`current_taken`: that file is in quarantine already). When it
     /// is stopped, the files of the burst still where they were written are taken back too, each told as
     /// «file.bulk_taken»; the export is told as «bulk.export» with `place` (the medium, the client of cloud storage) and
-    /// the fields of `base` (what the events of the channel tell of the medium or the folder), and the person is told
-    /// it was stopped.
+    /// the fields of `base` (the destination that triggered the threshold). Each recorded quarantine operation uses
+    /// the original destination of that file. The notice tells how many files actually entered quarantine.
     fn mass_export(&self, burst: bulk::Burst, current: &Path, current_taken: bool, place: &str, base: &Map<String, Value>) {
         let mut taken = usize::from(current_taken);
         if burst.blocks() {
@@ -703,7 +745,7 @@ impl Channels {
                 if path == current || !path.is_file() {
                     continue;
                 }
-                let mut details = base.clone();
+                let Some(mut details) = self.bulk_destination(sent) else { continue };
                 details.insert("path".into(), sent.path.clone().into());
                 details.insert("size".into(), sent.size.into());
                 if self.take_for_bulk(&mut details, path) {
@@ -719,7 +761,7 @@ impl Channels {
         (self.emit)(bulk::EVENT, Value::Object(details), Some(dlp_core::queue::URGENT));
         (self.hooks.frame)("policy");
         if burst.blocks() {
-            notice::show(NOTICE_TITLE, &burst.told(), 30);
+            notice::show(NOTICE_TITLE, &burst.told(taken), 30);
         }
     }
 
@@ -893,7 +935,7 @@ impl Channels {
         let size = std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0);
         // Mass export counts the files put into the folders of cloud storage when the officer chose that channel; where
         // only it watches these folders, only what it acts on is reported.
-        let verdict = self.bulk_count("cloud", Sent::new(name, size));
+        let verdict = self.bulk_count("cloud", Sent::new(name, size).at_destination(Destination::Cloud { root: folder.path.clone(), provider: folder.provider.clone() }));
         if !policies.iter().any(cloud::rule) && matches!(verdict, Verdict::Pass) {
             return false;
         }
@@ -1110,7 +1152,11 @@ impl Channels {
                 let path = change.path.to_string_lossy().into_owned();
                 // Mass export: every file written is counted; a burst, or a file written while the medium is closed
                 // after one, does not stay on the medium.
-                let verdict = if change.operation == "deleted" { Verdict::Pass } else { self.bulk_count("usb", Sent::new(&path, change.size)) };
+                let verdict = if change.operation == "deleted" {
+                    Verdict::Pass
+                } else {
+                    self.bulk_count("usb", Sent::new(&path, change.size).at_destination(Destination::Usb { identity: Self::medium_identity(&device).into() }))
+                };
                 if !observing && matches!(verdict, Verdict::Pass) {
                     continue;
                 }
@@ -1838,6 +1884,35 @@ mod tests {
         assert_eq!(files_on(&stand.stick), 0);
         assert_eq!(stand.of("bulk.export").len(), 1);
         assert!(stand.frames.lock().unwrap().contains(&"policy".to_string()));
+    }
+
+    #[test]
+    fn mass_export_keeps_each_medium_and_reports_incomplete_quarantine() {
+        let mut stand = Stand::new();
+        stand.count_bulk(3, "block");
+        let second = stand.root.join("second-stick");
+        std::fs::create_dir(&second).unwrap();
+        stand.channels.track_lab_volumes(&format!("{}=LAB-2", second.display()));
+        let first_file = stand.stick.join("first.txt");
+        let gone = stand.stick.join("gone.txt");
+        let current = second.join("current.txt");
+        std::fs::write(&first_file, "first").unwrap();
+        std::fs::write(&gone, "gone").unwrap();
+        stand.settle();
+        std::fs::remove_file(&gone).unwrap();
+        std::fs::write(&current, "current").unwrap();
+        stand.settle();
+
+        let export = stand.of("bulk.export");
+        assert_eq!(export.len(), 1);
+        assert_eq!(export[0]["files"], 3);
+        assert_eq!(export[0]["taken_back"], 2);
+        assert_eq!(export[0]["enforcement_status"], "failed");
+        let taken = stand.of("file.bulk_taken");
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0]["serial"], "LAB-1");
+        assert_eq!(stand.of("file.removable_write")[0]["serial"], "LAB-2");
+        assert!(!first_file.exists() && !current.exists());
     }
 
     #[test]

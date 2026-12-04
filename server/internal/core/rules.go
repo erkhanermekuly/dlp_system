@@ -16,7 +16,7 @@ import (
 type PolicyConfig struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
-	Channel     string   `json:"channel"`   // usb | file | web | email | print | app | screen
+	Channel     string   `json:"channel"`   // usb | file | web | email | print | app | screen | clipboard
 	Category    string   `json:"category"`  // data category label
 	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier | application
 	Value       string   `json:"value"`
@@ -42,6 +42,11 @@ type PolicyConfig struct {
 	NotifyUser bool `json:"notify_user"`
 	// Sites limits a rule of the channel «web» to these domains and categories («category:cloud»), WB-04.
 	Sites []string `json:"sites"`
+}
+
+// PolicyChannels lists the channels available to both policy configuration and coverage reports.
+func PolicyChannels() []string {
+	return []string{"usb", "file", "email", "web", "print", "app", "screen", "clipboard"}
 }
 
 // DefaultPolicy holds the values of fields a request or an older stored version does not carry.
@@ -104,7 +109,7 @@ func (p *PolicyConfig) Validate() error {
 		v.Len("ad_groups", group, 1, 256)
 	}
 	v.Len("description", p.Description, 0, 2000)
-	v.OneOf("channel", p.Channel, "usb", "file", "web", "email", "print", "app", "screen")
+	v.OneOf("channel", p.Channel, PolicyChannels()...)
 	v.Len("category", p.Category, 0, 100)
 	v.OneOf("condition", p.Condition, "any", "untrusted", "keyword", "regex", "extension", "classifier", "uninspected", "fingerprint", "edm", "application")
 	v.Len("value", p.Value, 0, 500)
@@ -138,6 +143,12 @@ func (p *PolicyConfig) Validate() error {
 		return Invalid("", "Ограничение «съёмный носитель» или «папка облачного диска» применимо только к файловому каналу")
 	case p.Channel == "screen" && (p.Condition == "extension" || p.Condition == "untrusted" || p.Condition == "uninspected"):
 		return Invalid("condition", "Снимок экрана проверяется по тексту на нём: выберите классификатор, ключевые слова, выражение, эталон или выгрузку — или «любой снимок»")
+	case p.Channel == "clipboard" && !slices.Contains([]string{"any", "classifier", "keyword", "regex", "fingerprint", "edm"}, p.Condition):
+		return Invalid("condition", "Выберите условие проверки текста в буфере обмена")
+	case p.Channel == "clipboard" && p.Condition != "any" && !p.InspectContent:
+		return Invalid("inspect_content", "Включите проверку содержимого буфера обмена")
+	case p.Channel == "clipboard" && len(p.Exceptions) > 0:
+		return Invalid("exceptions", "В канале «Буфер обмена» исключения по содержимому и адресатам недоступны")
 	case p.Channel == "app" && p.Condition != "application":
 		return Invalid("condition", "Для канала «Программы и мессенджеры» выберите условие «Программы из списка»")
 	case p.Condition == "application" && p.Channel != "app":
@@ -398,6 +409,9 @@ func OnDomains(site string, exceptions []string) bool {
 // keyword or regex rule against content that never leaves the workstation.
 func matches(config *PolicyConfig, eventType string, details M, localMatch bool) (bool, error) {
 	if strings.SplitN(eventType, ".", 2)[0] != config.Channel {
+		return false, nil
+	}
+	if config.Channel == "clipboard" && eventType != ClipboardCopyEvent {
 		return false, nil
 	}
 	if config.Location == "cloud" {
@@ -829,7 +843,7 @@ func ValidCard(number string) bool {
 }
 
 var (
-	ibanCandidate = regexp.MustCompile(`(?i)KZ[0-9]{2}[A-Z0-9]{16}`)
+	ibanCandidate = regexp.MustCompile(`(?i)KZ[0-9]{2}(?:[\p{Zs}\t]*[A-Z0-9]{4}){4}`)
 	privateKey    = regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----`)
 	secretAssign  = regexp.MustCompile(unicodeSpace(`(?i)(?:password|пароль|api[_-]?key|secret)\s*[:=]\s*\S{6,}`))
 	// Digits in groups split by single spaces or dashes, 13–19 digits in all.
@@ -1057,7 +1071,7 @@ func (t *Tally) add(content string) {
 	for _, span := range ibanCandidate.FindAllStringIndex(content, -1) {
 		before, _ := lastRune(content[:span[0]])
 		after, _ := firstRune(content[span[1]:])
-		if candidate := strings.ToUpper(content[span[0]:span[1]]); !wordRune(before) && !wordRune(after) && ValidIBAN(candidate) {
+		if candidate := strings.ToUpper(strings.Join(strings.Fields(content[span[0]:span[1]]), "")); !wordRune(before) && !wordRune(after) && ValidIBAN(candidate) {
 			t.value("iban_kz", candidate)
 		}
 	}

@@ -85,10 +85,11 @@ pub fn plan(policies: &[Value], instances: &[Instance], now: OffsetDateTime) -> 
 /// Brings the restrictions of this computer in line with the plan; the state as [`crate::storage_policy::apply`]
 /// tells it.
 pub fn apply(plan: &Plan, data_root: &Path) -> io::Result<&'static str> {
-    if !crate::storage_policy::enforcement_enabled() {
-        return Ok(if data_root.join(BACKUP_NAME).exists() { "restore_required" } else { "unsupported" });
+    match crate::storage_policy::enforcement_setting() {
+        Some(true) => imp::apply_to_system(plan, data_root),
+        Some(false) => imp::apply_to_system(&Plan::default(), data_root).map(|state| if state == "audit" { "unsupported" } else { state }),
+        None => Ok(if data_root.join(BACKUP_NAME).try_exists()? { "restore_required" } else { "unsupported" }),
     }
-    imp::apply_to_system(plan, data_root)
 }
 
 #[cfg(windows)]
@@ -106,7 +107,9 @@ mod imp {
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
         CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW, CM_GETIDLIST_FILTER_ENUMERATOR, CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
     };
+    use windows::Win32::System::Registry::{RegFlushKey, HKEY};
     use winreg::enums::{RegType, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
+    use winreg::types::ToRegValue;
     use winreg::RegKey;
 
     use super::{Instance, Plan, BACKUP_NAME, DENIED, KEY};
@@ -125,6 +128,28 @@ mod imp {
         /// instances, with what it wrote there.
         denied: Map<String, Value>,
         allowed: Map<String, Value>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum DeviceList {
+        Denied,
+        Allowed,
+    }
+
+    impl DeviceList {
+        fn registry_name(self) -> &'static str {
+            match self {
+                Self::Denied => "DenyDeviceIDs",
+                Self::Allowed => "AllowDeviceInstanceIDs",
+            }
+        }
+
+        fn saved_entries(self, state: &mut State) -> &mut Map<String, Value> {
+            match self {
+                Self::Denied => &mut state.denied,
+                Self::Allowed => &mut state.allowed,
+            }
+        }
     }
 
     fn read(backup: &Path) -> io::Result<Option<State>> {
@@ -149,12 +174,6 @@ mod imp {
         }
     }
 
-    /// The text values of a list (a subkey whose values «1», «2» … hold the identifiers).
-    fn list(key: &RegKey, name: &str) -> io::Result<Vec<(String, String)>> {
-        let Ok(list) = key.open_subkey_with_flags(name, KEY_READ) else { return Ok(Vec::new()) };
-        Ok(list.enum_values().filter_map(Result::ok).map(|(name, value)| (name, value.to_string())).collect())
-    }
-
     fn delete_value(key: &RegKey, name: &str) -> io::Result<()> {
         match key.delete_value(name) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -162,11 +181,87 @@ mod imp {
         }
     }
 
+    fn open_existing(hive: &RegKey, path: &str) -> io::Result<Option<RegKey>> {
+        match hive.open_subkey_with_flags(path, KEY_READ | KEY_WRITE) {
+            Ok(key) => Ok(Some(key)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn restore_list(key: &RegKey, name: &str, mine: &mut Map<String, Value>) -> io::Result<()> {
+        if mine.is_empty() {
+            return Ok(());
+        }
+        let Some(list) = open_existing(key, name)? else {
+            mine.clear();
+            return Ok(());
+        };
+        for (entry, written) in mine.clone() {
+            let expected = written.as_str().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid saved device identifier"))?.to_reg_value();
+            match list.get_raw_value(&entry) {
+                Ok(value) if value.vtype == expected.vtype && value.bytes == expected.bytes => delete_value(&list, &entry)?,
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            mine.remove(&entry);
+        }
+        Ok(())
+    }
+
+    /// Restore each restriction we still own. Leave other values and empty list keys in place.
+    fn restore(hive: &RegKey, path: &str, backup: &Path) -> io::Result<&'static str> {
+        let Some(mut state) = read(backup)? else { return Ok("audit") };
+        let mut originals = Vec::new();
+        for (name, before) in &state.original {
+            let written = SWITCHES.iter().chain(&[(RETROACTIVE, 0)]).find(|(known, _)| *known == name).map(|(_, value)| *value);
+            let written = written.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unknown device-installation switch"))?;
+            let before = match before {
+                Value::Null => None,
+                value => Some(value.as_u64().and_then(|value| u32::try_from(value).ok()).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid original device-installation switch"))?),
+            };
+            originals.push((name.clone(), written, before));
+        }
+        if let Some(key) = open_existing(hive, path)? {
+            for list in [DeviceList::Denied, DeviceList::Allowed] {
+                restore_list(&key, list.registry_name(), list.saved_entries(&mut state))?;
+            }
+            for (name, written, before) in originals {
+                let current = number(&key, &name)?;
+                if current != Ok(before) {
+                    if current != Ok(Some(written)) {
+                        continue;
+                    }
+                    match before {
+                        Some(value) => key.set_value(&name, &value)?,
+                        None => delete_value(&key, &name)?,
+                    }
+                }
+                state.original.remove(&name);
+            }
+            // SAFETY: `key` owns a valid registry handle until this call returns.
+            let _ = unsafe { RegFlushKey(HKEY(key.raw_handle() as _)) };
+        } else {
+            state.original.retain(|_, before| !before.is_null());
+            state.denied.clear();
+            state.allowed.clear();
+        }
+        if !state.original.is_empty() || !state.denied.is_empty() || !state.allowed.is_empty() {
+            write(backup, &state)?;
+            return Ok("conflict");
+        }
+        fsx::remove(backup)?;
+        log::info!("Restored the saved USB device installation restrictions");
+        Ok("audit")
+    }
+
     /// Makes `wanted` the entries of the agent in a list: removes its entries no longer wanted, adds the missing ones
     /// under free numbers. Entries of an administrator stay. Err(()) when an entry of the agent was changed by somebody.
-    fn sync_list(key: &RegKey, name: &str, wanted: &[String], mine: &mut Map<String, Value>) -> io::Result<Result<(), ()>> {
-        let (list, _) = key.create_subkey_with_flags(name, KEY_READ | KEY_WRITE)?;
+    fn sync_list(key: &RegKey, kind: DeviceList, wanted: &[String], state: &mut State, backup: &Path) -> io::Result<Result<(), ()>> {
+        let (list, _) = key.create_subkey_with_flags(kind.registry_name(), KEY_READ | KEY_WRITE)?;
         let present: Vec<(String, String)> = list.enum_values().filter_map(Result::ok).map(|(name, value)| (name, value.to_string())).collect();
+        let mine = kind.saved_entries(state);
         for (entry, written) in mine.clone() {
             let written = written.as_str().unwrap_or("").to_string();
             match present.iter().find(|(name, _)| *name == entry) {
@@ -187,11 +282,18 @@ mod imp {
             if held.iter().any(|value| value.eq_ignore_ascii_case(id)) {
                 continue;
             }
-            while list.get_raw_value(number.to_string()).is_ok() {
-                number += 1;
-            }
-            list.set_value(number.to_string(), id)?;
-            mine.insert(number.to_string(), Value::from(id.clone()));
+            let entry = loop {
+                let entry = number.to_string();
+                match list.get_raw_value(&entry) {
+                    Ok(_) => number += 1,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => break entry,
+                    Err(error) => return Err(error),
+                }
+            };
+            // Persist ownership before Windows can see this entry, just as for the top-level switches.
+            kind.saved_entries(state).insert(entry.clone(), Value::from(id.clone()));
+            write(backup, state)?;
+            list.set_value(entry, id)?;
             number += 1;
         }
         Ok(Ok(()))
@@ -200,58 +302,41 @@ mod imp {
     /// The same logic against an explicit place in the registry; the tests run it in a sandbox key of the user.
     pub fn apply_to(hive: &RegKey, path: &str, plan: &Plan, data_root: &Path) -> io::Result<&'static str> {
         let backup = data_root.join(BACKUP_NAME);
+        if !plan.deny {
+            return restore(hive, path, &backup);
+        }
         let (key, _) = hive.create_subkey_with_flags(path, KEY_READ | KEY_WRITE)?;
         for (name, _) in SWITCHES.iter().chain([(RETROACTIVE, 0)].iter()) {
             if number(&key, name)?.is_err() {
                 return Ok("conflict");
             }
         }
-        let state = read(&backup)?;
-        if plan.deny {
-            let mut state = state.unwrap_or_default();
-            for (name, value) in SWITCHES {
-                let current = number(&key, name)?.ok().flatten();
-                if current != Some(value) && !state.original.contains_key(name) {
-                    state.original.insert(name.to_string(), current.map_or(Value::Null, Value::from));
-                }
+        let mut state = read(&backup)?.unwrap_or_default();
+        for (name, value) in SWITCHES {
+            let current = number(&key, name)?.ok().flatten();
+            if current != Some(value) && !state.original.contains_key(name) {
+                state.original.insert(name.to_string(), current.map_or(Value::Null, Value::from));
             }
-            if number(&key, RETROACTIVE)?.ok().flatten().is_none() && !state.original.contains_key(RETROACTIVE) {
-                state.original.insert(RETROACTIVE.to_string(), Value::Null);
-            }
-            write(&backup, &state)?; // the record of what to restore exists before the registry is touched
-            for (name, value) in SWITCHES {
-                key.set_value(name, &value)?;
-            }
-            if state.original.contains_key(RETROACTIVE) {
-                key.set_value(RETROACTIVE, &0u32)?;
-            }
-            let denied: Vec<String> = DENIED.iter().map(|id| id.to_string()).collect();
-            if sync_list(&key, "DenyDeviceIDs", &denied, &mut state.denied)?.is_err() || sync_list(&key, "AllowDeviceInstanceIDs", &plan.allow, &mut state.allowed)?.is_err() {
-                write(&backup, &state)?;
-                return Ok("conflict");
-            }
+        }
+        if number(&key, RETROACTIVE)?.ok().flatten().is_none() && !state.original.contains_key(RETROACTIVE) {
+            state.original.insert(RETROACTIVE.to_string(), Value::Null);
+        }
+        write(&backup, &state)?; // the record of what to restore exists before the registry is touched
+        for (name, value) in SWITCHES {
+            key.set_value(name, &value)?;
+        }
+        if state.original.contains_key(RETROACTIVE) {
+            key.set_value(RETROACTIVE, &0u32)?;
+        }
+        let denied: Vec<String> = DENIED.iter().map(|id| id.to_string()).collect();
+        if sync_list(&key, DeviceList::Denied, &denied, &mut state, &backup)?.is_err()
+            || sync_list(&key, DeviceList::Allowed, &plan.allow, &mut state, &backup)?.is_err()
+        {
             write(&backup, &state)?;
-            return Ok("configured_pending_test");
+            return Ok("conflict");
         }
-        if let Some(mut state) = state {
-            if sync_list(&key, "DenyDeviceIDs", &[], &mut state.denied)?.is_err() || sync_list(&key, "AllowDeviceInstanceIDs", &[], &mut state.allowed)?.is_err() {
-                return Ok("conflict");
-            }
-            for (name, before) in &state.original {
-                match before.as_u64() {
-                    Some(value) => key.set_value(name, &(value as u32))?,
-                    None => delete_value(&key, name)?,
-                }
-            }
-            // Lists the agent made and left empty go with it.
-            for name in ["DenyDeviceIDs", "AllowDeviceInstanceIDs"] {
-                if list(&key, name)?.is_empty() {
-                    let _ = key.delete_subkey(name);
-                }
-            }
-            fsx::remove(&backup)?;
-        }
-        Ok("audit")
+        write(&backup, &state)?;
+        Ok("configured_pending_test")
     }
 
     pub fn apply_to_system(plan: &Plan, data_root: &Path) -> io::Result<&'static str> {
@@ -452,6 +537,34 @@ mod system_tests {
         // A switch of another kind is a conflict before anything is written.
         sandbox.key().set_value("DenyDeviceIDs", &"text").unwrap();
         assert_eq!(sandbox.apply(&deny(&[])), "conflict");
+    }
+
+    #[test]
+    fn rollback_recovers_owned_switches_and_entries_without_overwriting_foreign_values() {
+        let sandbox = Sandbox::new();
+        assert_eq!(sandbox.apply(&Plan::default()), "audit");
+        assert!(Sandbox::hive().open_subkey(&sandbox.key).is_err());
+        sandbox.key().set_value("AllowDenyLayered", &0u32).unwrap();
+        assert_eq!(sandbox.apply(&deny(&[])), "configured_pending_test");
+
+        let key = sandbox.key();
+        key.set_value("DenyDeviceIDs", &7u32).unwrap();
+        let (list, _) = key.create_subkey("DenyDeviceIDs").unwrap();
+        list.set_value("1", &r"USB\Something\Else").unwrap();
+        assert_eq!(sandbox.apply(&Plan::default()), "conflict");
+        assert_eq!(sandbox.number("DenyDeviceIDs"), Some(7));
+        assert_eq!(sandbox.number("AllowDenyLayered"), Some(0));
+        assert_eq!(sandbox.number("AllowDeviceInstanceIDs"), None);
+        assert_eq!(sandbox.number("DenyDeviceIDsRetroactive"), None);
+        assert_eq!(sandbox.list("DenyDeviceIDs"), vec![("1".into(), r"USB\Something\Else".into())]);
+        assert!(sandbox.folder.join(BACKUP_NAME).exists());
+
+        // A second attempt sees the already restored values and only resolves what remains.
+        key.delete_value("DenyDeviceIDs").unwrap();
+        list.delete_value("1").unwrap();
+        assert_eq!(sandbox.apply(&Plan::default()), "audit");
+        assert_eq!(sandbox.number("AllowDenyLayered"), Some(0));
+        assert!(!sandbox.folder.join(BACKUP_NAME).exists());
     }
 
     #[test]

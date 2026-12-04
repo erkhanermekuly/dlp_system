@@ -219,8 +219,13 @@ func unregister(c *core.Ctx) (any, error) {
 	if !endpoint.Registered {
 		return nil, core.Fail(http.StatusConflict, "Регистрация уже отозвана")
 	}
-	if _, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=? WHERE id=?", false, core.Digest(core.Token(48)), endpoint.ID); err != nil {
+	updated, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=?, revoked_agent_contact_key=? WHERE id=? AND registered=?",
+		false, core.Digest(core.Token(48)), core.RevokedAgentContactKey(endpoint.TokenHash), endpoint.ID, true)
+	if err != nil {
 		return nil, err
+	}
+	if updated == 0 {
+		return nil, core.Fail(http.StatusConflict, "Регистрация уже отозвана")
 	}
 	if err := c.Audit(c.User.Username, "agent.unregistered", endpoint.ID, core.M{"hostname": endpoint.Hostname, "reason": body.Reason}); err != nil {
 		return nil, err

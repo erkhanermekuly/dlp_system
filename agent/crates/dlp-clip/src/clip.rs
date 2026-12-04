@@ -85,6 +85,16 @@ pub fn text_block(text: &str) -> Vec<u8> {
     text.encode_utf16().chain(std::iter::once(0)).flat_map(u16::to_le_bytes).collect()
 }
 
+/// Standard formatting spaces from rich-text sources should behave like regular separators in classifiers.
+pub fn normalize_copy(text: &str) -> String {
+    text.chars().filter_map(|ch| match ch {
+        '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' => None,
+        '\u{a0}' | '\u{2000}'..='\u{200a}' | '\u{202f}' => Some(' '),
+        '\u{2010}'..='\u{2015}' | '\u{2212}' => Some('-'),
+        _ => Some(ch),
+    }).collect()
+}
+
 fn number(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }

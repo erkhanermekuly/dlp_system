@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use ring::digest;
+use time::OffsetDateTime;
 
 use dlp_core::{clock, texts};
 
@@ -24,7 +25,7 @@ use crate::live::{self, LiveFrameInfo, LiveRequest};
 use crate::orders::{self, WatchOrder, WatchState};
 use crate::picture::CapturedFrame;
 use crate::sessions::SessionState;
-use crate::spool::{clip, ActivityItem, FrameInfo, RecordingRef, RecordingUnit, WatchSpool};
+use crate::spool::{clip, ActivityItem, CaptureHealth, FrameInfo, RecordingRef, RecordingUnit, WatchSpool};
 
 /// The pause between two looks at the session…
 const TICK: Duration = Duration::from_millis(500);
@@ -93,6 +94,8 @@ struct Recorder {
     /// same is not kept again.
     last_picture: HashMap<i32, [u8; 32]>,
     next_frame: u64,
+    last_hourly_slot: Option<i64>,
+    next_hourly_attempt: u64,
     last_window_frame: u64,
     window_frame_pending: bool,
     paused: bool,
@@ -104,15 +107,19 @@ struct Recorder {
     journal: Vec<ActivityItem>,
     journal_since: u64,
     marked_at: u64,
+    health: CaptureHealth,
+    marked_health: Option<CaptureHealth>,
 }
 
 impl Recorder {
-    fn new(unit: RecordingUnit, now: u64) -> Recorder {
+    fn new(unit: RecordingUnit, last_hourly_slot: Option<i64>, now: u64) -> Recorder {
         Recorder {
             interval: unit.interval_seconds,
             unit,
             last_picture: HashMap::new(),
             next_frame: now,
+            last_hourly_slot,
+            next_hourly_attempt: now,
             last_window_frame: now,
             window_frame_pending: false,
             paused: false,
@@ -124,14 +131,21 @@ impl Recorder {
             journal: Vec::new(),
             journal_since: 0,
             marked_at: now,
+            health: CaptureHealth::Failed,
+            marked_health: None,
         }
     }
 
     fn note(&mut self, kind: &str, process: &str, title: &str, now: u64) {
+        self.note_at(kind, process, title, now, clock::now());
+    }
+
+    fn note_at(&mut self, kind: &str, process: &str, title: &str, now: u64, moment: OffsetDateTime) {
         if self.journal.is_empty() {
             self.journal_since = now;
         }
-        self.journal.push(ActivityItem::now(kind, process, &clip(title)));
+        let moment = self.unit.expires_at.map_or(moment, |end| moment.min(end));
+        self.journal.push(ActivityItem::at(moment, kind, process, &clip(title)));
     }
 
     fn seen(&mut self, window: &ActiveWindow) {
@@ -198,6 +212,8 @@ pub fn cpu_limit(named: Option<&str>) -> f64 {
 pub struct HelperSession {
     /// The number Terminal Services give the session.
     pub session: u32,
+    /// The service process that launched this helper.
+    pub agent_pid: u32,
     /// The account logged on, without its domain.
     pub user: String,
     /// The moment of the logon as a FILETIME: with the number it names the logon in `sessions.bin`.
@@ -283,14 +299,18 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
     /// One look at the session. `Ok(None)`: no unit covers the session and nobody watches it — the helper ends.
     /// Otherwise the pause before the next look.
     pub fn turn(&mut self, now: u64) -> io::Result<Option<Duration>> {
+        self.turn_at(now, clock::now())
+    }
+
+    fn turn_at(&mut self, now: u64, moment: OffsetDateTime) -> io::Result<Option<Duration>> {
         let begun = Instant::now();
-        if now >= self.reload_at {
-            self.reload(now)?;
+        if now >= self.reload_at || self.recorders.iter().any(|recorder| !recorder.unit.in_effect(moment)) {
+            self.reload(now, moment)?;
             self.reload_at = now + RELOAD_MILLISECONDS;
         }
         // A request that cannot be read this very moment (the agent is renewing it) keeps the one known until
         // its own term; a missing request means the viewing is over.
-        self.live = if self.session_active { live::read_request(&self.root, clock::now(), self.live.as_ref()) } else { None };
+        self.live = if self.session_active { live::read_request(&self.root, moment, self.live.as_ref()) } else { None };
         // On a computer with several sessions only the session the officer watches shows its screen.
         if self.live.as_ref().is_some_and(|request| request.session.is_some_and(|shown| shown != self.here.session)) {
             self.live = None;
@@ -299,10 +319,22 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
             return Ok(None);
         }
         let window = self.look();
+        let desktop_shown = self.desktop.user_desktop_shown();
         for recorder in &mut self.recorders {
             recorder.observe(&window, now);
+            if !desktop_shown {
+                recorder.health = CaptureHealth::Locked;
+            } else if recorder.paused {
+                recorder.health = CaptureHealth::Paused;
+            } else if matches!(recorder.health, CaptureHealth::Locked | CaptureHealth::Paused) {
+                recorder.next_frame = now;
+            }
         }
-        self.take_frames(&window, now)?;
+        // Put the notice up before taking the first frame. An indicator failure stops the helper.
+        let recording = desktop_shown && self.recorders.iter().any(|recorder| recorder.unit.show_indicator && !recorder.paused);
+        let watched = self.live.as_ref().is_some_and(|request| request.show_indicator);
+        self.sign.set(recording || watched, &texts::say(if recording { RECORDING_CAPTION } else { LIVE_CAPTION }, &[]))?;
+        self.take_frames(&window, now, moment, desktop_shown, begun)?;
         self.take_live(&window, now, begun);
         if now >= self.measure_at && !self.recorders.is_empty() {
             self.throttle(now);
@@ -311,13 +343,8 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
             self.measure_at = now + MEASURE_MILLISECONDS.max(4000 * u64::try_from(longest).unwrap_or(0));
         }
         for recorder in &mut self.recorders {
-            Self::keep(&self.spool, self.here.session, recorder, now)?;
+            Self::keep(&self.spool, &self.here, recorder, now, moment)?;
         }
-        // WT-12: shown exactly while pictures of this session are being taken for a unit that asks for it.
-        // Recording is the stronger statement: while both go on, the sign speaks of the recording.
-        let recording = self.recorders.iter().any(|recorder| recorder.unit.show_indicator && !recorder.paused);
-        let watched = self.live.as_ref().is_some_and(|request| request.show_indicator);
-        self.sign.set(recording || watched, &texts::say(if recording { RECORDING_CAPTION } else { LIVE_CAPTION }, &[]))?;
         Ok(Some(if self.live.is_some() { LIVE_TICK } else { TICK }))
     }
 
@@ -331,15 +358,15 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
         let hidden = self.sign.set(false, "");
         live::delete_frames(&self.root, self.here.session);
         let mut closed = Ok(());
+        let moment = clock::now();
         for recorder in std::mem::take(&mut self.recorders) {
-            closed = closed.and(Self::end(&self.spool, self.here.session, recorder, now));
+            closed = closed.and(Self::end(&self.spool, self.here.session, recorder, now, moment));
         }
         hidden.and(closed)
     }
 
     /// Brings the recorders in line with the units that cover this session right now (orders and server sessions).
-    fn reload(&mut self, now: u64) -> io::Result<()> {
-        let moment = clock::now();
+    fn reload(&mut self, now: u64, moment: OffsetDateTime) -> io::Result<()> {
         let mut units: Vec<RecordingUnit> = Vec::new();
         // A session its person switched away from or disconnected shows nothing; the agent starts a new helper
         // when it is active again.
@@ -355,7 +382,15 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
             for order in orders::matching(&known, &self.here.user, moment) {
                 let unit = RecordingRef::of_order(&order.order_id);
                 if units.iter().all(|listed| listed.unit != unit) {
-                    units.push(RecordingUnit { unit, interval_seconds: order.interval_seconds, show_indicator: order.show_indicator, exclusions: order.exclusions.clone() });
+                    units.push(RecordingUnit {
+                        unit,
+                        interval_seconds: order.interval_seconds,
+                        starts_at: order.starts_at,
+                        expires_at: Some(order.expires_at),
+                        hourly_snapshots: order.hourly_snapshots,
+                        show_indicator: order.show_indicator,
+                        exclusions: order.exclusions.clone(),
+                    });
                 }
             }
             units.extend(SessionState::for_helper(&self.root, self.here.session, self.here.logon_ticks, moment));
@@ -363,7 +398,7 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
         let (kept, ended): (Vec<Recorder>, Vec<Recorder>) = std::mem::take(&mut self.recorders).into_iter().partition(|recorder| units.iter().any(|unit| unit.unit == recorder.unit.unit));
         self.recorders = kept;
         for recorder in ended {
-            Self::end(&self.spool, self.here.session, recorder, now)?;
+            Self::end(&self.spool, self.here.session, recorder, now, moment)?;
         }
         for unit in units {
             if let Some(recorder) = self.recorders.iter_mut().find(|recorder| recorder.unit.unit == unit.unit) {
@@ -374,16 +409,20 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
                 recorder.unit = unit;
                 continue;
             }
-            let mut recorder = Recorder::new(unit, now);
+            let last_hourly_slot = if unit.hourly_snapshots {
+                self.spool.last_hourly_slot(&unit.unit, self.here.session, self.here.logon_ticks)
+            } else {
+                None
+            };
+            let mut recorder = Recorder::new(unit, last_hourly_slot, now);
             recorder.note("started", "", "", now);
-            self.spool.mark_active(&recorder.unit.unit, self.here.session, moment)?;
             self.recorders.push(recorder);
         }
         Ok(())
     }
 
     /// WT-03: one capture of all monitors serves every unit that is due at this moment.
-    fn take_frames(&mut self, window: &ActiveWindow, now: u64) -> io::Result<()> {
+    fn take_frames(&mut self, window: &ActiveWindow, now: u64, moment: OffsetDateTime, desktop_shown: bool, begun: Instant) -> io::Result<()> {
         let mut signal = None;
         for (seen, kind) in self.signals.iter_mut().zip(FRAME_SIGNALS) {
             let given = self.spool.signal_time(kind);
@@ -392,62 +431,101 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
                 signal = signal.or(Some(kind));
             }
         }
-        if !self.desktop.user_desktop_shown() {
+        if !desktop_shown {
             return Ok(());
         }
-        let mut due: Vec<(usize, &'static str)> = Vec::new();
+        let mut due = Vec::new();
         for (index, recorder) in self.recorders.iter().enumerate().filter(|(_, recorder)| !recorder.paused) {
             let gap = orders::window_frame_gap(recorder.unit.interval_seconds, recorder.interval);
             let window_changed = recorder.window_frame_pending && i64::try_from(now.saturating_sub(recorder.last_window_frame)).unwrap_or(i64::MAX) >= gap;
-            let trigger = signal.or(window_changed.then_some("window")).or((now >= recorder.next_frame).then_some("interval"));
-            due.extend(trigger.map(|trigger| (index, trigger)));
+            let hourly = recorder
+                .unit
+                .starts_at
+                .filter(|start| recorder.unit.hourly_snapshots && moment >= *start && now >= recorder.next_hourly_attempt)
+                .map(|start| (moment - start).whole_hours())
+                .filter(|slot| recorder.last_hourly_slot.is_none_or(|last| *slot > last));
+            let trigger = signal.or(window_changed.then_some("window")).or((hourly.is_none() && now >= recorder.next_frame).then_some("interval"));
+            if trigger.is_some() || hourly.is_some() {
+                due.push((index, trigger, hourly));
+            }
         }
         if due.is_empty() {
             return Ok(());
         }
-        let moment = clock::now_iso();
         let frames = match self.desktop.capture_all() {
-            Ok(frames) => frames,
-            Err(_) => {
-                // The desktop went away between the check and the capture (a lock, a change of the display):
-                // wait one interval.
-                for (index, _) in due {
+            Ok(frames) if frames.first().is_some_and(|frame| frame.monitors as usize == frames.len()) => frames,
+            _ => {
+                // The desktop may have gone away during capture. Retry a due hourly checkpoint
+                // promptly even if the normal recording interval has grown.
+                for (index, _, _) in due {
                     let recorder = &mut self.recorders[index];
+                    recorder.health = CaptureHealth::Failed;
                     recorder.next_frame = now + step(recorder.interval);
+                    recorder.next_hourly_attempt = recorder.next_frame.min(now + 5000);
                 }
                 return Ok(());
             }
         };
+        if !self.desktop.user_desktop_shown() {
+            for (index, _, _) in due {
+                self.recorders[index].health = CaptureHealth::Locked;
+            }
+            return Ok(());
+        }
         // WT-06: a window that must not be recorded may have come to the front while the picture was taken.
         let after = self.look();
-        for (index, trigger) in due {
+        let done = moment + time::Duration::try_from(begun.elapsed()).unwrap_or(time::Duration::ZERO);
+        let captured_at = clock::iso(moment);
+        for (index, trigger, hourly) in due {
             let recorder = &mut self.recorders[index];
-            if after.handle != 0 && orders::excluded(&recorder.unit.exclusions, &after.process, &after.title, &after.site) {
+            if !recorder.unit.in_effect(done) {
                 continue;
             }
+            if after.handle != 0 && orders::excluded(&recorder.unit.exclusions, &after.process, &after.title, &after.site) {
+                recorder.health = CaptureHealth::Paused;
+                continue;
+            }
+            let hourly = hourly
+                .map(|slot| self.spool.reserve_hourly_slot(&recorder.unit.unit, self.here.session, self.here.logon_ticks, slot).map(|seed| (slot, seed)))
+                .transpose()?;
             for frame in &frames {
                 // A screen that did not change since the last picture is not kept again (continuous recording at
                 // a picture a second would otherwise fill the spool with copies); the player shows the previous one.
                 let mut picture = [0u8; 32];
                 picture.copy_from_slice(digest::digest(&digest::SHA256, &frame.jpeg).as_ref());
-                let same = recorder.last_picture.insert(frame.monitor, picture) == Some(picture);
-                if same && trigger == "interval" {
-                    continue;
+                let same = recorder.last_picture.get(&frame.monitor) == Some(&picture);
+                for trigger in trigger.into_iter().chain(hourly.map(|_| "hourly")) {
+                    if same && trigger == "interval" {
+                        continue;
+                    }
+                    let info = FrameInfo {
+                        frame_id: if let Some((_, seed)) = hourly.filter(|_| trigger == "hourly") {
+                            let mut bytes = seed.into_bytes();
+                            // The seed is unique per device, order, logon and hour.
+                            bytes[15] = frame.monitor as u8;
+                            uuid::Uuid::from_bytes(bytes).to_string()
+                        } else {
+                            uuid::Uuid::new_v4().to_string()
+                        },
+                        captured_at: captured_at.clone(),
+                        trigger: trigger.to_string(),
+                        monitor: frame.monitor,
+                        monitors: frame.monitors,
+                        username: self.here.user.clone(),
+                        process: window.process.clone(),
+                        window_title: clip(&window.title),
+                        width: frame.width,
+                        height: frame.height,
+                    };
+                    self.spool.add_frame(&recorder.unit.unit, &info, &frame.jpeg)?;
                 }
-                let info = FrameInfo {
-                    frame_id: uuid::Uuid::new_v4().to_string(),
-                    captured_at: moment.clone(),
-                    trigger: trigger.to_string(),
-                    monitor: frame.monitor,
-                    monitors: frame.monitors,
-                    username: self.here.user.clone(),
-                    process: window.process.clone(),
-                    window_title: clip(&window.title),
-                    width: frame.width,
-                    height: frame.height,
-                };
-                self.spool.add_frame(&recorder.unit.unit, &info, &frame.jpeg)?;
+                recorder.last_picture.insert(frame.monitor, picture);
             }
+            if let Some((slot, seed)) = hourly {
+                self.spool.complete_hourly_slot(&recorder.unit.unit, self.here.session, self.here.logon_ticks, slot, seed)?;
+                recorder.last_hourly_slot = Some(slot);
+            }
+            recorder.health = CaptureHealth::Recording;
             if recorder.window_frame_pending {
                 recorder.window_frame_pending = false;
                 recorder.last_window_frame = now;
@@ -537,21 +615,22 @@ impl<D: Desktop, S: Sign> CaptureSession<D, S> {
     }
 
     /// Hands the collected journal entries to the spool in batches and refreshes the «recording» marker.
-    fn keep(spool: &WatchSpool, session: u32, recorder: &mut Recorder, now: u64) -> io::Result<()> {
+    fn keep(spool: &WatchSpool, here: &HelperSession, recorder: &mut Recorder, now: u64, moment: OffsetDateTime) -> io::Result<()> {
         let waited = now.saturating_sub(recorder.journal_since) >= JOURNAL_FLUSH_MILLISECONDS;
         if recorder.journal.len() >= WatchSpool::ACTIVITY_BATCH || (!recorder.journal.is_empty() && waited) {
             spool.add_activity(&recorder.unit.unit, &recorder.journal)?;
             recorder.journal.clear();
         }
-        if now.saturating_sub(recorder.marked_at) >= MARKER_MILLISECONDS {
-            spool.mark_active(&recorder.unit.unit, session, clock::now())?;
+        if recorder.marked_health != Some(recorder.health) || now.saturating_sub(recorder.marked_at) >= MARKER_MILLISECONDS {
+            spool.mark_recording(&recorder.unit.unit, here.session, here.agent_pid, moment, &here.user, recorder.health)?;
             recorder.marked_at = now;
+            recorder.marked_health = Some(recorder.health);
         }
         Ok(())
     }
 
-    fn end(spool: &WatchSpool, session: u32, mut recorder: Recorder, now: u64) -> io::Result<()> {
-        recorder.note("stopped", "", "", now);
+    fn end(spool: &WatchSpool, session: u32, mut recorder: Recorder, now: u64, moment: OffsetDateTime) -> io::Result<()> {
+        recorder.note_at("stopped", "", "", now, moment);
         spool.add_activity(&recorder.unit.unit, &recorder.journal)?;
         spool.unmark(&recorder.unit.unit, session)
     }
@@ -583,7 +662,7 @@ fn record(root: &Path, agent_process: u32) -> io::Result<()> {
     let agent = crate::process::Process::open(agent_process)?;
     crate::screen::use_physical_pixels();
     let session = crate::wts::current();
-    let here = HelperSession { session, user: crate::wts::user(session), logon_ticks: crate::wts::logon_ticks(session) };
+    let here = HelperSession { session, agent_pid: agent_process, user: crate::wts::user(session), logon_ticks: crate::wts::logon_ticks(session) };
     let limit = cpu_limit(std::env::var("DLP_WATCH_CPU_PERCENT").ok().as_deref());
     let processors = std::thread::available_parallelism().map_or(1, |count| count.get());
     let desktop = crate::screen::SystemDesktop::new(session);
@@ -696,7 +775,7 @@ mod tests {
     fn helper(root: &Path) -> Helper {
         // The sign speaks the language of the person at the computer; the checks read it in Russian.
         texts::force(Some("ru"));
-        let here = HelperSession { session: SESSION, user: "ivanov".into(), logon_ticks: 77 };
+        let here = HelperSession { session: SESSION, agent_pid: std::process::id(), user: "ivanov".into(), logon_ticks: 77 };
         CaptureSession::new(root, here, orders::CPU_LIMIT_PERCENT, 4, Staged::new(), Told::default(), 0).unwrap()
     }
 
@@ -806,6 +885,102 @@ mod tests {
         helper.turn(6700).unwrap();
         assert_eq!(frames(&root).iter().filter(|frame| frame.trigger == "window" && frame.process == "notepad.exe").count(), 2);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_hourly_order_keeps_every_monitor_in_all_24_slots_and_survives_a_helper_restart() {
+        let root = scratch("helper-hourly-day");
+        let start = OffsetDateTime::from_unix_timestamp(clock::now().unix_timestamp()).unwrap();
+        let end = start + time::Duration::days(1);
+        let mut enabled = one_order(1);
+        enabled[0]["starts_at"] = json!(clock::iso(start));
+        enabled[0]["expires_at"] = json!(clock::iso(end));
+        enabled[0]["hourly_snapshots"] = json!(true);
+        order(&root, enabled);
+
+        // A helper could have reserved a slot and exited before all monitor files were written.
+        let spool = WatchSpool::new(&root).unwrap();
+        let first_seed = spool.reserve_hourly_slot(&RecordingRef::of_order(FIRST), SESSION, 77, 0).unwrap();
+        let mut first = helper(&root);
+        first.desktop.monitors.push(vec![0xFF, 0xD8, 0xFF, 9]);
+        first.turn_at(0, start).unwrap();
+        let first_frames = frames(&root);
+        assert_eq!(first_frames.iter().filter(|frame| frame.trigger == "hourly").count(), 2);
+        for frame in first_frames {
+            let frame_id = uuid::Uuid::parse_str(&frame.frame_id).unwrap();
+            assert_eq!(frame_id.as_bytes()[..15], first_seed.as_bytes()[..15]);
+            assert_eq!(frame_id.as_bytes()[15], frame.monitor as u8);
+        }
+        first.finish(500).unwrap();
+
+        let mut restarted = helper(&root);
+        restarted.desktop.monitors.push(vec![0xFF, 0xD8, 0xFF, 9]);
+        restarted.turn_at(0, start + time::Duration::minutes(30)).unwrap();
+        assert_eq!(frames(&root).iter().filter(|frame| frame.trigger == "hourly").count(), 2, "a restart duplicated the first slot");
+        for hour in 1..24 {
+            restarted.turn_at(hour * 3_600_000, start + time::Duration::hours(hour as i64)).unwrap();
+        }
+        restarted.turn_at(86_399_000, end - time::Duration::seconds(1)).unwrap();
+        assert_eq!(restarted.turn_at(86_400_000, end).unwrap(), None);
+        let activity: Vec<_> = waiting(&spool, EntryKind::Activity).iter().flat_map(|entry| spool.read_activity(&entry.path).unwrap()).collect();
+        assert!(activity.iter().any(|item| item.kind == "stopped" && item.at == clock::iso(end)));
+        let snapshots: Vec<_> = frames(&root).into_iter().filter(|frame| frame.trigger == "hourly").collect();
+        assert_eq!(snapshots.len(), 48);
+        for hour in 0..24 {
+            let captured_at = clock::iso(start + time::Duration::hours(hour));
+            let mut monitors: Vec<_> = snapshots.iter().filter(|frame| frame.captured_at == captured_at).map(|frame| frame.monitor).collect();
+            monitors.sort_unstable();
+            assert_eq!(monitors, [0, 1], "wrong monitors for hour {hour}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_checkpoint_waits_for_an_available_desktop_and_health_tracks_the_actual_capture() {
+        let root = scratch("helper-recording-health");
+        let start = OffsetDateTime::from_unix_timestamp(clock::now().unix_timestamp()).unwrap();
+        let mut enabled = one_order(1);
+        enabled[0]["starts_at"] = json!(clock::iso(start));
+        enabled[0]["hourly_snapshots"] = json!(true);
+        order(&root, enabled);
+
+        let mut helper = helper(&root);
+        let status = |elapsed_ms| {
+            let now = start + time::Duration::milliseconds(elapsed_ms);
+            helper_status(&root, now)
+        };
+        helper.desktop.shown = false;
+        helper.turn_at(0, start).unwrap();
+        assert_eq!(status(0), [CaptureHealth::Locked]);
+        assert!(frames(&root).is_empty());
+
+        helper.desktop.shown = true;
+        helper.desktop.window = window(10, "keepass.exe", "Excluded app");
+        helper.turn_at(500, start + time::Duration::milliseconds(500)).unwrap();
+        assert_eq!(status(500), [CaptureHealth::Paused]);
+        assert!(frames(&root).is_empty());
+
+        helper.desktop.window = ActiveWindow::default();
+        helper.desktop.failing = true;
+        helper.turn_at(1000, start + time::Duration::seconds(1)).unwrap();
+        // A foreground window must be present to clear the exclusion.
+        helper.desktop.window = window(100, "notepad.exe", "");
+        helper.turn_at(1500, start + time::Duration::milliseconds(1500)).unwrap();
+        assert_eq!(status(1500), [CaptureHealth::Failed]);
+        assert!(frames(&root).is_empty());
+
+        helper.desktop.failing = false;
+        helper.turn_at(2500, start + time::Duration::milliseconds(2500)).unwrap();
+        assert_eq!(status(2500), [CaptureHealth::Recording]);
+        assert_eq!(frames(&root).iter().filter(|frame| frame.trigger == "hourly").count(), 1);
+        assert!(status(28_000).is_empty(), "a stopped helper marker stayed fresh");
+        helper.finish(2500).unwrap();
+        assert!(status(2500).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn helper_status(root: &Path, now: OffsetDateTime) -> Vec<CaptureHealth> {
+        WatchSpool::new(root).unwrap().recording_status(now).unwrap().into_iter().map(|report| report.status).collect()
     }
 
     #[test]
@@ -1016,12 +1191,12 @@ mod tests {
         let mut helper = helper(&root);
         helper.turn(0).unwrap();
         assert!(journal(&root).is_empty(), "entries wait a moment for more of them");
-        let noted = std::fs::read_to_string(marker(&root, &format!("order-{FIRST}"))).unwrap();
+        let noted = std::fs::read(marker(&root, &format!("order-{FIRST}"))).unwrap();
         std::thread::sleep(Duration::from_millis(5));
         helper.turn(9000).unwrap();
-        assert_eq!(std::fs::read_to_string(marker(&root, &format!("order-{FIRST}"))).unwrap(), noted);
+        assert_eq!(std::fs::read(marker(&root, &format!("order-{FIRST}"))).unwrap(), noted);
         helper.turn(10_000).unwrap();
-        assert_ne!(std::fs::read_to_string(marker(&root, &format!("order-{FIRST}"))).unwrap(), noted, "the marker was not refreshed");
+        assert_ne!(std::fs::read(marker(&root, &format!("order-{FIRST}"))).unwrap(), noted, "the marker was not refreshed");
         helper.turn(15_000).unwrap();
         assert_eq!(journal(&root), ["started", "app winword.exe Отчёт.docx - Word"]);
         helper.finish(16_000).unwrap();

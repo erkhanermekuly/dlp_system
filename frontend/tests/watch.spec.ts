@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { capture, choose, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
+import { randomUUID } from 'node:crypto';
+import { capture, choose, chooseNth, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
 
 // The demo fixture has two administrators besides admin (the administrator's password), an order in force with a
 // drawn recording (OK-DEMO0001), an order placed before orders took effect at once and still waiting for a decision
@@ -104,4 +105,81 @@ test('one role: the bootstrap administrator also works with special control and 
   await page.goto('/#/audit');
   await expect(page.getByRole('heading', { level: 1, name: 'Журнал аудита' })).toBeVisible();
   await expect(page.getByText(/Особый контроль/).first()).toBeVisible();
+});
+
+test('one-day computer recording shows agent-reported status and hourly snapshots in the archive', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'UI-RECORDING-' + Date.now();
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic recording' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.9.11' } });
+  expect(enrollment.ok()).toBe(true);
+  const { agent_token: agentToken, endpoint_id: endpointId } = await enrollment.json();
+  const headers = { Authorization: 'Bearer ' + agentToken };
+  const agent = { username: 'test-user', capabilities: ['watch.screen'] };
+  expect((await page.request.post('/api/v1/agents/heartbeat', { headers, data: agent })).ok()).toBe(true);
+
+  await open(page, 'Устройства');
+  await page.getByPlaceholder('Имя компьютера').fill(hostname);
+  const row = page.getByRole('row').filter({ hasText: hostname });
+  await row.click();
+  const card = page.getByRole('dialog', { name: hostname });
+  await card.getByRole('button', { name: 'Особый контроль…' }).click();
+  const form = page.getByRole('dialog', { name: 'Постановка под особый контроль' });
+  await expect(form.getByLabel('Учётная запись Windows')).toHaveValue('');
+  await choose(form.getByLabel('Запись экрана'), 'Непрерывная видеозапись');
+  await expect(form.getByLabel('Срок, дней')).toHaveValue('1');
+  await form.getByRole('checkbox', { name: 'Сохранять отдельный снимок каждый час' }).check();
+  await form.getByLabel('Обоснование').fill('Служебная проверка на тестовом компьютере');
+  const created = page.waitForResponse((response) => response.url().endsWith('/api/v1/watch/orders') && response.request().method() === 'POST');
+  await form.getByRole('button', { name: 'Ввести в действие' }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  expect(response.request().postDataJSON()).toMatchObject({ days: 1, hourly_snapshots: true, interval_seconds: 1, endpoint_id: endpointId, username: '' });
+  const order = await response.json();
+  expect(Date.parse(order.expires_at) - Date.parse(order.starts_at)).toBe(86_400_000);
+
+  await expect(row.getByText('Ожидает начала записи')).toBeVisible();
+  await expect(card.getByText('Ожидает начала записи')).toBeVisible();
+  await expect(card.getByText(/агент пока не подтвердил поддержку часовых снимков/i)).toBeVisible();
+  const heartbeat = await page.request.post('/api/v1/agents/heartbeat', {
+    headers,
+    data: { ...agent, capabilities: [...agent.capabilities, 'watch.hourly'], watch_recordings: [{ order_id: order.id, username: agent.username, status: 'recording' }] },
+  });
+  expect(heartbeat.ok()).toBe(true);
+  await expect(row.getByText('Идёт запись экрана')).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByText('Последний отчёт о записи')).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByText(/агент пока не подтвердил поддержку часовых снимков/i)).toHaveCount(0);
+
+  const jpeg = await page.screenshot({ type: 'jpeg' });
+  const uploaded = await page.request.post('/api/v1/agents/recordings', {
+    headers,
+    multipart: {
+      order_id: order.id,
+      frame_id: randomUUID(),
+      captured_at: new Date().toISOString(),
+      trigger: 'hourly',
+      monitor: '0',
+      monitors: '1',
+      username: agent.username,
+      width: '1440',
+      height: '1000',
+      frame: { name: 'capture.jpg', mimeType: 'image/jpeg', buffer: jpeg },
+    },
+  });
+  expect(uploaded.ok()).toBe(true);
+  await card.getByRole('link', { name: /Особый контроль до/ }).click();
+  const orderCard = page.getByRole('dialog');
+  await expect(orderCard.getByText('Часовые снимки')).toBeVisible();
+  await orderCard.getByRole('tab', { name: 'Записи экрана' }).click();
+  await orderCard.getByLabel('Основание просмотра').fill('Проверка сохранённого ежечасного кадра');
+  await orderCard.getByRole('button', { name: 'Открыть записи' }).click();
+  const viewer = orderCard.getByRole('group', { name: 'Просмотр записей экрана' });
+  const filtered = page.waitForResponse((response) => response.url().includes('/timeline?') && new URL(response.url()).searchParams.get('trigger') === 'hourly');
+  await viewer.getByRole('checkbox', { name: 'Только часовые снимки' }).check();
+  expect((await filtered).ok()).toBe(true);
+  await expect(viewer.getByRole('img', { name: /Снимок экрана/ })).toBeVisible();
+  await expect(viewer.getByText(/часовой снимок/)).toBeVisible();
+  await chooseNth(viewer.getByRole('combobox', { name: 'Период записи' }), 1);
+  await expect(viewer.getByRole('combobox', { name: 'Час записи' })).toBeVisible();
 });

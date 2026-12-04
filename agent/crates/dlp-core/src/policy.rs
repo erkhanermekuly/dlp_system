@@ -12,7 +12,7 @@ use crate::{fsx, json};
 /// The set every part of the agent reads. Cheap to clone; a reader holds a snapshot that does not change under it.
 #[derive(Clone, Default)]
 pub struct Policies {
-    current: Arc<RwLock<Arc<Vec<Value>>>>,
+    current: Arc<RwLock<Option<Arc<Vec<Value>>>>>,
 }
 
 impl Policies {
@@ -22,11 +22,16 @@ impl Policies {
 
     /// The policies as of now.
     pub fn get(&self) -> Arc<Vec<Value>> {
+        self.snapshot().unwrap_or_default()
+    }
+
+    /// A verified cached or server-provided policy set, including an explicitly empty set.
+    pub fn snapshot(&self) -> Option<Arc<Vec<Value>>> {
         self.current.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn set(&self, policies: Vec<Value>) {
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(policies);
+        *self.current.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(policies));
     }
 
     /// Whether any policy watches the channel («usb», «file», «web», «app»…).
@@ -55,6 +60,16 @@ impl Policies {
 /// «id» and «version» of a policy, as events name the rules that decided them.
 pub fn reference(policy: &Value) -> Value {
     serde_json::json!({ "policy_id": json::text(policy, "id"), "version": json::number_or(policy, "version", 0) })
+}
+
+#[cfg(test)]
+#[test]
+fn absent_policy_is_not_an_explicitly_empty_policy() {
+    let policies = Policies::new();
+    assert!(policies.snapshot().is_none());
+    assert!(policies.get().is_empty());
+    policies.set(Vec::new());
+    assert!(policies.snapshot().unwrap().is_empty());
 }
 
 #[cfg(all(test, windows))]

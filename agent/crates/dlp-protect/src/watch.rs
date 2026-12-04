@@ -221,8 +221,10 @@ impl TamperWatch {
             self.check_configuration(state);
         }
         self.check_descriptors(state);
-        for (kind, details) in state.watchdog.look(now_ms, self.services.as_ref(), state.authorised) {
-            tamper(&self.emit, kind, details);
+        if self.system {
+            for (kind, details) in state.watchdog.look(now_ms, self.services.as_ref(), state.authorised) {
+                tamper(&self.emit, kind, details);
+            }
         }
         self.check_firewall(state);
     }
@@ -563,17 +565,24 @@ mod tests {
             service.config.start_type = 4;
             service.descriptor = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCLCSWRPWPDTLOCRRC;;;IU)".to_string();
         });
+        bench.services.alter(GUARD_SERVICE_NAME, |service| {
+            service.status = Status { state: RunState::Stopped, exit_code: 0 };
+            service.config.start_type = 4;
+        });
         bench.services.take_calls();
         bench.watch.look(30_000);
         bench.watch.look(60_000);
+        assert!(bench.services.take_calls().is_empty());
+        assert!(!bench.watch.watchdog_running());
+        assert_eq!(bench.services.get(GUARD_SERVICE_NAME).config.start_type, 4);
         assert_eq!(
             bench.take(),
             vec![
                 ("agent.tamper.service_config".to_string(), json!({"service": SERVICE_NAME, "changed": ["start_type"], "restored": false})),
+                ("agent.tamper.service_config".to_string(), json!({"service": GUARD_SERVICE_NAME, "changed": ["start_type"], "restored": false})),
                 ("agent.tamper.service_config".to_string(), json!({"service": SERVICE_NAME, "changed": ["security_descriptor"]})),
             ]
         );
-        assert!(bench.services.take_calls().is_empty());
         assert!(!bench.watch.service_hardened());
     }
 

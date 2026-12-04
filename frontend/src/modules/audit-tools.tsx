@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Icon } from '../components/icons';
-import { api, fileUrl, formValues, query, type Row } from '../services/api';
-import { useLoader } from '../services/hooks';
+import { api, formValues, query, type Row } from '../services/api';
+import { useLoader, useReportDownload } from '../services/hooks';
 import { formatDateTime, formatNumber } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
@@ -124,8 +124,11 @@ const sourceLabel: Record<string, string> = { local: tr("локальная"), d
 export function PrivilegedRolesReport() {
   const options = quarters();
   const [period, setPeriod] = useState(options[0]);
-  const report = useLoader<Row>(() => api('/reports/privileged-roles' + query({ period })), [period]);
-  const data = report.data;
+  const path = '/reports/privileged-roles';
+  const report = useLoader<Row>(() => api(path + query({ period })), [period]);
+  const files = useReportDownload();
+  const data = report.data?.period === period ? report.data : undefined;
+  const canDownload = data && (!data.kept_at || data.seal_valid === true) && !files.pending;
   const accountColumns: Column<Row>[] = [
     { key: 'name', title: tr("Учётная запись"), render: (a) => <Cell primary={a.name} secondary={<Mono>{a.username}</Mono>} />, sort: (a) => a.username },
     { key: 'roles', title: tr("Роли"), render: (a) => (a.roles as string[]).join(', ') },
@@ -164,16 +167,17 @@ export function PrivilegedRolesReport() {
                 </option>
               ))}
             </Select>
-            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'pdf' }))} icon={<Icon name="download" />}>
+            <Button disabled={!canDownload} onClick={() => files.download(path + query({ period, format: 'pdf' }))} icon={<Icon name="download" />}>
               PDF
             </Button>
-            <Button as="a" href={fileUrl('/reports/privileged-roles' + query({ period, format: 'csv' }))} icon={<Icon name="download" />}>
+            <Button disabled={!canDownload} onClick={() => files.download(path + query({ period, format: 'csv' }))} icon={<Icon name="download" />}>
               CSV
             </Button>
           </Actions>
         }
       >
         <ErrorBar message={report.error} onRetry={report.reload} />
+        <ErrorBar message={files.error} />
         {!data && !report.error && <Busy />}
         {data && (
           <Stack>
@@ -184,7 +188,7 @@ export function PrivilegedRolesReport() {
                   : tr("Сохранённый отчёт изменён после того, как был опечатан: контрольное значение не совпадает.")}
               </Note>
             ) : (
-              <Muted>{tr("Квартал ещё идёт: отчёт построен по текущему состоянию.")}</Muted>
+              <Muted>{data.snapshot_missing ? tr("Снимок за выбранный квартал не сохранён. Отчёт построен по доступным данным.") : tr("Квартал ещё идёт: отчёт построен по текущему состоянию.")}</Muted>
             )}
             <KeyValues
               items={[
@@ -193,7 +197,7 @@ export function PrivilegedRolesReport() {
                 [tr("Прямые обращения к базе"), String(data.usage.direct_database_access)],
               ]}
             />
-            <Muted>{data.note}</Muted>
+            <Muted>{tr(String(data.note ?? ''))}</Muted>
           </Stack>
         )}
       </Panel>

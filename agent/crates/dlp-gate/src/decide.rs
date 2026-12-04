@@ -28,6 +28,20 @@ pub const CLIPBOARD_MECHANISM: &str = "agent.clipboard";
 /// saved is deleted (`ScreenMechanism` on the server).
 pub const SCREEN_MECHANISM: &str = "agent.screen";
 
+/// A clipboard decision carries only classifier counts and policy references. It is reported after the
+/// clipboard was actually cleared, never while it still holds refused content.
+pub struct ClipboardDecision {
+    blocked: bool,
+    details: Value,
+    pub message: String,
+}
+
+impl ClipboardDecision {
+    pub fn blocks(&self) -> bool {
+        self.blocked
+    }
+}
+
 /// A screenshot: a picture that reached the clipboard (PrintScreen, Win+Shift+S, the snipping tool, any program), or
 /// a file a screenshot tool saved.
 #[derive(Clone, Copy, Debug)]
@@ -112,7 +126,7 @@ const UNREAD_REASONS: [(&str, &str); 14] = [
 pub struct Answer {
     /// False: the extension never hands the file to the page, the letter does not leave the browser.
     pub allowed: bool,
-    /// «off» (no policy for the browser), «clean», «not_inspected», «blocked».
+    /// «off» (no policy), «clean», «not_inspected», «blocked», «approval_required» or «unavailable».
     pub status: String,
     /// What was found, in words for the person.
     pub findings: Vec<String>,
@@ -161,7 +175,7 @@ impl Answer {
             // The window offers to ask the officer for what was held, under this number.
             answer["approval"] = json!({"reference": self.reference});
         }
-        if !self.allowed {
+        if !self.allowed && self.status != "unavailable" {
             let look = dlp_core::look::current().notice;
             answer["notice"] = json!({
                 "title_ru": look.title_ru, "title_kk": look.title_kk, "text_ru": look.text_ru, "text_kk": look.text_kk,
@@ -274,14 +288,20 @@ impl Decider {
         if upload.application.is_some() {
             return None;
         }
-        let sent = bulk::Sent { path: format!("{}@{}", upload.filename, upload.site), name: upload.filename.to_string(), size: upload.size, at: dlp_core::clock::now_iso() };
+        let sent = bulk::Sent {
+            path: format!("{}@{}", upload.filename, upload.site),
+            name: upload.filename.to_string(),
+            size: upload.size,
+            at: dlp_core::clock::now_iso(),
+            destination: None,
+        };
         match self.bulk_count(sent) {
             bulk::Verdict::Pass => None,
             bulk::Verdict::Burst(burst) => {
                 let mut details = burst.details(upload.site, 0);
                 details["domain"] = upload.site.into();
                 (self.emit)(bulk::EVENT, details, Some(dlp_core::queue::URGENT));
-                burst.blocks().then(|| self.bulk_refusal(upload, &burst.limit, Some(burst.told())))
+                burst.blocks().then(|| self.bulk_refusal(upload, &burst.limit, Some(burst.told(0))))
             }
             bulk::Verdict::Refused(limit) => Some(self.bulk_refusal(upload, &limit, None)),
         }
@@ -381,9 +401,15 @@ impl Decider {
         let approval = if holding.is_empty() { None } else { hash.as_deref().and_then(|hash| self.approvals.granted(hash, upload.site)) };
         let held = !holding.is_empty() && approval.is_none();
         let refusing: &[&Value] = if held { &holding } else { &blocking };
+        let partial_timeout = inspected && json::flag(&inspection.answer, "partial") && json::text(&inspection.answer, "limit") == "time_limit";
+        // Keep a browser upload for retry when temporary parser failure leaves a protective rule undecided.
+        // A confirmed rule refusal still takes its normal path. Permanent reasons stay policy-controlled.
+        let unavailable = upload.application.is_none() && refusing.is_empty()
+            && (partial_timeout || (!inspected && matches!(reason.as_str(), "timeout" | "time_limit" | "parser_failed")))
+            && web.iter().any(|policy| rules::needs_file_content(policy, &sending));
         let local: Vec<&Value> = matched.iter().copied().filter(|policy| decided_by_content(policy)).collect();
         let classifications = Inspection::classifications(&counts);
-        if !matched.is_empty() || !inspected {
+        if !matched.is_empty() || !inspected || unavailable {
             let mut details = Map::new();
             details.insert("filename".into(), upload.filename.into());
             details.insert("domain".into(), upload.site.into());
@@ -393,7 +419,7 @@ impl Decider {
                 details.insert("sha256".into(), hash.as_str().into());
             }
             details.insert("inspection_status".into(), status.into());
-            details.insert("reason".into(), reason.as_str().into());
+            details.insert("reason".into(), if unavailable && partial_timeout { "time_limit" } else { reason.as_str() }.into());
             details.insert("classifications".into(), classifications.clone());
             details.insert("key_containers".into(), key_containers.into());
             details.insert("local_rule_matches".into(), references(&local).into());
@@ -401,6 +427,7 @@ impl Decider {
                 details.insert("reference".into(), reference.clone().into());
             }
             let outcome = match (&approval, held, blocking.is_empty()) {
+                _ if unavailable => "failed",
                 (Some(approval), _, _) => {
                     details.insert("approval_id".into(), approval.as_str().into());
                     "allowed"
@@ -416,6 +443,9 @@ impl Decider {
             // The type told by the bytes and, for an archive, how many of its documents were read.
             inspection.describe(&mut details);
             (self.emit)("web.upload", Value::Object(details), Some(if matched.is_empty() { 1 } else { 2 }));
+        }
+        if unavailable {
+            return Answer { status: "unavailable".into(), ..Answer::default() };
         }
         let findings = self.findings(&counts);
         let Some(first) = refusing.first() else {
@@ -467,6 +497,77 @@ impl Decider {
         };
         let status = if asked_for.is_some() { "approval_required" } else { "blocked" };
         Answer { allowed: false, status: status.to_string(), findings, policies: names(refusing), message, reference, service, held: asked_for }
+    }
+
+    /// Inspects the text forms of one clipboard update without sending or retaining their contents.
+    pub fn check_clipboard(&self, plain: &str, html: &str, partial: bool) -> Option<ClipboardDecision> {
+        let policies = self.policies.get();
+        let clipboard: Vec<_> = policies.iter().filter(|rule| rules::for_clipboard(rule)).collect();
+        if clipboard.is_empty() {
+            return None;
+        }
+        let set_rules = clipboard.iter().any(|rule| matches!(json::text(rule, "condition"), "fingerprint" | "edm"));
+        let mut inspected = Vec::new();
+        for text in [plain, if html == plain { "" } else { html }] {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let mut counts = self.content.counts(text);
+            if set_rules {
+                self.content.add_set_matches(text, &mut counts);
+            }
+            inspected.push((text, counts));
+        }
+        let matched: Vec<_> = clipboard.into_iter().filter(|rule| inspected.iter().any(|(text, counts)| {
+            rules::matches_clipboard(rule, &Sending {
+                filename: "", site: "", counts, content: Some(text), recipients: None, letter: false, unread: None,
+            })
+        })).collect();
+        if matched.is_empty() {
+            return None;
+        }
+        let blocking: Vec<_> = matched.iter().copied().filter(|rule| json::text(rule, "mode") == "block").collect();
+        let mut counts = Counts::new();
+        for (_, form) in inspected {
+            for (id, count) in form {
+                let known = counts.entry(id).or_insert(0);
+                *known = (*known).max(count);
+            }
+        }
+        // Detector IDs and counts are sufficient for the console. Do not include copied values, source
+        // window titles, paths, filenames, URLs, fingerprints of the text, or a text sample.
+        counts.retain(|id, count| *count > 0 && (CLASSIFIER_NAMES.iter().any(|(known, _)| known == id)
+            || [dlp_core::content::FINGERPRINT_PREFIX, dlp_core::content::EDM_PREFIX].iter().any(|prefix| {
+                id.strip_prefix(prefix).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            })));
+        let blocked = !blocking.is_empty();
+        let mut details = json!({
+            "outcome": if blocked { "blocked" } else { "audit" },
+            "inspection_status": "inspected",
+            "partial": partial,
+            "enforcement_status": if blocked { "blocked" } else { "audit" },
+            "enforcement_mechanism": CLIPBOARD_MECHANISM,
+            "classifications": Inspection::classifications(&counts),
+            "local_rule_matches": references(&matched),
+            "blocked_by": references(&blocking),
+        });
+        let message = if let Some(rule) = blocking.first() {
+            details["reference"] = new_reference().into();
+            let findings = self.findings(&counts);
+            let what = if findings.is_empty() { String::new() } else { texts::say(" Найдено: {0}.", &[&findings.join(", ")]) };
+            texts::say(
+                "Содержимое удалено из буфера обмена по политике «{0}».{1} Обратитесь в службу информационной безопасности.",
+                &[json::text(rule, "name"), &what],
+            )
+        } else {
+            String::new()
+        };
+        Some(ClipboardDecision { details, blocked, message })
+    }
+
+    /// Called only if the clipboard update was inspected and any required clearing succeeded.
+    pub fn report_clipboard(&self, decision: ClipboardDecision) {
+        (self.emit)("clipboard.copy", decision.details, Some(2));
     }
 
     /// Whether a rule concerns screenshots at all: without one no picture is looked at.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, isoToLocal, localToIso, type Row } from '../services/api';
+import { api, ApiError, isoToLocal, localToIso, withRequestDeadline, type Row } from '../services/api';
 import { routeParams, useLoader } from '../services/hooks';
 import {
   applicationLabel,
@@ -120,12 +120,14 @@ function options(labels: Record<string, string>) {
 }
 
 const channelOptions = () => options(Object.fromEntries(policyChannels.map((channel) => [channel, channelLabel[channel]])));
+const clipboardSample = '{"inspection_status": "inspected", "classifications": [{"id": "kz_iin", "count": 1}]}';
+const clipboardModes = { audit: modeLabel.audit, alert: modeLabel.alert, block: tr("Block — очистка буфера обмена") };
 
 /** The conditions a channel works with: programs are named by a list, everything else by the other conditions. */
 const conditionsOf = (channel: string) =>
   Object.fromEntries(
     Object.entries(conditionLabel).filter(
-      ([condition]) => (condition === 'application') === (channel === 'app') && !(channel === 'screen' && ['extension', 'untrusted', 'uninspected'].includes(condition)),
+      ([condition]) => (condition === 'application') === (channel === 'app') && !(['screen', 'clipboard'].includes(channel) && ['extension', 'untrusted', 'uninspected'].includes(condition)),
     ),
   );
 
@@ -134,8 +136,10 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
   const { can, notify } = useApp();
   const editable = can('policies');
   const [policy, setPolicy] = useState<Row>(selected ? { ...blank, ...selected } : blank);
-  const [sample, setSample] = useState('{"trusted": false, "serial": "TEST-USB"}');
+  const [sample, setSample] = useState(selected?.channel === 'clipboard' ? clipboardSample : '{"trusted": false, "serial": "TEST-USB"}');
   const [result, setResult] = useState<Row | null>(null);
+  const [simulating, setSimulating] = useState(false);
+  const simulation = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [archive, setArchive] = useState(false);
   const versions = useLoader<Row[]>(() => (selected ? api('/policies/' + selected.id + '/versions') : Promise.resolve([])), [selected?.id, selected?.version]);
@@ -144,15 +148,69 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
   const siteCategories = useLoader<Row[]>(() => (policy.channel === 'web' ? api('/site-categories') : Promise.resolve([])), [policy.channel]);
   // Reference documents and exports for the conditions on them; asked only when such a condition is chosen.
   const sets = useLoader<Row[]>(() => (['fingerprint', 'edm'].includes(policy.condition) ? api('/content-sets') : Promise.resolve([])), [policy.condition]);
-  const set = (key: string, value: unknown) => setPolicy((now) => ({ ...now, [key]: value }));
+  useEffect(() => () => simulation.current?.abort(), []);
+
+  const clearSimulation = () => {
+    simulation.current?.abort();
+    simulation.current = null;
+    setResult(null);
+    setSimulating(false);
+  };
+  const changePolicy = (update: (now: Row) => Row) => {
+    clearSimulation();
+    setPolicy(update);
+  };
+  const set = (key: string, value: unknown) => changePolicy((now) => ({ ...now, [key]: value }));
   // The channel of programs has a condition of its own, and its rule has no content or place to inspect.
   const setChannel = (channel: string) => {
-    setPolicy((now) => {
+    changePolicy((now) => {
       if (channel === 'app') return { ...now, channel, condition: 'application', value: '', inspect_content: false, location: 'any' };
+      if (channel === 'clipboard') {
+        return {
+          ...now,
+          channel,
+          condition: 'classifier',
+          value: now.condition === 'classifier' ? now.value : '',
+          inspect_content: true,
+          location: 'any',
+          usb_action: 'observe',
+          sites: [],
+          exceptions: [],
+          mode: now.mode === 'approval' ? 'alert' : now.mode,
+        };
+      }
       return now.channel === 'app' ? { ...now, channel, condition: 'any', value: '' } : { ...now, channel };
     });
     if (channel === 'app') setSample('{"application": "telegram", "program": "Telegram.exe"}');
     if (channel === 'screen') setSample('{"how": "clipboard", "program": "SnippingTool.exe", "classifications": [{"id": "kz_iin", "count": 1}]}');
+    if (channel === 'clipboard') setSample(clipboardSample);
+  };
+
+  const simulate = async () => {
+    if (simulation.current) return;
+    const request = new AbortController();
+    simulation.current = request;
+    setSimulating(true);
+    setResult(null);
+    try {
+      const event_type = policy.channel === 'clipboard' ? 'clipboard.copy' : policy.channel + '.test';
+      const details = JSON.parse(sample);
+      const answer = await withRequestDeadline(
+        (signal) => api<Row>('/policies/test', 'POST', { policy, event_type, details }, { signal }),
+        30_000,
+        request.signal,
+      );
+      if (!request.signal.aborted) setResult(answer);
+    } catch (problem) {
+      if (request.signal.aborted) return;
+      if (problem instanceof SyntaxError) notify(tr("Метаданные должны быть корректным JSON"), 'error');
+      else notify(problem instanceof ApiError ? problem.message : tr("Не удалось выполнить запрос"), 'error');
+    } finally {
+      if (simulation.current === request) {
+        simulation.current = null;
+        setSimulating(false);
+      }
+    }
   };
 
   const run = async (work: () => Promise<unknown>, done: string, close = false) => {
@@ -288,7 +346,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                   label={policy.condition === 'fingerprint' ? tr("Эталонный документ") : tr("Выгрузка")}
                   hint={(sets.data ?? []).some((s) => s.kind === policy.condition && s.status === 'active') ? undefined : tr("Сначала добавьте его в разделе «Эталоны и выгрузки».")}
                 >
-                  <Select value={policy.value} onChange={(_, data) => setPolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
+                  <Select value={policy.value} onChange={(_, data) => changePolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
                     <option value="">{tr("Выберите")}</option>
                     {(sets.data ?? [])
                       .filter((s) => s.kind === policy.condition && s.status === 'active')
@@ -309,14 +367,14 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                     value={String(policy.value || '')
                       .split(',')
                       .filter(Boolean)}
-                    onChange={(values) => setPolicy((now) => ({ ...now, value: values.join(','), inspect_content: true }))}
+                    onChange={(values) => changePolicy((now) => ({ ...now, value: values.join(','), inspect_content: true }))}
                   >
                     {options(unreadReasonLabel)}
                   </MultiSelect>
                 </Field>
               ) : policy.condition === 'classifier' ? (
                 <Field label={tr("Классификатор")}>
-                  <Select value={policy.value} onChange={(_, data) => setPolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
+                  <Select value={policy.value} onChange={(_, data) => changePolicy((now) => ({ ...now, value: data.value, inspect_content: true }))}>
                     <option value="">{tr("Выберите классификатор")}</option>
                     {options(classifierLabel)}
                   </Select>
@@ -338,7 +396,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               </Field>
               <Field label={tr("Режим")}>
                 <Select value={policy.mode} onChange={(_, data) => set('mode', data.value)}>
-                  {options(modeLabel)}
+                  {options(policy.channel === 'clipboard' ? clipboardModes : modeLabel)}
                 </Select>
               </Field>
               {policy.channel === 'usb' && (
@@ -387,7 +445,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               <Field label={tr("Группы пользователей AD")} hint={tr("Через запятую: «ДОМЕН\\группа» или «группа». Правило действует, пока за компьютером работает человек из одной из групп; агент сообщает группы при каждом выходе на связь.")}>
                 <ListInput value={policy.ad_groups ?? []} placeholder={tr("Все пользователи")} onChange={(items) => set('ad_groups', items)} />
               </Field>
-              <Field label={tr("Устройства: UUID через запятую")} hint={tr("Режим Block требует явный список испытанных устройств.")}>
+              <Field label={tr("Устройства: UUID через запятую")} hint={policy.channel === 'clipboard' ? undefined : tr("Режим Block требует явный список испытанных устройств.")}>
                 <ListInput value={policy.endpoint_ids ?? []} onChange={(items) => set('endpoint_ids', items)} />
               </Field>
               {policy.channel === 'web' && (
@@ -406,9 +464,11 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                   </MultiSelect>
                 </Field>
               )}
-              <Field label={tr("Исключения")} hint={tr("Подстроки пути, имени файла, домена или серийного номера через запятую.")}>
-                <ListInput value={policy.exceptions ?? []} onChange={(items) => set('exceptions', items)} />
-              </Field>
+              {policy.channel !== 'clipboard' && (
+                <Field label={tr("Исключения")} hint={tr("Подстроки пути, имени файла, домена или серийного номера через запятую.")}>
+                  <ListInput value={policy.exceptions ?? []} onChange={(items) => set('exceptions', items)} />
+                </Field>
+              )}
               <Field label={tr("Дата начала действия")} hint={tr("Пусто — сразу после публикации.")}>
                 <Input type="datetime-local" value={isoToLocal(policy.effective_from ?? '')} onChange={(_, data) => set('effective_from', localToIso(data.value))} />
               </Field>
@@ -439,7 +499,9 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           </fieldset>
           {['block', 'approval'].includes(policy.mode) && (
             <Note intent="warning">
-              {policy.channel === 'web' && policy.mode === 'approval'
+              {policy.channel === 'clipboard'
+                ? tr("Агент Windows версии 0.9.12 и новее проверяет текст после копирования и очищает буфер обмена при совпадении. Пустая область действия охватывает все устройства с поддержкой этой политики.")
+                : policy.channel === 'web' && policy.mode === 'approval'
                 ? tr("Approval для браузера: файл или текст, подошедший под правило, не уходит на сайт, а человек может прямо в окне, которое об этом сообщает, запросить разрешение и написать, зачем нужна отправка. Запрос приходит в раздел «Согласования отправки»; после разрешения то же содержимое на тот же сайт с этого компьютера проходит до конца срока. Нужны агент 0.9.10 и новее и расширение University DLP 0.5.6 и новее. В настольных приложениях содержимое убирается из буфера обмена без запроса. Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
                 : policy.channel === 'email'
                 ? tr("Block и Approval для почты выполняет почтовый сервер, подключённый в разделе «Почтовые сервисы»: Block — отказ принять письмо, Approval — задержка письма до решения в разделе «Почта». Перед публикацией подтвердите версию в разделе «Проверка версии» ниже.")
@@ -470,19 +532,17 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           <>
             <SectionTitle>{tr("Проверка правила и области")}</SectionTitle>
             <Field label={tr("Метаданные тестового события · JSON")}>
-              <Textarea value={sample} resize="vertical" onChange={(_, data) => setSample(data.value)} />
+              <Textarea
+                value={sample}
+                resize="vertical"
+                onChange={(_, data) => {
+                  clearSimulation();
+                  setSample(data.value);
+                }}
+              />
             </Field>
             <div>
-              <Button
-                onClick={async () => {
-                  try {
-                    setResult(await api<Row>('/policies/test', 'POST', { policy, event_type: policy.channel + '.test', details: JSON.parse(sample) }));
-                  } catch (problem) {
-                    notify(problem instanceof SyntaxError ? tr("Метаданные должны быть корректным JSON") : (problem as Error).message, 'error');
-                  }
-                }}
-              >
-                
+              <Button loading={simulating} disabled={simulating} onClick={() => void simulate()}>
                 {tr("Тестировать")}
               </Button>
             </div>

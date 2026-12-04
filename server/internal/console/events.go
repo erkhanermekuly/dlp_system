@@ -18,13 +18,11 @@ func eventFilter(c *core.Ctx) (core.EventQuery, error) {
 		Severity: c.Query("severity"), Channel: core.Truncate(c.Query("channel"), 20), Username: core.Truncate(c.Query("username"), 200),
 		Policy: core.Truncate(c.Query("policy_id"), 64),
 	}
-	var err error
-	if q.OccurredFrom, err = c.QueryMoment("since"); err != nil {
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
 		return q, err
 	}
-	if q.OccurredUntil, err = c.QueryMoment("until"); err != nil {
-		return q, err
-	}
+	q.OccurredFrom, q.OccurredUntil = period.Since, period.Until
 	if text := core.Truncate(c.Query("q"), 200); text != "" {
 		q.Text = text
 		named, err := core.EndpointsNamed(c.Tx, text)
@@ -43,6 +41,20 @@ func eventFilter(c *core.Ctx) (core.EventQuery, error) {
 		q.ByEndpoint, q.Endpoints = true, []string{endpoint}
 	}
 	if department := c.Query("department"); department != "" {
+		ids, err := core.EndpointsOfDepartment(c.Tx, department)
+		if err != nil {
+			return q, err
+		}
+		if q.ByEndpoint {
+			ids = intersect(q.Endpoints, ids)
+		}
+		q.ByEndpoint, q.Endpoints = true, ids
+	}
+	department, limited, err := core.DepartmentScope(c.Tx, c.User)
+	if err != nil {
+		return q, err
+	}
+	if limited {
 		ids, err := core.EndpointsOfDepartment(c.Tx, department)
 		if err != nil {
 			return q, err
@@ -137,6 +149,12 @@ func listIncidents(c *core.Ctx) (any, error) {
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("i.title", q, &args) + " OR " + core.Like("i.number", q, &args) + ")"
 	}
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
+	timeFilter, timeArgs := period.SQL("i.created_at")
+	where, args = where+timeFilter, append(args, timeArgs...)
 	restricted, restrictedArgs, err := core.RestrictedIncidents(c.Tx, "i")
 	if err != nil {
 		return nil, err
@@ -224,7 +242,11 @@ func incidentDetail(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	row, err := incidentWithDevice(c, "i.id=?", c.Param("incident_id"))
+	filter, args, err := core.RestrictedIncidents(c.Tx, "i")
+	if err != nil {
+		return nil, err
+	}
+	row, err := incidentWithDevice(c, "i.id=?"+filter, append([]any{c.Param("incident_id")}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -266,12 +288,9 @@ func incidentException(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	incident, err := core.Get[core.Incident](c.Tx, "SELECT * FROM incidents WHERE id=?"+c.Tx.ForUpdate(), c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true)
 	if err != nil {
 		return nil, err
-	}
-	if incident == nil {
-		return nil, core.NotFound()
 	}
 	if incident.Status != "false_positive" {
 		return nil, core.Fail(http.StatusConflict, "Исключение предлагается для инцидента, отмеченного как ложное срабатывание")
@@ -339,12 +358,9 @@ func incidentAction(c *core.Ctx) (any, error) {
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	incident, err := core.Get[core.Incident](c.Tx, "SELECT * FROM incidents WHERE id=?"+c.Tx.ForUpdate(), c.Param("incident_id"))
+	incident, err := core.AccessibleIncident(c.Tx, c.Param("incident_id"), true)
 	if err != nil {
 		return nil, err
-	}
-	if incident == nil {
-		return nil, core.NotFound()
 	}
 	assignee, resolution := incident.Assignee, incident.Resolution
 	if body.Assignee != nil {
@@ -382,7 +398,7 @@ func incidentAction(c *core.Ctx) (any, error) {
 // first releases (legacy) or one that breaks the integrity of the log (see core.AuditIntegrity).
 // auditFilter is the condition of the audit journal a request asks for: the text of the search, and what this account
 // may see.
-func auditFilter(c *core.Ctx) (where string, args []any, err error) {
+func auditFilter(c *core.Ctx, period core.ReportBounds) (where string, args []any, err error) {
 	where, args = "WHERE 1=1", []any{}
 	if q := core.Truncate(c.Query("q"), 200); q != "" {
 		where += " AND (" + core.Like("a.actor", q, &args) + " OR " + core.Like("a.action", q, &args) + ")"
@@ -395,11 +411,17 @@ func auditFilter(c *core.Ctx) (where string, args []any, err error) {
 	if !sees {
 		where += " AND a.action NOT LIKE 'watch.%'"
 	}
+	condition, values := period.SQL("a.created_at")
+	where, args = where+condition, append(args, values...)
 	return where, args, nil
 }
 
 func auditLog(c *core.Ctx) (any, error) {
-	where, args, err := auditFilter(c)
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := auditFilter(c, period)
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +431,7 @@ func auditLog(c *core.Ctx) (any, error) {
 		Legacy bool `db:"legacy"`
 	}
 	rows, err := core.Select[record](c.Tx, `SELECT a.*, s.audit_id IS NOT NULL AS sealed, l.audit_id IS NOT NULL AS legacy FROM audit_log a
-		LEFT JOIN audit_seals s ON s.audit_id = a.id LEFT JOIN audit_legacy l ON l.audit_id = a.id `+where+" ORDER BY a.created_at DESC LIMIT 500", args...)
+		LEFT JOIN audit_seals s ON s.audit_id = a.id LEFT JOIN audit_legacy l ON l.audit_id = a.id `+where+" ORDER BY a.created_at DESC, a.id DESC LIMIT 500", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -430,11 +452,16 @@ func summary(c *core.Ctx) (any, error) {
 	}
 	days = min(max(days, 1), 90)
 	t := c.Tx
-	clock := time.Now().UTC()
-	// The period is whole calendar days, today included: exactly the dates of the chart. A window of
-	// days×24 hours reached into one more date, so the totals counted events the chart did not show.
-	today := time.Date(clock.Year(), clock.Month(), clock.Day(), 0, 0, 0, 0, time.UTC)
-	cutoff := core.Stamp(today.AddDate(0, 0, -(days - 1)))
+	clock := time.Now()
+	requisites, err := core.ReadRequisites(t)
+	if err != nil {
+		return nil, err
+	}
+	zone := requisites.Zone()
+	bounds, first, days, err := core.SelectedReportBounds(c, clock, days, 365, zone)
+	if err != nil {
+		return nil, err
+	}
 	canAudit, err := core.Can(t, c.User, "audit")
 	if err != nil {
 		return nil, err
@@ -443,9 +470,17 @@ func summary(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	requested := c.Query("department")
+	if limited && requested != "" && requested != department {
+		return nil, core.Fail(http.StatusForbidden, "Нет доступа к запрошенному подразделению")
+	}
+	if requested != "" {
+		department = requested
+	}
+	filtered := limited || requested != ""
 	scope, scopeArgs, deviceTail := "", []any{}, "WHERE "+core.Computers
 	var deviceArgs []any
-	if limited {
+	if filtered {
 		scope, scopeArgs = " AND x.department=?", []any{department}
 		deviceTail, deviceArgs = deviceTail+" AND department=?", []any{department}
 	}
@@ -471,18 +506,18 @@ func summary(c *core.Ctx) (any, error) {
 			outdated++
 		}
 	}
-	period := core.EventQuery{OccurredFrom: cutoff}
+	period := core.EventQuery{OccurredFrom: bounds.Since, OccurredUntil: bounds.Until, DayUTCOffset: requisites.UTCOffset}
 	departmentOf := map[string]string{}
 	for i := range endpoints {
 		departmentOf[endpoints[i].ID] = endpoints[i].Department
 	}
-	if limited {
+	if filtered {
 		period.ByEndpoint = true
 		for i := range endpoints {
 			period.Endpoints = append(period.Endpoints, endpoints[i].ID)
 		}
 	}
-	eventArgs := append([]any{cutoff}, scopeArgs...)
+	timeFilter, timeArgs := bounds.SQL("i.created_at")
 	byDay, err := core.Events().CountBy(t, period, core.ByDay)
 	if err != nil {
 		return nil, err
@@ -506,7 +541,8 @@ func summary(c *core.Ctx) (any, error) {
 		CreatedAt  string `db:"created_at"`
 		Department string `db:"department"`
 	}
-	recent, err := core.Select[recentIncident](t, "SELECT i.severity AS severity, i.created_at AS created_at, x.department AS department FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id WHERE i.created_at>=?"+scope, eventArgs...)
+	recent, err := core.Select[recentIncident](t, "SELECT i.severity AS severity, i.created_at AS created_at, x.department AS department FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id WHERE 1=1"+timeFilter+scope,
+		append(timeArgs, scopeArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +556,11 @@ func summary(c *core.Ctx) (any, error) {
 		if count, known := severity[incident.Severity].(int); known {
 			severity[incident.Severity] = count + 1
 		}
-		incidentsByDay[core.Truncate(incident.CreatedAt, 10)]++
+		date := core.Truncate(incident.CreatedAt, 10)
+		if created, err := core.ParseTime(incident.CreatedAt); err == nil {
+			date = created.In(zone).Format("2006-01-02")
+		}
+		incidentsByDay[date]++
 		incidentsByDepartment[incident.Department]++
 	}
 	trend := []core.M{}
@@ -528,8 +568,8 @@ func summary(c *core.Ctx) (any, error) {
 	for _, count := range byDay {
 		totalEvents += count
 	}
-	for j := days - 1; j >= 0; j-- {
-		date := clock.AddDate(0, 0, -j).Format("2006-01-02")
+	for j := range days {
+		date := first.AddDate(0, 0, j).Format("2006-01-02")
 		trend = append(trend, core.M{"date": date, "events": byDay[date], "incidents": incidentsByDay[date]})
 	}
 	policies := []core.M{}
@@ -548,7 +588,7 @@ func summary(c *core.Ctx) (any, error) {
 		sort.SliceStable(policies, func(i, j int) bool { return policies[i]["matches"].(int) > policies[j]["matches"].(int) })
 	}
 	adminActions := []core.M{}
-	if canAudit {
+	if canAudit && !filtered {
 		list, args := core.In(core.ServiceActors)
 		rows, err := core.Select[core.Audit](t, "SELECT * FROM audit_log WHERE actor NOT IN ("+list+") AND actor NOT LIKE 'agent:%' AND action NOT LIKE 'auth.%' AND action NOT LIKE 'watch.%' AND action NOT LIKE 'live.%' ORDER BY created_at DESC LIMIT 8", args...)
 		if err != nil {
@@ -559,7 +599,7 @@ func summary(c *core.Ctx) (any, error) {
 		}
 	}
 	channels := core.M{}
-	for _, channel := range []string{"usb", "file", "web", "email", "print", "app"} {
+	for _, channel := range core.PolicyChannels() {
 		total := 0
 		for kind, count := range byType {
 			if strings.HasPrefix(kind, channel+".") {
@@ -573,7 +613,7 @@ func summary(c *core.Ctx) (any, error) {
 		departmentRows = append(departmentRows, core.M{"name": name, "events": byDepartment[name], "incidents": incidentsByDepartment[name]})
 	}
 	return core.M{
-		"days": days, "endpoints": len(endpoints),
+		"days": days, "since": bounds.Since, "until": bounds.Until, "utc_offset_hours": requisites.UTCOffset, "endpoints": len(endpoints),
 		"active": states["active"], "offline": states["offline"], "agent_stopped": states["agent_stopped"], "attention": states["attention"], "disabled": states["disabled"], "unregistered": states["unregistered"],
 		"outdated": outdated, "agent_target_version": target,
 		"events": totalEvents, "incidents": len(recent), "open_incidents": openIncidents,
@@ -581,7 +621,7 @@ func summary(c *core.Ctx) (any, error) {
 		"policies": policies, "admin_actions": adminActions,
 		"limitations": []string{
 			"USB Block: требует локального включения и протокола физического испытания",
-			"Почта, веб, печать: журнальные адаптеры, без перехвата передачи",
+			"Блокировка почты и веб-отправки зависит от подключения почтового шлюза и расширения браузера",
 			"Обновления: ECDSA и Authenticode, ключи организации требуются для установки",
 		},
 	}, nil
@@ -616,7 +656,7 @@ func exportEvents(format string) core.Handler {
 		lines := make([][]string, 0, len(rows))
 		for _, row := range rows {
 			device := devices[row.EndpointID]
-			lines = append(lines, []string{row.ID, row.OccurredAt, device.Hostname, device.Department, row.Username, row.EventType, row.Severity, row.Outcome,
+			lines = append(lines, []string{row.ID, row.OccurredAt, device.Hostname, device.Department, row.Username, row.EventType, row.Severity, core.EventOutcome(&row),
 				core.EnforcementStatus(&row)})
 		}
 		header := []string{"ID", "Время UTC", "Компьютер", "Подразделение", "Пользователь", "Событие", "Критичность", "Результат", "enforcement_status"}
@@ -629,7 +669,10 @@ func exportEvents(format string) core.Handler {
 		}
 		// The document is an extract of the journal of events: the words and the time of the organisation instead of the
 		// codes, and the first characters of the identifier, by which the event is found in the console.
-		conditions := eventConditions(c)
+		conditions, err := eventConditions(c)
+		if err != nil {
+			return nil, err
+		}
 		issue := core.Issue{Series: core.SeriesJournal, Kind: "journal.events", Title: "Выписка из журнала событий", File: "Журнал событий",
 			Action: "report.exported", Target: "events.pdf", Details: details}
 		return core.IssueDocument(c, issue, func(p core.Paper) ([]byte, error) {
@@ -639,7 +682,7 @@ func exportEvents(format string) core.Handler {
 				row := &rows[i]
 				device := devices[row.EndpointID]
 				written = append(written, []string{p.Moment(row.OccurredAt), device.Hostname + "\n" + device.Department, row.Username, core.EventTitle(row.EventType),
-					core.SeverityTitle(row.Severity), core.OutcomeTitle(row.Outcome), core.Truncate(row.ID, 8)})
+					core.SeverityTitle(row.Severity), core.OutcomeTitle(core.EventOutcome(row)), core.Truncate(row.ID, 8)})
 			}
 			return p.Records(core.Records{Title: "ЖУРНАЛ СОБЫТИЙ DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала событий",
 				Lines:   []string{p.AsOf(), conditions},
@@ -650,23 +693,31 @@ func exportEvents(format string) core.Handler {
 }
 
 var channelTitles = map[string]string{"usb": "съёмные носители", "file": "файлы", "web": "веб и облака", "email": "электронная почта", "print": "печать",
-	"app": "программы", "screen": "снимки экрана"}
+	"app": "программы", "screen": "снимки экрана", "clipboard": "буфер обмена"}
 
 // eventConditions says in words which events a request selected: the line «Условия отбора» of the document.
-func eventConditions(c *core.Ctx) string {
+func eventConditions(c *core.Ctx) (string, error) {
 	conditions := []string{}
 	add := func(name, value string) {
 		if value != "" {
 			conditions = append(conditions, name+" — "+value)
 		}
 	}
-	zone := time.UTC
-	if requisites, err := core.ReadRequisites(c.Tx); err == nil {
-		zone = requisites.Zone()
+	requisites, err := core.ReadRequisites(c.Tx)
+	if err != nil {
+		return "", err
 	}
+	zone := requisites.Zone()
 	add("с", core.OfficialMoment(c.Query("since"), zone))
 	add("по", core.OfficialMoment(c.Query("until"), zone))
 	add("подразделение", core.Truncate(c.Query("department"), 100))
+	department, limited, err := core.DepartmentScope(c.Tx, c.User)
+	if err != nil {
+		return "", err
+	}
+	if limited && c.Query("department") == "" {
+		add("подразделение", department)
+	}
 	if severity := c.Query("severity"); severity != "" {
 		add("критичность", strings.ToLower(core.SeverityTitle(severity)))
 	}
@@ -678,9 +729,18 @@ func eventConditions(c *core.Ctx) string {
 	}
 	add("пользователь", core.Truncate(c.Query("username"), 100))
 	if c.Query("endpoint_id") != "" {
-		if name, err := core.Scalar[string](c.Tx, "SELECT COALESCE(MAX(hostname), '') FROM endpoints WHERE id=?", c.Query("endpoint_id")); err == nil {
-			add("компьютер", name)
+		query, args := "SELECT COALESCE(MAX(hostname), '') FROM endpoints WHERE id=?", []any{c.Query("endpoint_id")}
+		if limited {
+			query, args = query+" AND department=?", append(args, department)
 		}
+		name, err := core.Scalar[string](c.Tx, query, args...)
+		if err != nil {
+			return "", err
+		}
+		if name == "" {
+			name = "указанный в запросе"
+		}
+		add("компьютер", name)
 	}
 	if c.Query("policy_id") != "" {
 		if name, err := core.Scalar[string](c.Tx, "SELECT COALESCE(MAX(name), '') FROM policies WHERE id=?", c.Query("policy_id")); err == nil {
@@ -692,15 +752,19 @@ func eventConditions(c *core.Ctx) string {
 		add("поиск", "«"+text+"»")
 	}
 	if len(conditions) == 0 {
-		return "Условия отбора: все записи"
+		return "Условия отбора: все записи", nil
 	}
-	return "Условия отбора: " + strings.Join(conditions, "; ")
+	return "Условия отбора: " + strings.Join(conditions, "; "), nil
 }
 
 // auditJournal is the audit journal as a document: an extract of the newest records the search matches, at most 2000.
 // The record of this very export is written after the extract is read, so the extract does not hold it.
 func auditJournal(c *core.Ctx) (any, error) {
-	where, args, err := auditFilter(c)
+	period, err := core.ReadReportBounds(c)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := auditFilter(c, period)
 	if err != nil {
 		return nil, err
 	}
@@ -708,18 +772,8 @@ func auditJournal(c *core.Ctx) (any, error) {
 	if q := core.Truncate(c.Query("q"), 100); q != "" {
 		conditions = append(conditions, "поиск — «"+q+"»")
 	}
-	for _, edge := range [][3]string{{"since", "a.created_at>=?", "с"}, {"until", "a.created_at<?", "по"}} {
-		moment, err := c.QueryMoment(edge[0])
-		if err != nil {
-			return nil, err
-		}
-		if moment != "" {
-			where, args = where+" AND "+edge[1], append(args, moment)
-			conditions = append(conditions, edge[2]+" — "+moment)
-		}
-	}
 	const most = 2000
-	rows, err := core.Select[core.Audit](c.Tx, "SELECT a.* FROM audit_log a "+where+" ORDER BY a.created_at DESC LIMIT "+strconv.Itoa(most), args...)
+	rows, err := core.Select[core.Audit](c.Tx, "SELECT a.* FROM audit_log a "+where+" ORDER BY a.created_at DESC, a.id DESC LIMIT "+strconv.Itoa(most), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -738,14 +792,15 @@ func auditJournal(c *core.Ctx) (any, error) {
 			written = append(written, []string{p.Moment(row.CreatedAt), core.ActorTitle(row.Actor), core.AuditTitle(row.Action), core.Truncate(row.Target, 120)})
 		}
 		selected := "Условия отбора: все записи"
-		if len(conditions) > 0 {
-			for i, condition := range conditions {
-				// A moment of the period is written in the time of the organisation.
-				if name, value, found := strings.Cut(condition, " — "); found && (name == "с" || name == "по") {
-					conditions[i] = name + " — " + p.Moment(value)
-				}
-			}
-			selected = "Условия отбора: " + strings.Join(conditions, "; ")
+		selection := append([]string{}, conditions...)
+		if period.Since != "" {
+			selection = append(selection, "с — "+p.Moment(period.Since))
+		}
+		if period.Until != "" {
+			selection = append(selection, "по — "+p.Moment(period.Until))
+		}
+		if len(selection) > 0 {
+			selected = "Условия отбора: " + strings.Join(selection, "; ")
 		}
 		return p.Records(core.Records{Title: "ЖУРНАЛ АУДИТА DLP-СИСТЕМЫ", Subject: p.Extract(), Footer: "Выписка из журнала аудита",
 			Lines:   []string{p.AsOf(), selected},
