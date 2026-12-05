@@ -1,6 +1,58 @@
 {
   "components": {
     "schemas": {
+      "AgentUninstallAuthorization": {
+        "properties": {
+          "authorized": {
+            "const": true
+          }
+        },
+        "required": [
+          "authorized"
+        ],
+        "type": "object"
+      },
+      "AgentUninstallClaim": {
+        "maxProperties": 0,
+        "type": "object"
+      },
+      "AgentUninstallRequest": {
+        "properties": {
+          "minutes": {
+            "description": "0 отменяет ожидающую команду",
+            "maximum": 60,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 3,
+            "type": "string"
+          }
+        },
+        "required": [
+          "minutes",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "AgentUninstallState": {
+        "properties": {
+          "uninstall_allowed_until": {
+            "description": "Срок действия ожидающей команды или пустая строка",
+            "type": "string"
+          },
+          "uninstall_claimed_at": {
+            "description": "Время приёма команды агентом или пустая строка",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uninstall_allowed_until",
+          "uninstall_claimed_at"
+        ],
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "detail": {}
@@ -1665,6 +1717,72 @@
           "watch"
         ],
         "x-handler": "watch.uploadShadow"
+      }
+    },
+    "/api/v1/agents/uninstall/claim": {
+      "post": {
+        "operationId": "post_api_v1_agents_uninstall_claim",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentUninstallClaim"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUninstallAuthorization"
+                }
+              }
+            },
+            "description": "Успешный ответ"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Не выполнен вход или недействителен токен"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Нет права"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Неверные данные запроса"
+          }
+        },
+        "security": [
+          {
+            "agentToken": []
+          }
+        ],
+        "summary": "POST /api/v1/agents/uninstall/claim",
+        "tags": [
+          "console"
+        ],
+        "x-handler": "console.claimUninstall"
       }
     },
     "/api/v1/agents/update": {
@@ -6074,7 +6192,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object"
+                "$ref": "#/components/schemas/AgentUninstallRequest"
               }
             }
           }
@@ -6083,7 +6201,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentUninstallState"
+                }
               }
             },
             "description": "Успешный ответ"
@@ -6122,9 +6242,6 @@
         "security": [
           {
             "session": []
-          },
-          {
-            "apiToken": []
           }
         ],
         "summary": "POST /api/v1/endpoints/{endpoint_id}/allow-uninstall",
@@ -6132,7 +6249,7 @@
           "console"
         ],
         "x-handler": "console.allowUninstall",
-        "x-permission": "devices"
+        "x-permission": "agent_uninstall"
       }
     },
     "/api/v1/endpoints/{endpoint_id}/certificate/reset": {
@@ -14633,131 +14750,6 @@
           "console"
         ],
         "x-handler": "console.putAgentMTLS",
-        "x-permission": "settings"
-      }
-    },
-    "/api/v1/settings/agent-protection": {
-      "get": {
-        "operationId": "get_api_v1_settings_agent_protection",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Успешный ответ"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Не выполнен вход или недействителен токен"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Нет права"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Неверные данные запроса"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          },
-          {
-            "apiToken": []
-          }
-        ],
-        "summary": "GET /api/v1/settings/agent-protection",
-        "tags": [
-          "console"
-        ],
-        "x-handler": "console.getProtection",
-        "x-permission": "settings"
-      },
-      "put": {
-        "operationId": "put_api_v1_settings_agent_protection",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Успешный ответ"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Не выполнен вход или недействителен токен"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Нет права"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Неверные данные запроса"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          },
-          {
-            "apiToken": []
-          }
-        ],
-        "summary": "PUT /api/v1/settings/agent-protection",
-        "tags": [
-          "console"
-        ],
-        "x-handler": "console.putProtection",
         "x-permission": "settings"
       }
     },

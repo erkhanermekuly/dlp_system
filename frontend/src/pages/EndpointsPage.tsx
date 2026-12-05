@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
-import { api, formValues, query, withRequestDeadline, type Row } from '../services/api';
+import { api, ApiError, formValues, query, withRequestDeadline, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import {
   endpointStatusLabel,
@@ -133,6 +133,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   const form = useFormStyles();
   const { can, notify } = useApp();
   const showRecording = can(watchPermissions);
+  const canUninstall = can('agent_uninstall');
   const detail = useLoader<Row>(
     (owner) => withRequestDeadline(async (signal) => {
       const path = '/endpoints/' + endpointId;
@@ -144,12 +145,15 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   );
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   const [confirm, setConfirm] = useState<'' | 'access' | 'unregister'>('');
+  const [removal, setRemoval] = useState<{ endpointId: string; cancel: boolean } | null>(null);
   const [watch, setWatch] = useState(false);
   // Orders of special control placed on this computer, for those who may know about them.
   const orders = useLoader<Row[]>(() => (showRecording ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId, showRecording]);
   const [busy, setBusy] = useState(false);
   // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
   const data = detail.data?.id === endpointId ? detail.data : undefined;
+  const uninstallPending = Date.parse(data?.uninstall_allowed_until ?? '') > Date.now();
+  const uninstallSupported = (data?.capabilities ?? []).includes('selfprotect.console_uninstall');
   const recording = showRecording ? data?.screen_recording : undefined;
   const recordingDetails: Array<[string, string]> = [];
   if (recording?.last_reported_at) recordingDetails.push([tr("Последний отчёт о записи"), formatDateTime(recording.last_reported_at)]);
@@ -217,8 +221,12 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 data.certificate?.issued ? tr("действует до {0}", formatDateTime(data.certificate.expires_at)) : tr("не выдан"),
               ],
               [
-                tr("Удаление агента без пароля"),
-                data.uninstall_allowed_until && new Date(data.uninstall_allowed_until) > new Date() ? tr("разрешено до {0}", formatDateTime(data.uninstall_allowed_until)) : tr("запрещено"),
+                tr("Удаление агента"),
+                uninstallPending
+                  ? tr("ожидает связи с агентом до {0}", formatDateTime(data.uninstall_allowed_until))
+                  : data.uninstall_claimed_at
+                    ? tr("команда принята агентом {0}", formatDateTime(data.uninstall_claimed_at))
+                    : tr("запросов нет"),
               ],
               [tr("Подразделение"), data.department],
               [tr("Группы устройств"), (data.groups ?? []).join(', ')],
@@ -315,30 +323,33 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             <Muted>{tr("Событий от устройства пока нет.")}</Muted>
           )}
 
-          {can('devices') && (
+          {(can('devices') || (canUninstall && data.registered)) && (
             <>
               <SectionTitle>{tr("Управление доступом")}</SectionTitle>
               {data.registered ? (
                 <Actions>
-                  <Button onClick={() => setConfirm('access')}>{data.enabled ? tr("Отозвать доступ агента") : tr("Включить устройство")}</Button>
-                  <Button onClick={() => setConfirm('unregister')}>{tr("Отозвать регистрацию")}</Button>
-                  {data.certificate?.issued && (
-                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/certificate/reset', 'POST'), tr("Сертификат сброшен: агент получит новый"))}>
-                      {tr("Сбросить сертификат")}
-                    </Button>
+                  {can('devices') && (
+                    <>
+                      <Button onClick={() => setConfirm('access')}>{data.enabled ? tr("Отозвать доступ агента") : tr("Включить устройство")}</Button>
+                      <Button onClick={() => setConfirm('unregister')}>{tr("Отозвать регистрацию")}</Button>
+                      {data.certificate?.issued && (
+                        <Button onClick={() => act(() => api('/endpoints/' + data.id + '/certificate/reset', 'POST'), tr("Сертификат сброшен: агент получит новый"))}>
+                          {tr("Сбросить сертификат")}
+                        </Button>
+                      )}
+                    </>
                   )}
-                  {data.uninstall_allowed_until && new Date(data.uninstall_allowed_until) > new Date() ? (
-                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/allow-uninstall', 'POST', { minutes: 0 }), tr("Разрешение на удаление отозвано"))}>
-                      {tr("Отозвать разрешение на удаление")}
-                    </Button>
-                  ) : (
-                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/allow-uninstall', 'POST', { minutes: 60 }), tr("Удаление разрешено на час: агент узнает при следующей проверке политик"))}>
-                      {tr("Разрешить удаление агента на час")}
+                  {canUninstall && (uninstallPending || (data.enabled && uninstallSupported)) && (
+                    <Button disabled={busy || Boolean(detail.error)} onClick={() => setRemoval({ endpointId: data.id, cancel: uninstallPending })}>
+                      {uninstallPending ? tr("Отменить удаление агента") : tr("Удалить агент…")}
                     </Button>
                   )}
                 </Actions>
               ) : (
                 <Note intent="warning">{tr("Регистрация отозвана. Чтобы вернуть компьютер, выпустите новый токен и установите агент заново.")}</Note>
+              )}
+              {canUninstall && data.registered && data.enabled && !uninstallPending && !uninstallSupported && (
+                <Muted>{tr("Для удаления из консоли нужен актуальный агент, установленный из MSI. Для HTTPS требуется настроенный сертификат центра сертификации сервера DLP.")}</Muted>
               )}
             </>
           )}
@@ -374,10 +385,52 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               {tr("Сервер перестанет принимать агента компьютера {0}: события от него больше не придут, новые политики он не получит. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть компьютер можно только новой регистрацией.", data.hostname)}
             </span>
             <Note intent="warning">
-              {tr("Сам агент на компьютере не удаляется и продолжает применять последние полученные политики. Чтобы снять защиту с компьютера, сначала разрешите удаление агента на час и удалите его на компьютере, а потом отзовите регистрацию.")}
+              {tr("Агент продолжит применять последние полученные политики. Для снятия защиты специалист ИБ сначала отправляет команду удаления из карточки устройства.")}
             </Note>
             <Field label={tr("Основание")} required>
               <Input name="reason" minLength={5} required placeholder={tr("Например, компьютер списан или переустановлен")} />
+            </Field>
+          </Stack>
+        </Modal>
+      )}
+      {canUninstall && data && removal && removal.endpointId === data.id && (
+        <Modal
+          title={removal.cancel ? tr("Отменить удаление агента на {0}", data.hostname) : tr("Удаление агента на {0}", data.hostname)}
+          onClose={() => setRemoval(null)}
+          onSubmit={(target) => {
+            const reason = formValues(target).reason.trim();
+            if (reason.length < 3) {
+              notify(tr("Укажите основание длиной от 3 до 500 символов."), 'error');
+              return;
+            }
+            void act(async () => {
+              const path = '/endpoints/' + removal.endpointId + '/allow-uninstall';
+              try {
+                await api(path, 'POST', { minutes: removal.cancel ? 0 : 60, reason });
+              } catch (problem) {
+                if (problem instanceof ApiError && problem.status === 409) {
+                  setRemoval(null);
+                  void detail.reload();
+                }
+                throw problem;
+              }
+              setRemoval(null);
+            }, removal.cancel ? tr("Запрос на удаление отменён") : tr("Запрос на удаление поставлен в очередь"));
+          }}
+          actions={
+            <Button appearance="primary" type="submit" disabled={busy}>
+              {removal.cancel ? tr("Подтвердить отмену") : tr("Отправить команду удаления")}
+            </Button>
+          }
+        >
+          <Stack>
+            <Note intent="warning">
+              {removal.cancel
+                ? tr("Запрос можно отменить до того, как агент примет команду.")
+                : tr("Агент получит команду удаления при следующем подключении. Команда действует один час. Основание сохранится в журнале аудита.")}
+            </Note>
+            <Field label={tr("Основание")} required>
+              <Input name="reason" minLength={3} maxLength={500} required />
             </Field>
           </Stack>
         </Modal>
@@ -580,7 +633,7 @@ export function EndpointsPage() {
   const [open, setOpen] = useState(params.get('open') ?? '');
   const [enroll, setEnroll] = useState(params.has('enroll'));
   // Tabs of the agent: its versions and updates (AG-07), the protocols of USB enforcement tests (PL-03, US-04), the
-  // uninstall password and client certificates (AG-08, AG-03).
+  // self-protection and client certificates (AG-08, AG-03).
   const tabs = ['devices', 'updates', 'tests', ...(can('settings') ? ['agent', 'look'] : []), 'license'];
   const [tab, setTab] = useState(tabs.includes(params.get('tab') ?? '') ? String(params.get('tab')) : 'devices');
   const order = useRef<Row[]>([]);

@@ -212,20 +212,13 @@ fn watch(root: &Path, stop: &StopToken, services: &dyn ServiceManager, period: D
             break;
         }
     }
-    // A stop a person authorised is the first step of a removal or of maintenance: the descriptors are opened so
-    // that an installer can go on. The agent hardens them again once the authorisation has run out.
-    if authorize::services_open(root) {
-        for name in [SERVICE_NAME, GUARD_SERVICE_NAME] {
-            service::release(services, name);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::service::fake::{Service, Services};
-    use crate::service::{Status, ACCESS_DENIED, HARDENED_SDDL, RELEASED_SDDL};
+    use crate::service::{Status, ACCESS_DENIED, HARDENED_SDDL};
 
     const BINARY: &str = r#""C:\Program Files\UniversityDlp\dlp-agent.exe""#;
     /// What the manager reports for a service whose process was ended.
@@ -408,7 +401,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn the_watchdog_queues_what_it_found_beside_the_running_agent_and_opens_the_way_for_an_authorised_removal() {
+    fn the_watchdog_reports_tampering_and_keeps_permissions_during_an_approved_removal() {
         let scratch = crate::testing::Scratch::new("guard");
         let root = scratch.path();
         // The agent holds the queue file open while the watchdog writes to it.
@@ -435,17 +428,16 @@ mod tests {
         assert_eq!(services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
 
         // Nor when it is stopped for an update the agent authorised itself: the system account installs that.
-        authorize::grant(root, 10, "update", "agent").unwrap();
+        authorize::grant(root, 10, authorize::UPDATE, "agent").unwrap();
         let stop = StopToken::new();
         stop.stop();
         watch(root, &stop, &services, Duration::from_millis(20));
         assert_eq!(services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
 
-        // Stopped under the authorisation of a person, it opens them for the installer.
-        authorize::grant(root, 10, "stop", "password").unwrap();
+        authorize::grant(root, 10, authorize::REMOVE, "console_permission").unwrap();
         watch(root, &stop, &services, Duration::from_millis(20));
-        assert_eq!(services.get(SERVICE_NAME).descriptor, RELEASED_SDDL);
-        assert_eq!(services.get(GUARD_SERVICE_NAME).descriptor, RELEASED_SDDL);
+        assert_eq!(services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
+        assert_eq!(services.get(GUARD_SERVICE_NAME).descriptor, HARDENED_SDDL);
         assert_eq!(agents_queue.len().unwrap(), 2);
     }
 }

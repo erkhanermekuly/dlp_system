@@ -5,7 +5,7 @@
 #
 # Что делает: поднимает отдельный проверочный сервер на 127.0.0.1 со своей пустой базой (рабочий сервер и его база
 # не затрагиваются), тихо ставит агент из MSI, проверяет службы и их защиту, пробует остановить, убить, испортить
-# и удалить агент без пароля, проверяет удаление с паролем и по разрешению из консоли, убирает за собой.
+# и удалить агент локально, проверяет удаление командой специалиста ИБ, убирает за собой.
 # Протокол пишется в output\acceptance. Параметры проверки в HKLM\SOFTWARE\Policies\UniversityDlp\Agent
 # восстанавливаются в конце. -IncludeUsbEnforcement включает проверку общей Windows-политики на выделенном стенде.
 # -IncludeClipboard включает сквозную проверку буфера в отдельном интерактивном сеансе стенда с пустым буфером.
@@ -94,10 +94,20 @@ $environment = @{
     DLP_ADMIN_PASSWORD = $adminPassword; DLP_LISTEN = "127.0.0.1:$port"; REQUIRE_MFA = 'false'; DLP_DEFAULT_POLICIES = 'off'
     DLP_KEY_FILE = (Join-Path $serverFolder 'mfa.key'); DLP_AUDIT_KEY_FILE = (Join-Path $serverFolder 'audit.key'); DLP_EVIDENCE_KEY_FILE = (Join-Path $serverFolder 'evidence.key')
 }
-foreach ($name in $environment.Keys) { Set-Item "env:$name" $environment[$name] }
-$server = Start-Process -FilePath $ServerExe -WorkingDirectory $serverFolder -WindowStyle Hidden -PassThru `
-    -RedirectStandardOutput (Join-Path $out "server-$stamp.log") -RedirectStandardError (Join-Path $out "server-$stamp.err.log")
-foreach ($name in $environment.Keys) { Remove-Item "env:$name" }
+$server = $null
+function Start-AcceptanceServer([string]$phase) {
+    $saved = @{}
+    try {
+        foreach ($name in $environment.Keys) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            [Environment]::SetEnvironmentVariable($name, $environment[$name], 'Process')
+        }
+        Start-Process -FilePath $ServerExe -WorkingDirectory $serverFolder -WindowStyle Hidden -PassThru `
+            -RedirectStandardOutput (Join-Path $out "server-$stamp-$phase.log") -RedirectStandardError (Join-Path $out "server-$stamp-$phase.err.log")
+    } finally {
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+    }
+}
 $base = "http://127.0.0.1:$port"
 $session = $null
 
@@ -143,17 +153,33 @@ function Agent-Code([string[]]$arguments) {
     $process.ExitCode
 }
 
-# Кэш пароля удаления и разрешения из консоли у агента обновлён после указанного момента.
-function Wait-Protection([datetime]$since, [string]$what) {
-    Wait-Until { $kept = Get-Item (Join-Path $agentData 'protection.bin') -ErrorAction SilentlyContinue; $kept -and $kept.LastWriteTime -gt $since } 60 $what | Out-Null
+function Remove-AcceptanceAgent {
+    if (!$script:endpointId) { throw 'Агент не зарегистрирован; отправить команду удаления невозможно' }
+    Api POST '/api/v1/auth/confirm' @{ password = $adminPassword } | Out-Null
+    Api POST "/api/v1/endpoints/$script:endpointId/allow-uninstall" @{ minutes = 5; reason = 'Приёмочная проверка удаления' } | Out-Null
+    Wait-Until {
+        -not (Get-Service 'UniversityDlpAgent','UniversityDlpGuard' -ErrorAction SilentlyContinue) -and
+        -not (Test-Path $agentExe)
+    } 120 'Windows Installer удалит службы и программу' | Out-Null
+    if (!(Api GET "/api/v1/endpoints/$script:endpointId").uninstall_claimed_at) { throw 'Сервер не зафиксировал получение команды' }
+    'Windows Installer удалил службы и программу; сервер зарегистрировал команду'
 }
 
-$uninstallPassword = 'Acceptance-Password-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 $agentPolicyBefore = Get-AcceptanceRegistryValues $policyKey
 $agentPolicyWritten = @{}
 $script:usbPolicyBefore = $null
 try {
+    $environment.DLP_AGENT_UNINSTALL_OFFICER_IDS = ''
+    $server = Start-AcceptanceServer 'bootstrap'
     Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер' | Out-Null
+    Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
+    $environment.DLP_AGENT_UNINSTALL_OFFICER_IDS = (Api GET '/api/v1/auth/me').id
+    if (!$environment.DLP_AGENT_UNINSTALL_OFFICER_IDS) { throw 'Сервер не выдал ID учётной записи ИБ для стенда' }
+    $server.Kill()
+    $server.WaitForExit()
+    $script:session = $null
+    $server = Start-AcceptanceServer 'officer'
+    Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер с учётной записью ИБ' | Out-Null
     Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
     $token = (Api POST '/api/v1/enrollment-tokens' @{ department = 'Приёмка' }).token
 
@@ -204,7 +230,10 @@ try {
     }
     Check 'Компьютер зарегистрирован на сервере и на связи (испытание 1)' {
         $script:endpointId = Wait-Until { (@(Api GET '/api/v1/endpoints') | Where-Object { $_.hostname -eq $env:COMPUTERNAME -and $_.status -eq 'active' } | Select-Object -First 1).id } 90 'устройство в реестре'
-        $endpoint = Wait-Until { $e = Api GET "/api/v1/endpoints/$script:endpointId"; if ($e.capabilities -contains 'selfprotect.guard') { $e } } 90 'возможности агента'
+        $endpoint = Wait-Until {
+            $e = Api GET "/api/v1/endpoints/$script:endpointId"
+            if ($e.capabilities -contains 'selfprotect.guard' -and $e.capabilities -contains 'selfprotect.console_uninstall') { $e }
+        } 90 'возможности агента'
         'версия агента ' + $endpoint.agent_version + '; возможности: ' + ($endpoint.capabilities -join ', ')
     }
     Check 'Токен регистрации после регистрации убран из реестра' {
@@ -248,8 +277,8 @@ try {
         "владелец — администраторы, доступ только у системы и администраторов (папка данных и $($inside.Count) объектов в ней, папка установщика, раздел реестра); подложенная ссылка убрана"
     }
 
-    # --- испытание 11: остановить и удалить без пароля нельзя, либо инцидент за 5 минут ---
-    Check 'Остановка службы администратором без пароля не проходит и создаёт инцидент (SP-01, SP-04)' {
+    # --- испытание 11: локальная остановка и удаление отклоняются ---
+    Check 'Локальная остановка службы администратором отклонена и создаёт инцидент (SP-01, SP-04)' {
         & sc.exe stop UniversityDlpAgent | Out-Null
         Start-Sleep -Seconds 12
         if ((Service-State 'UniversityDlpAgent') -ne 'Running') { Wait-Until { (Service-State 'UniversityDlpAgent') -eq 'Running' } 60 'служба снова запущена' | Out-Null }
@@ -268,10 +297,10 @@ try {
         Wait-Until { $now = Service-Pid 'UniversityDlpGuard'; $now -and $now -ne $before } 120 'перезапуск наблюдателя' | Out-Null
         Wait-Incident 'Самозащита агента: вмешательство в работу службы-наблюдателя'
     }
-    Check 'Изменение параметров службы администратором без пароля отклонено (SP-01)' {
+    Check 'Локальное изменение параметров службы администратором отклонено (SP-01)' {
         & sc.exe config UniversityDlpAgent start= disabled | Out-Null
         $code = $LASTEXITCODE
-        if ($code -eq 0) { throw 'sc config выполнился без пароля' }
+        if ($code -eq 0) { throw 'sc config выполнился от имени локального администратора' }
         if ((Get-CimInstance Win32_Service -Filter "Name='UniversityDlpAgent'").StartMode -ne 'Auto') { throw 'тип запуска изменён' }
         "sc config отклонён (код $code)"
     }
@@ -557,34 +586,24 @@ try {
         }
     }
 
-    # --- AG-08: удаление только с паролем администратора DLP или по разрешению из консоли ---
-    $passwordSetAt = Get-Date
-    Api PUT '/api/v1/settings/agent-protection' @{ password = $uninstallPassword } | Out-Null
-    Check 'Агент получил пароль удаления и отказывает при неверном' {
-        Wait-Protection $passwordSetAt 'пароль у агента'
-        $code = Agent-Code '--unlock', 'wrong-password'
-        if ($code -ne 1) { throw "dlp-agent --unlock с неверным паролем вернул $code, ожидался отказ (1)" }
-        Wait-Incident 'Самозащита агента: неверный пароль администратора DLP'
+    # --- AG-08: только команда специалиста ИБ из консоли ---
+    Check 'Локальное открытие самозащиты через старый параметр отклонено' {
+        $code = Agent-Code '--unlock', 'retired-password'
+        if ($code -ne 1) { throw "dlp-agent --unlock вернул $code, ожидался отказ (1)" }
     }
-    Check 'Удаление без пароля отклонено, агент работает, создан инцидент (AG-08)' {
-        $code = Run-Msi "/x `"$Msi`"" (Join-Path $out "msi-remove-nopassword-$stamp.log")
-        if ($code -eq 0) { throw 'msiexec /x без пароля завершился успешно' }
+    Check 'Локальное удаление MSI отклонено, агент работает, создан инцидент (AG-08)' {
+        $code = Run-Msi "/x `"$Msi`"" (Join-Path $out "msi-remove-denied-$stamp.log")
+        if ($code -eq 0) { throw 'прямой вызов msiexec /x завершился успешно' }
         if ((Service-State 'UniversityDlpAgent') -ne 'Running' -or (Service-State 'UniversityDlpGuard') -ne 'Running') { throw 'службы остановлены' }
-        "msiexec вернул $code; " + (Wait-Incident 'Самозащита агента: попытка удалить агент без пароля')
+        "msiexec вернул $code; " + (Wait-Incident 'Самозащита агента: попытка удалить агент без разрешения ИБ')
     }
-    Check 'Удаление с неверным паролем отклонено (AG-08)' {
-        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=wrong-password" (Join-Path $out "msi-remove-wrongpassword-$stamp.log")
-        if ($code -eq 0) { throw 'msiexec /x с неверным паролем завершился успешно' }
+    Check 'Старый параметр пароля не разрешает удаление (AG-08)' {
+        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=retired-password" (Join-Path $out "msi-remove-legacy-password-$stamp.log")
+        if ($code -eq 0) { throw 'msiexec /x со старым параметром пароля завершился успешно' }
         if ((Service-State 'UniversityDlpAgent') -ne 'Running') { throw 'служба остановлена' }
         "msiexec вернул $code"
     }
-    Check 'Удаление с паролем администратора DLP проходит тихо (AG-08)' {
-        $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-remove-password-$stamp.log")
-        if ($code -ne 0) { throw "msiexec вернул $code, журнал msi-remove-password-$stamp.log" }
-        foreach ($name in 'UniversityDlpAgent', 'UniversityDlpGuard') { if (Get-Service $name -ErrorAction SilentlyContinue) { throw "служба $name осталась" } }
-        if (Test-Path $agentExe) { throw 'программа агента осталась' }
-        'службы и программа удалены, пароль в журнале установщика не записан: ' + (-not (Select-String -Path (Join-Path $out "msi-remove-password-$stamp.log") -Pattern $uninstallPassword -SimpleMatch -Quiet))
-    }
+    Check 'Команда из консоли удаляет агент (AG-08)' { Remove-AcceptanceAgent }
     Check 'Повторная установка сохраняет регистрацию компьютера' {
         $code = Run-Msi "/i `"$Msi`" SERVERURL=$base" (Join-Path $out "msi-reinstall-$stamp.log")
         if ($code -ne 0) { throw "msiexec вернул $code" }
@@ -604,17 +623,7 @@ try {
         }
     }
     if (-not $KeepInstalled) {
-        Check 'Удаление по разрешению из консоли проходит без пароля (AG-08)' {
-            $allowedAt = Get-Date
-            Api POST "/api/v1/endpoints/$script:endpointId/allow-uninstall" @{ minutes = 10 } | Out-Null
-            Wait-Protection $allowedAt 'разрешение у агента'
-            $code = Agent-Code '--unlock'
-            if ($code -ne 0) { throw "dlp-agent --unlock по разрешению из консоли вернул $code" }
-            $code = Run-Msi "/x `"$Msi`"" (Join-Path $out "msi-remove-permission-$stamp.log")
-            if ($code -ne 0) { throw "msiexec вернул $code" }
-            if (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue) { throw 'служба осталась' }
-            'удалён без пароля по разрешению'
-        }
+        Check 'Команда из консоли удаляет повторно установленный агент (AG-08)' { Remove-AcceptanceAgent }
     }
 }
 catch {
@@ -626,8 +635,7 @@ finally {
     $preserveWork = [bool]$KeepInstalled
     try {
         if (-not $KeepInstalled -and (Get-Service 'UniversityDlpAgent' -ErrorAction SilentlyContinue)) {
-            $code = Run-Msi "/x `"$Msi`" UNINSTALLPASSWORD=$uninstallPassword" (Join-Path $out "msi-cleanup-$stamp.log")
-            if ($code -ne 0) { throw "msiexec вернул $code; пароль удаления этой проверки: $uninstallPassword" }
+            Remove-AcceptanceAgent | Out-Null
         }
     } catch {
         $preserveWork = $true

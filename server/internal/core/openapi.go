@@ -73,10 +73,21 @@ var schemas = M{
 		"events": M{"type": "array", "minItems": 1, "maxItems": 100, "items": M{"type": "object", "required": []string{"event_id", "event_type", "occurred_at"},
 			"properties": M{"event_id": M{"type": "string", "format": "uuid"}, "event_type": M{"type": "string"}, "occurred_at": M{"type": "string"},
 				"username": M{"type": "string"}, "details": M{"type": "object"}}}}}},
+	"AgentUninstallRequest": M{"type": "object", "required": []string{"minutes", "reason"}, "properties": M{
+		"minutes": M{"type": "integer", "minimum": 0, "maximum": 60, "description": "0 отменяет ожидающую команду"},
+		"reason":  M{"type": "string", "minLength": 3, "maxLength": 500}}},
+	"AgentUninstallState": M{"type": "object", "required": []string{"uninstall_allowed_until", "uninstall_claimed_at"}, "properties": M{
+		"uninstall_allowed_until": M{"type": "string", "description": "Срок действия ожидающей команды или пустая строка"},
+		"uninstall_claimed_at":    M{"type": "string", "description": "Время приёма команды агентом или пустая строка"}}},
+	"AgentUninstallClaim": M{"type": "object", "maxProperties": 0},
+	"AgentUninstallAuthorization": M{"type": "object", "required": []string{"authorized"}, "properties": M{
+		"authorized": M{"const": true}}},
 }
 
 // bodies names the schemas of the requests and answers of the routes the integrations use.
 var bodies = map[string][2]string{
+	"POST /api/v1/endpoints/{endpoint_id}/allow-uninstall":            {"AgentUninstallRequest", "AgentUninstallState"},
+	"POST /api/v1/agents/uninstall/claim":                             {"AgentUninstallClaim", "AgentUninstallAuthorization"},
 	"GET /api/v1/events":                                              {"", "EventList"},
 	"GET /api/v1/incidents":                                           {"", "#array:Incident"},
 	"GET /api/v1/incidents/{incident_id}":                             {"", "Incident"},
@@ -125,6 +136,9 @@ func (a *App) OpenAPI() M {
 			operation["x-permission"] = route.auth.permission
 		case 3:
 			operation["security"] = []M{{"agentToken": []string{}}}
+		case 4:
+			operation["security"] = []M{{"session": []string{}}}
+			operation["x-permission"] = route.auth.permission
 		}
 		parameters := []M{}
 		for _, match := range pathParameter.FindAllStringSubmatch(route.path, -1) {

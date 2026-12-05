@@ -67,7 +67,6 @@ def test_common_and_guessable_passwords_are_refused(client):
     user = r.json()
     assert client.post(f"/api/v1/users/{user['id']}/reset-password", json={"new_password": "iloveyou123456"}).status_code == 422
     assert client.post(f"/api/v1/users/{user['id']}/reset-password", json={"new_password": "Caspian-Shore-Morning-42"}).status_code == 200
-    assert client.put("/api/v1/settings/agent-protection", json={"password": "football1234"}).status_code == 422
 
 
 def test_sensitive_actions_need_the_password_again(client):
@@ -103,7 +102,6 @@ def test_sensitive_actions_need_the_password_again(client):
         r = client.request(method, path, json=body)
         assert r.status_code == 403 and r.json().get("reauth_required") is True, (method, path, r.text)
     assert next(u for u in client.get("/api/v1/users").json() if u["id"] == other.json()["id"])["enabled"] is True
-    assert client.put("/api/v1/settings/agent-protection", json={"password": "Steppe-Wind-Over-Turkestan-7"}).json().get("reauth_required") is True
 
     assert client.post("/api/v1/auth/confirm", json={"password": "wrong-password"}).status_code == 400
     r = client.post("/api/v1/auth/confirm", json={"password": os.environ["DLP_ADMIN_PASSWORD"]})

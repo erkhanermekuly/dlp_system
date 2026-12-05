@@ -1,15 +1,12 @@
 package core
 
 import (
-	"encoding/base64"
 	"strings"
 	"time"
-
-	"universitydlp/internal/cryptomod"
 )
 
 // Self-protection of the agent (ТЗ 2.1, SP-01 … SP-05, AG-08). The agent refuses to be stopped, changed or removed
-// without the uninstall password of the DLP administrator (or a permission given from the console for one computer);
+// through its supported controls unless removal is authorised for that computer by a security officer;
 // what it sees of an attempt — a stopped or killed service, changed files or service settings, a firewall rule
 // against it, a removal refused — comes as an event «agent.tamper.*», which is of high severity and opens an incident.
 // An agent that fell silent while the directory says its computer still works is an incident too (SP-05).
@@ -92,8 +89,8 @@ var TamperTitles = map[string]string{
 	"agent.tamper.integrity":        "Самозащита агента: изменены файлы агента",
 	"agent.tamper.service_config":   "Самозащита агента: изменены параметры службы",
 	"agent.tamper.firewall":         "Самозащита агента: брандмауэр блокирует связь агента",
-	"agent.tamper.uninstall_denied": "Самозащита агента: попытка удалить агент без пароля",
-	"agent.tamper.unlock_denied":    "Самозащита агента: неверный пароль администратора DLP",
+	"agent.tamper.uninstall_denied": "Самозащита агента: попытка удалить агент без разрешения ИБ",
+	"agent.tamper.unlock_denied":    "Самозащита агента: попытка открыть самозащиту",
 	// WB-01: a browser runs for minutes without the extension that checks what is sent to sites.
 	"agent.tamper.browser_extension": "Самозащита: браузер работает без расширения DLP (отключено или удалено)",
 }
@@ -104,46 +101,4 @@ func TamperTitle(eventType string) string {
 		return title
 	}
 	return "Самозащита агента: " + strings.TrimPrefix(eventType, TamperPrefix)
-}
-
-// ---- the uninstall password of the DLP administrator ----
-
-const uninstallSetting = "agent_uninstall_password"
-
-// UninstallIterations is the work factor of the password hash the agents check (PBKDF2-HMAC-SHA-256).
-const UninstallIterations = 200000
-
-// UninstallSecret is what the agent gets to check the password offline: the salt, the work factor and the hash.
-type UninstallSecret struct {
-	Salt       string `json:"salt"`
-	Iterations int    `json:"iterations"`
-	Hash       string `json:"hash"`
-	SetBy      string `json:"set_by"`
-	SetAt      string `json:"set_at"`
-}
-
-// UninstallHash hashes the password the way the agent checks it (agent-windows/Protection.cs).
-func UninstallHash(password string, salt []byte, iterations int) []byte {
-	key, _ := cryptomod.Current().DeriveKey([]byte(password), salt, iterations, 32)
-	return key
-}
-
-// SetUninstallPassword stores the hash of a new uninstall password.
-func SetUninstallPassword(t *Tx, password, by string) error {
-	salt := cryptomod.RandomBytes(16)
-	return PutSetting(t, uninstallSetting, UninstallSecret{Salt: base64.StdEncoding.EncodeToString(salt), Iterations: UninstallIterations,
-		Hash: base64.StdEncoding.EncodeToString(UninstallHash(password, salt, UninstallIterations)), SetBy: by, SetAt: Now()})
-}
-
-// GetUninstallSecret returns the stored hash, or nil when no password was set.
-func GetUninstallSecret(t *Tx) (*UninstallSecret, error) {
-	raw, found, err := GetSetting(t, uninstallSetting)
-	if err != nil || !found {
-		return nil, err
-	}
-	var secret UninstallSecret
-	if raw.Decode(&secret) != nil || secret.Hash == "" {
-		return nil, nil
-	}
-	return &secret, nil
 }

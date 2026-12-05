@@ -236,6 +236,7 @@ struct Agent {
     extension_watch: crate::extension_watch::ExtensionWatch,
     reported_drops: i64,
     update_settings: update::Settings,
+    uninstaller: crate::uninstall::Uninstaller,
     /// The server does not know this registration and no token was there: said once in the journal.
     unknown_told: bool,
 }
@@ -271,20 +272,6 @@ impl Agent {
                 }
             }
         }
-        // AG-07: a signed update is staged and handed to its installer; the stop it needs is authorised here,
-        // because the agent itself verified the package.
-        match update::check(&self.client, &self.root, &self.update_settings) {
-            Ok(Some(staged)) => {
-                let root = self.root.clone();
-                let authorize = move || dlp_protect::authorize::grant(&root, 20, "update", "agent");
-                if let Err(error) = update::apply(&staged, &self.root, &self.update_settings, &authorize) {
-                    (self.emit)("agent.update_failed", json!({"reason": error.reason(), "version": staged.version}), None);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => self.update_failed(&error),
-        }
-
         let answer = self.exchange.policy()?;
         // AG-03: the server names the certificate it pins for this agent. One it no longer pins (reset in the
         // console, or the answer to a renewal was lost on the way) is forgotten, and a new one is asked for.
@@ -295,6 +282,31 @@ impl Agent {
                     self.certificate.forget(&self.client);
                 }
             }
+        }
+        let pending = answer.get("protection").and_then(|part| part.get("remove_pending")).and_then(Value::as_bool) == Some(true);
+        let identity = self.exchange.identity().expect("the agent enrolled before fetching policy");
+        let removal_target = dlp_protect::authorize::RemovalTarget {
+            server: self.client.address().base.clone(),
+            ca_file: std::env::var("DLP_SERVER_CA_FILE").ok(),
+            endpoint_id: identity.endpoint_id.clone(),
+        };
+        if self.uninstaller.apply(pending, &self.root, &removal_target) {
+            // Wait for the installer before starting an update or holding any
+            // more files open. The normal service stop still drains the queue.
+            return Ok(());
+        }
+
+        // AG-07: signed updates are authorised after the agent verifies the package.
+        match update::check(&self.client, &self.root, &self.update_settings) {
+            Ok(Some(staged)) => {
+                let root = self.root.clone();
+                let authorize = move || dlp_protect::authorize::grant(&root, 20, dlp_protect::authorize::UPDATE, "agent");
+                if let Err(error) = update::apply(&staged, &self.root, &self.update_settings, &authorize) {
+                    (self.emit)("agent.update_failed", json!({"reason": error.reason(), "version": staged.version}), None);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => self.update_failed(&error),
         }
         let policies: Vec<Value> = json::list(&answer, "policies").to_vec();
         self.policies.set(policies.clone());
@@ -368,9 +380,6 @@ impl Agent {
         }
         // PV-07: whose commands are registered (an empty list stops the reading of the journals).
         *self.command_accounts.write().unwrap_or_else(|e| e.into_inner()) = crate::commands::parse_accounts(&answer);
-        // Self-protection: the hash of the uninstall password and the permission of the console, kept so that
-        // «--stop» and «--unlock» can check them on the computer without the server (SP-01, AG-08).
-        dlp_protect::gate::cache(answer.get("protection"), &self.root);
 
         let extension = self.gate.as_ref().is_some_and(|gate| gate.extension_present());
         if self.gate.is_some() {
@@ -395,7 +404,10 @@ impl Agent {
                 }),
             );
         }
-        let capabilities = self.capabilities(extension);
+        let mut capabilities = self.capabilities(extension);
+        if self.uninstaller.available(&removal_target) {
+            capabilities.push(crate::uninstall::CAPABILITY.into());
+        }
 
         if self.last_purge.is_none_or(|last| now - last > time::Duration::hours(1)) {
             self.last_purge = Some(now);
@@ -545,7 +557,6 @@ pub fn run(stop: StopToken) -> u32 {
     }
     // Reference documents and exports of exact data (hashes only), kept for a start without the server.
     let _ = dlp_content::sets::load(&root.join("content-sets.bin"));
-    dlp_protect::gate::load(&root);
     let analysis: Arc<dyn ContentAnalysis> = Arc::new(dlp_content::Analyzer::new(&install_dir));
     let interception = standard_interception(&install_dir);
     if !dlp_media::storage_policy::enforcement_enabled() {
@@ -821,6 +832,7 @@ pub fn run(stop: StopToken) -> u32 {
         extension_watch: Default::default(),
         reported_drops: queue.dropped(),
         update_settings: update::Settings::from_env(),
+        uninstaller: crate::uninstall::Uninstaller::default(),
         unknown_told: false,
     };
 

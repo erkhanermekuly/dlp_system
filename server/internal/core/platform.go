@@ -7,7 +7,7 @@ import (
 )
 
 // AgentTargetDefault is the agent version built from this source tree. Administrators change the target in the console.
-const AgentTargetDefault = "0.9.15"
+const AgentTargetDefault = "0.9.16"
 
 // ---- endpoints ----
 
@@ -157,6 +157,7 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 		"agent_last_contact_at":   lastContact,
 		"certificate":             M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
 		"uninstall_allowed_until": endpoint.UninstallAllowedUntil,
+		"uninstall_claimed_at":    endpoint.UninstallClaimedAt,
 	}
 }
 

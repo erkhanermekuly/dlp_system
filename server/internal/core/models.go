@@ -84,8 +84,9 @@ type Endpoint struct {
 	// CertSHA256 and CertExpiresAt: the client certificate of the agent (mutual TLS, AG-03); empty before the first.
 	CertSHA256    string `db:"cert_sha256"`
 	CertExpiresAt string `db:"cert_expires_at"`
-	// UninstallAllowedUntil: the officer allowed this agent to be stopped and removed without the password until then.
+	// The deadline of a pending removal command and the time an agent claimed the latest command.
 	UninstallAllowedUntil string `db:"uninstall_allowed_until"`
+	UninstallClaimedAt    string `db:"uninstall_claimed_at"`
 	// The latest event the agent itself sent: its type, its own time and when the server received it (see Ingest).
 	LastEventType       string `db:"last_event_type"`
 	LastEventAt         string `db:"last_event_at"`

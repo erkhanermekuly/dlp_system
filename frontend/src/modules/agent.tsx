@@ -27,7 +27,6 @@ import {
   Button,
   Field,
   Input,
-  NewPassword,
   Select,
   Textarea,
 } from '../components/ui';
@@ -426,63 +425,13 @@ function AgentCertificates() {
   );
 }
 
-/** Self-protection of the agents (ТЗ 2.1, SP-01 … SP-05, AG-08): the uninstall password of the DLP administrator. */
+/** Self-protection of the agents (ТЗ 2.1, SP-01 … SP-05, AG-08). */
 function AgentProtection() {
-  const { notify } = useApp();
-  const form = useFormStyles();
-  const state = useLoader<Row>(() => api('/settings/agent-protection'), []);
-  const [busy, setBusy] = useState(false);
-  const data = state.data;
   return (
     <Panel title={tr("Самозащита агента")}>
       <Stack>
-        <ErrorBar message={state.error} onRetry={state.reload} />
-        <Note>
-          {tr("Служба агента не останавливается и не удаляется обычными средствами, в том числе администратором компьютера. Остановить или удалить её можно только с паролем администратора DLP или после разрешения на этом компьютере из карточки устройства. Попытки остановить, завершить, изменить файлы или параметры службы, заблокировать связь брандмауэром приходят событиями высокой важности и открывают инцидент.")}
-        </Note>
-        {data && (
-          <div>
-            {data.has_password ? tr("Пароль задан: {0}, {1}", data.set_by, formatDateTime(data.set_at)) : tr("Пароль не задан: остановить и удалить агент можно только по разрешению из консоли.")}
-          </div>
-        )}
-        <form
-          className={form}
-          onSubmit={async (event) => {
-            event.preventDefault();
-            const target = event.currentTarget;
-            const values = formValues(target);
-            if (values.password !== values.repeat) {
-              notify(tr("Пароли не совпадают"), 'error');
-              return;
-            }
-            setBusy(true);
-            try {
-              await api('/settings/agent-protection', 'PUT', { password: values.password });
-              target.reset();
-              notify(tr("Пароль сохранён: агенты получат его с политиками"), 'success');
-              await state.reload();
-            } catch (problem) {
-              notify((problem as Error).message, 'error');
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <FormGrid>
-            <Field label={tr("Новый пароль удаления агента")} required hint={tr("Не короче 12 символов. Агент хранит только хеш и проверяет пароль без сервера.")}>
-              <NewPassword name="password" minLength={12} />
-            </Field>
-            <Field label={tr("Повторите пароль")} required>
-              <Input name="repeat" type="password" autoComplete="new-password" minLength={12} required />
-            </Field>
-          </FormGrid>
-          <div>
-            <Button type="submit" appearance="primary" disabled={busy}>
-              {tr("Сохранить пароль")}
-            </Button>
-          </div>
-        </form>
-        <Note>{tr("На компьютере: «dlp-agent.exe --stop <пароль>» или удаление программы запросят этот пароль.")}</Note>
+        <Note>{tr("Штатное удаление агента требует решения специалиста ИБ в карточке устройства.")}</Note>
+        <Note>{tr("Попытки вмешательства в работу агента открывают инцидент самозащиты.")}</Note>
       </Stack>
     </Panel>
   );
@@ -502,7 +451,7 @@ export function AgentUpdates() {
 /** «Устройства → Испытания запрета USB»: the protocols without which Block for USB is not published (PL-03, US-04). */
 export { EnforcementTests };
 
-/** «Устройства → Настройки агента»: the uninstall password (AG-08, SP-01) and the client certificates of agents (AG-03). */
+/** «Устройства → Настройки агента»: self-protection (AG-08, SP-01) and client certificates (AG-03). */
 export function AgentSettings() {
   return (
     <Stack>

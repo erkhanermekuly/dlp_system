@@ -73,3 +73,68 @@ test('devices show registration, last agent contact and its freshness independen
   await expect(previouslyOnline.locator('time')).toHaveAttribute('datetime', recent);
   expect(errors).toEqual([]);
 });
+
+test('the device card queues and cancels removal for an information security operator', async ({ page }) => {
+  await signIn(page);
+  const response = await page.request.get('/api/v1/endpoints');
+  expect(response.ok()).toBe(true);
+  const devices: Array<{ id: string; hostname: string }> = await response.json();
+  const device = devices.find(({ hostname }) => hostname === 'DEMO-PC-001')!;
+  expect(device).toBeDefined();
+
+  let operator = false;
+  let until = '';
+  const requests: unknown[] = [];
+  await page.route('**/api/v1/auth/me', async (route) => {
+    const result = await route.fetch();
+    const profile = await result.json();
+    const permissions = (profile.permissions as string[]).filter((permission) => permission !== 'agent_uninstall');
+    if (operator) permissions.push('agent_uninstall');
+    await route.fulfill({ response: result, json: { ...profile, permissions } });
+  });
+  await page.route(`**/api/v1/endpoints/${device.id}`, async (route) => {
+    const result = await route.fetch();
+    await route.fulfill({
+      response: result,
+      json: {
+        ...await result.json(),
+        registered: true,
+        enabled: true,
+        capabilities: ['selfprotect.console_uninstall'],
+        uninstall_allowed_until: until,
+      },
+    });
+  });
+  await page.route(`**/api/v1/endpoints/${device.id}/allow-uninstall`, async (route) => {
+    const command = route.request().postDataJSON();
+    requests.push(command);
+    until = command.minutes ? new Date(Date.now() + 3_600_000).toISOString() : '';
+    await route.fulfill({ json: { uninstall_allowed_until: until } });
+  });
+
+  await page.reload();
+  await open(page, 'Устройства');
+  const row = page.getByRole('table', { name: 'Устройства' }).getByRole('row').filter({ hasText: device.hostname });
+  await row.click();
+  const card = page.getByRole('dialog', { name: device.hostname });
+  const remove = card.getByRole('button', { name: 'Удалить агент…', exact: true });
+  await expect(card.getByRole('button', { name: 'Отозвать регистрацию' })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+
+  operator = true;
+  await page.reload();
+  await row.click();
+  await expect(remove).toBeVisible();
+  await remove.click();
+  const request = page.getByRole('dialog', { name: 'Удаление агента на ' + device.hostname });
+  await request.getByLabel('Основание').fill('   Плановое списание   ');
+  await request.getByRole('button', { name: 'Отправить команду удаления' }).click();
+  await expect(card.getByText(/ожидает связи с агентом до/)).toBeVisible();
+
+  await card.getByRole('button', { name: 'Отменить удаление агента' }).click();
+  const cancel = page.getByRole('dialog', { name: 'Отменить удаление агента на ' + device.hostname });
+  await cancel.getByLabel('Основание').fill('Списание отложено');
+  await cancel.getByRole('button', { name: 'Подтвердить отмену' }).click();
+  await expect(card.getByText('запросов нет', { exact: true })).toBeVisible();
+  expect(requests).toEqual([{ minutes: 60, reason: 'Плановое списание' }, { minutes: 0, reason: 'Списание отложено' }]);
+});

@@ -4,13 +4,12 @@
 //! Everything the watchdog and the watch decide is decided over [`ServiceManager`], so the decisions are checked
 //! with a manager made for the check; [`system`] is the real one.
 //!
-//! The hardened descriptor is what makes the plain commands fail (SP-01: «changing its parameters is forbidden
-//! without the password»). Ordinary users may look at the service and nothing else. The administrators of the
+//! The hardened descriptor makes plain service commands fail (SP-01).
+//! Ordinary users may look at the service and nothing else. The administrators of the
 //! computer may start and stop it — a stop the service itself refuses without an authorisation, and reports —
 //! but not change its configuration, delete it or rewrite the descriptor: `sc config`, `sc delete` and
 //! `sc sdset` answer «access denied». The system account keeps full control, so the agent and its watchdog can
-//! put a changed configuration back. An authorisation given by a person opens the descriptor again
-//! ([`release`]), so that an installer or the administrator of DLP can reconfigure or delete the service.
+//! put a changed configuration back. Windows Installer removes services under LocalSystem.
 //!
 //! What the descriptor does not cover is the key of the service in the registry, which the administrators may
 //! write: the configuration is therefore read from that key, so a start type or a program path changed there is
@@ -25,7 +24,8 @@ pub const HARDENED_SDDL: &str =
     "D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPWPDTLOCRRC;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;AU)";
 
 /// What Windows gives a new service, with full control for SYSTEM: administrators manage the service again.
-pub const RELEASED_SDDL: &str =
+#[cfg(test)]
+pub(crate) const RELEASED_SDDL: &str =
     "D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 
 /// The start type «automatic» (`SERVICE_AUTO_START`).
@@ -98,18 +98,8 @@ pub fn harden_service(name: &str) -> bool {
     harden(system().as_ref(), name)
 }
 
-/// Opens the descriptor of a service for the administrators again; true when that is in place afterwards. The
-/// services do it themselves when they stop under an authorisation.
-pub fn release_service(name: &str) -> bool {
-    release(system().as_ref(), name)
-}
-
 pub(crate) fn harden(services: &dyn ServiceManager, name: &str) -> bool {
     put(services, name, HARDENED_SDDL)
-}
-
-pub(crate) fn release(services: &dyn ServiceManager, name: &str) -> bool {
-    put(services, name, RELEASED_SDDL)
 }
 
 fn put(services: &dyn ServiceManager, name: &str, sddl: &str) -> bool {
@@ -735,8 +725,7 @@ mod tests {
         services.alter("UniversityDlpAgent", |service| service.descriptor = DEFAULT.to_string());
         assert!(harden(&services, "UniversityDlpAgent"));
         assert!(same_access(&services.get("UniversityDlpAgent").descriptor, HARDENED_SDDL));
-        assert!(release(&services, "UniversityDlpAgent"));
-        assert!(same_access(&services.get("UniversityDlpAgent").descriptor, RELEASED_SDDL));
+        services.alter("UniversityDlpAgent", |service| service.descriptor = RELEASED_SDDL.to_string());
         // Without the right to rewrite the descriptor nothing changes, and that is what is answered.
         services.alter("UniversityDlpAgent", |service| service.change = Err(ACCESS_DENIED));
         assert!(!harden(&services, "UniversityDlpAgent"));
@@ -776,6 +765,5 @@ mod tests {
         assert_eq!(services.configure(missing, Some(AUTO_START), None), Err(DOES_NOT_EXIST));
         assert_eq!(services.set_descriptor(missing, HARDENED_SDDL), Err(DOES_NOT_EXIST));
         assert!(!harden_service(missing));
-        assert!(!release_service(missing));
     }
 }

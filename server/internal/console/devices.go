@@ -285,7 +285,10 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 		return nil, core.NotFound()
 	}
 	endpoint.Enabled = *body.Enabled
-	if _, err := c.Tx.Exec("UPDATE endpoints SET enabled=? WHERE id=?", endpoint.Enabled, endpoint.ID); err != nil {
+	if !endpoint.Enabled {
+		endpoint.UninstallAllowedUntil = ""
+	}
+	if _, err := c.Tx.Exec("UPDATE endpoints SET enabled=?, uninstall_allowed_until=CASE WHEN ? THEN uninstall_allowed_until ELSE '' END WHERE id=?", endpoint.Enabled, endpoint.Enabled, endpoint.ID); err != nil {
 		return nil, err
 	}
 	action := "agent.enabled"
@@ -314,7 +317,7 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	// search for data at rest (DS-01); the key of the client certificate in the TPM or in software (AG-02, AG-03)
 	"discovery.scan": true, "mtls.tpm": true, "mtls.software": true,
 	// self-protection of the agent, its hardened service descriptor and the service that watches over it (SP-01 … SP-04, AG-08)
-	"selfprotect": true, "selfprotect.service": true, "selfprotect.guard": true,
+	"selfprotect": true, "selfprotect.service": true, "selfprotect.guard": true, consoleUninstallCapability: true,
 	// forbidden programs are closed (MS-03); the operations are intercepted with the standard mechanisms of the
 	// system, without a driver (AR-03)
 	"app.control": true, "intercept.standard": true,
@@ -439,12 +442,8 @@ func agentPolicy(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Self-protection: the hash of the uninstall password and a permission given from the console (SP-01, AG-08).
-	protection, err := protectionForAgent(c)
-	if err != nil {
-		return nil, err
-	}
-	answer := core.M{"policies": policies, "watch": watch, "sessions": sessions, "content_sets": sets, "protection": protection, "server_time": core.Now()}
+	answer := core.M{"policies": policies, "watch": watch, "sessions": sessions, "content_sets": sets,
+		"protection": protectionForAgent(c.Endpoint), "server_time": core.Now()}
 	if err := core.AddAgentPolicyParts(c.Tx, c.Endpoint, answer); err != nil {
 		return nil, err
 	}

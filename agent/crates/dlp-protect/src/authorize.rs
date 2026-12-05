@@ -1,14 +1,4 @@
-//! The authorisation to stop (ТЗ 2.1, SP-01): a mark in the data folder that says «a stop of the agent passed the
-//! password gate», valid for minutes.
-//!
-//! `--stop` and `--unlock` leave it after the gate let them through. While it stands the service of the agent
-//! obeys a stop control, the watchdog leaves a stopped agent alone, and the watch takes changes of the files and
-//! of the service configuration for maintenance, not for an attack.
-//!
-//! The mark is `stop-authorized.bin`: JSON `{until, purpose, by}` under the protection of the computer. The data
-//! folder is closed to ordinary users, so they cannot leave one. An administrator of the computer who knows this
-//! file can forge it — the protection of the computer encrypts for any process of the computer — and that is the
-//! stated limit of stage 1 (kernel-level protection, SP-06, is stage 2); nothing here tries to do better.
+//! A short-lived handoff between LocalSystem processes for an approved removal or a verified update.
 
 use std::io;
 use std::path::Path;
@@ -16,62 +6,68 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
-use dlp_core::{clock, fsx};
+use dlp_core::{clock, dpapi, fsx};
 
-const FILE: &str = "stop-authorized.bin";
+const DIRECTORY: &str = "stop-authority";
+const FILE: &str = "grant.bin";
 
 /// No mark is ever left for longer; one that claims more was not left by the agent.
 pub const LONGEST_MINUTES: u32 = 60;
 
-/// The purpose of `--stop`: the agent is being stopped, to be removed or replaced by an installer.
-pub const STOP: &str = "stop";
-/// The purpose of `--unlock`: the administrator of DLP works on the installed agent.
-pub const MAINTENANCE: &str = "maintenance";
+pub const REMOVE: &str = "remove";
+pub const UPDATE: &str = "update";
+const PENDING: &str = "pending_removal";
 
 #[derive(Serialize, Deserialize)]
 struct Mark {
     until: String,
     purpose: String,
     by: String,
+    target: Option<RemovalTarget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovalTarget {
+    pub server: String,
+    pub ca_file: Option<String>,
+    pub endpoint_id: String,
 }
 
 /// An authorisation in force.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grant {
     pub until: OffsetDateTime,
-    /// [`STOP`], [`MAINTENANCE`], or what the agent names when it authorises itself («update»).
     pub purpose: String,
-    /// By what right: «password», «console_permission», «no_password_set»; «agent» for its own update.
     pub by: String,
+    target: Option<RemovalTarget>,
 }
 
-impl Grant {
-    /// Whether the security descriptors of the services are to be opened for the administrators while the
-    /// authorisation stands. A person who passed the gate needs that: an installer deletes or reconfigures the
-    /// services. An update the agent authorised itself is carried out by the system account, which needs nothing
-    /// opened — so nothing is.
-    pub fn opens_the_services(&self) -> bool {
-        self.purpose == STOP || self.purpose == MAINTENANCE
-    }
+/// Records that the running service received a removal order. The installer must still claim it from the server.
+pub fn stage_removal(root: &Path, target: RemovalTarget) -> io::Result<()> {
+    grant_at(root, 5, PENDING, "agent", Some(target), clock::now())
 }
 
-/// Whether an authorisation that opens the services ([`Grant::opens_the_services`]) is in force.
-pub(crate) fn services_open(root: &Path) -> bool {
-    current(root).is_some_and(|grant| grant.opens_the_services())
+pub fn removal_target(root: &Path) -> Option<RemovalTarget> {
+    read_at(root, clock::now()).filter(|grant| grant.purpose == PENDING)?.target
 }
 
-/// Authorises a stop for some minutes (at most [`LONGEST_MINUTES`]). Called by `--stop` and `--unlock` after the
-/// password gate, and by the agent itself — with a purpose of its own, such as «update» — before it hands over
-/// to the script that installs an update it verified.
+/// Authorizes a stop after the installer claimed removal or the agent verified its update.
 pub fn grant(root: &Path, minutes: u32, purpose: &str, by: &str) -> io::Result<()> {
-    grant_at(root, minutes, purpose, by, clock::now())
+    if !matches!(purpose, REMOVE | UPDATE) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "unsupported stop purpose"));
+    }
+    grant_at(root, minutes, purpose, by, None, clock::now())
 }
 
-fn grant_at(root: &Path, minutes: u32, purpose: &str, by: &str, now: OffsetDateTime) -> io::Result<()> {
+fn grant_at(root: &Path, minutes: u32, purpose: &str, by: &str, target: Option<RemovalTarget>, now: OffsetDateTime) -> io::Result<()> {
     let until = now + Duration::minutes(i64::from(minutes.clamp(1, LONGEST_MINUTES)));
-    let mark = Mark { until: clock::iso(until), purpose: purpose.to_string(), by: by.to_string() };
+    let mark = Mark { until: clock::iso(until), purpose: purpose.to_string(), by: by.to_string(), target };
     let bytes = serde_json::to_vec(&mark).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    fsx::write_protected(&root.join(FILE), &bytes)
+    let path = authority_folder(root, true)?.join(FILE);
+    fsx::atomic_write(&path, &dpapi::protect_for(&bytes, dpapi::Scope::User)?)?;
+    #[cfg(not(test))]
+    crate::folder::seal_authority_file(&path)?;
+    Ok(())
 }
 
 /// The authorisation in force now, if any.
@@ -80,12 +76,35 @@ pub fn current(root: &Path) -> Option<Grant> {
 }
 
 fn current_at(root: &Path, now: OffsetDateTime) -> Option<Grant> {
-    // A mark that was changed, or copied from another computer, does not decrypt: it authorises nothing.
-    let bytes = fsx::read_protected(&root.join(FILE)).ok()??;
+    read_at(root, now).filter(|grant| matches!(grant.purpose.as_str(), REMOVE | UPDATE))
+}
+
+fn read_at(root: &Path, now: OffsetDateTime) -> Option<Grant> {
+    let path = authority_folder(root, false).ok()?.join(FILE);
+    #[cfg(not(test))]
+    let bytes = dpapi::unprotect(&crate::folder::read_authority_file(&path).ok()?).ok()?;
+    #[cfg(test)]
+    let bytes = fsx::read_protected(&path).ok()??;
     let mark: Mark = serde_json::from_slice(&bytes).ok()?;
     let until = clock::parse(&mark.until)?;
     let in_force = until > now && until - now <= Duration::minutes(i64::from(LONGEST_MINUTES));
-    in_force.then_some(Grant { until, purpose: mark.purpose, by: mark.by })
+    in_force.then_some(Grant { until, purpose: mark.purpose, by: mark.by, target: mark.target })
+}
+
+fn authority_folder(root: &Path, create: bool) -> io::Result<std::path::PathBuf> {
+    let folder = root.join(DIRECTORY);
+    #[cfg(not(test))]
+    {
+        if !dlp_core::session::is_system() {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "stop grants are reserved for LocalSystem"));
+        }
+        crate::folder::system_authority(&folder, create)?;
+    }
+    #[cfg(test)]
+    if create {
+        std::fs::create_dir_all(&folder)?;
+    }
+    Ok(folder)
 }
 
 /// Whether a stop of the agent is authorised now. The service asks this when it receives a stop control; the
@@ -96,8 +115,16 @@ pub fn granted(root: &Path) -> bool {
 
 /// Withdraws the authorisation: the maintenance is over, or the agent started again after an update.
 pub fn revoke(root: &Path) {
-    if let Err(error) = fsx::remove(&root.join(FILE)) {
+    let Ok(folder) = authority_folder(root, false) else { return };
+    if let Err(error) = fsx::remove(&folder.join(FILE)) {
         log::warn!("The authorisation to stop was not withdrawn ({})", error.kind());
+    }
+}
+
+/// An agent starting again must never reuse the approval from a previous removal.
+pub fn revoke_previous_removal(root: &Path) {
+    if read_at(root, clock::now()).is_some_and(|grant| matches!(grant.purpose.as_str(), REMOVE | PENDING)) {
+        revoke(root);
     }
 }
 
@@ -111,41 +138,56 @@ mod tests {
         let scratch = Scratch::new("authorize");
         let root = scratch.path();
         assert!(!granted(root));
-        grant(root, 10, "stop", "password").unwrap();
+        let target = RemovalTarget { server: "https://dlp.example".into(), ca_file: None, endpoint_id: "device-1".into() };
+        stage_removal(root, target.clone()).unwrap();
+        assert_eq!(removal_target(root), Some(target));
+        assert!(!granted(root));
+        grant(root, 10, REMOVE, "console_permission").unwrap();
         let now = clock::now();
         let grant = current(root).unwrap();
-        assert_eq!((grant.purpose.as_str(), grant.by.as_str()), ("stop", "password"));
+        assert_eq!((grant.purpose.as_str(), grant.by.as_str()), (REMOVE, "console_permission"));
         assert!(grant.until > now + Duration::minutes(9) && grant.until <= now + Duration::minutes(10));
         assert!(granted(root));
-        // A person who passed the gate has the services opened; the agent's own update does not need that.
-        assert!(grant.opens_the_services() && services_open(root));
-        super::grant(root, 15, "update", "agent").unwrap();
-        assert!(granted(root) && !services_open(root));
-        super::grant(root, 10, STOP, "password").unwrap();
+        assert!(removal_target(root).is_none());
+        super::grant(root, 15, UPDATE, "agent").unwrap();
+        assert!(granted(root));
+        super::grant(root, 10, REMOVE, "console_permission").unwrap();
         assert!(current_at(root, now + Duration::minutes(9)).is_some());
         assert_eq!(current_at(root, now + Duration::minutes(11)), None);
         // The mark is not readable text on the disk.
-        let kept = std::fs::read(root.join(FILE)).unwrap();
-        assert!(!String::from_utf8_lossy(&kept).contains("password"));
+        let kept = std::fs::read(root.join(DIRECTORY).join(FILE)).unwrap();
+        assert!(!String::from_utf8_lossy(&kept).contains("console_permission"));
     }
 
     #[test]
     fn a_withdrawn_authorisation_is_gone() {
         let scratch = Scratch::new("revoke");
         let root = scratch.path();
-        grant(root, 15, "maintenance", "console_permission").unwrap();
+        grant(root, 15, REMOVE, "console_permission").unwrap();
         assert!(granted(root));
         revoke(root);
         assert!(!granted(root));
-        assert!(!root.join(FILE).exists());
+        assert!(!root.join(DIRECTORY).join(FILE).exists());
         revoke(root);
+    }
+
+    #[test]
+    fn a_restarted_agent_clears_old_removal_and_preserves_signed_update_authority() {
+        let scratch = Scratch::new("restart");
+        let root = scratch.path();
+        grant(root, 5, REMOVE, "console_permission").unwrap();
+        revoke_previous_removal(root);
+        assert!(!granted(root));
+        grant(root, 20, UPDATE, "agent").unwrap();
+        revoke_previous_removal(root);
+        assert_eq!(current(root).unwrap().purpose, UPDATE);
     }
 
     #[test]
     fn a_changed_or_forged_mark_authorises_nothing() {
         let scratch = Scratch::new("forged");
         let root = scratch.path();
-        let file = root.join(FILE);
+        let file = authority_folder(root, true).unwrap().join(FILE);
 
         // A mark written by hand, without the protection of the computer.
         let until = clock::iso(clock::now() + Duration::minutes(5));
@@ -153,7 +195,7 @@ mod tests {
         assert!(!granted(root));
 
         // A real mark with one byte changed.
-        grant(root, 10, "stop", "password").unwrap();
+        grant(root, 10, REMOVE, "console_permission").unwrap();
         let mut bytes = std::fs::read(&file).unwrap();
         let last = bytes.len() - 1;
         bytes[last] ^= 0x01;
@@ -173,7 +215,7 @@ mod tests {
         }
 
         // The longest authorisation the agent gives is an hour, whatever is asked.
-        grant(root, 100_000, "maintenance", "password").unwrap();
+        grant(root, 100_000, UPDATE, "agent").unwrap();
         let grant = current(root).unwrap();
         assert!(grant.until <= clock::now() + Duration::minutes(i64::from(LONGEST_MINUTES)));
     }

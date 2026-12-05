@@ -4,10 +4,8 @@
 //! the agent can put right itself — the start type, the binary path, the descriptor, the watchdog — it does,
 //! when it runs as the system account.
 //!
-//! While an authorisation to stop is in force ([`crate::authorize`]) the agent is being worked on — by the
-//! administrator of DLP, who passed the password gate, or by the agent's own verified update: the program files
-//! and the service configuration that are left are taken for the new baseline instead of being reported. For a
-//! person the descriptors of the services are opened as well, until the authorisation runs out.
+//! During an approved removal or a verified update ([`crate::authorize`]), changes to files and service
+//! configuration are treated as maintenance. The service permissions stay hardened.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,8 +27,7 @@ use crate::{authorize, tamper};
 /// How often everything is looked at.
 const PERIOD_MS: u64 = 30_000;
 
-/// How often the watch looks whether an authorisation was given or ran out: the administrator who has just
-/// passed the gate should not wait half a minute for the descriptors to open.
+/// How often the watch looks whether an authorisation was given or ran out.
 const TICK: Duration = Duration::from_secs(2);
 
 /// The name under which a baseline file somebody rewrote is reported among the changed files.
@@ -50,8 +47,6 @@ struct State {
     watchdog: Keeper,
     /// An authorisation to stop is in force: changes are maintenance.
     authorised: bool,
-    /// It was given by a person: the descriptors of the services are open for the administrators.
-    open: bool,
     next_pass: u64,
 }
 
@@ -119,17 +114,6 @@ impl TamperWatch {
                 break;
             }
         }
-        // The agent stops only for an authorised stop or with the computer. A stop a person authorised is the
-        // first step of a removal or of maintenance: the administrator's installer must be able to go on.
-        if self.system && authorize::services_open(&self.root) {
-            self.release();
-        }
-    }
-
-    fn release(&self) {
-        for name in SERVICES {
-            service::release(self.services.as_ref(), name);
-        }
     }
 
     /// The program files and the service configuration as they are now.
@@ -154,7 +138,6 @@ impl TamperWatch {
             hardened: BTreeSet::new(),
             watchdog: Keeper::of_the_watchdog(),
             authorised: false,
-            open: false,
             next_pass: 0,
         };
         match Baseline::load(&self.root) {
@@ -176,25 +159,16 @@ impl TamperWatch {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let state = guard.get_or_insert_with(|| self.begin(now_ms));
 
-        let grant = authorize::current(&self.root);
-        let authorised = grant.is_some();
-        // A person passed the gate (not the agent's own update): the administrators get the services back.
-        let open = grant.is_some_and(|grant| grant.opens_the_services());
-        let turned = authorised != state.authorised || open != state.open;
+        let authorised = authorize::granted(&self.root);
+        let turned = authorised != state.authorised;
         if authorised && !state.authorised {
             log::info!("An authorisation to stop is in force: changes of the agent are taken for maintenance");
-        }
-        if open && !state.open {
-            state.hardened.clear();
-            if self.system {
-                self.release();
-            }
         }
         if state.authorised && !authorised {
             // Whatever is left of the mark (it ran out) is removed; the descriptors are hardened again below.
             authorize::revoke(&self.root);
         }
-        (state.authorised, state.open) = (authorised, open);
+        state.authorised = authorised;
         if authorised {
             self.adopt(state, now_ms);
         }
@@ -307,7 +281,7 @@ impl TamperWatch {
         for name in SERVICES {
             let Some(descriptor) = self.services.descriptor(name) else { continue };
             let mut hardened = service::same_access(&descriptor, HARDENED_SDDL);
-            if !hardened && !state.open {
+            if !hardened {
                 // A descriptor that was hardened and is not any more, or one that lets anybody stop the service,
                 // was changed by somebody. One that was never hardened (a new installation, the end of a
                 // maintenance) is hardened without a word.
@@ -639,16 +613,15 @@ mod tests {
     }
 
     #[test]
-    fn during_authorised_maintenance_changes_become_the_baseline_and_the_descriptors_open() {
+    fn during_authorised_removal_the_descriptors_stay_hardened() {
         let bench = Bench::new("maintenance", true);
         data_folder(&bench);
         bench.watch.look(0);
-        authorize::grant(&bench.root(), 15, "maintenance", "password").unwrap();
-        // Two seconds later, not half a minute: the administrators can manage the services.
+        authorize::grant(&bench.root(), 15, authorize::REMOVE, "console_permission").unwrap();
         bench.watch.look(2_000);
-        assert_eq!(bench.services.get(SERVICE_NAME).descriptor, RELEASED_SDDL);
-        assert_eq!(bench.services.get(GUARD_SERVICE_NAME).descriptor, RELEASED_SDDL);
-        assert!(!bench.watch.service_hardened());
+        assert_eq!(bench.services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
+        assert_eq!(bench.services.get(GUARD_SERVICE_NAME).descriptor, HARDENED_SDDL);
+        assert!(bench.watch.service_hardened());
 
         // The administrator replaces a file, removes the enrolment token from the settings, stops the watchdog.
         fs::write(bench.program("dlp-agent.exe"), "agent 0.9.1").unwrap();
@@ -680,7 +653,7 @@ mod tests {
         data_folder(&bench);
         bench.watch.look(0);
         // The agent verified an update and lets the script that installs it stop the services.
-        authorize::grant(&bench.root(), 15, "update", "agent").unwrap();
+        authorize::grant(&bench.root(), 15, authorize::UPDATE, "agent").unwrap();
         bench.watch.look(2_000);
         assert_eq!(bench.services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
         fs::write(bench.program("dlp-agent.exe"), "agent 0.9.1").unwrap();
@@ -703,7 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn stopped_under_an_authorisation_the_watch_opens_the_descriptors_for_the_installer() {
+    fn the_watch_leaves_descriptors_hardened_when_stopped_for_removal() {
         let mut bench = Bench::new("stopping", true);
         data_folder(&bench);
         let stop = StopToken::new();
@@ -713,12 +686,11 @@ mod tests {
         bench.watch.run(&stop);
         assert_eq!(bench.services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
 
-        // `--stop` passed the gate a moment before the stop control came.
-        authorize::grant(&bench.root(), 10, "stop", "password").unwrap();
+        authorize::grant(&bench.root(), 10, authorize::REMOVE, "console_permission").unwrap();
         bench.restart();
         bench.watch.run(&stop);
-        assert_eq!(bench.services.get(SERVICE_NAME).descriptor, RELEASED_SDDL);
-        assert_eq!(bench.services.get(GUARD_SERVICE_NAME).descriptor, RELEASED_SDDL);
+        assert_eq!(bench.services.get(SERVICE_NAME).descriptor, HARDENED_SDDL);
+        assert_eq!(bench.services.get(GUARD_SERVICE_NAME).descriptor, HARDENED_SDDL);
         assert!(bench.take().is_empty());
     }
 }

@@ -7,8 +7,8 @@ import (
 
 // ConfirmWindow is how long an entered password covers the most sensitive actions (OWASP ASVS 3.7.1): downloading
 // evidence, purging data, accounts (made, switched on or off) and their passwords and rights, the authenticator of
-// the own account, tokens of external systems, the recipients outside the platform, the uninstall password of the
-// agent and a permission to remove it. A sign-in counts as an entered password.
+// the own account, tokens of external systems, the recipients outside the platform and commands to remove an
+// agent. A sign-in counts as an entered password.
 const ConfirmWindow = 5 * 60
 
 // ConfirmationNeeded is the answer to a sensitive action without a recent password: the console asks for it and repeats.

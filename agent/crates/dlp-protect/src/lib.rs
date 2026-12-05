@@ -3,12 +3,9 @@
 //! The agent is kept from being stopped, changed or removed by an ordinary user of the computer; what an
 //! administrator of the computer does to it is made visible and undone:
 //!
-//! * [`gate`] — stopping or removing the agent needs the password of the DLP administrator, checked on the
-//!   computer against the hash the server sent with the policies, or a permission given for this one computer
-//!   from the console (SP-01, AG-08);
-//! * [`authorize`] — a stop that passed the gate is marked for some minutes; the service obeys a stop control
+//! * [`authorize`] — a stop for a verified update or a console-authorized removal is marked for some minutes; the service obeys a stop control
 //!   only while the mark stands, and neither the watchdog nor the watch treats what happens then as an attack;
-//! * [`cli`] — `dlp-agent.exe --stop` and `--unlock`, the way an installer or an administrator passes the gate;
+//! * [`cli`] — handles the service stop for the installer after it claims a console approval from the server;
 //! * [`guard`] — the second service, the watchdog: it starts the agent again when its process ends without an
 //!   authorised stop, and the agent does the same for the watchdog (SP-02);
 //! * [`integrity`] — the program files and the configuration of both services against a baseline (SP-03);
@@ -33,7 +30,6 @@ pub mod authorize;
 pub mod cli;
 pub mod firewall;
 pub mod folder;
-pub mod gate;
 pub mod guard;
 pub mod integrity;
 pub mod programs;
@@ -47,7 +43,7 @@ use dlp_core::Emit;
 
 pub use firewall::Firewall;
 pub use programs::Programs;
-pub use service::{harden_service, release_service, HARDENED_SDDL};
+pub use service::{harden_service, HARDENED_SDDL};
 pub use watch::TamperWatch;
 
 /// Reports an attempt on the agent: the event «agent.tamper.<kind>», out of turn (SP-04). The kinds the server

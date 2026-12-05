@@ -4,9 +4,8 @@
 //!
 //! * no arguments — the agent: the Windows service `UniversityDlpAgent`, or a plain process when started by hand;
 //! * `--guard` — the watchdog service `UniversityDlpGuard` that restarts the agent when it ends abnormally (SP-02);
-//! * `--stop [password]`, `--unlock [password]` — stopping the agent or opening it for maintenance with the
-//!   password of the DLP administrator or a permission from the console (SP-01, AG-08); the installer calls
-//!   `--stop` before it removes the agent;
+//! * `--authorize-uninstall` — Windows Installer's LocalSystem action for removal ordered from the console;
+//!   older installed MSI packages use the `--stop` alias.
 //! * `--capture-session <pid>` — the helper the agent starts of itself inside a user session to record the
 //!   screen under an order of special control (7.18);
 //! * `--clipboard-guard <pid>` — the helper the service keeps inside the session of the person: it watches the
@@ -32,6 +31,7 @@ mod releases;
 mod selftest;
 mod service;
 mod settings;
+mod uninstall;
 #[cfg(test)]
 mod testing;
 mod volumes;
@@ -45,8 +45,8 @@ use dlp_core::queue::{self, DurableQueue};
 use dlp_core::{fsx, logging, notice, texts, AGENT_VERSION, GUARD_SERVICE_NAME, SERVICE_NAME};
 use serde_json::json;
 
-/// A stop asked through the service control manager is obeyed only when it was authorised (the password of the
-/// DLP administrator, a permission from the console, a verified update). Otherwise the attempt is reported, out
+/// A stop asked through the service control manager is obeyed for a removal ordered from the
+/// console or a verified update. Otherwise the attempt is reported, out
 /// of turn, and the service keeps working.
 fn stop_decision(root: &Path, kind: &'static str) -> service::StopDecision {
     let root = root.to_path_buf();
@@ -97,6 +97,9 @@ fn hosted(name: &'static str, journal: &str, kind: &'static str, body: service::
         }
         Some(Err(error)) => log::error!("The data folder could not be closed to the users of the computer ({})", error.kind()),
     }
+    if name == SERVICE_NAME && dlp_core::session::is_system() {
+        dlp_protect::authorize::revoke_previous_removal(&root);
+    }
     match service::host(name, body, stop_decision(&root, kind)) {
         Ok((_, code)) => code as i32,
         Err(error) => {
@@ -119,7 +122,7 @@ fn watchdog(stop: dlp_core::stop::StopToken) -> u32 {
         let (root, stop) = (root.clone(), stop.clone());
         std::thread::spawn(move || {
             let settings = dlp_identity::update::Settings::from_env();
-            let authorize = || dlp_protect::authorize::grant(&root, 20, "update", "watchdog");
+            let authorize = || dlp_protect::authorize::grant(&root, 20, dlp_protect::authorize::UPDATE, "watchdog");
             dlp_identity::update::watch_probation(&root, &settings, &stop, &authorize);
         })
     };
@@ -217,8 +220,8 @@ fn main() {
     let code = match arguments.first().map(String::as_str) {
         None => hosted(SERVICE_NAME, "agent.log", "stopped", Arc::new(worker::run)),
         Some("--guard") => hosted(GUARD_SERVICE_NAME, "guard.log", "guard_stopped", Arc::new(watchdog)),
-        Some("--stop") => dlp_protect::cli::stop(&fsx::data_root(), second),
-        Some("--unlock") => dlp_protect::cli::unlock(&fsx::data_root(), second),
+        Some("--authorize-uninstall" | "--stop") => uninstall::authorize_installer(&fsx::data_root()),
+        Some("--unlock") => dlp_protect::cli::deny(&fsx::data_root(), false, "console_only"),
         Some("--capture-session") => match second.and_then(|process| process.parse::<u32>().ok()) {
             Some(process) => dlp_watch::capture_session::run(process),
             None => 2,

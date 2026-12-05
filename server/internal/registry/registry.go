@@ -219,7 +219,7 @@ func unregister(c *core.Ctx) (any, error) {
 	if !endpoint.Registered {
 		return nil, core.Fail(http.StatusConflict, "Регистрация уже отозвана")
 	}
-	updated, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=?, revoked_agent_contact_key=? WHERE id=? AND registered=?",
+	updated, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=?, revoked_agent_contact_key=?, uninstall_allowed_until='' WHERE id=? AND registered=?",
 		false, core.Digest(core.Token(48)), core.RevokedAgentContactKey(endpoint.TokenHash), endpoint.ID, true)
 	if err != nil {
 		return nil, err
@@ -235,11 +235,14 @@ func unregister(c *core.Ctx) (any, error) {
 
 // Audit actions that change the state of a device, as the history names them.
 var lifecycleLabels = map[string]string{
-	"agent.enrolled":       "Зарегистрирован",
-	"agent.revoked":        "Отключён администратором",
-	"agent.enabled":        "Включён администратором",
-	"agent.unregistered":   "Регистрация отозвана",
-	"agent.groups_changed": "Изменены группы",
+	"agent.enrolled":            "Зарегистрирован",
+	"agent.revoked":             "Отключён администратором",
+	"agent.enabled":             "Включён администратором",
+	"agent.unregistered":        "Регистрация отозвана",
+	"agent.groups_changed":      "Изменены группы",
+	"agent.uninstall_allowed":   "Отправлена команда удаления агента",
+	"agent.uninstall_cancelled": "Отменена команда удаления агента",
+	"agent.uninstall_claimed":   "Агент принял команду удаления",
 }
 
 // Steps of an "agent is silent" alert of the operational monitor, as the history names them.

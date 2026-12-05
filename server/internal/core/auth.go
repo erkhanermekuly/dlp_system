@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/hex"
 	"net/http"
+	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +20,18 @@ var Roles = map[string][]string{
 
 // AdminRole is the one role.
 const AdminRole = "admin"
+
+const AgentUninstallPermission = "agent_uninstall"
+
+// AgentUninstallOfficer checks the deployment operator's assignment to an immutable local account ID.
+func AgentUninstallOfficer(user *User) bool {
+	if user == nil || user.ID == "" || user.SourceName() != "local" {
+		return false
+	}
+	return slices.ContainsFunc(strings.Split(os.Getenv("DLP_AGENT_UNINSTALL_OFFICER_IDS"), ","), func(id string) bool {
+		return strings.TrimSpace(id) == user.ID
+	})
+}
 
 // RoleOrder lists the role identifiers in the order they are offered.
 var RoleOrder = []string{AdminRole}
@@ -154,6 +168,11 @@ func Effective(t *Tx, user *User) (roles map[string]bool, permissions map[string
 	permissions = map[string]bool{}
 	for _, permission := range granted {
 		permissions[permission] = true
+	}
+	if AgentUninstallOfficer(user) {
+		permissions[AgentUninstallPermission] = true
+	} else {
+		delete(permissions, AgentUninstallPermission)
 	}
 	return roles, permissions, nil
 }
@@ -334,7 +353,8 @@ func AccessVersion(t *Tx, user *User) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := cryptomod.Sum(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department, "enabled": user.Enabled, "revision": revision, "roles": Keys(roles)}))
+	sum := cryptomod.Sum(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department,
+		"enabled": user.Enabled, "revision": revision, "roles": Keys(roles), "agent_uninstall": AgentUninstallOfficer(user)}))
 	return hex.EncodeToString(sum[:]), nil
 }
 

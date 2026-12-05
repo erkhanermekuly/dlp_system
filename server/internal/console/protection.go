@@ -1,107 +1,113 @@
 package console
 
 import (
+	"encoding/base64"
+	"net/http"
 	"strings"
 	"time"
 
 	"universitydlp/internal/core"
+	"universitydlp/internal/cryptomod"
 )
 
-// Self-protection of the agents (ТЗ 2.1, SP-01, AG-08): the uninstall password of the DLP administrator and the
-// permission to remove the agent from one computer, given from the console.
+const consoleUninstallCapability = "selfprotect.console_uninstall"
+
+// Older agents open their local uninstall gate if the password field is absent. Give them a
+// well-formed verifier with no known password so a policy poll closes that legacy path.
+var retiredUninstallVerifier = core.M{
+	"salt":       base64.StdEncoding.EncodeToString(cryptomod.RandomBytes(16)),
+	"iterations": 200000,
+	"hash":       base64.StdEncoding.EncodeToString(cryptomod.RandomBytes(32)),
+}
 
 func registerProtection(app *core.App) {
-	app.Route("GET /api/v1/settings/agent-protection", core.Permission("settings"), getProtection)
-	app.Route("PUT /api/v1/settings/agent-protection", core.Permission("settings"), putProtection)
-	app.Route("POST /api/v1/endpoints/{endpoint_id}/allow-uninstall", core.Permission("devices"), allowUninstall)
+	app.Route("POST /api/v1/endpoints/{endpoint_id}/allow-uninstall", core.SessionPermission(core.AgentUninstallPermission), allowUninstall)
+	app.Route("POST /api/v1/agents/uninstall/claim", core.Agent, claimUninstall)
 }
 
-func protectionState(c *core.Ctx) (core.M, error) {
-	secret, err := core.GetUninstallSecret(c.Tx)
-	if err != nil {
-		return nil, err
-	}
-	if secret == nil {
-		return core.M{"has_password": false}, nil
-	}
-	return core.M{"has_password": true, "set_by": secret.SetBy, "set_at": secret.SetAt}, nil
-}
-
-func getProtection(c *core.Ctx) (any, error) { return protectionState(c) }
-
-func putProtection(c *core.Ctx) (any, error) {
-	if err := core.RequireConfirmation(c); err != nil {
-		return nil, err
-	}
-	var body struct {
-		Password string `json:"password"`
-	}
-	if err := c.Bind(&body); err != nil {
-		return nil, err
-	}
-	var v core.Check
-	v.Len("password", body.Password, 12, 200)
-	v.That(strings.TrimSpace(body.Password) == body.Password, "password", "Без пробелов в начале и в конце")
-	v.Password("password", body.Password, "")
-	if err := v.Err(); err != nil {
-		return nil, err
-	}
-	if err := core.SetUninstallPassword(c.Tx, body.Password, c.User.Username); err != nil {
-		return nil, err
-	}
-	if err := c.Audit(c.User.Username, "settings.agent_uninstall_password", "agent_protection", core.M{}); err != nil {
-		return nil, err
-	}
-	return protectionState(c)
-}
-
-// allowUninstall lets one agent be stopped and removed without the password for some minutes (AG-08: «или командой
-// с сервера»). The agent learns it with its policies.
 func allowUninstall(c *core.Ctx) (any, error) {
 	if err := core.RequireConfirmation(c); err != nil {
 		return nil, err
 	}
 	var body struct {
-		Minutes int `json:"minutes"`
+		Minutes *int   `json:"minutes"`
+		Reason  string `json:"reason"`
 	}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
 	}
+	if body.Minutes == nil {
+		return nil, core.Invalid("minutes", "Поле обязательно")
+	}
+	reason := strings.TrimSpace(body.Reason)
 	var v core.Check
-	v.Range("minutes", body.Minutes, 0, 1440)
+	v.Range("minutes", *body.Minutes, 0, 60)
+	v.Len("reason", reason, 3, 500)
 	if err := v.Err(); err != nil {
 		return nil, err
 	}
-	endpoint, err := core.EndpointByID(c.Tx, c.Param("endpoint_id"))
+	endpoint, err := core.Get[core.Endpoint](c.Tx, "SELECT * FROM endpoints WHERE id=?"+c.Tx.ForUpdate(), c.Param("endpoint_id"))
 	if err != nil {
 		return nil, err
 	}
 	if endpoint == nil {
 		return nil, core.NotFound()
 	}
-	until := ""
-	if body.Minutes > 0 {
-		until = core.Stamp(time.Now().Add(time.Duration(body.Minutes) * time.Minute))
+	now := time.Now()
+	until, claimedAt := "", endpoint.UninstallClaimedAt
+	action := "agent.uninstall_cancelled"
+	if *body.Minutes > 0 {
+		if !endpoint.Registered || !endpoint.Enabled || !endpoint.HasCapability(consoleUninstallCapability) {
+			return nil, core.Fail(http.StatusConflict, "Удаление требует включённого зарегистрированного агента с поддержкой удаления из консоли")
+		}
+		if endpoint.UninstallAllowedUntil > core.Stamp(now) {
+			return nil, core.Fail(http.StatusConflict, "Уже есть ожидающая команда на удаление агента")
+		}
+		until, claimedAt = core.Stamp(now.Add(time.Duration(*body.Minutes)*time.Minute)), ""
+		action = "agent.uninstall_allowed"
+	} else if endpoint.UninstallAllowedUntil == "" {
+		if claimedAt != "" {
+			return nil, core.Fail(http.StatusConflict, "Агент уже принял команду удаления")
+		}
+		return core.M{"uninstall_allowed_until": "", "uninstall_claimed_at": claimedAt}, nil
 	}
-	if _, err := c.Tx.Exec("UPDATE endpoints SET uninstall_allowed_until=? WHERE id=?", until, endpoint.ID); err != nil {
+	if _, err := c.Tx.Exec("UPDATE endpoints SET uninstall_allowed_until=?, uninstall_claimed_at=? WHERE id=?", until, claimedAt, endpoint.ID); err != nil {
 		return nil, err
 	}
-	if err := c.Audit(c.User.Username, "agent.uninstall_allowed", endpoint.ID, core.M{"hostname": endpoint.Hostname, "until": until}); err != nil {
+	if err := c.Audit(c.User.Username, action, endpoint.ID, core.M{"hostname": endpoint.Hostname, "until": until, "reason": reason}); err != nil {
 		return nil, err
 	}
-	return core.M{"uninstall_allowed_until": until}, nil
+	return core.M{"uninstall_allowed_until": until, "uninstall_claimed_at": claimedAt}, nil
 }
 
-// protectionForAgent is the part of the policies of an agent about its own protection: the hash of the uninstall
-// password (checked on the computer, also without the server) and the permission given from the console.
-func protectionForAgent(c *core.Ctx) (core.M, error) {
-	secret, err := core.GetUninstallSecret(c.Tx)
+func claimUninstall(c *core.Ctx) (any, error) {
+	var body map[string]any
+	if err := c.Bind(&body); err != nil {
+		return nil, err
+	}
+	if body == nil || len(body) != 0 {
+		return nil, core.Invalid("", "Ожидается пустой объект JSON")
+	}
+	now := core.Now()
+	changed, err := c.Tx.Exec(`UPDATE endpoints SET uninstall_allowed_until='', uninstall_claimed_at=?
+		WHERE id=? AND registered=? AND enabled=? AND token_hash=? AND uninstall_allowed_until>?`,
+		now, c.Endpoint.ID, true, true, c.Endpoint.TokenHash, now)
 	if err != nil {
 		return nil, err
 	}
-	out := core.M{"uninstall_allowed_until": c.Endpoint.UninstallAllowedUntil}
-	if secret != nil {
-		out["password"] = core.M{"salt": secret.Salt, "iterations": secret.Iterations, "hash": secret.Hash}
+	if changed != 1 {
+		return nil, core.Fail(http.StatusConflict, "Нет действующей команды на удаление агента")
 	}
-	return out, nil
+	if err := c.Audit("agent", "agent.uninstall_claimed", c.Endpoint.ID, core.M{"hostname": c.Endpoint.Hostname}); err != nil {
+		return nil, err
+	}
+	return core.M{"authorized": true}, nil
+}
+
+func protectionForAgent(endpoint *core.Endpoint) core.M {
+	return core.M{
+		"password":                retiredUninstallVerifier,
+		"uninstall_allowed_until": "",
+		"remove_pending":          endpoint.HasCapability(consoleUninstallCapability) && endpoint.UninstallAllowedUntil > core.Now(),
+	}
 }

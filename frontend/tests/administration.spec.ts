@@ -119,7 +119,7 @@ test('administration: users with the one role, privileged accounts, external sys
   await expect(page.getByRole('heading', { name: 'Токены API внешних систем' })).toBeVisible();
   await capture(page, 'external-systems');
 
-  // The agent on «Устройства»: versions and releases, USB enforcement tests, the uninstall password and mTLS
+  // The agent on «Устройства»: versions and releases, USB enforcement tests, self-protection and mTLS
   await open(page, 'Устройства');
   await page.getByRole('tab', { name: 'Обновления агента' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: 'Целевая' })).toHaveCount(1);
@@ -130,6 +130,8 @@ test('administration: users with the one role, privileged accounts, external sys
   await capture(page, 'agent-tests');
   await page.getByRole('tab', { name: 'Настройки агента' }).click();
   await expect(page.getByRole('heading', { name: 'Самозащита агента' })).toBeVisible();
+  await expect(page.getByText('Штатное удаление агента требует решения специалиста ИБ в карточке устройства.')).toBeVisible();
+  await expect(page.getByLabel('Новый пароль удаления агента')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Взаимная проверка сертификатов (mTLS)' })).toBeVisible();
   // LC-05: without a licence the university's installation is not limited
   await page.getByRole('tab', { name: 'Лицензия' }).click();

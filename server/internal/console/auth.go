@@ -471,6 +471,8 @@ func enableUser(c *core.Ctx) (any, error) {
 	switch {
 	case user == nil:
 		return nil, core.NotFound()
+	case core.AgentUninstallOfficer(user) && !core.AgentUninstallOfficer(actor):
+		return nil, core.Fail(http.StatusForbidden, "Управлять доступом назначенного специалиста ИБ может только специалист ИБ")
 	case user.ID == c.User.ID:
 		return nil, core.Fail(http.StatusConflict, "Нельзя отключить собственную учётную запись")
 	case !*body.Enabled && user.Enabled && user.Role == core.AdminRole && len(administrators) <= 1:

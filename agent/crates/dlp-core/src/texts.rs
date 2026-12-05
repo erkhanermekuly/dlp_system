@@ -176,9 +176,9 @@ const TABLE: &[(&str, &str, &str)] = &[
     ),
     // Self-protection (SP-01, AG-08)
     (
-        "Остановить или удалить агент можно только с паролем администратора DLP или по разрешению из консоли.",
-        "Агентті тек DLP әкімшісінің құпиясөзімен немесе консольден берілген рұқсат бойынша тоқтатуға немесе жоюға болады.",
-        "The agent can be stopped or removed only with the password of the DLP administrator or by a permission from the console.",
+        "Удаление агента запускает специалист ИБ из консоли DLP.",
+        "Агентті жоюды ақпараттық қауіпсіздік маманы DLP консолінен бастайды.",
+        "An information security specialist starts agent removal from the DLP console.",
     ),
     // Mass export: many files within a short time (owner, 30.11.2026)
     ("на съёмный носитель", "алынбалы тасымалдағышқа", "to a removable medium"),

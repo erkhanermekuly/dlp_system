@@ -422,6 +422,9 @@ var (
 // Permission requires a console user that holds the permission and has finished securing the account.
 func Permission(name string) Auth { return Auth{kind: 2, permission: name} }
 
+// SessionPermission requires a signed-in person with the permission.
+func SessionPermission(name string) Auth { return Auth{kind: 4, permission: name} }
+
 // Streaming lets an authenticated route bound and consume its own body after permission checks.
 func (a Auth) Streaming() Auth {
 	a.streamBody = true
@@ -564,20 +567,22 @@ func (a *App) serve(c *Ctx, auth Auth, handler Handler) error {
 		if c.User, err = CurrentUser(c); err != nil {
 			return err
 		}
-	case 2:
+	case 2, 4:
 		// IG-03: an external system with its token instead of a person's session.
-		token, err := apiTokenOf(c)
-		if err != nil {
-			return err
-		}
-		if token != nil {
-			c.User = apiUser(token)
-			if err := authorizeToken(token, auth.permission); err != nil {
-				_ = c.Tx.Commit()
-				c.Tx = nil
+		if auth.kind == 2 {
+			token, err := apiTokenOf(c)
+			if err != nil {
 				return err
 			}
-			break
+			if token != nil {
+				c.User = apiUser(token)
+				if err := authorizeToken(token, auth.permission); err != nil {
+					_ = c.Tx.Commit()
+					c.Tx = nil
+					return err
+				}
+				break
+			}
 		}
 		if c.User, err = CurrentUser(c); err != nil {
 			return err

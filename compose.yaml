@@ -38,6 +38,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://dlp_runtime:${DLP_DB_PASSWORD:?Set DLP_DB_PASSWORD}@db:5432/university_dlp
       DLP_ADMIN_PASSWORD: ${DLP_ADMIN_PASSWORD:?Set a strong administrator password}
+      DLP_AGENT_UNINSTALL_OFFICER_IDS: ${DLP_AGENT_UNINSTALL_OFFICER_IDS:-}
       MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?Generate a Fernet key}
       DLP_EVIDENCE_KEY: ${DLP_EVIDENCE_KEY:?Generate a separate evidence Fernet key}
       DLP_AUDIT_KEY: ${DLP_AUDIT_KEY:?Generate a separate random audit key}

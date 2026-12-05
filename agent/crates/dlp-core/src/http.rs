@@ -156,7 +156,18 @@ pub fn server_address(url: &str) -> Result<ServerAddress, HttpError> {
     Ok(ServerAddress { base: url.to_string(), https, loopback })
 }
 
-fn roots() -> Result<RootCertStore, HttpError> {
+fn roots(pinned_ca: Option<&[u8]>) -> Result<RootCertStore, HttpError> {
+    if let Some(pem) = pinned_ca {
+        let mut store = RootCertStore::empty();
+        for certificate in CertificateDer::pem_slice_iter(pem) {
+            let certificate = certificate.map_err(|error| HttpError::Trust(format!("The pinned CA is damaged ({error})")))?;
+            store.add(certificate).map_err(|error| HttpError::Trust(format!("The pinned CA: {error}")))?;
+        }
+        if store.is_empty() {
+            return Err(HttpError::Trust("The pinned CA holds no certificate".into()));
+        }
+        return Ok(store);
+    }
     let mut store = RootCertStore::empty();
     match std::env::var("DLP_SERVER_CA_FILE").ok().filter(|file| !file.trim().is_empty()) {
         Some(file) => {
@@ -180,12 +191,12 @@ fn roots() -> Result<RootCertStore, HttpError> {
     Ok(store)
 }
 
-fn tls_config(identity: Arc<dyn ClientIdentity>) -> Result<rustls::ClientConfig, HttpError> {
+fn tls_config(identity: Arc<dyn ClientIdentity>, pinned_ca: Option<&[u8]>) -> Result<rustls::ClientConfig, HttpError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|error| HttpError::Trust(error.to_string()))?;
-    let mut config = builder.with_root_certificates(roots()?).with_client_cert_resolver(Arc::new(Resolver(identity)));
+    let mut config = builder.with_root_certificates(roots(pinned_ca)?).with_client_cert_resolver(Arc::new(Resolver(identity)));
     // A session resumed from before the certificate was issued would carry no client certificate: the server in
     // «required» mode would refuse it. Every connection makes a full handshake.
     config.resumption = rustls::client::Resumption::disabled();
@@ -245,8 +256,18 @@ const MAX_REPLY: u64 = 256 << 20;
 
 impl Client {
     pub fn new(server: &str, timeout: Duration, identity: Arc<dyn ClientIdentity>) -> Result<Client, HttpError> {
+        Self::with_trust(server, timeout, identity, None)
+    }
+
+    /// Uses the supplied CA bytes for TLS without rereading a mutable file or
+    /// consulting the system certificate store.
+    pub fn new_with_ca(server: &str, timeout: Duration, identity: Arc<dyn ClientIdentity>, ca: &[u8]) -> Result<Client, HttpError> {
+        Self::with_trust(server, timeout, identity, Some(ca))
+    }
+
+    fn with_trust(server: &str, timeout: Duration, identity: Arc<dyn ClientIdentity>, pinned_ca: Option<&[u8]>) -> Result<Client, HttpError> {
         let address = server_address(server)?;
-        let tls = if address.https { Some(Arc::new(tls_config(identity)?)) } else { None };
+        let tls = if address.https { Some(Arc::new(tls_config(identity, pinned_ca)?)) } else { None };
         let setup = Setup { timeout, tls };
         let connections = Mutex::new(setup.connections(0));
         Ok(Client { setup, connections, address, token: Arc::new(RwLock::new(None)), generation: Arc::new(AtomicU64::new(0)) })

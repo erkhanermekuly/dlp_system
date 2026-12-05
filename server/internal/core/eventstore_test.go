@@ -322,7 +322,7 @@ func TestEventAccountsOfEarlierEvents(t *testing.T) {
 		if _, err := tx.Exec("DROP INDEX ix_endpoints_revoked_agent_contact"); err != nil {
 			return err
 		}
-		for _, column := range []string{"last_agent_contact_at", "last_agent_rejected_at", "revoked_agent_contact_key"} {
+		for _, column := range []string{"last_agent_contact_at", "last_agent_rejected_at", "revoked_agent_contact_key", "uninstall_claimed_at"} {
 			if _, err := tx.Exec("ALTER TABLE endpoints DROP COLUMN " + column); err != nil {
 				return err
 			}

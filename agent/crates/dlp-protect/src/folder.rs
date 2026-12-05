@@ -22,12 +22,15 @@ pub const CLOSED: &str = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 /// until the computer has registered), as Windows names it for security calls.
 pub const SETTINGS_KEY: &str = r"MACHINE\SOFTWARE\UniversityDlp\Agent";
 
-/// The same for a key of the registry: full access to the key and the keys below it.
-pub const KEY_CLOSED: &str = "O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)";
+/// LocalSystem owns and configures the installed settings. Administrators may inspect them.
+pub const KEY_CLOSED: &str = "O:SYD:P(A;CI;KA;;;SY)(A;CI;KR;;;BA)";
 
 /// The accounts a closed folder may name: the system and the administrators, by the short names of SDDL and by
 /// their identifiers.
 const COMPUTER: [&str; 4] = ["SY", "BA", "S-1-5-18", "S-1-5-32-544"];
+const SYSTEM: [&str; 2] = ["SY", "S-1-5-18"];
+#[cfg(not(test))]
+const SYSTEM_ONLY: &str = "O:SYD:P(A;OICI;FA;;;SY)";
 
 /// The most entries inside the folder that are put right at one start; a longer tail is left for the next one.
 const MOST: usize = 50_000;
@@ -81,6 +84,56 @@ pub fn closed(sddl: &str) -> bool {
 /// Takes the data folder over for the computer; see the head of this file. `Err`: the folder could not be closed.
 pub fn take(root: &Path) -> io::Result<Taken> {
     take_as(root, CLOSED, &COMPUTER)
+}
+
+/// A dedicated folder where only LocalSystem can create stop grants.
+#[cfg(not(test))]
+pub(crate) fn system_authority(path: &Path, create: bool) -> io::Result<()> {
+    if create {
+        match std::fs::create_dir(path) {
+            Ok(()) => {
+                imp::privileges();
+                imp::close(path, SYSTEM_ONLY)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if is_link(path) || !closed_for(&imp::describe(path)?, &SYSTEM) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "stop authority is not owned exclusively by LocalSystem"));
+    }
+    Ok(())
+}
+
+#[cfg(all(not(test), windows))]
+pub(crate) fn read_authority_file(path: &Path) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0).open(path)?;
+    let info = file.metadata()?;
+    // Verify the open file and consume it through that same handle.
+    if !info.is_file() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 || !closed_for(&imp::describe_file(&file)?, &SYSTEM) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "stop authority file is not owned exclusively by LocalSystem"));
+    }
+    const MAX_GRANT_BYTES: usize = 16 * 1024;
+    let mut bytes = Vec::new();
+    file.take((MAX_GRANT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_GRANT_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "stop authority file is too large"));
+    }
+    Ok(bytes)
+}
+
+#[cfg(all(not(test), not(windows)))]
+pub(crate) fn read_authority_file(_path: &Path) -> io::Result<Vec<u8>> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "stop authority requires Windows"))
+}
+
+#[cfg(not(test))]
+pub(crate) fn seal_authority_file(path: &Path) -> io::Result<()> {
+    imp::close(path, "O:SYD:P(A;;FA;;;SY)")
 }
 
 /// [`take`] with the descriptor and the accounts given (the checks close a folder for the account they run under).
@@ -137,10 +190,36 @@ pub(crate) fn take_as(root: &Path, descriptor: &str, accounts: &[&str]) -> io::R
 /// installer asks Windows Installer for that, the service makes sure of it. `Ok(true)`: the key was changed.
 /// An error also when there is no such key (an agent started without the installer).
 pub fn take_key(name: &str) -> io::Result<bool> {
-    take_key_as(name, KEY_CLOSED, &COMPUTER)
+    if managed_settings(&imp::describe_key(name)?) {
+        return Ok(false);
+    }
+    imp::privileges();
+    imp::close_key(name, KEY_CLOSED)?;
+    Ok(true)
+}
+
+pub fn settings_are_managed() -> bool {
+    imp::describe_key(SETTINGS_KEY).is_ok_and(|sddl| managed_settings(&sddl))
+}
+
+fn managed_settings(sddl: &str) -> bool {
+    if !closed(sddl) || !SYSTEM.contains(&owner_of(sddl).as_str()) {
+        return false;
+    }
+    let rules = &sddl[sddl.find("D:").unwrap_or(sddl.len())..];
+    rules.split_terminator(')').filter_map(|rule| rule.split_once('(').map(|(_, rule)| rule)).all(|rule| {
+        let fields: Vec<_> = rule.split(';').collect();
+        fields.len() == 6
+            && match fields[5] {
+                "SY" | "S-1-5-18" => fields[2] == "KA" || fields[2] == "0xf003f",
+                "BA" | "S-1-5-32-544" => fields[2] == "KR" || fields[2] == "0x20019",
+                _ => false,
+            }
+    })
 }
 
 /// [`take_key`] with the descriptor and the accounts given.
+#[cfg(all(test, windows))]
 pub(crate) fn take_key_as(name: &str, descriptor: &str, accounts: &[&str]) -> io::Result<bool> {
     if closed_for(&imp::describe_key(name)?, accounts) {
         return Ok(false);
@@ -207,6 +286,24 @@ mod imp {
         describe_named(&HSTRING::from(name), SE_REGISTRY_KEY)
     }
 
+    #[cfg(not(test))]
+    pub fn describe_file(file: &std::fs::File) -> io::Result<String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Security::Authorization::GetSecurityInfo;
+
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let asked = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        // SAFETY: the open file handle and descriptor output argument live
+        // through the call, and Windows allocated the returned descriptor.
+        unsafe {
+            let status = GetSecurityInfo(HANDLE(file.as_raw_handle()), SE_FILE_OBJECT, asked, None, None, None, None, Some(&mut descriptor));
+            if status != ERROR_SUCCESS {
+                return Err(failed(status));
+            }
+            descriptor_text(descriptor)
+        }
+    }
+
     fn describe_named(name: &HSTRING, kind: SE_OBJECT_TYPE) -> io::Result<String> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         let asked = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
@@ -217,14 +314,19 @@ mod imp {
             if status != ERROR_SUCCESS {
                 return Err(failed(status));
             }
-            let mut text = PWSTR::null();
-            let converted = ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, asked, &mut text, None);
-            let _ = LocalFree(Some(HLOCAL(descriptor.0)));
-            converted.map_err(os)?;
-            let sddl = text.to_string().unwrap_or_default();
-            let _ = LocalFree(Some(HLOCAL(text.0.cast())));
-            Ok(sddl)
+            descriptor_text(descriptor)
         }
+    }
+
+    unsafe fn descriptor_text(descriptor: PSECURITY_DESCRIPTOR) -> io::Result<String> {
+        let mut text = PWSTR::null();
+        let asked = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let converted = ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, asked, &mut text, None);
+        let _ = LocalFree(Some(HLOCAL(descriptor.0)));
+        converted.map_err(os)?;
+        let sddl = text.to_string().unwrap_or_default();
+        let _ = LocalFree(Some(HLOCAL(text.0.cast())));
+        Ok(sddl)
     }
 
     /// Lets this process give a file to another owner and take one that shuts it out. The system account holds
@@ -401,6 +503,14 @@ mod tests {
         assert!(!closed("D:P(A;OICI;FA;;;SY)"));
         assert!(!closed(""));
         assert!(!closed("O:BA"));
+    }
+
+    #[test]
+    fn installed_settings_require_system_ownership_and_read_only_local_administrators() {
+        assert!(managed_settings(KEY_CLOSED));
+        assert!(!managed_settings("O:BAD:P(A;CI;KA;;;SY)(A;CI;KR;;;BA)"));
+        assert!(!managed_settings("O:SYD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)"));
+        assert!(!managed_settings("O:SYD:P(A;CI;KA;;;SY)(A;CI;KR;;;AU)"));
     }
 
     #[test]

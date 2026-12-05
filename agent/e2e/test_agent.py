@@ -246,29 +246,19 @@ def incident_titles(console, agent):
     return [incident["title"] for incident in console.incidents(agent.endpoint_id)]
 
 
-def test_stopping_or_removing_the_agent_needs_the_password_or_a_permission_from_the_console(agent, console):
-    password = "Пароль-Удаления-" + os.urandom(3).hex()
-    assert console.http.put("/api/v1/settings/agent-protection", json={"password": password}).status_code == 200
-    # Until the agent has the hash, nothing is asked; then a wrong password is refused and reported at once.
-    denied = wait_for(lambda: (lambda run: run if run.returncode == 1 else None)(agent.run("--unlock", "не тот пароль")), 60,
-                      what="the agent to learn the uninstall password")
-    assert b"DENIED" in denied.stderr, denied
-    wait_for(lambda: "Самозащита агента: неверный пароль администратора DLP" in incident_titles(console, agent), 60,
-             what="the incident about the wrong password")
-    refused = agent.run("--stop")
+def test_local_stop_and_unlock_are_denied_and_reported(agent, console):
+    retired_password = "Пароль-Удаления-" + os.urandom(3).hex()
+    denied = agent.run("--unlock", retired_password)
+    assert denied.returncode == 1 and b"DENIED" in denied.stderr, denied
+    wait_for(lambda: "Самозащита агента: попытка открыть самозащиту" in incident_titles(console, agent), 60,
+             what="the incident about a local unlock attempt")
+    refused = agent.run("--stop", retired_password)
     assert refused.returncode == 1 and agent.alive(), refused
-    wait_for(lambda: "Самозащита агента: попытка удалить агент без пароля" in incident_titles(console, agent), 60,
-             what="the incident about the removal without the password")
+    wait_for(lambda: "Самозащита агента: попытка удалить агент без разрешения ИБ" in incident_titles(console, agent), 60,
+             what="the incident about the unapproved removal")
     event = agent.wait_event("agent.tamper.uninstall_denied")
-    assert event["severity"] == "high" and password not in json.dumps(event, ensure_ascii=False)
-    allowed = agent.run("--unlock", password)
-    assert allowed.returncode == 0 and b"AUTHORIZED" in allowed.stdout, allowed
-    # The officer may let this one computer go without the password, for a time.
-    other = "ещё один неверный"
-    assert agent.run("--unlock", other).returncode == 1
-    assert console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/allow-uninstall", json={"minutes": 5}).status_code == 200
-    wait_for(lambda: agent.run("--unlock").returncode == 0, 60, what="the agent to learn the permission from the console")
-    assert console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/allow-uninstall", json={"minutes": 0}).status_code == 200
+    assert event["severity"] == "high" and retired_password not in json.dumps(event, ensure_ascii=False)
+    assert "selfprotect.console_uninstall" not in console.endpoint(agent.endpoint_id)["capabilities"]
 
 
 class Link:

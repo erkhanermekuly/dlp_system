@@ -112,8 +112,7 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await device.click();
   await page.getByRole('dialog').getByRole('button', { name: 'Отозвать регистрацию' }).click();
   const revoke = page.getByRole('dialog').filter({ hasText: 'Сервер перестанет принимать агента' });
-  // The confirmation says that the agent on the computer is not removed by it.
-  await expect(revoke).toContainText('Сам агент на компьютере не удаляется');
+  await expect(revoke).toContainText('Агент продолжит применять последние полученные политики.');
   await revoke.getByLabel('Основание').fill('Браузерный сценарий: синтетический компьютер');
   await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
   await expect(device).toContainText('Не зарегистрирован');

@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Installer of the University DLP agent (ТЗ 2.1, AG-08: «Установка и удаление через MSI в тихом режиме; удаление
-  только с паролем администратора DLP или командой с сервера»; section 6: rollout through group policy).
+  Installer of the University DLP agent (AG-08). Installation can be silent.
+  The running agent starts Windows Installer for removal ordered from the console.
 
   Built by build-msi.ps1 with WiX 5 from the folder made by agent\package.ps1 (variable Dist).
 
     msiexec /i UniversityDlpAgent.msi /qn SERVERURL=https://dlp.example:8443 ENROLLMENTTOKEN=…
-    msiexec /x UniversityDlpAgent.msi /qn UNINSTALLPASSWORD=…
 
   Opened by hand (a double click), the package shows a window of its own instead (the UI at the end of this file): it
   asks for the enrolment token, checks that the server answers and installs the same service. Nothing else is needed
@@ -25,15 +24,17 @@
     <SummaryInformation Description="University DLP agent $(var.Version)" Manufacturer="KazUTB" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <!-- A newer package replaces an older one; an older one is refused. The old version is removed first, so
-         the services must be allowed to stop before that (AuthorizeUpgrade below). A package of the same version
-         built again (for another address of the server) replaces the installed one too, instead of standing beside it. -->
+    <!-- Detect related installations so they can be directed to the signed managed updater. -->
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" MigrateFeatures="no"
                   DowngradeErrorMessage="На этом компьютере уже установлен агент University DLP более новой версии." />
+    <Launch Condition="Installed OR NOT WIX_UPGRADE_DETECTED" Message="Для обновления установленного агента используйте подписанное обновление через консоль DLP." />
+    <Launch Condition="NOT Installed OR (NOT ADDLOCAL AND (NOT REINSTALL OR REINSTALL=&quot;Enrollment&quot;))"
+            Message="Для обслуживания установленного агента обратитесь в службу информационной безопасности." />
 
     <!-- The agent is an ordinary, visible program (AG-10); it is changed through the console, not through «Modify». -->
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPNOREMOVE" Value="1" />
     <Property Id="ARPHELPLINK" Value="https://kaztbu.edu.kz" />
 
     <!-- Settings. Defaults may be built into a package for one installation (build-msi.ps1 -ServerUrl …), so that a
@@ -91,9 +92,6 @@
     <?else?>
     <Property Id="UPDATESIGNERTHUMBPRINT" Secure="yes" />
     <?endif?>
-    <!-- The password of the DLP administrator, for removal and for an upgrade by hand. Never logged. -->
-    <Property Id="UNINSTALLPASSWORD" Secure="yes" Hidden="yes" />
-
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="UniversityDlp" />
     </StandardDirectory>
@@ -120,14 +118,12 @@
         <File Id="AgentExe" Source="$(var.Dist)\dlp-agent.exe" KeyPath="yes" />
 
         <ServiceInstall Id="AgentService" Name="UniversityDlpAgent" DisplayName="University DLP Agent"
-                        Description="University DLP: applies the data protection policies of the university on this computer. Monitoring is not hidden; the service is stopped or removed with the password of the DLP administrator."
+                        Description="University DLP: applies the data protection policies of the university on this computer. Monitoring is visible. Removal is ordered from the DLP console."
                         Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">
           <!-- SP-01: restart after a failure: after 1 minute, 1 minute, then every 5 minutes; the count resets daily. -->
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart" ThirdFailureActionType="restart"
                               RestartServiceDelayInSeconds="60" ResetPeriodInDays="1" />
-          <!-- SP-01: the agent itself closes both services to everybody but the system at its first pass (dlp-protect:
-               nobody stops, changes or deletes them without the password of the DLP administrator), and opens them again
-               for an authorised removal. The installer therefore leaves the security descriptor alone. -->
+          <!-- SP-01: the agent keeps the services hardened, including during removal by the installer as LocalSystem. -->
         </ServiceInstall>
         <ServiceControl Id="AgentServiceControl" Name="UniversityDlpAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
 
@@ -152,7 +148,7 @@
          token is among them until the agent has registered and removed it: the component Enrollment below). -->
     <Component Id="Settings" Directory="INSTALLFOLDER" Guid="*">
       <RegistryKey Root="HKLM" Key="SOFTWARE\UniversityDlp\Agent" ForceCreateOnInstall="yes" ForceDeleteOnUninstall="yes">
-        <PermissionEx Sddl="D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)" />
+        <PermissionEx Sddl="O:SYD:P(A;CI;KA;;;SY)(A;CI;KR;;;BA)" />
         <RegistryValue Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RegistryValue Name="DLP_SERVER_URL" Type="string" Value="[SERVERURL]" />
         <!-- The certificate authority of the installation, when it was built into the package, lies beside the agent. -->
@@ -201,18 +197,11 @@
       <RemoveFile Id="RetiredSymbols" Name="*.pdb" On="install" />
     </Component>
 
-    <!-- AG-08, SP-01: removal is authorised by the installed agent itself — with the password of the DLP
-         administrator or a permission given for this computer from the console. A refused attempt is reported to
-         the server and the removal stops. The agent stops its services when it authorises. -->
-    <CustomAction Id="AuthorizeRemoval" Directory="INSTALLFOLDER" ExeCommand="&quot;[#AgentExe]&quot; --stop &quot;[UNINSTALLPASSWORD]&quot;"
-                  Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
-    <!-- The same before an older version is taken off for an upgrade by hand. (Updates the agent fetches from the
-         server authorise themselves: they are signed.) -->
-    <CustomAction Id="AuthorizeUpgrade" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]dlp-agent.exe&quot; --stop &quot;[UNINSTALLPASSWORD]&quot;"
+    <!-- The system action checks that the running agent received the order and claims it from the server. -->
+    <CustomAction Id="AuthorizeRemoval" Directory="INSTALLFOLDER" ExeCommand="&quot;[#AgentExe]&quot; --authorize-uninstall"
                   Execute="deferred" Impersonate="no" Return="check" HideTarget="yes" />
     <InstallExecuteSequence>
-      <Custom Action="AuthorizeRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="AuthorizeUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT REMOVE" />
+      <Custom Action="AuthorizeRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot;" />
     </InstallExecuteSequence>
     <InstallUISequence>
       <!-- AppSearch must run in InstallExecuteSequence, where the per-machine settings are readable. -->
@@ -249,9 +238,7 @@
       <DialogRef Id="UserExit" />
       <DialogRef Id="CancelDlg" />
 
-      <!-- The agent refused to stop for a removal or a replacement (AuthorizeRemoval, AuthorizeUpgrade: the only
-           programs this package runs): say why instead of «a program run as part of the setup did not finish». -->
-      <Error Id="1722" Message="Агент University DLP не разрешил это действие: чтобы удалить или заменить установленный агент, нужен пароль удаления агента — он не введён или неверен. Пароль задаёт администратор в консоли DLP («Устройства» — «Настройки агента»). Установленный агент продолжает работать." />
+      <Error Id="1722" Message="Удаление агента University DLP запускает специалист ИБ из консоли DLP. Обратитесь в службу информационной безопасности." />
 
       <!-- A computer without an agent, or with an older one. -->
       <Dialog Id="DlpInstallDlg" Width="370" Height="270" Title="Агент University DLP — установка">
@@ -260,8 +247,6 @@
                  DisableCondition="DLPLOCALSERVER" EnableCondition="NOT DLPLOCALSERVER" />
         <Control Id="LocalServer" Type="CheckBox" X="20" Y="179" Width="330" Height="14" Property="DLPLOCALSERVER" CheckBoxValue="1"
                  Text="Сервер DLP работает на &amp;этом ПК" />
-        <Control Id="Password" Type="Edit" X="205" Y="213" Width="145" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" Hidden="yes"
-                 ShowCondition="WIX_UPGRADE_DETECTED" />
         <Control Id="Install" Type="PushButton" X="212" Y="243" Width="80" Height="17" Default="yes" ElevationShield="yes" Text="&amp;Установить">
           <Publish Event="DoAction" Value="PrepareInstall" Order="1" />
           <Publish Event="SpawnDialog" Value="DlpCheckDlg" Order="2" Condition="DlpCheck &lt;&gt; &quot;ok&quot;" />
@@ -282,10 +267,6 @@
         <Control Id="TokenHint" Type="Text" X="20" Y="117" Width="330" Height="30" NoPrefix="yes"
                  Text="Токен создаёт администратор в консоли DLP: «Устройства» — «Подключить устройство» — «Создать токен регистрации». Одноразовый токен подходит для одного компьютера и действует 1 час." />
         <Control Id="ServerLabel" Type="Text" X="20" Y="150" Width="330" Height="10" Text="&amp;Адрес сервера DLP в сети:" />
-        <Control Id="UpgradeNote" Type="Text" X="20" Y="194" Width="330" Height="18" NoPrefix="yes" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
-                 Text="Установленный агент будет обновлён. При действующей регистрации новый токен не нужен." />
-        <Control Id="PasswordLabel" Type="Text" X="20" Y="216" Width="182" Height="10" Hidden="yes" ShowCondition="WIX_UPGRADE_DETECTED"
-                 Text="&amp;Пароль удаления агента (если задан):" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
       </Dialog>
 
@@ -300,13 +281,6 @@
           <Publish Event="Reinstall" Value="Enrollment" Order="5" Condition="DlpCheck = &quot;ok&quot;" />
           <Publish Event="EndDialog" Value="Return" Order="6" Condition="DlpCheck = &quot;ok&quot;" />
         </Control>
-        <Control Id="Password" Type="Edit" X="20" Y="169" Width="240" Height="17" Property="UNINSTALLPASSWORD" Password="yes" Text="{200}" />
-        <Control Id="Remove" Type="PushButton" X="266" Y="169" Width="84" Height="17" ElevationShield="yes" Text="&amp;Удалить агент">
-          <Publish Property="ENROLLMENTTOKEN" Value="{}" Order="1" />
-          <Publish Property="DlpDone" Value="removed" Order="2" />
-          <Publish Event="Remove" Value="All" Order="3" />
-          <Publish Event="EndDialog" Value="Return" Order="4" />
-        </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Закрыть">
           <Publish Property="DlpClosed" Value="1" Order="1" />
           <Publish Event="EndDialog" Value="Exit" Order="2" />
@@ -320,7 +294,7 @@
                  Text="Если этот компьютер не появился в консоли DLP в разделе «Устройства», значит, токен регистрации истёк или уже был использован. Попросите у администратора DLP новый токен и вставьте его сюда:" />
         <Control Id="Divider" Type="Line" X="20" Y="124" Width="330" Height="0" />
         <Control Id="RemoveText" Type="Text" X="20" Y="134" Width="330" Height="30" NoPrefix="yes"
-                 Text="Чтобы удалить агент с этого компьютера, введите пароль удаления агента, если он задан в консоли DLP. Регистрация компьютера на сервере и карантин при удалении остаются." />
+                 Text="Удаление агента запускает специалист ИБ из консоли DLP. Запись об устройстве и карантин сохраняются." />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
       </Dialog>
 

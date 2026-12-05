@@ -97,6 +97,9 @@ func resetPassword(c *core.Ctx) (any, error) {
 	if user == nil {
 		return nil, core.NotFound()
 	}
+	if core.AgentUninstallOfficer(user) && !core.AgentUninstallOfficer(c.User) {
+		return nil, core.Fail(http.StatusForbidden, "Пароль назначенного специалиста ИБ может сбросить только специалист ИБ")
+	}
 	if user.ID == c.User.ID {
 		return nil, core.Fail(http.StatusConflict, "Используйте смену собственного пароля")
 	}
