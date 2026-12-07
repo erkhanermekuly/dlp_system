@@ -5,6 +5,7 @@ import { useStored } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { lockMessage, useApp } from './app-context';
 import { CommandPalette } from './CommandPalette';
+import { ConsoleUpdateNotice } from './ConsoleUpdateNotice';
 import { allSections, groupOf, navigation, type NavGroup, type NavItem } from './navigation';
 import { NotificationBell } from './NotificationBell';
 import { language, languages, setLanguage, tr } from '../services/i18n';
@@ -157,12 +158,14 @@ export function Shell({
   onTheme,
   children,
   version,
+  pendingConsoleBuild,
 }: {
   route: string;
   theme: string;
   onTheme: (theme: string) => void;
   children: ReactNode;
   version: string;
+  pendingConsoleBuild: string;
 }) {
   const { me, navigate, signOut, can, locked } = useApp();
   const [drawer, setDrawer] = useState(false);
@@ -247,6 +250,7 @@ export function Shell({
           <Tooltip title={tr("Поиск и команды")}>
             <Button type="text" className="dlp-only-phone" aria-label={tr("Поиск и команды")} aria-haspopup="dialog" icon={<Icon name="search" />} onClick={() => setPalette(true)} />
           </Tooltip>
+          {pendingConsoleBuild && <ConsoleUpdateNotice key={pendingConsoleBuild} build={pendingConsoleBuild} />}
           {can('read') && <NotificationBell />}
           <Dropdown
             trigger={['click']}

@@ -154,5 +154,5 @@ test('account: a server newer than the open page does not claim the server needs
   await page.waitForTimeout(500);
   await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
   // The same build is served: a reload would change nothing, so none is asked for.
-  await expect(page.getByText('Консоль на сервере обновлена.', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Консоль обновлена' })).toHaveCount(0);
 });

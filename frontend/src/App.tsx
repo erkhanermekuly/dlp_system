@@ -103,7 +103,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [route, navigate, visit] = useHashRoute('dashboard');
   const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, media: 0, mail: 0 });
   // The server serves a newer build of the console than the one this page runs (restarted after an update).
-  const [newerConsole, setNewerConsole] = useState(false);
+  const [pendingConsoleBuild, setPendingConsoleBuild] = useState('');
   // Requests for access to a medium this console has already told the officer about.
   const toldRequests = useRef<Set<string> | null>(null);
 
@@ -119,18 +119,21 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     // names another main script than the one this page was loaded with, and the new sections stay invisible here
     // until the page is reloaded.
     const loadedScript = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? '';
+    let latestBuildCheck = 0;
     const checkVersion = () => {
       api<Row>('/health', 'GET', undefined, { background: true })
         .then((health) => setVersion(String(health.version ?? '')))
         .catch(() => undefined);
-      if (loadedScript)
+      if (loadedScript) {
+        const check = ++latestBuildCheck;
         fetch('/', { cache: 'no-store', credentials: 'same-origin' })
           .then((response) => (response.ok ? response.text() : ''))
           .then((page) => {
-            const served = /<script[^>]*\ssrc="(\/assets\/[^"]+\.js)"/.exec(page)?.[1];
-            if (served && served !== loadedScript) setNewerConsole(true);
+            const served = /<script[^>]*\ssrc="(\/assets\/index-([\w-]+)\.js)"/.exec(page);
+            if (served && check === latestBuildCheck) setPendingConsoleBuild(served[1] === loadedScript ? '' : served[2]);
           })
           .catch(() => undefined);
+      }
     };
     checkVersion();
     const timer = window.setInterval(checkVersion, 60000);
@@ -142,6 +145,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
     const expired = () => setMe(null);
     window.addEventListener('dlp-session-expired', expired);
     return () => {
+      latestBuildCheck++;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', checkVersion);
@@ -257,14 +261,14 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const CurrentPage = pages[current] ?? pages.account;
   // Server and console are released together. A different server version means the server was not restarted after an update.
   // An older server was not restarted after an update. A newer page that the server now serves is told by its main
-  // script (newerConsole): only then does a reload help, so a mere version number does not ask for one.
+  // script: only then does a reload help, so a mere version number does not ask for one.
   const staleServer = version !== '' && compareVersions(version, __CONSOLE_VERSION__) < 0;
   const notice = (node: ReactNode) => <div style={{ marginBottom: 16 }}>{node}</div>;
 
   return (
     <AppContext.Provider value={state}>
       <ConfirmPassword />
-      <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''}>
+      <Shell route={current} theme={theme} onTheme={setTheme} version={version ? 'v' + version : ''} pendingConsoleBuild={pendingConsoleBuild}>
         {staleServer &&
           notice(
             <Alert
@@ -276,19 +280,6 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
                   
                   {tr("Консоль версии")} {__CONSOLE_VERSION__}{tr(", а сервер отвечает как версия")} {version}{tr(". Часть разделов не будет работать, пока сервер не перезапущен: запустите")} <code>start.cmd</code> {tr("— он остановит прежний сервер, обновит базу и запустит новый.")}
                 </>
-              }
-            />,
-          )}
-        {newerConsole &&
-          notice(
-            <Alert
-              type="info"
-              showIcon
-              title={tr("Консоль на сервере обновлена.")}
-              action={
-                <Button size="small" type="primary" onClick={() => window.location.reload()}>
-                  {tr("Обновить")}
-                </Button>
               }
             />,
           )}

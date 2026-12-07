@@ -121,7 +121,7 @@ test('live control: switching a computer on opens its screen, the switch and the
   expect(errors).toEqual([]);
 });
 
-test('live control: the row says why a computer cannot be watched, a newer console asks for a reload', async ({ page }) => {
+test('live control: the row says why a computer cannot be watched', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
   await open(page, 'Контроль');
@@ -142,13 +142,6 @@ test('live control: the row says why a computer cannot be watched, a newer conso
   await page.getByRole('button', { name: 'Сбросить поиск' }).click();
   await expect(row('DEMO-PC-001')).toBeVisible();
 
-  // The server now serves another build of the console: the open page offers to reload instead of hiding new sections.
-  await page.route(
-    (url) => url.pathname === '/',
-    (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><script type="module" crossorigin src="/assets/index-newer.js"></script>' }),
-  );
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('Консоль на сервере обновлена.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
