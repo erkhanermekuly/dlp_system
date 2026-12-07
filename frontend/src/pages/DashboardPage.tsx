@@ -390,7 +390,6 @@ export function DashboardPage() {
               <Card
                 kind="trend"
                 title={tr("Динамика событий")}
-                subtitle={tr("События по календарным дням")}
                 figures={
                   <div className="dlp-ov-figures">
                     <small>{tr("Пик за день")}</small>

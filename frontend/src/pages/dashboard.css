@@ -102,6 +102,11 @@
   padding-bottom: 11px;
 }
 
+.dlp-ov-card.is-trend {
+  gap: 8px;
+  padding-block: 14px 12px;
+}
+
 .dlp-ov-head {
   display: flex;
   justify-content: space-between;
@@ -339,14 +344,14 @@ button.dlp-channel:focus-visible {
 .dlp-days {
   --dlp-days-axis: 48px;
   display: grid;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
 }
 
 .dlp-days-plot {
   position: relative;
-  height: clamp(196px, 21vw, 290px);
-  margin: 10px 0 0 var(--dlp-days-axis);
+  height: clamp(104px, 8.5vw, 136px);
+  margin: 12px 0 0 var(--dlp-days-axis);
 }
 
 .dlp-days-line {
@@ -390,9 +395,9 @@ button.dlp-channel:focus-visible {
 
 .dlp-days-bar {
   position: relative;
-  width: min(52px, 75%);
+  width: min(36px, 75%);
   min-height: 2px;
-  border-radius: 5px 5px 0 0;
+  border-radius: 4px 4px 0 0;
   background: color-mix(in srgb, var(--dlp-primary-text) 62%, var(--dlp-surface));
 }
 
