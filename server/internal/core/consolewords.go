@@ -87,6 +87,7 @@ var consoleEvent = worded(
 	"bulk.export", "Массовая выгрузка",
 	"clipboard.copy", "Копирование текста в буфер обмена",
 	"command.executed", "Команда привилегированной учётной записи",
+	"defender.threat", "Событие из журнала Microsoft Defender",
 	"device.connected", "Подключено устройство: телефон, Bluetooth или привод дисков",
 	"device.disconnected", "Отключено устройство: телефон, Bluetooth или привод дисков",
 	"email.attachment", "Вложение письма (проверка почтовым сервером)",

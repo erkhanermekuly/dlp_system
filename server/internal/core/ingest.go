@@ -22,7 +22,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(?:(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+|clipboard\.copy)$`)
+var eventTypeShape = regexp.MustCompile(`^(?:(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+|clipboard\.copy|defender\.threat)$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -140,6 +140,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	bulkAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && slices.Contains(endpoint.Capabilities.Strings(), BulkCapability)
 	clipboardAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsClipboard(endpoint)
 	downloadAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsDownloads(endpoint)
+	defenderSource := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && defenderAgent(endpoint)
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
@@ -183,6 +184,8 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			reported = clipboardEventDetails(reported)
 		case DownloadEvent:
 			reported = downloadDetails(reported)
+		case DefenderThreatEvent:
+			reported = defenderDetails(reported, defenderSource)
 		}
 		details, _ := MinimizeMetadata(reported, 0).(M)
 		rule := M{}
@@ -300,6 +303,13 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
 		switch requested, _ := reported["enforcement_status"].(string); {
+		case item.EventType == DefenderThreatEvent:
+			switch reported["defender_state"] {
+			case nil:
+				outcome = "unverified"
+			case "failed":
+				outcome = "failed"
+			}
 		case item.EventType == DownloadEvent:
 			outcome = downloadOutcome(reported, downloadAgent, matching)
 			if outcome == "unverified" {
@@ -408,6 +418,13 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		if massExport && severityRank[severity] < severityRank[bulk.Severity] {
 			severity = bulk.Severity
 		}
+		defenderThreat := item.EventType == DefenderThreatEvent && outcome != "unverified"
+		if defenderThreat {
+			severity = "high"
+			if details["ransomware"] == true {
+				severity = "critical"
+			}
+		}
 		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
 			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
 		if err := eventStore.Add(t, &event); err != nil {
@@ -418,6 +435,17 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		}
 		if err := runEventStored(t, endpoint, &event); err != nil {
 			return nil, err
+		}
+		if defenderThreat {
+			incident, isNew, err := defenderIncident(t, endpoint, details, severity, item.EventID)
+			if err != nil {
+				return nil, err
+			}
+			if isNew {
+				warnings = append(warnings, M{"id": incident.ID, "number": incident.Number, "title": incident.Title, "severity": incident.Severity,
+					"hostname": endpoint.Hostname, "department": endpoint.Department, "created_at": incident.CreatedAt})
+				openedIncidents = append(openedIncidents, OpenedIncident{ID: incident.ID, Number: incident.Number, Severity: incident.Severity, Mode: "system"})
+			}
 		}
 		if tamper {
 			incident, isNew, err := SystemIncident(t, endpoint, TamperTitle(item.EventType), "high", "Агент сообщил о попытке вмешательства в свою работу", item.EventID)

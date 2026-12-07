@@ -21,6 +21,10 @@
 
 mod channels;
 mod clipboard;
+#[cfg(windows)]
+mod defender;
+#[cfg(windows)]
+mod defender_status;
 mod downloads;
 mod exchange;
 mod commands;

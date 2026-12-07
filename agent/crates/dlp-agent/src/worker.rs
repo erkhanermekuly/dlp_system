@@ -9,6 +9,8 @@
 //! may come later, with a group policy — and never wait for it.
 
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -232,6 +234,10 @@ struct Agent {
     who: Who,
     /// PV-07: the privileged accounts whose commands are registered, as the server names them with the policies.
     command_accounts: crate::commands::Accounts,
+    #[cfg(windows)]
+    defender_events_live: Arc<AtomicBool>,
+    #[cfg(windows)]
+    defender_realtime: Arc<AtomicBool>,
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
@@ -529,6 +535,16 @@ impl Agent {
         if cfg!(windows) {
             capabilities.extend(["device.audit".to_string(), "command.audit".to_string()]);
         }
+        #[cfg(windows)]
+        {
+            capabilities.push(crate::defender::CAPABILITY.into());
+            if self.defender_events_live.load(Ordering::Acquire) {
+                capabilities.push("defender.events_live".into());
+            }
+            if self.defender_realtime.load(Ordering::Acquire) {
+                capabilities.push(crate::defender_status::REALTIME_CAPABILITY.into());
+            }
+        }
         if extension {
             capabilities.push("web.upload".into());
         }
@@ -627,6 +643,18 @@ pub fn run(stop: StopToken) -> u32 {
 
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     let mut start = |name: &str, body: Box<dyn FnOnce() + Send>| threads.extend(spawn(name, body));
+
+    // Defender remediates threats under Windows policy. These threads record its verdicts and report readiness.
+    #[cfg(windows)]
+    let (defender_events_live, defender_realtime) = {
+        let events_live = Arc::new(AtomicBool::new(false));
+        let realtime = Arc::new(AtomicBool::new(false));
+        let (event_root, event_queue, event_stop, ready) = (root.clone(), queue.clone(), stop.clone(), events_live.clone());
+        start("defender-events", Box::new(move || crate::defender::run(&event_root, event_queue, &event_stop, ready)));
+        let (status_stop, active) = (stop.clone(), realtime.clone());
+        start("defender-status", Box::new(move || crate::defender_status::run(&status_stop, &active)));
+        (events_live, realtime)
+    };
 
     // Files a browser is about to send to a site: the extension asks this gate on the loopback address.
     let gate = match dlp_gate::BrowserGate::bind(dlp_gate::configured_port(), &root, policies.clone(), emit.clone(), analysis.clone()) {
@@ -836,6 +864,10 @@ pub fn run(stop: StopToken) -> u32 {
         tamper,
         who,
         command_accounts,
+        #[cfg(windows)]
+        defender_events_live,
+        #[cfg(windows)]
+        defender_realtime,
         can_watch,
         https,
         last_purge: None,

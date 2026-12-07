@@ -3,13 +3,14 @@ import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import { useReportPeriod } from '../services/report-period';
-import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
+import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Cell,
   DataTable,
   EmptyState,
   ErrorBar,
+  EventOutcomeBadge,
   Filters,
   Json,
   KeyValues,
@@ -24,7 +25,6 @@ import {
   SeverityBadge,
   SideSheet,
   Stack,
-  StatusBadge,
   rowStep,
   type Column,
   type SheetStepper,
@@ -45,6 +45,7 @@ const channelFilters = [
   { value: 'app', label: tr("Программы") },
   { value: 'screen', label: tr("Снимки экрана") },
   { value: 'clipboard', label: tr("Буфер обмена") },
+  { value: 'defender', label: channelLabel.defender },
 ];
 
 const columns: Column<Row>[] = [
@@ -52,18 +53,23 @@ const columns: Column<Row>[] = [
   { key: 'event', title: tr("Событие"), render: (e) => <Cell primary={eventTypeName(e.event_type)} secondary={eventSubject(e.details, e.event_type)} /> },
   { key: 'device', title: tr("Устройство"), render: (e) => <Cell primary={e.hostname} secondary={e.username || e.department} />, width: '190px' },
   { key: 'severity', title: tr("Критичность"), render: (e) => <SeverityBadge value={e.severity} />, width: '168px' },
-  { key: 'outcome', title: tr("Результат"), render: (e) => <StatusBadge value={e.outcome} labels={outcomeLabel} tones={outcomeTone} />, width: '230px' },
+  { key: 'outcome', title: tr("Результат"), render: (e) => <EventOutcomeBadge event={e} />, width: '230px' },
 ];
 
 function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
   const facts = eventFacts(event.event_type, event.details);
+  const defender = event.event_type === 'defender.threat';
   const clipboard = event.event_type === 'clipboard.copy';
   const download = event.event_type === 'file.download';
+  const factsTitle = defender ? tr("Сведения об угрозе")
+    : download ? tr("Сведения о загрузке")
+    : clipboard ? tr("Буфер обмена")
+    : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента");
   return (
     <SideSheet title={eventTypeName(event.event_type)} onClose={onClose} step={step}>
       <Stack>
         <div>
-          <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
+          <EventOutcomeBadge event={event} />
         </div>
         <KeyValues
           items={[
@@ -76,15 +82,19 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
             [tr("ID события"), <Mono key="id">{event.id}</Mono>],
           ]}
         />
-        <SectionTitle>{tr("Сработавшие политики")}</SectionTitle>
-        {event.matches.length ? (
-          <KeyValues items={event.matches.map((match: Row) => [match.name, tr("версия {0} · {1}", match.version, String(match.mode).toUpperCase())])} />
-        ) : (
-          <Muted>{tr("Совпадений с опубликованными политиками нет.")}</Muted>
+        {!defender && (
+          <>
+            <SectionTitle>{tr("Сработавшие политики")}</SectionTitle>
+            {event.matches.length ? (
+              <KeyValues items={event.matches.map((match: Row) => [match.name, tr("версия {0} · {1}", match.version, String(match.mode).toUpperCase())])} />
+            ) : (
+              <Muted>{tr("Совпадений с опубликованными политиками нет.")}</Muted>
+            )}
+          </>
         )}
         {facts.length > 0 && (
           <>
-            <SectionTitle>{download ? tr("Сведения о загрузке") : clipboard ? tr("Буфер обмена") : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента")}</SectionTitle>
+            <SectionTitle>{factsTitle}</SectionTitle>
             <KeyValues items={facts} />
           </>
         )}
@@ -95,7 +105,7 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
           </>
         )}
         <SectionTitle>{tr("Метаданные")}</SectionTitle>
-        <Muted>{clipboard ? tr("На сервер передаются типы обнаруженных данных и число совпадений.") : tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>
+        {!defender && <Muted>{clipboard ? tr("На сервер передаются типы обнаруженных данных и число совпадений.") : tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>}
         <Json value={event.details} />
       </Stack>
     </SideSheet>

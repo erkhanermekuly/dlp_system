@@ -10,8 +10,6 @@ import {
   formatNumber,
   incidentStatusLabel,
   incidentStatusTone,
-  outcomeLabel,
-  outcomeTone,
   relativeTime,
   severityLabel,
   type Tone,
@@ -26,6 +24,7 @@ import {
   DataTable,
   EmptyState,
   ErrorBar,
+  EventOutcomeBadge,
   Filters,
   FilterSelect,
   KeyValues,
@@ -210,7 +209,7 @@ function PersonSheet({ account, days, onClose, step }: { account: string; days: 
                 body: (
                   <Actions>
                     <Caption1>{eventSubject(event.details, event.event_type)}</Caption1>
-                    <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
+                    <EventOutcomeBadge event={event} />
                   </Actions>
                 ),
               }))}

@@ -36,7 +36,8 @@ import {
 } from 'antd';
 import { Icon } from './icons';
 import qrcode from 'qrcode-generator';
-import { formatNumber, severityLabel, severityTone, type Tone } from '../services/labels';
+import type { Row } from '../services/api';
+import { defenderOutcomeLabel, defenderOutcomeTone, formatNumber, outcomeLabel, outcomeTone, severityLabel, severityTone, type Tone } from '../services/labels';
 import { tr } from '../services/i18n';
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
@@ -530,6 +531,17 @@ export function SeverityBadge({ value }: { value: string }) {
 
 export function StatusBadge({ value, labels, tones }: { value: string; labels: Record<string, string>; tones: Record<string, Tone> }) {
   return <ToneBadge tone={tones[value] ?? 'subtle'}>{labels[value] ?? value}</ToneBadge>;
+}
+
+export function EventOutcomeBadge({ event }: { event: Row }) {
+  if (event.event_type === 'defender.threat') {
+    const trusted = event.outcome === 'audit' || event.outcome === 'failed';
+    const state = trusted ? event.details?.defender_state : 'unverified';
+    if (typeof state === 'string' && Object.hasOwn(defenderOutcomeLabel, state)) {
+      return <StatusBadge value={state} labels={defenderOutcomeLabel} tones={defenderOutcomeTone} />;
+    }
+  }
+  return <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />;
 }
 
 export function EmptyState({ title, hint, icon, action }: { title: string; hint?: string; icon?: ReactNode; action?: ReactNode }) {

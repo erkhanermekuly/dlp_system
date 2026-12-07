@@ -28,6 +28,7 @@ ring.workspace = true
 [target.'cfg(windows)'.dependencies]
 winreg.workspace = true
 windows-service.workspace = true
+wmi.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

@@ -42,43 +42,53 @@ func SystemIncident(t *Tx, endpoint *Endpoint, title, severity, comment, eventID
 		return nil, false, err
 	}
 	if open != nil {
-		if eventID != "" {
-			open.EventIDs = ToJSON(append(open.EventIDs.List(), eventID))
-			if _, err := t.Exec("UPDATE incidents SET event_ids=?, updated_at=? WHERE id=?", open.EventIDs, Now(), open.ID); err != nil {
-				return nil, false, err
-			}
-			if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", open.ID, eventID); err != nil {
-				return nil, false, err
-			}
-			if err := HoldEvent(t, eventID); err != nil {
-				return nil, false, err
-			}
-		}
-		return open, false, nil
+		return open, false, appendSystemIncidentEvent(t, open, eventID)
 	}
+	incident, err := newSystemIncident(t, endpoint, SelfProtectionPolicyID, title, severity, comment, eventID)
+	return incident, err == nil, err
+}
+
+// appendSystemIncidentEvent links later trusted evidence to an existing system incident.
+func appendSystemIncidentEvent(t *Tx, incident *Incident, eventID string) error {
+	if eventID == "" {
+		return nil
+	}
+	incident.EventIDs = ToJSON(append(incident.EventIDs.List(), eventID))
+	incident.UpdatedAt = Now()
+	if _, err := t.Exec("UPDATE incidents SET event_ids=?, updated_at=?, severity=? WHERE id=?", incident.EventIDs, incident.UpdatedAt, incident.Severity, incident.ID); err != nil {
+		return err
+	}
+	return linkSystemIncidentEvent(t, incident.ID, eventID)
+}
+
+func linkSystemIncidentEvent(t *Tx, incidentID, eventID string) error {
+	if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incidentID, eventID); err != nil {
+		return err
+	}
+	return HoldEvent(t, eventID)
+}
+
+func newSystemIncident(t *Tx, endpoint *Endpoint, policyID, title, severity, comment, eventID string) (*Incident, error) {
 	opened := Now()
 	ids := []string{}
 	if eventID != "" {
 		ids = append(ids, eventID)
 	}
-	incident := &Incident{ID: UID(), Number: "INC-" + strings.ToUpper(UID()[:8]), Title: title, EndpointID: endpoint.ID, PolicyID: SelfProtectionPolicyID,
+	incident := &Incident{ID: UID(), Number: "INC-" + strings.ToUpper(UID()[:8]), Title: title, EndpointID: endpoint.ID, PolicyID: policyID,
 		Severity: severity, Status: "new", CreatedAt: opened, UpdatedAt: opened, EventIDs: ToJSON(ids),
 		History: ToJSON([]M{{"at": opened, "actor": "system", "status": "new", "comment": comment}})}
 	if err := Insert(t, "incidents", incident); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if err := Insert(t, "incident_actions", &IncidentAction{ID: UID(), IncidentID: incident.ID, At: opened, Actor: "system", Status: "new", Comment: comment}); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if eventID != "" {
-		if _, err := t.Exec("INSERT INTO incident_events (incident_id, event_id) VALUES (?, ?)", incident.ID, eventID); err != nil {
-			return nil, false, err
-		}
-		if err := HoldEvent(t, eventID); err != nil {
-			return nil, false, err
+		if err := linkSystemIncidentEvent(t, incident.ID, eventID); err != nil {
+			return nil, err
 		}
 	}
-	return incident, true, NotifyIncident(t, incident)
+	return incident, NotifyIncident(t, incident)
 }
 
 // TamperTitles names the incident of each kind of attempt the agent reports.

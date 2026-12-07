@@ -362,11 +362,12 @@ pub fn show(journal: &dyn Journal) -> i32 {
 #[cfg(windows)]
 pub use windows_journal::WindowsJournal;
 #[cfg(windows)]
-pub(crate) use windows_journal::read_channel;
+pub(crate) use windows_journal::{channel_enabled, read_channel};
 
 #[cfg(windows)]
 mod windows_journal {
-    use windows::core::HSTRING;
+    use windows::core::{HRESULT, HSTRING};
+    use windows::Win32::Foundation::ERROR_NO_MORE_ITEMS;
     use windows::Win32::System::EventLog::{
         EvtChannelConfigEnabled, EvtClose, EvtGetChannelConfigProperty, EvtNext, EvtOpenChannelConfig, EvtQuery, EvtQueryChannelPath,
         EvtQueryForwardDirection, EvtQueryReverseDirection, EvtRender, EvtRenderEventXml, EvtSaveChannelConfig, EvtSetChannelConfigProperty,
@@ -388,19 +389,37 @@ mod windows_journal {
         }
     }
 
-    fn render(event: EVT_HANDLE) -> Option<String> {
+    fn render(event: EVT_HANDLE) -> Result<String, String> {
         let (mut used, mut properties) = (0u32, 0u32);
         // SAFETY: the first call only asks for the size; the second writes at most the buffer it is given.
         unsafe {
-            let _ = EvtRender(None, event, EvtRenderEventXml.0, 0, None, &mut used, &mut properties);
+            let sized = EvtRender(None, event, EvtRenderEventXml.0, 0, None, &mut used, &mut properties);
             if used == 0 {
-                return None;
+                return Err(sized.err().map_or_else(|| "The journal did not return event XML".into(), |error| error.message()));
             }
             let mut buffer = vec![0u16; used as usize / 2 + 1];
-            EvtRender(None, event, EvtRenderEventXml.0, (buffer.len() * 2) as u32, Some(buffer.as_mut_ptr().cast()), &mut used, &mut properties).ok()?;
+            EvtRender(None, event, EvtRenderEventXml.0, (buffer.len() * 2) as u32, Some(buffer.as_mut_ptr().cast()), &mut used, &mut properties)
+                .map_err(|error| error.message())?;
             let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
-            Some(String::from_utf16_lossy(&buffer[..length]))
+            Ok(String::from_utf16_lossy(&buffer[..length]))
         }
+    }
+
+    fn enabled(config: &Handle) -> Result<bool, String> {
+        let mut value = EVT_VARIANT::default();
+        let mut used = 0u32;
+        // SAFETY: this property has a Boolean value, and its buffer is a complete EVT_VARIANT.
+        unsafe {
+            EvtGetChannelConfigProperty(config.0, EvtChannelConfigEnabled, 0, std::mem::size_of::<EVT_VARIANT>() as u32, Some(&mut value), &mut used)
+                .map_err(|error| error.message())?;
+            Ok(value.Anonymous.BooleanVal.as_bool())
+        }
+    }
+
+    pub(crate) fn channel_enabled(channel: &str) -> Result<bool, String> {
+        // SAFETY: the channel name is a valid HSTRING and the returned handle is owned by our guard.
+        let config = Handle(unsafe { EvtOpenChannelConfig(None, &HSTRING::from(channel), 0) }.map_err(|error| error.message())?);
+        enabled(&config)
     }
 
     /// The journal of the print service of this computer.
@@ -411,11 +430,7 @@ mod windows_journal {
             // SAFETY: plain calls of the event log API with buffers of the size they are declared with.
             unsafe {
                 let config = Handle(EvtOpenChannelConfig(None, &HSTRING::from(CHANNEL), 0).map_err(|error| error.message())?);
-                let mut value = EVT_VARIANT::default();
-                let mut used = 0u32;
-                EvtGetChannelConfigProperty(config.0, EvtChannelConfigEnabled, 0, std::mem::size_of::<EVT_VARIANT>() as u32, Some(&mut value), &mut used)
-                    .map_err(|error| error.message())?;
-                if value.Anonymous.BooleanVal.as_bool() {
+                if enabled(&config)? {
                     return Ok(false);
                 }
                 let mut on = EVT_VARIANT::default();
@@ -444,14 +459,17 @@ mod windows_journal {
             while out.len() < limit {
                 let mut events = [0isize; 16];
                 let mut returned = 0u32;
-                if EvtNext(results.0, &mut events, 1000, 0, &mut returned).is_err() || returned == 0 {
-                    break; // no more events
+                match EvtNext(results.0, &mut events, 1000, 0, &mut returned) {
+                    Ok(()) => {}
+                    Err(error) if error.code() == HRESULT::from_win32(ERROR_NO_MORE_ITEMS.0) => break,
+                    Err(error) => return Err(error.message()),
                 }
-                for &raw in &events[..returned as usize] {
-                    let event = Handle(EVT_HANDLE(raw));
-                    if out.len() < limit {
-                        out.extend(render(event.0));
-                    }
+                if returned == 0 {
+                    break;
+                }
+                let batch: Vec<_> = events[..returned as usize].iter().map(|&raw| Handle(EVT_HANDLE(raw))).collect();
+                for event in batch.iter().take(limit - out.len()) {
+                    out.push(render(event.0)?);
                 }
             }
             Ok(out)

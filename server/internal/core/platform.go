@@ -181,6 +181,9 @@ func EventOutcome(event *Event) string {
 func EnforcementStatus(event *Event) string {
 	details := event.Details.Map()
 	outcome := EventOutcome(event)
+	if event.EventType == DefenderThreatEvent {
+		return outcome
+	}
 	switch {
 	case outcome == "blocked":
 		return "blocked"

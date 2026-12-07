@@ -1,0 +1,72 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { open, signIn } from './helpers';
+
+test('Defender events distinguish detection, quarantine, removal and failed remediation', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'DEFENDER-TEST-' + randomUUID().slice(0, 8);
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic Defender fixture' } });
+  expect(token.ok()).toBe(true);
+  const registration = await page.request.post('/api/v1/agents/enroll', {
+    data: { token: (await token.json()).token, hostname, os: 'Windows 11', agent_version: '0.9.18' },
+  });
+  expect(registration.status()).toBe(201);
+  const headers = { Authorization: 'Bearer ' + (await registration.json()).agent_token };
+  const heartbeat = await page.request.post('/api/v1/agents/heartbeat', {
+    headers,
+    data: { agent_version: '0.9.18', os: 'Windows 11', capabilities: ['defender.events', 'defender.events_live'] },
+  });
+  expect(heartbeat.ok()).toBe(true);
+
+  const detectionId = randomUUID();
+  const threatName = 'Ransom:Win32/ConsoleFixture';
+  const reported = await page.request.post('/api/v1/agents/events:batch', {
+    headers,
+    data: {
+      events: [
+        { windows_event_id: 1116 },
+        { windows_event_id: 1117, action_id: 2, error_code: '0x00000000' },
+        { windows_event_id: 1117, action_id: 3, error_code: '0x00000000' },
+        { windows_event_id: 1118, action_id: 2, error_code: '0x80508023' },
+      ].map((details) => ({
+        event_id: randomUUID(),
+        event_type: 'defender.threat',
+        occurred_at: new Date().toISOString(),
+        details: { ...details, detection_id: detectionId, threat_id: '999999', threat_name: threatName, category: 'Ransomware', severity_id: 5 },
+      })),
+    },
+  });
+  expect(reported.ok()).toBe(true);
+
+  await open(page, 'События');
+  await page.getByRole('group', { name: 'Канал' }).getByRole('button', { name: 'Microsoft Defender', exact: true }).click();
+  const events = page.getByRole('table', { name: 'События' });
+  await expect(events.locator('tbody tr')).toHaveCount(4);
+  for (const state of ['Угроза обнаружена', 'Угроза помещена в карантин', 'Угроза удалена', 'Не удалось устранить угрозу']) {
+    await expect(events.getByText(state, { exact: true })).toBeVisible();
+  }
+  await events.getByRole('row').filter({ hasText: 'Не удалось устранить угрозу' }).click();
+  const event = page.getByRole('dialog');
+  await expect(event.getByText(threatName, { exact: true })).toBeVisible();
+  await expect(event.getByText('Программа-вымогатель', { exact: true })).toBeVisible();
+  await expect(event.getByText(detectionId, { exact: true })).toBeVisible();
+  await expect(event.getByText('0x80508023', { exact: true })).toBeVisible();
+  await expect(event.getByText('Сработавшие политики', { exact: true })).toHaveCount(0);
+  await event.getByRole('button', { name: 'Закрыть' }).click();
+
+  await open(page, 'Инциденты');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(threatName);
+  await page.getByRole('table', { name: 'Инциденты' }).getByRole('row').filter({ hasText: threatName }).click();
+  const incident = page.getByRole('dialog');
+  await expect(incident.getByText('Угроза удалена', { exact: true })).toBeVisible();
+  await expect(incident.getByText('Не удалось устранить угрозу', { exact: true })).toBeVisible();
+  await incident.getByRole('button', { name: 'Закрыть' }).click();
+
+  await open(page, 'Устройства');
+  await page.getByPlaceholder('Имя компьютера').fill(hostname);
+  await page.getByRole('table', { name: 'Устройства' }).getByRole('row').filter({ hasText: hostname }).click();
+  const device = page.getByRole('dialog');
+  await expect(device.getByText('Журнал Microsoft Defender', { exact: true })).toBeVisible();
+  await expect(device.getByText('Доступен', { exact: true })).toBeVisible();
+  await expect(device.getByText('Не подтверждена', { exact: true })).toBeVisible();
+});

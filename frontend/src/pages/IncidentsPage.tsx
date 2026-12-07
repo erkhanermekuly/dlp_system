@@ -13,8 +13,6 @@ import {
   formatNumber,
   incidentStatusLabel,
   incidentStatusTone,
-  outcomeLabel,
-  outcomeTone,
   severityLabel,
   severityOrder,
 } from '../services/labels';
@@ -29,6 +27,7 @@ import {
   DataTable,
   EmptyState,
   ErrorBar,
+  EventOutcomeBadge,
   FileField,
   Filters,
   KeyValues,
@@ -275,6 +274,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   const [exception, setException] = useState(false);
   // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
   const data = incident.data?.id === incidentId ? incident.data : undefined;
+  const antivirusIncident = data && data.events.length > 0 && data.events.every((event: Row) => event.event_type === 'defender.threat');
 
   const act = async (payload: Row, done: string) => {
     setBusy(true);
@@ -284,7 +284,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
       onChanged?.();
       refreshCounters();
       notify(done, 'success');
-      if (payload.status === 'false_positive' && can('policies')) setException(true);
+      if (payload.status === 'false_positive' && can('policies') && !antivirusIncident) setException(true);
     } catch (problem) {
       notify((problem as Error).message, 'error');
     } finally {
@@ -327,7 +327,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               )}
             </Actions>
           </div>
-          <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>
+          {!antivirusIncident && <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>}
           <div className="dlp-sheet-columns">
             <Stack>
               <KeyValues
@@ -357,7 +357,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
                       <>
                         <Actions>
                           <Caption1>{eventSubject(event.details, event.event_type)}</Caption1>
-                          <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />
+                          <EventOutcomeBadge event={event} />
                         </Actions>
                         {facts.length > 0 && <Muted>{facts.map(([label, value]) => `${label}: ${value}`).join(' · ')}</Muted>}
                       </>
@@ -381,7 +381,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               />
             </Stack>
             <div className="dlp-stack">
-              {data.status === 'false_positive' && can('policies') && data.policy_id && (
+              {!antivirusIncident && data.status === 'false_positive' && can('policies') && data.policy_id && (
                 <Note
                   title={tr("Ложное срабатывание")}
                   actions={
@@ -459,7 +459,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
           onClose={() => setWatch(false)}
         />
       )}
-      {data && exception && (
+      {data && !antivirusIncident && exception && (
         <Modal
           title={tr("Исключение в правило «{0}»", data.title)}
           onClose={() => setException(false)}

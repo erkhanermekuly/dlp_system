@@ -69,6 +69,7 @@ export const channelLabel: Record<string, string> = {
   clipboard: tr("Буфер обмена"),
   command: tr("Команды администраторов"),
   device: tr("Телефоны, Bluetooth, диски"),
+  defender: 'Microsoft Defender',
   agent: tr("Агент"),
 };
 
@@ -141,6 +142,22 @@ export const outcomeTone: Record<string, Tone> = {
   mail: 'success',
   held: 'warning',
   no_browser_extension: 'danger',
+};
+
+export const defenderOutcomeLabel: Record<string, string> = {
+  detected: tr("Угроза обнаружена"),
+  quarantined: tr("Угроза помещена в карантин"),
+  removed: tr("Угроза удалена"),
+  cleaned: tr("Очистка выполнена"),
+  blocked: tr("Угроза заблокирована"),
+  allowed: tr("Угроза разрешена антивирусом"),
+  failed: tr("Не удалось устранить угрозу"),
+  action_taken: tr("Действие антивируса выполнено"),
+  unverified: tr("Сообщение антивируса не подтверждено"),
+};
+export const defenderOutcomeTone: Record<string, Tone> = {
+  detected: 'danger', quarantined: 'success', removed: 'success', cleaned: 'success', blocked: 'success',
+  allowed: 'warning', failed: 'danger', action_taken: 'informative', unverified: 'warning',
 };
 
 export const policyDeliveryLabel: Record<string, string> = {
@@ -334,6 +351,7 @@ export const eventTypeLabel: Record<string, string> = {
   'command.executed': tr("Команда привилегированной учётной записи"),
   'device.connected': tr("Подключено устройство: телефон, Bluetooth или привод дисков"),
   'device.disconnected': tr("Отключено устройство: телефон, Bluetooth или привод дисков"),
+  'defender.threat': tr("Событие из журнала Microsoft Defender"),
   'agent.stop_authorized': tr("Агент остановлен или удалён с разрешения"),
   'agent.tamper.stopped': tr("Служба агента остановлена без разрешения"),
   'agent.tamper.killed': tr("Процесс агента завершён без разрешения"),
@@ -742,6 +760,14 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     add(tr("Идентификатор"), details?.device_id);
     return rows;
   }
+  if (type === 'defender.threat') {
+    add(tr("Имя угрозы"), details?.threat_name);
+    add(tr("Категория угрозы"), details?.ransomware === true ? tr("Программа-вымогатель") : details?.category);
+    add(tr("Идентификатор обнаружения"), details?.detection_id);
+    add(tr("Идентификатор угрозы"), details?.threat_id);
+    if (details?.defender_state === 'failed') add(tr("Код ошибки"), details?.error_code);
+    return rows;
+  }
   if (type === 'clipboard.copy') {
     const found = Array.isArray(details?.classifications) ? (details.classifications as Record<string, unknown>[]) : [];
     add(tr("Типы обнаруженных данных"), found.map((item) => `${classifierLabel[String(item.id)] ?? item.id} × ${item.count}`).join(', '));
@@ -796,6 +822,7 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
 /** The most telling detail of an event for a one-line summary. */
 export function eventSubject(details: Record<string, unknown>, type?: string): string {
   if (type === 'clipboard.copy') return tr("Текст из буфера обмена");
+  if (type === 'defender.threat') return String(details?.threat_name || 'Microsoft Defender');
   if (type === 'file.download') return [details?.filename || details?.path, details?.domain].filter(Boolean).join(' · ') || tr("Метаданные события");
   // A screenshot the agent read (the channel «screen»): from the clipboard or a saved file, and the program that took it.
   if (details?.enforcement_mechanism === 'agent.screen') {

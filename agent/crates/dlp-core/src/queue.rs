@@ -194,10 +194,29 @@ impl DurableQueue {
             username,
             details,
         };
-        let rank = priority.unwrap_or_else(|| default_priority(event_type));
+        self.enqueue(event, priority, false)
+    }
+
+    /// Queues an observation identified and dated by its source. Replaying it cannot displace another queued event.
+    pub fn try_add_observed(&self, id: uuid::Uuid, observed: time::OffsetDateTime, event_type: &str, details: Value, priority: i32) -> io::Result<()> {
+        let event = Telemetry {
+            event_id: id.to_string(),
+            event_type: event_type.to_string(),
+            occurred_at: clock::iso(observed),
+            username: String::new(),
+            details,
+        };
+        self.enqueue(event, Some(priority), true)
+    }
+
+    fn enqueue(&self, event: Telemetry, priority: Option<i32>, replayable: bool) -> io::Result<()> {
+        let rank = priority.unwrap_or_else(|| default_priority(&event.event_type));
         let payload = dpapi::protect(&serde_json::to_vec(&event).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?)?;
         let mut connection = self.connection.lock().unwrap_or_else(|e| e.into_inner());
         let transaction = writing(&mut connection)?;
+        if replayable && transaction.query_row("SELECT EXISTS (SELECT 1 FROM events WHERE id=?1)", [&event.event_id], |row| row.get(0)).map_err(sql)? {
+            return Ok(());
+        }
         let count: i64 = transaction.query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0)).map_err(sql)?;
         if count >= self.limit {
             // The oldest event of the lowest priority goes first. A new event that ranks below everything already
@@ -316,6 +335,29 @@ mod tests {
         assert!(queue.is_empty().unwrap());
         drop(queue);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn replaying_a_source_observation_keeps_its_time_and_does_not_evict_an_event() {
+        let folder = scratch("observation");
+        let path = folder.join("queue.db");
+        let id = uuid::Uuid::new_v4();
+        let time = clock::parse("2026-12-07T08:04:00Z").unwrap();
+        let queue = DurableQueue::open_bounded(&path, 2).unwrap();
+        queue.add("file.created", json!({}), None);
+        queue.try_add_observed(id, time, "defender.threat", json!({"defender_state": "detected"}), URGENT).unwrap();
+        drop(queue);
+
+        let queue = DurableQueue::open_bounded(&path, 2).unwrap();
+        queue.try_add_observed(id, time, "defender.threat", json!({"defender_state": "detected"}), URGENT).unwrap();
+        let batch = queue.read(2).unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].event_id, id.to_string());
+        assert_eq!(batch[0].occurred_at, clock::iso(time));
+        assert_eq!(batch[1].event_type, "file.created");
+        assert_eq!(queue.dropped(), 0);
+        drop(queue);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

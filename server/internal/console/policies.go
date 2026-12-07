@@ -29,7 +29,7 @@ func listPolicies(c *core.Ctx) (any, error) {
 	for _, a := range assignments {
 		scope[a.PolicyID] = append(scope[a.PolicyID], core.M{"target_type": a.TargetType, "target": a.Target, "version": a.Version})
 	}
-	policies, err := core.Select[core.Policy](c.Tx, "SELECT * FROM policies ORDER BY updated_at DESC")
+	policies, err := core.Select[core.Policy](c.Tx, "SELECT * FROM policies WHERE id<>? ORDER BY updated_at DESC", core.DefenderPolicyID)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +71,9 @@ func createPolicy(c *core.Ctx) (any, error) {
 }
 
 func lockedPolicy(c *core.Ctx) (*core.Policy, error) {
+	if c.Param("policy_id") == core.DefenderPolicyID {
+		return nil, nil
+	}
 	return core.Get[core.Policy](c.Tx, "SELECT * FROM policies WHERE id=?"+c.Tx.ForUpdate(), c.Param("policy_id"))
 }
 
@@ -120,6 +123,9 @@ func editPolicy(c *core.Ctx) (any, error) {
 }
 
 func policyStatus(c *core.Ctx) (any, error) {
+	if c.Param("policy_id") == core.DefenderPolicyID {
+		return nil, core.NotFound()
+	}
 	var body struct {
 		Status string `json:"status"`
 	}

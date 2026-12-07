@@ -31,6 +31,7 @@ import {
   DataTable,
   EmptyState,
   ErrorBar,
+  EventOutcomeBadge,
   Filters,
   FormGrid,
   KeyValues,
@@ -152,8 +153,14 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   const [busy, setBusy] = useState(false);
   // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
   const data = detail.data?.id === endpointId ? detail.data : undefined;
+  const capabilities: string[] = data?.capabilities ?? [];
   const uninstallPending = Date.parse(data?.uninstall_allowed_until ?? '') > Date.now();
-  const uninstallSupported = (data?.capabilities ?? []).includes('selfprotect.console_uninstall');
+  const uninstallSupported = capabilities.includes('selfprotect.console_uninstall');
+  const defenderReported = data?.agent_reachable && !detail.error && capabilities.includes('defender.events');
+  const defenderDetails: Array<[string, string]> = defenderReported ? [
+    [tr("Журнал Microsoft Defender"), capabilities.includes('defender.events_live') ? tr("Доступен") : tr("Доступ не подтверждён")],
+    [tr("Защита Microsoft Defender в реальном времени"), capabilities.includes('defender.realtime') ? tr("Подтверждена") : tr("Не подтверждена")],
+  ] : [];
   const recording = showRecording ? data?.screen_recording : undefined;
   const recordingDetails: Array<[string, string]> = [];
   if (recording?.last_reported_at) recordingDetails.push([tr("Последний отчёт о записи"), formatDateTime(recording.last_reported_at)]);
@@ -200,7 +207,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             </Actions>
             {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
           </div>
-          {recording?.hourly_snapshots && data.agent_reachable && !(data.capabilities ?? []).includes('watch.hourly') && (
+          {recording?.hourly_snapshots && data.agent_reachable && !capabilities.includes('watch.hourly') && (
             <Note intent="warning">{tr("Агент пока не подтвердил поддержку часовых снимков. Для этой функции нужна актуальная версия агента.")}</Note>
           )}
           {!data.registered && (
@@ -211,6 +218,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           <KeyValues
             items={[
               ...recordingDetails,
+              ...defenderDetails,
               [tr("ID устройства"), <Mono key="id">{data.id}</Mono>],
               [tr("Пользователь"), data.username],
               [tr("IP-адрес"), data.ip],
@@ -232,7 +240,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               [tr("Группы устройств"), (data.groups ?? []).join(', ')],
               [tr("Зарегистрировано"), formatDateTime(data.enrolled_at)],
               [tr("Последний контакт агента"), formatDateTime(lastAgentContact(data))],
-              [tr("Возможности агента"), !detail.error && data.agent_reachable ? (data.capabilities ?? []).join(', ') : policyDeliveryLabel.agent_unavailable],
+              [tr("Возможности агента"), !detail.error && data.agent_reachable ? capabilities.join(', ') : policyDeliveryLabel.agent_unavailable],
               [
                 tr("Обновление агента"),
                 data.update_state
@@ -316,7 +324,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 key: event.id,
                 title: eventTypeName(event.event_type),
                 meta: `${formatDateTime(event.occurred_at)} · ${eventSubject(event.details, event.event_type)}`,
-                body: <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />,
+                body: <EventOutcomeBadge event={event} />,
               }))}
             />
           ) : (
