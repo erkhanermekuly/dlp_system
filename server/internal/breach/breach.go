@@ -89,7 +89,7 @@ func prepare(c *core.Ctx) (core.M, *core.Incident, error) {
 		if event.OccurredAt > last {
 			last = event.OccurredAt
 		}
-		channels[strings.SplitN(event.EventType, ".", 2)[0]]++
+		channels[core.EventChannel(event.EventType)]++
 		outcomes[core.EventOutcome(event)]++
 		if event.Username != "" {
 			users[event.Username] = true

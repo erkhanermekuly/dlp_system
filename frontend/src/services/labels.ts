@@ -61,6 +61,7 @@ export const channelLabel: Record<string, string> = {
   usb: tr("USB-устройства"),
   file: tr("Файловые операции"),
   web: tr("Веб и облака"),
+  download: tr("Загрузки браузера"),
   email: tr("Электронная почта"),
   print: tr("Печать"),
   app: tr("Программы и мессенджеры"),
@@ -72,7 +73,7 @@ export const channelLabel: Record<string, string> = {
 };
 
 /** The channels a policy may be written for, in the order the forms and filters offer them. */
-export const policyChannels = ['usb', 'file', 'web', 'email', 'print', 'app', 'screen', 'clipboard'];
+export const policyChannels = ['usb', 'file', 'web', 'download', 'email', 'print', 'app', 'screen', 'clipboard'];
 
 /**
  * Desktop messengers and desktop applications of AI services a policy of the channel «app» names by identifier; any
@@ -111,6 +112,7 @@ export const outcomeLabel: Record<string, string> = {
   blocked: tr("Заблокировано"),
   quarantine: tr("Действует: карантин на съёмных носителях"),
   browser: tr("Действует: расширение браузера"),
+  download: tr("Действует: загрузки браузера проверяются"),
   eject: tr("Действует: носители без разрешения извлекаются"),
   program: tr("Действует: запрещённые программы закрываются"),
   screen: tr("Действует: снимки экрана проверяются"),
@@ -129,6 +131,8 @@ export const outcomeTone: Record<string, Tone> = {
   blocked: 'success',
   quarantine: 'success',
   browser: 'success',
+  download: 'success',
+  download_capability_unreported: 'warning',
   eject: 'success',
   program: 'success',
   screen: 'success',
@@ -148,6 +152,7 @@ export const policyDeliveryLabel: Record<string, string> = {
   unexpected_receipt: tr("Агент сообщил неожиданный статус"),
   usb_capability_unreported: tr("Агент не подтвердил локальное включение запрета USB"),
   clipboard_capability_unreported: tr("Агент не подтвердил поддержку проверки буфера обмена"),
+  download_capability_unreported: tr("Агент не подтвердил поддержку проверки загрузок"),
   version_mismatch: tr("Агент не подтвердил текущую версию"),
 };
 
@@ -295,6 +300,7 @@ export const eventTypeLabel: Record<string, string> = {
   'file.deleted': tr("Файл удалён"),
   'file.renamed': tr("Файл переименован или перемещён"),
   'file.inspected': tr("Содержимое файла проверено"),
+  'file.download': tr("Скачивание файла через браузер"),
   'file.inspection_failed': tr("Содержимое не проверено"),
   'file.removable_write': tr("Запись на съёмный носитель"),
   'file.quarantine_released': tr("Возврат файла из карантина"),
@@ -743,6 +749,18 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     if (details?.enforcement_status === 'failed') add(tr("Что сделал агент"), tr("Очистить буфер обмена не удалось"));
     return rows;
   }
+  if (type === 'file.download') {
+    add(tr("Файл"), details?.filename);
+    add(tr("Путь"), details?.path);
+    add(tr("Источник"), details?.domain);
+    if (typeof details?.size === 'number') add(tr("Размер"), formatBytes(details.size));
+    add(tr("Номер"), details?.reference);
+    const found = Array.isArray(details?.classifications) ? (details.classifications as Record<string, unknown>[]) : [];
+    add(tr("Типы обнаруженных данных"), found.map((item) => `${classifierLabel[String(item.id)] ?? item.id} × ${item.count}`).join(', '));
+    if (details?.enforcement_status === 'quarantined') add(tr("Что сделал агент"), tr("Поместил файл в карантин"));
+    if (details?.enforcement_status === 'failed') add(tr("Что сделал агент"), tr("Поместить файл в карантин не удалось"));
+    return rows;
+  }
   if (details?.enforcement_mechanism === clipboardMechanism) {
     // WB-05: what was about to be pasted into the desktop application of an AI service, judged on the clipboard.
     add(tr("ИИ-приложение"), aiApplicationName(details));
@@ -778,6 +796,7 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
 /** The most telling detail of an event for a one-line summary. */
 export function eventSubject(details: Record<string, unknown>, type?: string): string {
   if (type === 'clipboard.copy') return tr("Текст из буфера обмена");
+  if (type === 'file.download') return [details?.filename || details?.path, details?.domain].filter(Boolean).join(' · ') || tr("Метаданные события");
   // A screenshot the agent read (the channel «screen»): from the clipboard or a saved file, and the program that took it.
   if (details?.enforcement_mechanism === 'agent.screen') {
     const taken = details?.how === 'file' ? tr("Файл снимка «{0}»", String(details?.filename ?? '')) : tr("Снимок в буфере обмена");

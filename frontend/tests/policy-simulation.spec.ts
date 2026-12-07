@@ -65,3 +65,26 @@ test('policy simulation discards an older verdict after the event is edited', as
   await testRule.click();
   await expect(noMatches).toBeVisible();
 });
+
+test('a download policy is simulated with a browser download event', async ({ page }) => {
+  await signIn(page);
+  await open(page, 'Политики');
+  await page.getByRole('button', { name: 'Создать политику' }).click();
+  const editor = page.getByRole('dialog');
+  await editor.getByLabel('Название').fill('Тест политики скачивания');
+  await choose(editor.getByLabel('Канал', { exact: true }), 'Загрузки браузера');
+  await choose(editor.getByLabel('Классификатор'), 'ИИН (12 цифр с контрольным разрядом)');
+  await choose(editor.getByLabel('Режим'), 'Block — карантин и предупреждение');
+
+  const simulate = editor.getByRole('button', { name: 'Тестировать', exact: true });
+  const simulated = page.waitForRequest('**/api/v1/policies/test');
+  await simulate.click();
+  expect((await simulated).postDataJSON()).toMatchObject({
+    event_type: 'file.download',
+    policy: { channel: 'download', mode: 'block', value: 'kz_iin' },
+  });
+  await expect(editor.getByText('Правило сработало', { exact: true })).toBeVisible();
+  await editor.getByLabel('Метаданные тестового события · JSON').fill('{"filename":"clean.txt","inspection_status":"inspected","classifications":[]}');
+  await simulate.click();
+  await expect(editor.getByText('Совпадений нет', { exact: true })).toBeVisible();
+});

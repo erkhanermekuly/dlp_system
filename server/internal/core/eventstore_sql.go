@@ -162,7 +162,13 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 		list, values := In(q.Types)
 		add("event_type IN ("+list+")", values...)
 	}
-	if q.Channel != "" {
+	switch q.Channel {
+	case "download":
+		add("event_type=?", DownloadEvent)
+	case "file":
+		add("event_type LIKE 'file.%' AND event_type<>?", DownloadEvent)
+	case "":
+	default:
 		add("event_type LIKE ? ESCAPE '!'", likeEscape(q.Channel)+".%")
 	}
 	if q.Policy != "" {

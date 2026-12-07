@@ -1,11 +1,11 @@
-// Package quarantine is the list of files the agents took off removable media (US-05), or out of the folders of cloud
-// storage, and the decision of the security officer to give one back.
+// Package quarantine lists files agents took from removable media (US-05), cloud folders and browser downloads.
 //
 // A file a blocking rule does not allow on a medium is moved by the agent into its quarantine on that computer; the
 // event about it is the only thing the server gets. This package keeps a line per such file, so the officer sees what
 // is kept where without reading events, and can decide — with a reason, in the audit log — that a file may be on its
 // medium after all (a false match, a transfer that was agreed). The decision travels to the agent with the policies;
-// the agent puts the file back where it was taken from and reports what came of it. The server never holds the file.
+// the agent puts the file back where it was taken from and reports what came of it. Browser downloads have no return
+// action. The server never holds the file.
 package quarantine
 
 import (
@@ -54,6 +54,7 @@ type Item struct {
 	Username      string `db:"username" json:"username"`
 	Serial        string `db:"serial" json:"serial"`
 	CloudProvider string `db:"cloud_provider" json:"cloud_provider"`
+	Download      bool   `db:"download" json:"download"`
 	QuarantinedAt string `db:"quarantined_at" json:"quarantined_at"`
 	State         string `db:"state" json:"state"`
 	RequestID     string `db:"request_id" json:"request_id"`
@@ -91,6 +92,10 @@ func stored(t *core.Tx, endpoint *core.Endpoint, event *core.Event) error {
 	if id == "" || len(id) > 64 || !strings.HasPrefix(event.EventType, "file.") {
 		return nil
 	}
+	download := event.EventType == core.DownloadEvent
+	if download && (event.Outcome != "blocked" && event.Outcome != "failed" || word(details, "sha256") == "") {
+		return nil
+	}
 	// «quarantined»: the file is off the medium and kept. «failed» with an identifier: the copy was kept although the
 	// original could not be removed — the officer finds it here too.
 	if status := word(details, "enforcement_status"); status != "quarantined" && status != "failed" {
@@ -118,7 +123,7 @@ func stored(t *core.Tx, endpoint *core.Endpoint, event *core.Event) error {
 	}
 	item := Item{ID: id, EndpointID: endpoint.ID, EventID: event.ID, Path: core.Truncate(word(details, "path"), 1000), Size: int64(size),
 		SHA256: core.Truncate(word(details, "sha256"), 64), Policies: core.Truncate(strings.Join(names, "; "), 1000), Username: core.Truncate(event.Username, 200),
-		Serial: core.Truncate(word(details, "serial"), 200), CloudProvider: provider, QuarantinedAt: event.OccurredAt, State: held}
+		Serial: core.Truncate(word(details, "serial"), 200), CloudProvider: provider, Download: download, QuarantinedAt: event.OccurredAt, State: held}
 	// One line per file: the same file reported again (by the event of the write and by the event of the content check)
 	// stays one.
 	if known, err := core.Scalar[string](t, "SELECT id FROM quarantine_items WHERE id=?", id); err != nil || known != "" {
@@ -175,7 +180,7 @@ const columns = "q.*, x.hostname AS hostname, x.department AS department, x.capa
 
 // canRelease tells whether the agent of the computer can carry a decision out.
 func (r *row) canRelease() bool {
-	if !r.Registered || !r.Enabled {
+	if r.Download || !r.Registered || !r.Enabled {
 		return false
 	}
 	for _, capability := range r.Capabilities.Strings() {
@@ -188,7 +193,7 @@ func (r *row) canRelease() bool {
 
 func public(r *row) core.M {
 	return core.M{"id": r.ID, "endpoint_id": r.EndpointID, "hostname": r.Hostname, "department": r.Department, "event_id": r.EventID, "path": r.Path, "size": r.Size,
-		"sha256": r.SHA256, "policies": r.Policies, "username": r.Username, "serial": r.Serial, "cloud_provider": r.CloudProvider, "quarantined_at": r.QuarantinedAt, "state": r.State,
+		"sha256": r.SHA256, "policies": r.Policies, "username": r.Username, "serial": r.Serial, "cloud_provider": r.CloudProvider, "download": r.Download, "quarantined_at": r.QuarantinedAt, "state": r.State,
 		"requested_by": r.RequestedBy, "requested_at": r.RequestedAt, "reason": r.Reason, "resolved_at": r.ResolvedAt, "result": r.Result,
 		"can_release": (r.State == held || r.State == failed) && r.canRelease(), "agent_can_release": r.canRelease()}
 }
@@ -282,6 +287,8 @@ func release(c *core.Ctx) (any, error) {
 		return nil, core.Fail(http.StatusConflict, "Решение о возврате уже принято: ждём ответа агента")
 	case item.State != held && item.State != failed:
 		return nil, core.Fail(http.StatusConflict, "Файла больше нет в карантине")
+	case item.Download:
+		return nil, core.Fail(http.StatusConflict, "Скачанные файлы нельзя возвращать через эту консоль")
 	case !item.canRelease():
 		return nil, core.Fail(http.StatusConflict, "Агент этого компьютера не умеет возвращать файлы из карантина или не зарегистрирован: обновите агент")
 	}

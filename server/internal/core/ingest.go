@@ -139,6 +139,7 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	}
 	bulkAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && slices.Contains(endpoint.Capabilities.Strings(), BulkCapability)
 	clipboardAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsClipboard(endpoint)
+	downloadAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsDownloads(endpoint)
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
@@ -177,8 +178,11 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		}
 		owners[item.EventID] = endpoint.ID // the same identifier repeated inside one batch is a duplicate too
 		reported := item.Details
-		if item.EventType == ClipboardCopyEvent {
+		switch item.EventType {
+		case ClipboardCopyEvent:
 			reported = clipboardEventDetails(reported)
+		case DownloadEvent:
+			reported = downloadDetails(reported)
 		}
 		details, _ := MinimizeMetadata(reported, 0).(M)
 		rule := M{}
@@ -296,6 +300,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		// into quarantine is a block only when a published blocking rule of this very device asked for it.
 		outcome := "audit"
 		switch requested, _ := reported["enforcement_status"].(string); {
+		case item.EventType == DownloadEvent:
+			outcome = downloadOutcome(reported, downloadAgent, matching)
+			if outcome == "unverified" {
+				details["enforcement_status"] = "unverified"
+			}
+			if outcome != "blocked" && outcome != "failed" {
+				delete(details, "quarantine_id")
+			}
 		case isBulk && (requested == "quarantined" || requested == "blocked" || requested == "failed"):
 			outcome = bulkEnforcement(bulk, item, bulkAgent)
 		case requested == "quarantined":
@@ -520,6 +532,10 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			}
 		}
 		for _, policy := range matching {
+			// The agent already showed the result in the person's Windows session.
+			if item.EventType == DownloadEvent && (outcome == "blocked" || outcome == "failed") {
+				break
+			}
 			if policy.Config.NotifyUser {
 				notices = append(notices, M{"event_id": item.EventID, "title": "University DLP",
 					"text": "Действие зафиксировано политикой безопасности «" + Truncate(policy.Name, 120) + "». При вопросах обратитесь в службу информационной безопасности."})

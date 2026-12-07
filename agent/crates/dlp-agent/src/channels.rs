@@ -27,7 +27,7 @@ use dlp_media::{block, media_lock, rules, scanner};
 use serde_json::{json, Map, Value};
 use time::OffsetDateTime;
 
-use crate::fileetw;
+use crate::{downloads, fileetw};
 use crate::files::{self, FileEvent};
 use crate::volumes::Volumes;
 
@@ -224,6 +224,7 @@ pub struct Channels {
     ask_nobody: bool,
     /// The watches of folders of the installation running now.
     folders_watched: AtomicUsize,
+    download_folders_watched: AtomicUsize,
     limit_reported: Mutex<BTreeSet<String>>,
     /// Files the agent itself put back on a medium at the officer's decision, by path in lower case, with the hash of
     /// what was put there and when: the watch of the volume must not take them for written by the person.
@@ -278,6 +279,7 @@ impl Channels {
             taken_lab: Mutex::new(BTreeMap::new()),
             ask_nobody: std::env::var("DLP_MEDIA_REQUEST").is_ok_and(|value| value == "auto"),
             folders_watched: AtomicUsize::new(0),
+            download_folders_watched: AtomicUsize::new(0),
             limit_reported: Mutex::new(BTreeSet::new()),
             given_back: Mutex::new(HashMap::new()),
             cloud: RwLock::new(Vec::new()),
@@ -340,6 +342,10 @@ impl Channels {
     /// Whether a folder of the installation is watched now: not while every one of them is missing or lost.
     pub fn watches_folders(&self) -> bool {
         self.folders_watched.load(Ordering::SeqCst) > 0
+    }
+
+    pub fn watches_downloads(&self) -> bool {
+        self.download_folders_watched.load(Ordering::SeqCst) > 0
     }
 
     #[cfg(test)]
@@ -963,7 +969,9 @@ impl Channels {
     /// wait it is decided at once as content not inspected; a file of a folder is not read. The burst is told once.
     fn queue_inspection(&self, event_type: &str, path: &Path) {
         let name = path.to_string_lossy().into_owned();
-        if !self.debouncer.try_begin_inspection(&name) {
+        let download = event_type == downloads::EVENT;
+        let key = if download { format!("{}\0{name}", downloads::EVENT) } else { name.clone() };
+        if !self.debouncer.try_begin_inspection(&key) {
             return;
         }
         let removable = self.volume_of(&name).is_some();
@@ -988,8 +996,10 @@ impl Channels {
         if waits {
             return;
         }
-        self.debouncer.end_inspection(&name);
-        if removable {
+        self.debouncer.end_inspection(&key);
+        if download {
+            self.download_failed(path, UNREAD_IN_TIME);
+        } else if removable {
             self.judge_unread(path, UNREAD_IN_TIME);
         }
     }
@@ -997,7 +1007,7 @@ impl Channels {
     /// The next file to read, waiting at most `wait` for one; `None` when none came. A place freed in the queue goes
     /// first to the file of a medium that waited longest for one. Once nothing is left to read, a burst of files that
     /// found the queue full is over and told. `Err` when the queue is closed.
-    fn next_inspection(&self, queue: &Receiver<(String, PathBuf)>, wait: Duration) -> Result<Option<PathBuf>, RecvTimeoutError> {
+    fn next_inspection(&self, queue: &Receiver<(String, PathBuf)>, wait: Duration) -> Result<Option<(String, PathBuf)>, RecvTimeoutError> {
         {
             let mut overflow = self.overflow.lock().unwrap_or_else(|e| e.into_inner());
             while let Some(waiting) = overflow.waiting.pop_front() {
@@ -1008,7 +1018,7 @@ impl Channels {
             }
         }
         match queue.try_recv() {
-            Ok((_, path)) => return Ok(Some(path)),
+            Ok(job) => return Ok(Some(job)),
             Err(TryRecvError::Disconnected) => return Err(RecvTimeoutError::Disconnected),
             Err(TryRecvError::Empty) => {}
         }
@@ -1024,7 +1034,7 @@ impl Channels {
             (self.emit)("agent.inspection_overflow", details, None);
         }
         match queue.recv_timeout(wait) {
-            Ok((_, path)) => Ok(Some(path)),
+            Ok(job) => Ok(Some(job)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
             Err(RecvTimeoutError::Disconnected) => Err(RecvTimeoutError::Disconnected),
         }
@@ -1211,6 +1221,13 @@ impl Channels {
             (self.emit)("agent.watcher_error", json!({"reason": "filesystem_watcher_overflow"}), None);
             return;
         }
+        if let FileEvent::Renamed { from, to } = &event {
+            if downloads::completed(from, to) && !network_share(&to.to_string_lossy()) && self.policies.get().iter().any(downloads::applies) {
+                if matches!(files::approved_path(to, &self.approved_roots), Ok(true)) {
+                    self.queue_inspection(downloads::EVENT, to);
+                }
+            }
+        }
         // Without a rule on files only mass export may care, and only about the folders of cloud storage.
         let observing = self.policies.observes("file");
         if !observing && !self.bulk_limit().watches("cloud") {
@@ -1282,6 +1299,8 @@ impl Channels {
     /// until the agent restarts. A failure is told once each time the folder is lost, not at every try.
     fn follow_folder(&self, folder: &Path, stop: &StopToken, pause: Duration) {
         let (mut missing_told, mut failure_told) = (false, false);
+        let key = folder_key(folder);
+        let watches_downloads = !network_share(&key) && self.approved_roots.iter().any(|root| folder_key(root) == key);
         loop {
             let failed = if !folder.is_dir() {
                 if !missing_told {
@@ -1294,8 +1313,14 @@ impl Channels {
                     Ok(watch) => {
                         let began = Instant::now();
                         self.folders_watched.fetch_add(1, Ordering::SeqCst);
+                        if watches_downloads {
+                            self.download_folders_watched.fetch_add(1, Ordering::SeqCst);
+                        }
                         let followed = watch.follow(stop, &mut |event| self.on_file_event(event));
                         self.folders_watched.fetch_sub(1, Ordering::SeqCst);
+                        if watches_downloads {
+                            self.download_folders_watched.fetch_sub(1, Ordering::SeqCst);
+                        }
                         if stop.stopped() {
                             return;
                         }
@@ -1457,11 +1482,107 @@ impl Channels {
         }
     }
 
+    fn download_failed(&self, path: &Path, reason: &str) {
+        (self.emit)(downloads::EVENT, json!({
+            "path": path.to_string_lossy(), "filename": path.file_name().map(|name| name.to_string_lossy()),
+            "inspection_status": "not_inspected", "enforcement_status": "failed", "reason": reason,
+        }), None);
+    }
+
+    fn inspect_download(&self, path: &Path, stop: &StopToken) {
+        use dlp_media::quarantine::DownloadFile;
+
+        let name = path.to_string_lossy();
+        let Some(filename) = path.file_name() else { return };
+        let filename = filename.to_string_lossy();
+        let policies = self.policies.get();
+        let rules: Vec<_> = policies.iter().filter(|policy| downloads::applies(policy)).collect();
+        if rules.is_empty() || stop.stopped() || !matches!(files::approved_path(path, &self.approved_roots), Ok(true)) {
+            return;
+        }
+        let mut opened = DownloadFile::open(path);
+        // Chromium can still be closing its file handle after the notification for the rename.
+        for _ in 0..6 {
+            if !opened.as_ref().is_err_and(|error| matches!(error.raw_os_error(), Some(32 | 33))) {
+                break;
+            }
+            if stop.wait(Duration::from_millis(50)) {
+                return;
+            }
+            opened = DownloadFile::open(path);
+        }
+        let source = match opened {
+            Ok(source) => source,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) => return self.download_failed(path, failure_name(&error)),
+        };
+        if !matches!(files::approved_path(path, &self.approved_roots), Ok(true)) {
+            return;
+        }
+        let size = std::fs::metadata(path).map(|metadata| metadata.len()).unwrap_or_default();
+        let inspection = if rules.iter().any(|policy| json::flag(policy, "inspect_content")) {
+            self.analysis.inspect(path, false, stop).unwrap_or_else(|_| Inspection::unread("parser_failed"))
+        } else {
+            Inspection::unread("inspection_disabled")
+        };
+        if stop.stopped() {
+            return;
+        }
+        let mut counts = inspection.counts.clone();
+        if inspection.inspected() {
+            self.analysis.add_set_matches(&inspection.text, &mut counts);
+        }
+        let content = inspection.inspected().then_some(inspection.text.as_str());
+        let unread = (!inspection.inspected()).then_some(inspection.reason.as_str());
+        let matching: Vec<_> = rules.into_iter().filter(|policy| {
+            let content = content.filter(|_| json::flag(policy, "inspect_content"));
+            downloads::matches(policy, &name, &filename, &counts, content, unread)
+        }).collect();
+        let local: Vec<_> = matching.iter().filter(|policy| {
+            json::flag(policy, "inspect_content") && matches!(json::text(policy, "condition"), "keyword" | "regex")
+        }).map(|policy| policy::reference(policy)).collect();
+        let mut details = object(json!({
+            "path": name, "filename": filename, "size": size, "inspection_status": inspection.status,
+            "classifications": Inspection::classifications(&counts), "local_rule_matches": local,
+            "enforcement_status": "audit", "reason": inspection.reason,
+        }));
+        inspection.describe(&mut details);
+        let blocking: Vec<_> = matching.into_iter().filter(|policy| json::text(policy, "mode") == "block").collect();
+        if let Some(first) = blocking.first() {
+            let names: Vec<_> = blocking.iter().map(|policy| json::text(policy, "name")).collect();
+            let reference = dlp_gate::new_reference();
+            let taken = source.take(path, &self.root, &json!({"policies": names, "user": self.session_user(), "download": true}));
+            details.insert("reference".into(), reference.clone().into());
+            details.insert("enforcement_mechanism".into(), downloads::MECHANISM.into());
+            details.insert("enforcement_status".into(), taken.status.clone().into());
+            details.insert("blocked_by".into(), Value::Array(blocking.iter().map(|policy| policy::reference(policy)).collect()));
+            if !taken.id.is_empty() {
+                details.insert("quarantine_id".into(), taken.id.into());
+                details.insert("sha256".into(), taken.sha256.into());
+            }
+            if taken.status == "quarantined" {
+                downloads::tell(&filename, json::text(first, "name"), &reference);
+            } else {
+                details.insert("enforcement_reason".into(), taken.reason.into());
+            }
+        }
+        (self.emit)(downloads::EVENT, Value::Object(details), Some(if counts.is_empty() { 1 } else { 2 }));
+    }
+
+    fn inspect_job(&self, event_type: &str, path: &Path, stop: &StopToken) {
+        if event_type == downloads::EVENT {
+            self.inspect_download(path, stop);
+            self.debouncer.end_inspection(&format!("{}\0{}", downloads::EVENT, path.to_string_lossy()));
+        } else {
+            self.inspect(path, stop);
+        }
+    }
+
     /// Reads the content of queued files, one at a time.
     pub fn run_inspections(&self, queue: Receiver<(String, PathBuf)>, stop: &StopToken) {
         loop {
             match self.next_inspection(&queue, Duration::from_millis(500)) {
-                Ok(Some(path)) => self.inspect(&path, stop),
+                Ok(Some((event_type, path))) => self.inspect_job(&event_type, &path, stop),
                 Ok(None) => {}
                 Err(_) => return,
             }
@@ -1588,8 +1709,8 @@ mod tests {
         fn inspect_queued(&mut self) {
             let stop = StopToken::new();
             let queue = self.queue.take().unwrap();
-            while let Ok(Some(path)) = self.channels.next_inspection(&queue, Duration::ZERO) {
-                self.channels.inspect(&path, &stop);
+            while let Ok(Some((event_type, path))) = self.channels.next_inspection(&queue, Duration::ZERO) {
+                self.channels.inspect_job(&event_type, &path, &stop);
             }
             self.queue = Some(queue);
         }
@@ -1613,6 +1734,53 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn downloads_take_a_protected_file_only_when_the_download_policy_blocks() {
+        let mut stand = Stand::new();
+        let directory = stand.root.join("Downloads");
+        std::fs::create_dir(&directory).unwrap();
+        Arc::get_mut(&mut stand.channels).unwrap().approved_roots.push(directory.clone());
+        let rule = |mode| json!({
+            "id": "p1", "version": 3, "name": "ИИН в загрузках", "channel": "download", "mode": mode,
+            "condition": "classifier", "value": "kz_iin", "minimum_matches": 1, "inspect_content": true,
+        });
+        stand.policies.set(vec![rule("block")]);
+
+        let finish = |channels: &Channels, filename: &str, contents: &str, temporary: &str| {
+            let from = directory.join(temporary);
+            let to = directory.join(filename);
+            std::fs::write(&from, contents).unwrap();
+            std::fs::rename(&from, &to).unwrap();
+            channels.on_file_event(FileEvent::Renamed { from, to: to.clone() });
+            to
+        };
+        let clean = finish(&stand.channels, "clean.txt", "A public report", "clean.txt.crdownload");
+        let protected = finish(&stand.channels, "protected.txt", "ИИН: synthetic fixture", "Unconfirmed 71.crdownload");
+        let edited = finish(&stand.channels, "edited.txt", "ИИН: synthetic fixture", "saved-by-editor.tmp");
+        stand.inspect_queued();
+
+        assert!(clean.is_file());
+        assert!(edited.is_file());
+        assert!(!protected.exists());
+        let events = stand.of(downloads::EVENT);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["enforcement_status"], "audit");
+        assert_eq!(events[1]["enforcement_status"], "quarantined");
+        assert_eq!(events[1]["size"], "ИИН: synthetic fixture".len());
+        assert_eq!(events[1]["enforcement_mechanism"], downloads::MECHANISM);
+        assert_eq!(events[1]["classifications"], json!([{"id": "kz_iin", "count": 1}]));
+        assert!(events[1]["reference"].as_str().unwrap().starts_with("DLP-"));
+        assert!(!events[1].to_string().contains("synthetic fixture"));
+        assert!(dlp_media::quarantine::kept(&stand.root, events[1]["quarantine_id"].as_str().unwrap()).is_some());
+
+        stand.policies.set(vec![rule("audit")]);
+        let audited = finish(&stand.channels, "audit.txt", "ИИН: synthetic fixture", "audit.txt.crdownload");
+        stand.inspect_queued();
+        assert!(audited.is_file());
+        assert_eq!(stand.of(downloads::EVENT)[2]["enforcement_status"], "audit");
     }
 
     #[test]

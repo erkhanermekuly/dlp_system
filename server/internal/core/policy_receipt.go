@@ -26,6 +26,9 @@ func PolicyDeliveryState(policy *ActivePolicy, receipt M, endpoint *Endpoint, re
 	if policy.Config.Channel == "clipboard" && !SupportsClipboard(endpoint) {
 		return "clipboard_capability_unreported"
 	}
+	if policy.Config.Channel == "download" && !SupportsDownloads(endpoint) {
+		return "download_capability_unreported"
+	}
 	if len(receipt) == 0 {
 		return "not_reported"
 	}

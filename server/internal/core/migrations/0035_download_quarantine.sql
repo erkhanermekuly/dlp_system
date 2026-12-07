@@ -1,0 +1,1 @@
+ALTER TABLE quarantine_items ADD COLUMN download BOOLEAN NOT NULL DEFAULT FALSE;

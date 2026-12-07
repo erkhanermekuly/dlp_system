@@ -3,7 +3,7 @@ import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import { useReportPeriod } from '../services/report-period';
-import { eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
+import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, outcomeLabel, outcomeTone, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Cell,
@@ -39,6 +39,7 @@ const channelFilters = [
   { value: 'usb', label: 'USB' },
   { value: 'file', label: tr("Файлы") },
   { value: 'web', label: tr("Веб") },
+  { value: 'download', label: channelLabel.download },
   { value: 'email', label: tr("Почта") },
   { value: 'print', label: tr("Печать") },
   { value: 'app', label: tr("Программы") },
@@ -57,6 +58,7 @@ const columns: Column<Row>[] = [
 function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
   const facts = eventFacts(event.event_type, event.details);
   const clipboard = event.event_type === 'clipboard.copy';
+  const download = event.event_type === 'file.download';
   return (
     <SideSheet title={eventTypeName(event.event_type)} onClose={onClose} step={step}>
       <Stack>
@@ -82,7 +84,7 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
         )}
         {facts.length > 0 && (
           <>
-            <SectionTitle>{clipboard ? tr("Буфер обмена") : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента")}</SectionTitle>
+            <SectionTitle>{download ? tr("Сведения о загрузке") : clipboard ? tr("Буфер обмена") : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента")}</SectionTitle>
             <KeyValues items={facts} />
           </>
         )}

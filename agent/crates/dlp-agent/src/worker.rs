@@ -73,7 +73,7 @@ fn local_moment(moment: time::OffsetDateTime) -> String {
     format!("{:02}.{:02}.{}, {:02}:{:02}", local.day(), u8::from(local.month()), local.year(), local.hour(), local.minute())
 }
 
-fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> Option<String> {
+fn receipt(policy: &Value, storage_state: &str, extension_present: bool, downloads_watched: bool) -> Option<String> {
     if json::text(policy, "channel") == "app" {
         // The agent closes forbidden programs itself; a rule that only registers is confirmed as such.
         return Some(if json::text(policy, "mode") == "block" { "program" } else { "audit" }.to_string());
@@ -89,6 +89,13 @@ fn receipt(policy: &Value, storage_state: &str, extension_present: bool) -> Opti
             _ => "audit",
         }
         .to_string());
+    }
+    if json::text(policy, "channel") == "download" {
+        return Some(match (downloads_watched, json::text(policy, "mode")) {
+            (true, "block") => "download",
+            (true, "audit" | "alert") => "audit",
+            _ => "unsupported",
+        }.to_string());
     }
     Some(dlp_media::feedback::status(policy, storage_state, extension_present))
 }
@@ -394,7 +401,7 @@ impl Agent {
         }
         let mut state = Map::new();
         for policy in &policies {
-            let Some(status) = receipt(policy, &storage_state, extension) else { continue };
+            let Some(status) = receipt(policy, &storage_state, extension, self.channels.watches_downloads()) else { continue };
             state.insert(
                 json::text(policy, "id").to_string(),
                 json!({
@@ -497,6 +504,9 @@ impl Agent {
         if self.channels.watches_folders() {
             capabilities.push("file.audit".into());
             capabilities.push("file.classification".into());
+        }
+        if self.channels.watches_downloads() {
+            capabilities.push(crate::downloads::EVENT.into());
         }
         // FL-02, MS-02: file operations name their process; files opened by messengers are registered.
         if self.channels.names_processes() {

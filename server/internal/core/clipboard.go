@@ -21,6 +21,15 @@ func clipboardEventDetails(raw M) M {
 			details["enforcement_status"] = status
 		}
 	}
+	for key, value := range inspectionFindings(raw) {
+		details[key] = value
+	}
+	return details
+}
+
+// inspectionFindings keeps bounded detector counts and references to policies evaluated by the agent.
+func inspectionFindings(raw M) M {
+	details := M{}
 	if entries, ok := raw["classifications"].([]any); ok {
 		clean := []any{}
 		for _, item := range entries[:min(100, len(entries))] {
@@ -33,19 +42,27 @@ func clipboardEventDetails(raw M) M {
 		}
 		details["classifications"] = clean
 	}
-	if entries, ok := raw["local_rule_matches"].([]any); ok {
-		clean := []any{}
-		for _, item := range entries[:min(100, len(entries))] {
-			entry, _ := item.(M)
-			id, _ := entry["policy_id"].(string)
-			version, whole := wholeNumber(entry["version"])
-			if whole && version > 0 && IsUUID(id) {
-				clean = append(clean, M{"policy_id": id, "version": float64(version)})
-			}
-		}
-		details["local_rule_matches"] = clean
+	if refs := policyReferences(raw["local_rule_matches"]); refs != nil {
+		details["local_rule_matches"] = refs
 	}
 	return details
+}
+
+func policyReferences(raw any) []any {
+	entries, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	clean := []any{}
+	for _, item := range entries[:min(100, len(entries))] {
+		entry, _ := item.(M)
+		id, _ := entry["policy_id"].(string)
+		version, whole := wholeNumber(entry["version"])
+		if whole && version > 0 && IsUUID(id) {
+			clean = append(clean, M{"policy_id": id, "version": float64(version)})
+		}
+	}
+	return clean
 }
 
 func clipboardClassifier(id string) bool {

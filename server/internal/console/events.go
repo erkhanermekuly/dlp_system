@@ -602,7 +602,7 @@ func summary(c *core.Ctx) (any, error) {
 	for _, channel := range core.PolicyChannels() {
 		total := 0
 		for kind, count := range byType {
-			if strings.HasPrefix(kind, channel+".") {
+			if core.EventChannel(kind) == channel {
 				total += count
 			}
 		}
@@ -692,7 +692,7 @@ func exportEvents(format string) core.Handler {
 	}
 }
 
-var channelTitles = map[string]string{"usb": "съёмные носители", "file": "файлы", "web": "веб и облака", "email": "электронная почта", "print": "печать",
+var channelTitles = map[string]string{"usb": "съёмные носители", "file": "файлы", "web": "веб и облака", "download": "скачивание файлов", "email": "электронная почта", "print": "печать",
 	"app": "программы", "screen": "снимки экрана", "clipboard": "буфер обмена"}
 
 // eventConditions says in words which events a request selected: the line «Условия отбора» of the document.

@@ -16,7 +16,7 @@ import (
 type PolicyConfig struct {
 	Name        string   `json:"name"`
 	Description string   `json:"description"`
-	Channel     string   `json:"channel"`   // usb | file | web | email | print | app | screen | clipboard
+	Channel     string   `json:"channel"`   // usb | file | web | download | email | print | app | screen | clipboard
 	Category    string   `json:"category"`  // data category label
 	Condition   string   `json:"condition"` // any | untrusted | keyword | regex | extension | classifier | application
 	Value       string   `json:"value"`
@@ -46,7 +46,7 @@ type PolicyConfig struct {
 
 // PolicyChannels lists the channels available to both policy configuration and coverage reports.
 func PolicyChannels() []string {
-	return []string{"usb", "file", "email", "web", "print", "app", "screen", "clipboard"}
+	return []string{"usb", "file", "email", "web", "download", "print", "app", "screen", "clipboard"}
 }
 
 // DefaultPolicy holds the values of fields a request or an older stored version does not carry.
@@ -149,6 +149,10 @@ func (p *PolicyConfig) Validate() error {
 		return Invalid("inspect_content", "Включите проверку содержимого буфера обмена")
 	case p.Channel == "clipboard" && len(p.Exceptions) > 0:
 		return Invalid("exceptions", "В канале «Буфер обмена» исключения по содержимому и адресатам недоступны")
+	case p.Channel == "download" && p.Condition == "untrusted":
+		return Invalid("condition", "Условие проверки доверенного носителя неприменимо к скачиванию")
+	case p.Channel == "download" && p.Mode == "approval":
+		return Invalid("mode", "Для скачивания недоступен режим согласования")
 	case p.Channel == "app" && p.Condition != "application":
 		return Invalid("condition", "Для канала «Программы и мессенджеры» выберите условие «Программы из списка»")
 	case p.Condition == "application" && p.Channel != "app":
@@ -174,8 +178,8 @@ func (p *PolicyConfig) Validate() error {
 		return Invalid("minimum_matches", "Доля документа — от 1 до 100 %")
 	case p.Condition == "uninspected" && !p.InspectContent:
 		return Invalid("", "Включите разрешённую проверку содержимого: без неё файл не проверяется вовсе")
-	case p.Condition == "uninspected" && p.Channel != "file" && p.Channel != "web" && p.Channel != "email":
-		return Invalid("", "Условие «Содержимое не проверено» применимо к файлам, отправке через браузер и вложениям писем")
+	case p.Condition == "uninspected" && p.Channel != "file" && p.Channel != "web" && p.Channel != "email" && p.Channel != "download":
+		return Invalid("", "Условие «Содержимое не проверено» применимо к файловым операциям и вложениям писем")
 	case p.Condition == "uninspected":
 		reasons := []string{}
 		for _, reason := range strings.Split(p.Value, ",") {
@@ -307,7 +311,7 @@ func (e *ruleError) Error() string { return e.reason }
 const LetterEvent = "web.message"
 
 // uninspectedEvents are the events of an attempted inspection of a file: only they can say «content not inspected».
-var uninspectedEvents = map[string]bool{"file.inspected": true, "file.inspection_failed": true, "web.upload": true, "email.attachment": true}
+var uninspectedEvents = map[string]bool{"file.inspected": true, "file.inspection_failed": true, DownloadEvent: true, "web.upload": true, "email.attachment": true}
 
 // UnreadReasons names why the content of a file could not be read, as the agent and the parser of the server report it.
 var UnreadReasons = []Classifier{
@@ -408,7 +412,10 @@ func OnDomains(site string, exceptions []string) bool {
 // matches decides whether an event satisfies the rule. localMatch: the agent already matched this
 // keyword or regex rule against content that never leaves the workstation.
 func matches(config *PolicyConfig, eventType string, details M, localMatch bool) (bool, error) {
-	if strings.SplitN(eventType, ".", 2)[0] != config.Channel {
+	if EventChannel(eventType) != config.Channel {
+		return false, nil
+	}
+	if config.Channel == "download" && eventType != DownloadEvent {
 		return false, nil
 	}
 	if config.Channel == "clipboard" && eventType != ClipboardCopyEvent {
@@ -437,9 +444,16 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 	if eventType == LetterEvent && (config.Condition == "any" || config.Condition == "extension") {
 		return false, nil
 	}
-	parts := make([]string, 0, 7)
 	// The printer of a printed document (PR-01) too: a rule may spare a printer of the office by an exception.
-	for _, key := range []string{"path", "filename", "text", "domain", "serial", "device_type", "printer"} {
+	keys := []string{"path", "filename"}
+	var downloadedText string
+	if eventType == DownloadEvent {
+		downloadedText = text(details["text"]) // only available in a simulation
+	} else {
+		keys = append(keys, "text", "domain", "serial", "device_type", "printer")
+	}
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
 		parts = append(parts, text(details[key]))
 	}
 	haystack := strings.ToLower(strings.Join(parts, " "))
@@ -549,15 +563,16 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 	}
 	switch config.Condition {
 	case "keyword":
+		body := strings.ToLower(downloadedText)
 		for _, word := range strings.Split(config.Value, ",") {
-			if word = strings.ToLower(strings.TrimSpace(word)); word != "" && strings.Contains(haystack, word) {
+			if word = strings.ToLower(strings.TrimSpace(word)); word != "" && (strings.Contains(haystack, word) || strings.Contains(body, word)) {
 				return true, nil
 			}
 		}
 		return false, nil
 	case "extension":
 		name, present := details["path"]
-		if !present {
+		if !present || eventType == DownloadEvent && text(details["filename"]) != "" {
 			name = details["filename"]
 		}
 		lower := strings.ToLower(text(name))
@@ -573,7 +588,7 @@ func matches(config *PolicyConfig, eventType string, details M, localMatch bool)
 		// A rule stored by an earlier release may use syntax this engine does not accept.
 		return false, &ruleError{"unsupported expression"}
 	}
-	return expression.MatchString(Truncate(haystack, 100000)), nil
+	return expression.MatchString(Truncate(haystack, 100000)) || downloadedText != "" && expression.MatchString(Truncate(downloadedText, 100000)), nil
 }
 
 // Evaluate applies a rule to an event and says what the rule asks for. It never blocks anything itself.

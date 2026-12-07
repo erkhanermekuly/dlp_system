@@ -60,7 +60,7 @@ type EventQuery struct {
 	Username      string // the account, with or without the domain, case-insensitive
 	Severity      string
 	Types         []string // exact event types
-	Channel       string   // usb, file, web, email, print, app ...: the types "<channel>.*"
+	Channel       string   // a policy channel as returned by EventChannel
 	Policy        string   // events that matched this policy
 	Hash          string   // events about a file with this SHA-256 (hex, or its first 8+ characters)
 	Matched       bool     // only events that matched at least one rule
@@ -76,6 +76,15 @@ type EventQuery struct {
 	Order EventOrder
 	// Limit 0 means no limit.
 	Limit, Offset int
+}
+
+// EventChannel identifies the policy channel of an event. Downloads carry file metadata but have their own policies.
+func EventChannel(eventType string) string {
+	if eventType == DownloadEvent {
+		return "download"
+	}
+	channel, _, _ := strings.Cut(eventType, ".")
+	return channel
 }
 
 // PersonActivity is what the events of a query tell of one account: «DOMAIN\user», «user@domain» and «user» are one.

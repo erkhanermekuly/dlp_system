@@ -162,6 +162,8 @@ func corpusTest(c *core.Ctx) (any, error) {
 		}
 		kind := config.Channel + ".inspected"
 		switch config.Channel {
+		case "download":
+			kind = core.DownloadEvent
 		case "clipboard":
 			// Files stand in for text pasted into the test form, so paths and file containers are not evaluated.
 			kind = core.ClipboardCopyEvent

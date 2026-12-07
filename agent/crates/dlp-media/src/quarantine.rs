@@ -87,7 +87,7 @@ mod system {
     }
 
     /// The error of the system behind an error of its programming interface, so that its kind can be told.
-    fn system_error(error: windows::core::Error) -> io::Error {
+    pub(super) fn system_error(error: windows::core::Error) -> io::Error {
         io::Error::from_raw_os_error(error.code().0 & 0xFFFF)
     }
 
@@ -181,6 +181,10 @@ fn copy_hashed(file: &Path, part: &Path) -> io::Result<String> {
     reading.read(true);
     system::shared_for_reading(&mut reading);
     let mut from = open_patiently(file, &reading)?;
+    write_copy(&mut from, part)
+}
+
+fn write_copy(from: &mut File, part: &Path) -> io::Result<String> {
     let mut writing = OpenOptions::new();
     writing.write(true).create_new(true);
     system::exclusive(&mut writing);
@@ -323,6 +327,162 @@ fn take_within(file: &Path, data_root: &Path, about: &Value, limits: &Limits) ->
 /// «failed»: a file is never reported as taken away while it is still on the medium.
 pub fn take(file: &Path, data_root: &Path, about: &Value) -> Taken {
     take_within(file, data_root, about, &Limits { file: MAX_FILE_BYTES, folder: MAX_FOLDER_BYTES })
+}
+
+#[cfg(windows)]
+mod download {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{GENERIC_READ, HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, GetFinalPathNameByHandleW, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_DISPOSITION_INFO_EX_FLAGS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED, FILE_SHARE_READ, FileDispositionInfoEx,
+    };
+
+    /// Keeps the inspected download open without sharing writes or deletion. Its handle is also the one unlinked.
+    pub struct DownloadFile {
+        file: File,
+        path: PathBuf,
+    }
+
+    impl DownloadFile {
+        /// Opens the actual downloaded file without following a link or accepting an alias to a different path.
+        pub fn open(path: &Path) -> io::Result<Self> {
+            let path = std::path::absolute(path)?;
+            let file = OpenOptions::new()
+                .access_mode(GENERIC_READ.0 | DELETE.0)
+                .share_mode(FILE_SHARE_READ.0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
+                .open(&path)?;
+            let download = Self { file, path };
+            download.check_file()?;
+            Ok(download)
+        }
+
+        fn handle(&self) -> HANDLE {
+            HANDLE(self.file.as_raw_handle())
+        }
+
+        fn check_file(&self) -> io::Result<()> {
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: the file holds a live handle and info is writable.
+            unsafe { GetFileInformationByHandle(self.handle(), &mut info) }.map_err(system::system_error)?;
+            if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0) != 0 || info.nNumberOfLinks != 1 {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "a download must be a regular file with one link"));
+            }
+            let mut name = vec![0; 512];
+            loop {
+                // SAFETY: the file holds a live handle and name is a writable buffer.
+                let length = unsafe { GetFinalPathNameByHandleW(self.handle(), &mut name, FILE_NAME_NORMALIZED) } as usize;
+                if length == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if length < name.len() {
+                    name.truncate(length);
+                    break;
+                }
+                name.resize(length + 1, 0);
+            }
+            let actual = OsString::from_wide(&name);
+            let expected = self.path.to_string_lossy();
+            let actual = actual.to_string_lossy();
+            let actual = actual.strip_prefix(r"\\?\").unwrap_or(&actual);
+            let expected = expected.strip_prefix(r"\\?\").unwrap_or(&expected);
+            if actual.to_lowercase() != expected.to_lowercase() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "the download no longer names the file that was opened"));
+            }
+            Ok(())
+        }
+
+        fn unlink(&self) -> io::Result<()> {
+            let flags = FILE_DISPOSITION_INFO_EX_FLAGS(FILE_DISPOSITION_FLAG_DELETE.0 | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS.0);
+            let disposition = FILE_DISPOSITION_INFO_EX { Flags: flags };
+            // SAFETY: the live handle was opened with DELETE access and disposition has the documented layout.
+            unsafe {
+                SetFileInformationByHandle(
+                    self.handle(),
+                    FileDispositionInfoEx,
+                    (&disposition as *const FILE_DISPOSITION_INFO_EX).cast(),
+                    std::mem::size_of_val(&disposition) as u32,
+                )
+            }
+            .map_err(system::system_error)
+        }
+
+        /// Quarantines the open download without writing to its original contents.
+        pub fn take(mut self, path: &Path, data_root: &Path, about: &Value) -> Taken {
+            if !std::path::absolute(path).is_ok_and(|absolute| absolute == self.path) {
+                return failed("download_changed");
+            }
+            let saved = folder(data_root);
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let part = saved.join(format!("{id}.bin.part"));
+            let kept = saved.join(format!("{id}.bin"));
+            let note = saved.join(format!("{id}.json"));
+            let result = (|| -> io::Result<_> {
+                self.check_file()?;
+                let size = self.file.metadata()?.len();
+                if size > MAX_FILE_BYTES {
+                    return Ok(Err("too_large"));
+                }
+                fs::create_dir_all(&saved)?;
+                let used: u64 = files_with_extension(&saved, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
+                if used + size > MAX_FOLDER_BYTES || system::free_space(&saved)? < size + FREE_SPACE_MARGIN {
+                    return Ok(Err("quarantine_full"));
+                }
+                let sha256 = write_copy(&mut self.file, &part)?;
+                if fs::metadata(&part)?.len() != size {
+                    return Ok(Err("changed_while_copying"));
+                }
+                fs::rename(&part, &kept)?;
+                let mut metadata = OpenOptions::new().write(true).create_new(true).open(&note)?;
+                metadata.write_all(record(&id, path, size, &sha256, about)?.as_bytes())?;
+                metadata.sync_all()?;
+                self.check_file()?;
+                self.unlink()?;
+                Ok(Ok(sha256))
+            })();
+            drop(self);
+            let reason = match result {
+                Ok(Ok(sha256)) => {
+                    return match fs::symlink_metadata(path) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => Taken { status: "quarantined".into(), id, sha256, ..Taken::default() },
+                        _ => Taken { status: "failed".into(), reason: "download_removal_unverified".into(), id, sha256 },
+                    };
+                }
+                Ok(Err(reason)) => reason,
+                Err(error) => failure_name(&error),
+            };
+            for staged in [&part, &kept, &note] {
+                let _ = fs::remove_file(staged);
+            }
+            failed(reason)
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use download::DownloadFile;
+
+/// Download quarantine requires Windows file handles.
+#[cfg(not(windows))]
+pub struct DownloadFile {
+    _private: (),
+}
+
+#[cfg(not(windows))]
+impl DownloadFile {
+    pub fn open(_path: &Path) -> io::Result<Self> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "download quarantine requires Windows"))
+    }
+
+    pub fn take(self, _path: &Path, _data_root: &Path, _about: &Value) -> Taken {
+        failed("unsupported")
+    }
 }
 
 /// An identifier as [`take`] makes them: 32 hexadecimal digits. Anything else names no file of the quarantine — an
@@ -485,6 +645,53 @@ mod tests {
 
     fn sha256(bytes: &[u8]) -> String {
         digest::digest(&digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_download_stays_readable_but_cannot_be_replaced_before_it_is_taken() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let scratch = Scratch::new("download");
+        let path = scratch.on_stick("download.txt", "sample document");
+        let download = DownloadFile::open(&path).unwrap();
+        let mut reader = OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
+            .open(&path)
+            .unwrap();
+        let mut content = String::new();
+        reader.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "sample document");
+        assert!(fs::write(&path, "replacement").is_err());
+        assert!(fs::rename(&path, path.with_extension("bak")).is_err());
+
+        let taken = download.take(&path, scratch.root(), &json!({"download": true}));
+        assert_eq!((taken.status.as_str(), taken.reason.as_str()), ("quarantined", ""));
+        assert!(matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == io::ErrorKind::NotFound));
+        assert_eq!(taken.sha256, sha256(b"sample document"));
+        assert_eq!(fs::read(folder(scratch.root()).join(format!("{}.bin", taken.id))).unwrap(), b"sample document");
+        assert_eq!(kept(scratch.root(), &taken.id).unwrap().path, path);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_download_link_or_a_different_path_does_not_enter_quarantine() {
+        let scratch = Scratch::new("download-link");
+        let original_path = scratch.on_stick("original.txt", "original document");
+        let link = original_path.with_extension("link");
+        fs::hard_link(&original_path, &link).unwrap();
+        assert!(DownloadFile::open(&link).is_err());
+        assert_eq!(fs::read(&original_path).unwrap(), b"original document");
+
+        let downloaded_path = scratch.on_stick("download.txt", "downloaded document");
+        let download = DownloadFile::open(&downloaded_path).unwrap();
+        let result = download.take(&original_path, scratch.root(), &json!({"download": true}));
+        assert_eq!(result.status, "failed");
+        assert_eq!(fs::read(&downloaded_path).unwrap(), b"downloaded document");
+        assert_eq!(fs::read(&original_path).unwrap(), b"original document");
+        assert!(scratch.kept().is_empty());
     }
 
     #[test]

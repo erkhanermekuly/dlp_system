@@ -32,6 +32,8 @@ KEYS = ["removable_iin_block", "removable_iban_block", "removable_card_block", "
         # Forbidden content everywhere, memos and invoices only inside the university (owner, 24.11.2026).
         "removable_adult_block", "web_adult_block", "removable_gambling_block", "web_gambling_block", "removable_ads_block", "web_ads_block",
         "removable_memo_block", "web_memo_block", "removable_invoice_block", "web_invoice_block",
+        # Matching downloads are moved into quarantine once saved.
+        "download_iin_block", "download_iban_block", "download_card_block", "download_id_document_block", "download_confidential_block",
         # Screenshots with personal data, cards and accounts, and the screenshot programs that send to the internet (owner, 24.11.2026).
         "screen_iin_block", "screen_id_document_block", "screen_card_block", "screen_iban_block", "screen_credentials_block",
         "screen_medical_block", *CLIPBOARD, "app_screenshot_tools_block",

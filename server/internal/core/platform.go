@@ -482,6 +482,9 @@ func (p *PolicyConfig) BlocksInCloud() bool {
 	return p.Channel == "file" && p.Mode == "block" && p.Location == "cloud"
 }
 
+// BlocksDownloads tells whether the rule asks the agent to remove matching browser downloads.
+func (p *PolicyConfig) BlocksDownloads() bool { return p.Channel == "download" && p.Mode == "block" }
+
 // BrowserMechanism is the block of a file on its way to a site: the browser extension holds the file, the agent
 // inspects it and refuses it before the page ever receives it.
 const BrowserMechanism = "browser.extension"
@@ -547,6 +550,8 @@ func AgentReceipt(config *PolicyConfig) string {
 	switch {
 	case config.BlocksOnRemovable() || config.BlocksInCloud():
 		return "quarantine"
+	case config.BlocksDownloads():
+		return "download"
 	case config.BlocksInBrowser() || config.HoldsInBrowser():
 		return "browser"
 	case config.BlocksScreenshots():
@@ -572,6 +577,9 @@ func EnforcementMechanism(config *PolicyConfig) string {
 	}
 	if config.BlocksInCloud() {
 		return CloudMechanism
+	}
+	if config.BlocksDownloads() {
+		return DownloadMechanism
 	}
 	if config.BlocksInBrowser() || config.HoldsInBrowser() {
 		return BrowserMechanism
@@ -626,6 +634,12 @@ func BlockPublishError(t *Tx, config *PolicyConfig) (string, error) {
 		return "Approval задерживает письма на почтовом сервере (канал «Электронная почта») и отправку через браузер (канал «Веб и облака»); носители согласуются по запросу с компьютера. Для других каналов этот режим нельзя публиковать как блокировку.", nil
 	}
 	if config.Mode != "block" {
+		return "", nil
+	}
+	if config.BlocksDownloads() {
+		if (config.Condition == "keyword" || config.Condition == "regex") && !config.InspectContent {
+			return "Чтобы блокировать скачивание по содержимому, разрешите проверку содержимого этой политикой.", nil
+		}
 		return "", nil
 	}
 	if config.Channel == "file" {

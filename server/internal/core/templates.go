@@ -69,6 +69,10 @@ func onClipboard(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "clipboard", "any", classifier })
 }
 
+func onDownload(key, name, classifier, why string) PolicyTemplate {
+	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "download", "any", classifier })
+}
+
 // browser makes a ready-made policy that refuses files with a classifier on their way to a site.
 func browser(key, name, classifier, why string) PolicyTemplate {
 	return template(key, name, why, func(p *PolicyConfig) { p.Channel, p.Location, p.Value = "web", "any", classifier })
@@ -274,6 +278,16 @@ func PolicyTemplates() []PolicyTemplate {
 				p.Channel, p.Condition, p.Value, p.Mode, p.Location, p.Severity = "web", "any", "", "audit", "any", "low"
 				p.InspectContent, p.CreateIncident, p.NotifyUser = false, false, false
 			}),
+		onDownload("download_iin_block", "ИИН в скачанных файлах: блокировка", "kz_iin",
+			"Агент перемещает скачанный файл с ИИН РК в карантин и показывает пользователю предупреждение."),
+		onDownload("download_iban_block", "Банковские счета в скачанных файлах: блокировка", "iban_kz",
+			"Агент перемещает скачанный файл с банковским счётом KZ IBAN в карантин и показывает пользователю предупреждение."),
+		onDownload("download_card_block", "Номера платёжных карт в скачанных файлах: блокировка", "payment_card",
+			"Агент перемещает скачанный файл с номером платёжной карты в карантин и показывает пользователю предупреждение."),
+		onDownload("download_id_document_block", "Удостоверения личности и паспорта в скачанных файлах: блокировка", "kz_id_document",
+			"Агент перемещает скачанное удостоверение личности или паспорт в карантин и показывает пользователю предупреждение."),
+		onDownload("download_confidential_block", "Документы с грифом в скачанных файлах: блокировка", "confidential_marker",
+			"Агент перемещает скачанный файл с грифом конфиденциальности в карантин и показывает пользователю предупреждение."),
 		onScreen("screen_iin_block", "ИИН на снимках экрана: запрет", "kz_iin",
 			"Снимок экрана, на котором виден ИИН (PrintScreen, Win+Shift+S, «Ножницы», любая программа), агент убирает из буфера обмена и из папки «Снимки экрана»: вставить или отправить его нельзя. Агент 0.9.6 и новее."),
 		onScreen("screen_id_document_block", "Удостоверения личности и паспорта на снимках экрана: запрет", "kz_id_document",

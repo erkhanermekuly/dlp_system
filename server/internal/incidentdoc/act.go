@@ -106,6 +106,7 @@ var actionLabel = map[string]string{
 	"app.launch_blocked": "Запуск программы заблокирован", "app.launched": "Запуск программы", "app.file_transfer": "Передача файла в программе",
 	"print.document": "Печать документа", "command.executed": "Команда привилегированной учётной записи",
 	"device.connected": "Подключено устройство", "discovery.finding": "Защищаемые данные в покое", "screen.capture": "Снимок экрана", core.ClipboardCopyEvent: "Копирование в буфер обмена",
+	core.DownloadEvent: "Проверка скачанного файла",
 }
 
 var outcomeLabel = map[string]string{"blocked": "заблокировано", "audit": "зарегистрировано", "unverified": "блокировка не подтверждена",

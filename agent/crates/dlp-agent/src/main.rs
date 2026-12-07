@@ -21,6 +21,7 @@
 
 mod channels;
 mod clipboard;
+mod downloads;
 mod exchange;
 mod commands;
 mod extension_watch;

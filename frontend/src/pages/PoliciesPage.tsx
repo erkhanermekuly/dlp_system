@@ -121,13 +121,18 @@ function options(labels: Record<string, string>) {
 
 const channelOptions = () => options(Object.fromEntries(policyChannels.map((channel) => [channel, channelLabel[channel]])));
 const clipboardSample = '{"inspection_status": "inspected", "classifications": [{"id": "kz_iin", "count": 1}]}';
+const downloadSample = '{"filename": "sample.txt", "domain": "example.org", "inspection_status": "inspected", "classifications": [{"id": "kz_iin", "count": 1}]}';
 const clipboardModes = { audit: modeLabel.audit, alert: modeLabel.alert, block: tr("Block — очистка буфера обмена") };
+const downloadModes = { audit: modeLabel.audit, alert: modeLabel.alert, block: tr("Block — карантин и предупреждение") };
 
 /** The conditions a channel works with: programs are named by a list, everything else by the other conditions. */
 const conditionsOf = (channel: string) =>
   Object.fromEntries(
     Object.entries(conditionLabel).filter(
-      ([condition]) => (condition === 'application') === (channel === 'app') && !(['screen', 'clipboard'].includes(channel) && ['extension', 'untrusted', 'uninspected'].includes(condition)),
+      ([condition]) =>
+        (condition === 'application') === (channel === 'app') &&
+        !(['screen', 'clipboard'].includes(channel) && ['extension', 'untrusted', 'uninspected'].includes(condition)) &&
+        !(channel === 'download' && condition === 'untrusted'),
     ),
   );
 
@@ -136,12 +141,13 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
   const { can, notify } = useApp();
   const editable = can('policies');
   const [policy, setPolicy] = useState<Row>(selected ? { ...blank, ...selected } : blank);
-  const [sample, setSample] = useState(selected?.channel === 'clipboard' ? clipboardSample : '{"trusted": false, "serial": "TEST-USB"}');
+  const [sample, setSample] = useState(selected?.channel === 'download' ? downloadSample : selected?.channel === 'clipboard' ? clipboardSample : '{"trusted": false, "serial": "TEST-USB"}');
   const [result, setResult] = useState<Row | null>(null);
   const [simulating, setSimulating] = useState(false);
   const simulation = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [archive, setArchive] = useState(false);
+  const download = policy.channel === 'download';
   const versions = useLoader<Row[]>(() => (selected ? api('/policies/' + selected.id + '/versions') : Promise.resolve([])), [selected?.id, selected?.version]);
   const departments = useLoader<Row[]>(() => api('/departments'), []);
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
@@ -179,11 +185,26 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           mode: now.mode === 'approval' ? 'alert' : now.mode,
         };
       }
+      if (channel === 'download') {
+        const keepCondition = now.condition in conditionsOf(channel);
+        return {
+          ...now,
+          channel,
+          condition: keepCondition ? now.condition : 'classifier',
+          value: keepCondition ? now.value : '',
+          inspect_content: true,
+          location: 'any',
+          usb_action: 'observe',
+          sites: [],
+          mode: now.mode === 'approval' ? 'alert' : now.mode,
+        };
+      }
       return now.channel === 'app' ? { ...now, channel, condition: 'any', value: '' } : { ...now, channel };
     });
     if (channel === 'app') setSample('{"application": "telegram", "program": "Telegram.exe"}');
     if (channel === 'screen') setSample('{"how": "clipboard", "program": "SnippingTool.exe", "classifications": [{"id": "kz_iin", "count": 1}]}');
     if (channel === 'clipboard') setSample(clipboardSample);
+    if (channel === 'download') setSample(downloadSample);
   };
 
   const simulate = async () => {
@@ -193,7 +214,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
     setSimulating(true);
     setResult(null);
     try {
-      const event_type = policy.channel === 'clipboard' ? 'clipboard.copy' : policy.channel + '.test';
+      const event_type = download ? 'file.download' : policy.channel === 'clipboard' ? 'clipboard.copy' : policy.channel + '.test';
       const details = JSON.parse(sample);
       const answer = await withRequestDeadline(
         (signal) => api<Row>('/policies/test', 'POST', { policy, event_type, details }, { signal }),
@@ -396,7 +417,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               </Field>
               <Field label={tr("Режим")}>
                 <Select value={policy.mode} onChange={(_, data) => set('mode', data.value)}>
-                  {options(policy.channel === 'clipboard' ? clipboardModes : modeLabel)}
+                  {options(download ? downloadModes : policy.channel === 'clipboard' ? clipboardModes : modeLabel)}
                 </Select>
               </Field>
               {policy.channel === 'usb' && (
@@ -445,7 +466,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               <Field label={tr("Группы пользователей AD")} hint={tr("Через запятую: «ДОМЕН\\группа» или «группа». Правило действует, пока за компьютером работает человек из одной из групп; агент сообщает группы при каждом выходе на связь.")}>
                 <ListInput value={policy.ad_groups ?? []} placeholder={tr("Все пользователи")} onChange={(items) => set('ad_groups', items)} />
               </Field>
-              <Field label={tr("Устройства: UUID через запятую")} hint={policy.channel === 'clipboard' ? undefined : tr("Режим Block требует явный список испытанных устройств.")}>
+              <Field label={tr("Устройства: UUID через запятую")} hint={download || policy.channel === 'clipboard' ? undefined : tr("Режим Block требует явный список испытанных устройств.")}>
                 <ListInput value={policy.endpoint_ids ?? []} onChange={(items) => set('endpoint_ids', items)} />
               </Field>
               {policy.channel === 'web' && (
@@ -483,7 +504,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                 <option key={item.id} value={item.name} />
               ))}
             </datalist>
-            {(policy.channel === 'file' || policy.channel === 'web') && (
+            {(policy.channel === 'file' || policy.channel === 'web' || download) && (
               <Checkbox
                 label={tr("Разрешить агенту проверять содержимое файлов этой политикой")}
                 checked={Boolean(policy.inspect_content)}
@@ -491,13 +512,20 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
               />
             )}
             <Checkbox label={tr("Создавать инцидент при совпадении")} checked={Boolean(policy.create_incident)} onChange={(_, data) => set('create_incident', Boolean(data.checked))} />
-            <Checkbox
-              label={tr("Показывать пользователю компьютера уведомление при срабатывании")}
-              checked={Boolean(policy.notify_user)}
-              onChange={(_, data) => set('notify_user', Boolean(data.checked))}
-            />
+            {(!download || policy.mode !== 'block') && (
+              <Checkbox
+                label={tr("Показывать пользователю компьютера уведомление при срабатывании")}
+                checked={Boolean(policy.notify_user)}
+                onChange={(_, data) => set('notify_user', Boolean(data.checked))}
+              />
+            )}
           </fieldset>
-          {['block', 'approval'].includes(policy.mode) && (
+          {download && (
+            <Note intent={policy.mode === 'block' ? 'warning' : 'info'}>
+              {tr("Агент Windows проверяет завершённые загрузки Chrome и Edge в папках, настроенных при установке агента. При совпадении в режиме Block агент помещает файл в карантин и показывает предупреждение на компьютере.")}
+            </Note>
+          )}
+          {!download && ['block', 'approval'].includes(policy.mode) && (
             <Note intent="warning">
               {policy.channel === 'clipboard'
                 ? tr("Агент Windows версии 0.9.12 и новее проверяет текст после копирования и очищает буфер обмена при совпадении. Пустая область действия охватывает все устройства с поддержкой этой политики.")

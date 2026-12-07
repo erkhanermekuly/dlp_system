@@ -77,6 +77,8 @@ func observer(channel string) string {
 		return "screen.capture"
 	case "clipboard":
 		return core.ClipboardCapability
+	case "download":
+		return core.DownloadCapability
 	}
 	return ""
 }
