@@ -1,24 +1,6 @@
 import { theme as antd, type ThemeConfig } from 'antd';
 
-/**
- * Look of the console: Fluent 2, the design system of Microsoft (owner, 30.11.2026: «Дизайн система Microsoft
- * используй. Изумрудный совсем не то»). Ant Design stays the library (ТЗ 2.1 names it); Fluent is the look — its
- * colours, type, corners, shadows and density — given to the components here and in app.css. What it is made of:
- *
- * - colour: the neutral greys of Fluent and one accent — the Microsoft blue of the Fluent brand ramp (#0F6CBD) — for
- *   what is pressed, chosen and linked; a hue appears only where it says something (a severity, a state, a failure);
- * - the frame: a white top bar across the window with the mark and the name of the system, a white navigation below it
- *   on the left, the page on a light grey canvas, its cards white with Fluent's shadow; the open section is marked as
- *   Fluent marks it — a short blue bar on the left, a grey veil, the filled icon in blue and the label in semibold;
- * - shape: Fluent's corners — 4 for controls, chips and marks, 8 for cards and dialogs; a counter is round;
- * - density: controls 32 high (Fluent's medium size), rows of a table 44, the top bar 48;
- * - type: Segoe UI, the face of Windows and of Fluent (on Windows 11 its variable cut); it has the Cyrillic letters of
- *   Russian and Kazakh. The console serves no face of its own: it is on every computer of the university;
- * - icons: Fluent System Icons, drawn by the console itself (components/icons.tsx, scripts/symbols.mjs).
- *
- * The names of the colour roles are kept from the earlier schemes, because pages and components read them as CSS
- * variables. Colours live here and nowhere else; pages use components and the variables that publishVariables() gives.
- */
+/** The console palette is shared by Ant Design and the CSS components through publishVariables(). */
 type Scheme = Record<
   // The accent: the fill of the main button, of what is on (a switch, a box), and its text on the page (a link).
   | 'primary'
@@ -57,7 +39,7 @@ type Scheme = Record<
   | 'hairline'
   | 'inverseSurface'
   | 'inverseOnSurface'
-  // The ring of the keyboard: black on the light scheme, white on the dark one.
+  // A visible keyboard focus ring for both schemes.
   | 'focus'
   // Hues of meaning: a warning, a severe finding, a note.
   | 'warning'
@@ -85,8 +67,7 @@ type Scheme = Record<
   // The mark of the system: a red tile with a white shield (owner, 27.11.2026: «пусть будет красным. Это значок»).
   | 'navMark'
   | 'onNavMark'
-  // The rail of the groups, dark as the app bar of Teams in both schemes (owner, 30.11.2026: «Две полосы, как в
-  // Teams»): its ground, its words, what lies under the pointer, the open group, its blue, the red of a count.
+  // The group rail stays dark in both schemes.
   | 'rail'
   | 'onRail'
   | 'onRailStrong'
@@ -98,15 +79,14 @@ type Scheme = Record<
 >;
 
 const schemes: Record<'light' | 'dark', Scheme> = {
-  // Fluent's web light theme: the brand ramp of Microsoft blue, the neutral greys, the status colours.
   light: {
-    primary: '#0f6cbd',
-    primaryText: '#0f6cbd',
+    primary: '#245cb4',
+    primaryText: '#1e54a6',
     onPrimary: '#ffffff',
-    primaryContainer: '#ebf3fc',
-    onPrimaryContainer: '#115ea3',
-    secondaryContainer: '#ebf3fc',
-    onSecondaryContainer: '#115ea3',
+    primaryContainer: '#edf3fd',
+    onPrimaryContainer: '#204a8b',
+    secondaryContainer: '#e7effb',
+    onSecondaryContainer: '#204a8b',
     tertiary: '#0e700e',
     tertiaryContainer: '#f1faf1',
     onTertiaryContainer: '#0a5a0a',
@@ -114,22 +94,22 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onError: '#ffffff',
     errorContainer: '#fdf3f4',
     onErrorContainer: '#6e0811',
-    info: '#0f6cbd',
+    info: '#245cb4',
     surface: '#ffffff',
-    onSurface: '#242424',
-    onSurfaceVariant: '#616161',
-    surfaceContainerLow: '#fafafa',
-    surfaceContainer: '#f5f5f5',
-    surfaceContainerHigh: '#ebebeb',
-    surfaceContainerHighest: '#e0e0e0',
-    outline: '#707070',
-    outlineVariant: '#d1d1d1',
-    fieldLine: '#d1d1d1',
-    fieldBottom: '#616161',
-    hairline: '#e0e0e0',
-    inverseSurface: '#242424',
+    onSurface: '#18263a',
+    onSurfaceVariant: '#46566c',
+    surfaceContainerLow: '#f9fbfd',
+    surfaceContainer: '#f1f5fa',
+    surfaceContainerHigh: '#e8eef6',
+    surfaceContainerHighest: '#dce5f0',
+    outline: '#5c6b80',
+    outlineVariant: '#cbd6e4',
+    fieldLine: '#cbd6e4',
+    fieldBottom: '#718096',
+    hairline: '#dce4ee',
+    inverseSurface: '#18263a',
     inverseOnSurface: '#ffffff',
-    focus: '#000000',
+    focus: '#245cb4',
     warning: '#8a5300',
     severe: '#c43501',
     note: '#6e44ae',
@@ -137,36 +117,35 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#f7630c',
     markYellow: '#eaa300',
     markGreen: '#107c10',
-    canvas: '#f5f5f5',
+    canvas: '#f2f5f9',
     header: '#ffffff',
-    nav: '#ffffff',
-    onNav: '#424242',
-    onNavStrong: '#242424',
-    onNavQuiet: '#616161',
-    navHover: '#f5f5f5',
-    navSelected: '#ebebeb',
-    onNavSelected: '#242424',
-    navAccent: '#0f6cbd',
+    nav: '#f9fbfd',
+    onNav: '#46566c',
+    onNavStrong: '#18263a',
+    onNavQuiet: '#5c6b80',
+    navHover: '#edf2f8',
+    navSelected: '#e5eefb',
+    onNavSelected: '#204a8b',
+    navAccent: '#245cb4',
     navOk: '#107c10',
     navMark: '#d13438',
     onNavMark: '#ffffff',
-    rail: '#1f1f1f',
-    onRail: '#d6d6d6',
+    rail: '#142238',
+    onRail: '#c5d1e1',
     onRailStrong: '#ffffff',
-    railHover: '#2e2e2e',
-    railCurrent: '#383838',
-    railAccent: '#479ef5',
+    railHover: '#1c2c44',
+    railCurrent: '#253a59',
+    railAccent: '#83b9ff',
     railBadge: '#d13438',
   },
-  // Fluent's web dark theme.
   dark: {
-    primary: '#115ea3',
-    primaryText: '#479ef5',
+    primary: '#326bc6',
+    primaryText: '#9bc3ff',
     onPrimary: '#ffffff',
-    primaryContainer: '#082338',
-    onPrimaryContainer: '#96c6fa',
-    secondaryContainer: '#082338',
-    onSecondaryContainer: '#96c6fa',
+    primaryContainer: '#203552',
+    onPrimaryContainer: '#bfd8ff',
+    secondaryContainer: '#253b5a',
+    onSecondaryContainer: '#bfd8ff',
     tertiary: '#54b054',
     tertiaryContainer: '#052505',
     onTertiaryContainer: '#9fd89f',
@@ -174,22 +153,22 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     onError: '#000000',
     errorContainer: '#3b0509',
     onErrorContainer: '#eeacb2',
-    info: '#479ef5',
-    surface: '#292929',
-    onSurface: '#ffffff',
-    onSurfaceVariant: '#d6d6d6',
-    surfaceContainerLow: '#2e2e2e',
-    surfaceContainer: '#333333',
-    surfaceContainerHigh: '#3d3d3d',
-    surfaceContainerHighest: '#474747',
-    outline: '#adadad',
-    outlineVariant: '#666666',
-    fieldLine: '#666666',
-    fieldBottom: '#adadad',
-    hairline: '#3d3d3d',
-    inverseSurface: '#ffffff',
-    inverseOnSurface: '#242424',
-    focus: '#ffffff',
+    info: '#9bc3ff',
+    surface: '#192536',
+    onSurface: '#edf3fa',
+    onSurfaceVariant: '#bdcadc',
+    surfaceContainerLow: '#1f2e42',
+    surfaceContainer: '#202e41',
+    surfaceContainerHigh: '#283a51',
+    surfaceContainerHighest: '#354964',
+    outline: '#a3b2c8',
+    outlineVariant: '#49607b',
+    fieldLine: '#49607b',
+    fieldBottom: '#92a6c0',
+    hairline: '#304158',
+    inverseSurface: '#edf3fa',
+    inverseOnSurface: '#18263a',
+    focus: '#9bc3ff',
     warning: '#f8c560',
     severe: '#faa06b',
     note: '#c8a4f0',
@@ -197,40 +176,38 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     markOrange: '#f98845',
     markYellow: '#f2c661',
     markGreen: '#54b054',
-    canvas: '#141414',
-    header: '#1f1f1f',
-    nav: '#1f1f1f',
-    onNav: '#d6d6d6',
-    onNavStrong: '#ffffff',
-    onNavQuiet: '#adadad',
-    navHover: '#2e2e2e',
-    navSelected: '#333333',
-    onNavSelected: '#ffffff',
-    navAccent: '#479ef5',
+    canvas: '#0f1724',
+    header: '#152030',
+    nav: '#152030',
+    onNav: '#bdcadc',
+    onNavStrong: '#edf3fa',
+    onNavQuiet: '#a3b2c8',
+    navHover: '#1e2f46',
+    navSelected: '#223857',
+    onNavSelected: '#bfd8ff',
+    navAccent: '#9bc3ff',
     navOk: '#54b054',
     navMark: '#d13438',
     onNavMark: '#ffffff',
-    rail: '#0a0a0a',
-    onRail: '#d6d6d6',
+    rail: '#0c1422',
+    onRail: '#c5d1e1',
     onRailStrong: '#ffffff',
-    railHover: '#1f1f1f',
-    railCurrent: '#292929',
-    railAccent: '#479ef5',
+    railHover: '#16243a',
+    railCurrent: '#213753',
+    railAccent: '#83b9ff',
     railBadge: '#d13438',
   },
 };
 
-/** Segoe UI, as Fluent names it for the web; the variable cut of Windows 11 first. */
-const face = "'Segoe UI Variable Text', 'Segoe UI', 'Segoe UI Web (West European)', -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', sans-serif";
+/** System type with Russian and Kazakh support. */
+const face = "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif";
 const mono = "'Cascadia Mono', Consolas, 'Courier New', ui-monospace, monospace";
 
-/** Fluent's corners: 2 for the smallest marks, 4 for controls, 8 for cards and dialogs. */
-const corner = { extraSmall: 2, small: 4, medium: 4, large: 8, extraLarge: 8 };
+const corner = { extraSmall: 3, small: 6, medium: 8, large: 10, extraLarge: 12 };
 
-/** Fluent's shadows (shadow2, shadow4, shadow16, shadow64): an ambient and a key shadow. */
 const shadow = (dark: boolean, near: number, far: number, blur = near * 2) => {
-  const [ambient, key] = dark ? [0.24, 0.28] : [0.12, 0.14];
-  return `0 0 ${near > 8 ? 8 : 2}px rgba(0, 0, 0, ${ambient}), 0 ${far}px ${blur}px rgba(0, 0, 0, ${key})`;
+  const [ambient, key] = dark ? [0.18, 0.28] : [0.04, 0.09];
+  return `0 1px ${near > 8 ? 8 : 2}px rgba(10, 24, 44, ${ambient}), 0 ${far}px ${blur}px rgba(10, 24, 44, ${key})`;
 };
 
 /** A colour laid over what is under it: what lies under the pointer, what is pressed, a light tint of a hue. */
@@ -242,8 +219,9 @@ function config(name: 'light' | 'dark'): ThemeConfig {
   // What floats over the page (a menu, a dialog, a notice): white with a shadow in the light scheme, a tone lighter
   // than the cards in the dark one.
   const raised = dark ? c.surfaceContainerLow : c.surface;
-  const hover = dark ? '#0f6cbd' : '#115ea3';
-  const pressed = dark ? '#0c3b5e' : '#0c3b5e';
+  const hover = dark ? '#346ec8' : '#1c4e9f';
+  const pressed = dark ? '#24549e' : '#183f80';
+  const raisedBorder = dark ? '#66809f' : '#a8b8cf';
   return {
     algorithm: dark ? antd.darkAlgorithm : antd.defaultAlgorithm,
     token: {
@@ -261,8 +239,8 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       motionDurationMid: '0.15s',
       colorPrimary: c.primary,
       colorLink: c.primaryText,
-      colorLinkHover: dark ? '#62abf5' : '#115ea3',
-      colorLinkActive: dark ? '#77b7f7' : '#0c3b5e',
+      colorLinkHover: dark ? '#b7d3ff' : hover,
+      colorLinkActive: dark ? '#d4e5ff' : pressed,
       colorInfo: c.info,
       colorSuccess: c.tertiary,
       colorWarning: c.warning,
@@ -279,17 +257,15 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       colorTextSecondary: c.onSurfaceVariant,
       colorTextTertiary: c.outline,
       colorTextLightSolid: c.onPrimary,
-      // What is chosen in a list wears a light grey, as in Fluent's lists; the tick says it is chosen.
-      controlItemBgActive: dark ? '#383838' : '#ebebeb',
-      controlItemBgActiveHover: dark ? '#3d3d3d' : '#e0e0e0',
-      controlItemBgHover: dark ? '#3d3d3d' : '#f5f5f5',
+      controlItemBgActive: c.secondaryContainer,
+      controlItemBgActiveHover: c.surfaceContainerHighest,
+      controlItemBgHover: c.surfaceContainer,
       controlOutline: over(c.primary, 20),
       boxShadow: shadow(dark, 16, 8),
       boxShadowSecondary: shadow(dark, 16, 8),
       boxShadowTertiary: shadow(dark, 2, 1),
     },
     components: {
-      // Fluent's buttons: semibold words, 4 corners; the primary one is brand blue, the others white with a grey edge.
       Button: {
         borderRadius: corner.small,
         borderRadiusLG: corner.small,
@@ -308,31 +284,30 @@ function config(name: 'light' | 'dark'): ThemeConfig {
         defaultBg: c.surface,
         defaultBorderColor: c.outlineVariant,
         defaultHoverColor: c.onSurface,
-        defaultHoverBorderColor: dark ? '#757575' : '#c7c7c7',
-        defaultHoverBg: dark ? '#3d3d3d' : '#f5f5f5',
+        defaultHoverBorderColor: raisedBorder,
+        defaultHoverBg: c.surfaceContainer,
         defaultActiveColor: c.onSurface,
-        defaultActiveBorderColor: dark ? '#6b6b6b' : '#b3b3b3',
-        defaultActiveBg: dark ? '#1f1f1f' : '#e0e0e0',
-        textHoverBg: dark ? '#3d3d3d' : '#f5f5f5',
+        defaultActiveBorderColor: c.fieldBottom,
+        defaultActiveBg: c.surfaceContainerHigh,
+        textHoverBg: c.surfaceContainer,
         textTextHoverColor: c.onSurface,
       },
-      Input: { activeBorderColor: c.fieldLine, hoverBorderColor: dark ? '#757575' : '#c7c7c7', activeShadow: 'none', paddingInline: 10 },
-      InputNumber: { activeBorderColor: c.fieldLine, hoverBorderColor: dark ? '#757575' : '#c7c7c7', activeShadow: 'none' },
-      DatePicker: { activeBorderColor: c.fieldLine, hoverBorderColor: dark ? '#757575' : '#c7c7c7', activeShadow: 'none' },
+      Input: { activeBorderColor: c.fieldLine, hoverBorderColor: raisedBorder, activeShadow: 'none', paddingInline: 10 },
+      InputNumber: { activeBorderColor: c.fieldLine, hoverBorderColor: raisedBorder, activeShadow: 'none' },
+      DatePicker: { activeBorderColor: c.fieldLine, hoverBorderColor: raisedBorder, activeShadow: 'none' },
       Select: {
         activeBorderColor: c.fieldLine,
-        hoverBorderColor: dark ? '#757575' : '#c7c7c7',
+        hoverBorderColor: raisedBorder,
         activeOutlineColor: 'transparent',
-        optionSelectedBg: dark ? '#383838' : '#ebebeb',
+        optionSelectedBg: c.secondaryContainer,
         optionSelectedColor: c.onSurface,
         optionSelectedFontWeight: 600,
-        optionActiveBg: dark ? '#3d3d3d' : '#f5f5f5',
+        optionActiveBg: c.surfaceContainer,
         optionPadding: '6px 10px',
       },
       Checkbox: { borderRadiusSM: corner.extraSmall, colorPrimary: c.primary, colorPrimaryHover: hover, colorWhite: c.onPrimary, colorBorder: c.onSurfaceVariant },
       Radio: { colorPrimary: c.primary, colorBorder: c.onSurfaceVariant },
       Switch: { colorPrimary: c.primary, colorPrimaryHover: hover, trackHeight: 20, trackMinWidth: 40, handleSize: 14, colorTextQuaternary: c.onSurfaceVariant, colorTextTertiary: c.onSurface },
-      // Fluent's tabs: the words of the open tab semibold and dark, a blue bar of three points under it.
       Tabs: {
         inkBarColor: c.navAccent,
         itemSelectedColor: c.onSurface,
@@ -347,16 +322,13 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       Drawer: { colorBgElevated: raised, boxShadowSecondary: shadow(dark, 64, 32) },
       Dropdown: { borderRadiusLG: corner.large, borderRadiusSM: corner.small, paddingBlock: 6, controlPaddingHorizontal: 10 },
       Popover: { borderRadiusLG: corner.large },
-      // Fluent's tooltip is light, with a shadow, on the light scheme.
-      Tooltip: { colorBgSpotlight: dark ? '#3d3d3d' : '#ffffff', colorTextLightSolid: c.onSurface, borderRadius: corner.small, boxShadowSecondary: shadow(dark, 16, 8) },
-      // A message on the page is Fluent's message bar: a tint of its hue, an edge of the same hue, a coloured sign.
+      Tooltip: { colorBgSpotlight: raised, colorTextLightSolid: c.onSurface, borderRadius: corner.small, boxShadowSecondary: shadow(dark, 16, 8) },
       Alert: {
         borderRadiusLG: corner.small,
         withDescriptionPadding: '12px 16px',
         defaultPadding: '8px 12px',
-        colorInfoBg: dark ? '#333333' : '#f5f5f5',
-        colorInfoBorder: dark ? '#525252' : '#e0e0e0',
-        colorInfo: c.onSurfaceVariant,
+        colorInfoBg: c.primaryContainer,
+        colorInfoBorder: c.hairline,
         colorSuccessBg: dark ? '#052505' : '#f1faf1',
         colorSuccessBorder: dark ? '#107c10' : '#9fd89f',
         colorWarningBg: dark ? '#4a1e04' : '#fff9f5',
@@ -422,8 +394,8 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-mark-success': c.markGreen,
     '--dlp-focus': c.focus,
     // What lies under the pointer, and what is pressed.
-    '--dlp-hover': dark ? '#3d3d3d' : '#f5f5f5',
-    '--dlp-pressed': dark ? '#1f1f1f' : '#e0e0e0',
+    '--dlp-hover': c.surfaceContainer,
+    '--dlp-pressed': c.surfaceContainerHigh,
     // The navigation; app.css gives the common variables these values inside it.
     '--dlp-sidebar': c.nav,
     '--dlp-sidebar-text': c.onNav,
@@ -452,7 +424,7 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-radius-xl': corner.extraLarge + 'px',
     '--dlp-font': token.fontFamily,
     '--dlp-mono': mono,
-    // Fluent's shadows: a card lies on the canvas (shadow4), what floats over the page is higher (shadow16).
+    // Floating menus and dialogs have stronger shadows than panels.
     '--dlp-shadow-card': shadow(dark, 2, 1),
     '--dlp-shadow-raised': shadow(dark, 4, 2),
     '--dlp-shadow': shadow(dark, 16, 8),

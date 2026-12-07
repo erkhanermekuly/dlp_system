@@ -1,13 +1,3 @@
-/**
- * Application frame in Fluent 2, laid out as Microsoft Teams is (owner, 30.11.2026, from a list of Microsoft layouts:
- * «Две полосы, как в Teams»): a top bar across the window with the mark and the name of the system, the search and the
- * commands; below it on the left a narrow dark rail with the groups of sections, an icon over a short label each; beside
- * the rail a light pane with the sections of the chosen group; the page on the canvas, its path above its title.
- *
- * A click on a group opens its last visited section, or its first section on the first visit. The selected group's
- * sections stay visible beside the rail. The overview has one section and uses the full space beside the rail.
- * On a phone the rail and the pane give way to a drawer with every group expanded.
- */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { Icon } from './icons';
@@ -53,8 +43,7 @@ function SectionButton({ item, route, onNavigate }: { item: NavItem; route: stri
       title={closed || undefined}
       onClick={() => onNavigate(item.id)}
     >
-      <span className="dlp-nav-icon">
-        {/* As in Fluent's navigation, the icon of the open section is filled. */}
+      <span className="dlp-nav-icon" aria-hidden>
         <Icon name={item.icon} filled={selected} />
       </span>
       <span className="dlp-nav-label">{item.label}</span>
@@ -123,8 +112,6 @@ function Rail({
     <nav className="dlp-rail" aria-label={tr("Группы разделов")}>
       {groups.map((group) => {
         const active = group.id === current;
-        // Open incidents are counted on the icon of their group, as Teams counts what is new; anything else waiting
-        // in a group is a dot.
         const incidents = group.items.some((item) => item.id === 'incidents') ? counters.openIncidents : 0;
         const waiting = group.items.some((item) => countOf(item, counters) > 0);
         return (
@@ -138,14 +125,14 @@ function Rail({
             data-sections={group.items.map((item) => item.label).join('\n')}
             onClick={() => onGroup(group)}
           >
-            <span className="dlp-rail-icon">
+            <span className="dlp-rail-icon" aria-hidden>
               <Icon name={group.icon} filled={active} />
               {incidents > 0 ? (
-                <span className="dlp-rail-count" aria-hidden>
+                <span className="dlp-rail-count">
                   {incidents > 99 ? '99+' : incidents}
                 </span>
               ) : (
-                waiting && <span className="dlp-rail-dot" aria-hidden />
+                waiting && <span className="dlp-rail-dot" />
               )}
             </span>
             <span className="dlp-rail-label">{group.label}</span>
@@ -240,17 +227,25 @@ export function Shell({
     <div className="dlp-frame">
       <header className="dlp-top">
         <div className="dlp-top-side">
-          <Button type="text" className="dlp-only-narrow" aria-label={tr("Открыть навигацию")} icon={<Icon name="menu" />} onClick={() => setDrawer(true)} />
+          <Button
+            type="text"
+            className="dlp-only-narrow"
+            aria-label={tr("Открыть навигацию")}
+            aria-haspopup="dialog"
+            aria-expanded={drawer}
+            icon={<Icon name="menu" />}
+            onClick={() => setDrawer(true)}
+          />
           <Brand />
         </div>
-        <button type="button" className="dlp-search-button" aria-keyshortcuts="Control+K" onClick={() => setPalette(true)}>
+        <button type="button" className="dlp-search-button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
           <Icon name="search" aria-hidden />
           <span>{tr("Поиск и команды")}</span>
-          <kbd className="dlp-kbd">Ctrl K</kbd>
+          <kbd className="dlp-kbd" aria-hidden>Ctrl K</kbd>
         </button>
         <div className="dlp-top-side is-end">
           <Tooltip title={tr("Поиск и команды")}>
-            <Button type="text" className="dlp-only-phone" aria-label={tr("Поиск и команды")} icon={<Icon name="search" />} onClick={() => setPalette(true)} />
+            <Button type="text" className="dlp-only-phone" aria-label={tr("Поиск и команды")} aria-haspopup="dialog" icon={<Icon name="search" />} onClick={() => setPalette(true)} />
           </Tooltip>
           {can('read') && <NotificationBell />}
           <Dropdown
@@ -292,9 +287,8 @@ export function Shell({
               ],
             }}
           >
-            <Button type="text" shape="circle" aria-label={tr("Учётная запись: {0}", me.name)} style={{ padding: 0 }}>
-              {/* Fluent's avatar: the initial on a light tint of the brand. */}
-              <Avatar size={32} className="dlp-avatar">
+            <Button type="text" shape="circle" className="dlp-profile" aria-label={tr("Учётная запись: {0}", me.name)}>
+              <Avatar size={30} className="dlp-avatar">
                 {String(me.name ?? '?').slice(0, 1).toUpperCase()}
               </Avatar>
             </Button>
@@ -315,7 +309,7 @@ export function Shell({
         </aside>
       )}
       <Drawer open={drawer} placement="left" size={280} closable={false} onClose={() => setDrawer(false)} styles={{ body: { padding: 0, background: 'var(--dlp-sidebar)' } }}>
-        <div className="dlp-side" style={{ width: '100%', height: '100%', border: 0 }}>
+        <div className="dlp-side is-drawer">
           <div className="dlp-side-head">
             <Brand />
           </div>
@@ -327,12 +321,11 @@ export function Shell({
       </Drawer>
       <main className="dlp-main">
         <div className="dlp-content">
-          {/* The path of the page, as the breadcrumb of Fluent: the group of the navigation, then the section. */}
           {groupOf(route) && (
             <div className="dlp-crumb">
               <span>{groupOf(route)}</span>
-              <Icon name="chevron_right" />
-              <span>{section?.label}</span>
+              <Icon name="chevron_right" aria-hidden />
+              <span aria-current="page">{section?.label}</span>
             </div>
           )}
           {children}

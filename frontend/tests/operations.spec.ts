@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { capture, choose, open, signIn, watchErrors } from './helpers';
+import { capture, choose, expectContentFits, open, signIn, watchErrors } from './helpers';
 
 test('operations: alert handling, coverage report, notifications, reports, evidence and registration', async ({ page }) => {
   const errors = watchErrors(page);
@@ -20,6 +20,8 @@ test('operations: alert handling, coverage report, notifications, reports, evide
     data: {
       events: [
         { event_id: randomUUID(), event_type: 'agent.queue_overflow', occurred_at: new Date().toISOString(), details: { dropped_total: 42, synthetic: true } },
+        { event_id: randomUUID(), event_type: 'agent.tamper.integrity', occurred_at: new Date().toISOString(), details: { synthetic: true } },
+        { event_id: randomUUID(), event_type: 'web.visit', occurred_at: new Date().toISOString(), details: { url: 'https://example.invalid/', synthetic: true } },
         // The person at the synthetic computer asks for access to a medium the agent took away.
         {
           event_id: randomUUID(),
@@ -90,9 +92,45 @@ test('operations: alert handling, coverage report, notifications, reports, evide
 
   // Notifications centre
   await open(page, 'Уведомления');
-  await expect(page.getByRole('heading', { name: 'Центр уведомлений' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Уведомления', exact: true })).toBeVisible();
+  const inbox = page.getByRole('region', { name: 'Центр уведомлений' });
+  const request = inbox.getByRole('listitem').filter({ hasText: hostname });
+  const warning = inbox.getByRole('listitem').filter({ hasText: 'Самозащита агента: изменены файлы агента' });
+  await expect(request.getByRole('button', { name: 'Открыть запрос' })).toBeVisible();
+  await expect(request.getByRole('button', { name: 'Отметить прочитанным' })).toHaveCount(0);
+  await expect(warning.getByRole('button', { name: 'Открыть инцидент' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Непрочитанные уведомления:/ })).toBeVisible({ timeout: 16_000 });
+  const toastButtons = page.locator('.ant-notification-notice-close');
+  await toastButtons.evaluateAll((buttons) => buttons.forEach((button) => (button as HTMLButtonElement).click()));
+  await expect(toastButtons).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await capture(page, 'notifications-desktop');
+  await page.getByRole('button', { name: 'Тёмная тема', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.mouse.move(0, 0);
+  await capture(page, 'notifications-dark');
+  await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.mouse.move(0, 0);
+  await expectContentFits(page);
+  await capture(page, 'notifications-phone');
+  await page.setViewportSize(desktop);
+
+  await warning.getByRole('button', { name: 'Открыть инцидент' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: /^INC-\w+ · Самозащита агента: изменены файлы агента$/ })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await inbox.getByRole('button', { name: /^Новые/ }).click();
+  await warning.getByRole('button', { name: 'Отметить прочитанным' }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(request).toBeVisible();
+  await inbox.getByRole('button', { name: /^Все/ }).click();
+  await expect(warning.getByText('Прочитано', { exact: true })).toBeVisible();
+  await request.getByRole('button', { name: 'Открыть запрос' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Съёмные носители', exact: true })).toBeVisible();
 
   // The bell: the request for a medium leads to where it is decided, and asks nothing of the notifications
+  await open(page, 'Уведомления');
   await page.locator('.dlp-bell button').click();
   const asked = page.locator('.dlp-flyout').getByRole('button', { name: new RegExp('Запрошен доступ к съёмному носителю: компьютер ' + hostname) });
   await expect(asked).toBeVisible();

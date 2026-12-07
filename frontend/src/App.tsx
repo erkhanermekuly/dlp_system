@@ -285,10 +285,8 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
               type="info"
               showIcon
               title={tr("Консоль на сервере обновлена.")}
-              description={tr("Обновите страницу, чтобы увидеть новые разделы и исправления.")}
               action={
                 <Button size="small" type="primary" onClick={() => window.location.reload()}>
-                  
                   {tr("Обновить")}
                 </Button>
               }
