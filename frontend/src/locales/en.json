@@ -3757,5 +3757,9 @@
  "Время наблюдения, с": "Observation time, s",
  "Изменения документов": "Document changes",
  "Системная запись для инцидентов по подозрительным массовым изменениям документов.": "System record for incidents involving suspicious mass changes to documents.",
- "Агент обнаружил подозрительные массовые изменения документов. Требуется проверка.": "The agent detected suspicious mass changes to documents. Investigation required."
+ "Агент обнаружил подозрительные массовые изменения документов. Требуется проверка.": "The agent detected suspicious mass changes to documents. Investigation required.",
+ "Пропало подтверждение защиты": "Protection no longer confirmed",
+ "Нет подтверждения с": "Unconfirmed since",
+ "Последнее подтверждение защиты": "Protection last confirmed",
+ "Открыть карточку устройства": "Open device details"
 }

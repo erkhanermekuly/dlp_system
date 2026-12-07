@@ -171,3 +171,43 @@ test('operations: alert handling, coverage report, notifications, reports, evide
 
   expect(errors).toEqual([]);
 });
+
+test('protection alert explains the missing check and opens the affected device', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'UI-PROTECTION-' + Date.now();
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic protection check' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', { data: { token: (await token.json()).token, hostname, agent_version: '0.2.0' } });
+  expect(enrollment.ok()).toBe(true);
+  const { endpoint_id } = await enrollment.json();
+
+  const kind = 'endpoint_protection_degraded';
+  const lastConfirmed = '2026-12-06T12:00:00Z';
+  const missingSince = '2026-12-07T12:00:00Z';
+  const lastCheck = '2026-12-07T12:02:00Z';
+  await page.route((url) => url.pathname === '/api/v1/operations/alerts' && url.searchParams.get('kind') === kind, (route) => route.fulfill({
+    json: {
+      items: [{
+        id: randomUUID(), kind, endpoint_id, title: 'Server title', severity: 'high', status: 'open',
+        first_seen: missingSince, last_seen: lastCheck, episodes: 1, history: [],
+        details: { hostname, protection_check: 'defender_realtime', missing_since: missingSince, last_confirmed_at: lastConfirmed },
+      }],
+      total: 1,
+      last_check: lastCheck,
+    },
+  }));
+
+  await open(page, 'Оперативные тревоги');
+  await choose(page.getByLabel('Тип тревоги'), 'Пропало подтверждение защиты');
+  const alertRow = page.locator('tbody tr').filter({ hasText: hostname });
+  const title = `Защита Microsoft Defender в реальном времени · ${hostname}`;
+  await expect(alertRow).toContainText(title);
+  await alertRow.click();
+
+  const alert = page.getByRole('dialog', { name: title });
+  await expect(alert.getByText('Пропало подтверждение защиты', { exact: true })).toBeVisible();
+  await expect(alert.getByText('Нет подтверждения с', { exact: true })).toBeVisible();
+  await expect(alert.getByText('Последнее подтверждение защиты', { exact: true })).toBeVisible();
+  await alert.getByRole('button', { name: 'Открыть карточку устройства' }).click();
+  await expect(page.getByRole('dialog', { name: hostname })).toBeVisible();
+});

@@ -42,15 +42,36 @@ import { IncidentSheet } from '../pages/IncidentsPage';
 import { tr } from '../services/i18n';
 
 const PAGE = 20;
+const PROTECTION_ALERT = 'endpoint_protection_degraded';
 const historyLabel: Record<string, string> = { opened: tr("Обнаружено"), reopened: tr("Появилось снова"), condition_cleared: tr("Условие исчезло"), acknowledged: tr("Принято в работу") };
+const protectionCheckLabel: Record<string, string> = {
+  defender_realtime: tr("Защита Microsoft Defender в реальном времени"),
+  defender_journal: tr("Журнал Microsoft Defender"),
+  ransomware_watch: tr("Наблюдение за изменениями документов"),
+};
+
+function alertTitle(alert: Row): string {
+  if (alert.kind === PROTECTION_ALERT) {
+    const check = protectionCheckLabel[alert.details?.protection_check];
+    if (check && alert.details?.hostname) return `${check} · ${alert.details.hostname}`;
+  }
+  return alert.title;
+}
 
 function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => void; onChanged: () => void }) {
   const form = useFormStyles();
-  const { can, notify } = useApp();
+  const { can, navigate, notify } = useApp();
   const [incident, setIncident] = useState('');
   const [busy, setBusy] = useState(false);
+  const protection = alert.kind === PROTECTION_ALERT;
+  const details = alert.details;
+  const observation: [string, string][] = protection ? [
+    [tr("Компьютер"), details?.hostname || '—'],
+    [tr("Нет подтверждения с"), formatDateTime(details?.missing_since)],
+    [tr("Последнее подтверждение защиты"), formatDateTime(details?.last_confirmed_at)],
+  ] : [[tr("Наблюдается с"), formatDateTime(alert.first_seen)]];
   return (
-    <SideSheet title={alert.title} onClose={onClose}>
+    <SideSheet title={alertTitle(alert)} onClose={onClose}>
       <Stack>
         <Actions>
           <SeverityBadge value={alert.severity} />
@@ -59,11 +80,16 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
         <KeyValues
           items={[
             [tr("Причина"), alertKindLabel[alert.kind] ?? alert.kind],
-            [tr("Наблюдается с"), formatDateTime(alert.first_seen)],
+            ...observation,
             [tr("Последняя проверка"), formatDateTime(alert.last_seen)],
             [tr("Эпизодов"), alert.episodes],
           ]}
         />
+        {protection && alert.endpoint_id && can('read') && (
+          <div>
+            <Button onClick={() => navigate('endpoints?open=' + encodeURIComponent(alert.endpoint_id))}>{tr("Открыть карточку устройства")}</Button>
+          </div>
+        )}
         {alert.incident_id && (
           <div>
             <Button onClick={() => setIncident(alert.incident_id)}>{tr("Открыть расследование")}</Button>
@@ -107,8 +133,12 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
             body: step.comment && <Muted>{step.comment}</Muted>,
           }))}
         />
-        <SectionTitle>{tr("Основание")}</SectionTitle>
-        <Json value={alert.details} />
+        {!protection && (
+          <>
+            <SectionTitle>{tr("Основание")}</SectionTitle>
+            <Json value={alert.details} />
+          </>
+        )}
       </Stack>
       {incident && <IncidentSheet incidentId={incident} onClose={() => setIncident('')} />}
     </SideSheet>
@@ -125,10 +155,10 @@ function AlertList() {
   useEffect(() => setOffset(0), [status, kind, severity]);
   const list = useLoader<Row>(() => api('/operations/alerts' + query({ status, kind, severity, offset, limit: PAGE })), [status, kind, severity, offset], 60);
   const columns: Column<Row>[] = [
-    { key: 'title', title: tr("Тревога"), render: (a) => <Cell primary={a.title} secondary={alertKindLabel[a.kind] ?? a.kind} /> },
+    { key: 'title', title: tr("Тревога"), render: (a) => <Cell primary={alertTitle(a)} secondary={alertKindLabel[a.kind] ?? a.kind} /> },
     { key: 'severity', title: tr("Важность"), render: (a) => <SeverityBadge value={a.severity} />, width: '168px' },
     { key: 'status', title: tr("Состояние"), render: (a) => <StatusBadge value={a.status} labels={alertStatusLabel} tones={alertStatusTone} />, width: '170px' },
-    { key: 'since', title: tr("Наблюдается с"), render: (a) => formatDateTime(a.first_seen, true), width: '140px' },
+    { key: 'since', title: tr("Наблюдается с"), render: (a) => formatDateTime(a.kind === PROTECTION_ALERT ? a.details?.missing_since ?? a.first_seen : a.first_seen, true), width: '140px' },
     { key: 'episodes', title: tr("Эпизодов"), render: (a) => a.episodes, width: '100px' },
   ];
   return (

@@ -651,6 +651,7 @@ export const watchHistoryLabel: Record<string, string> = {
 export const alertKindLabel: Record<string, string> = {
   agent_offline: tr("Нет связи с агентом"),
   agent_error: tr("Ошибка агента"),
+  endpoint_protection_degraded: tr("Пропало подтверждение защиты"),
   policy_delivery: tr("Политика не подтверждена"),
   policy_missing: tr("Политики не назначены"),
   observation_missing: tr("Наблюдатель не подтверждён"),

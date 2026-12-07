@@ -28,8 +28,9 @@ type finding struct {
 
 // findings keeps the conditions in the order they were first met; a repeated key replaces the earlier entry in place.
 type findings struct {
-	items []finding
-	index map[string]int
+	items            []finding
+	index            map[string]int
+	awaitingEvidence map[string]bool
 }
 
 func (f *findings) add(item finding) {
@@ -156,6 +157,9 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 
 	offline := float64(config["offline_seconds"])
 	grace := time.Duration(config["delivery_grace_seconds"]) * time.Second
+	if err := protectionFindings(t, found, known, clock, config["offline_seconds"], grace); err != nil {
+		return nil, err
+	}
 	var hostnames []string
 	byHostname := map[string][]*core.Endpoint{}
 	for i := range endpoints {
@@ -499,7 +503,7 @@ func evaluate(t *core.Tx, clock time.Time, format func(time.Time) string) (core.
 	}
 	for i := range alerts {
 		alert := &alerts[i]
-		if _, holds := detected.index[alert.Key]; holds || alert.Status == "resolved" {
+		if _, holds := detected.index[alert.Key]; holds || detected.awaitingEvidence[alert.Key] || alert.Status == "resolved" {
 			continue
 		}
 		alert.Status, alert.ResolvedAt = "resolved", &stamp

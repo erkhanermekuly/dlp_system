@@ -386,6 +386,11 @@ func heartbeat(c *core.Ctx) (any, error) {
 		if err := core.StoreWatchCaptureReports(c.Tx, c.Endpoint.ID, now, body.WatchRecordings); err != nil {
 			return nil, err
 		}
+		if body.Capabilities != nil {
+			if err := core.StoreProtectionHeartbeat(c.Tx, c.Endpoint.ID, c.Endpoint.OS, body.AgentVersion, now, capabilities); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := core.NoteVersion(c.Tx, body.AgentVersion); err != nil {
 		return nil, err
