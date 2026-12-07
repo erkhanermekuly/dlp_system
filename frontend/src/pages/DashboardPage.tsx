@@ -1,15 +1,13 @@
-/** The overview, after the owner's picture of 26.11.2026: headline numbers, what needs a decision, the incidents of
- *  the period by severity, the events by day and by channel. Every number leads to the records behind it. */
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
 import { channelLabel, formatNumber, policyChannels, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { grid } from '../components/charts';
 import { chartColors } from '../theme';
 import { Busy, ErrorBar, Muted, Page, RefreshButton, Segments, StatCard } from '../components/ui';
 import { locale, tr } from '../services/i18n';
+import './dashboard.css';
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
 const severities = ['critical', 'high', 'medium', 'low'];
@@ -21,21 +19,18 @@ interface Task {
   level: 'danger' | 'severe' | 'none';
   title: string;
   hint: string;
-  /** The word of the link at the foot of the card. */
-  action: string;
   route: string;
 }
 
-/** A card of the overview: a heading with a quiet note on its right, or figures in its place. */
-function Card({ title, subtitle, note, figures, filled = false, children }: { title: string; subtitle?: string; note?: string; figures?: ReactNode; filled?: boolean; children: ReactNode }) {
+function Card({ kind, title, subtitle, figures, children }: { kind: 'attention' | 'severity' | 'trend' | 'channels'; title: string; subtitle?: string; figures?: ReactNode; children: ReactNode }) {
+  const heading = useId();
   return (
-    <section className={cx('dlp-ov-card', filled && 'is-filled')}>
+    <section className={`dlp-ov-card is-${kind}`} aria-labelledby={heading}>
       <header className="dlp-ov-head">
         <div>
-          <h2>{title}</h2>
+          <h2 id={heading}>{title}</h2>
           {subtitle && <small>{subtitle}</small>}
         </div>
-        {note && <span className="dlp-ov-note">{note}</span>}
         {figures}
       </header>
       {children}
@@ -43,8 +38,6 @@ function Card({ title, subtitle, note, figures, filled = false, children }: { ti
   );
 }
 
-/** What needs a decision now: the three most urgent as cards, the most urgent on the left, the others as links under
- *  them. Every card and link leads to exactly those records. */
 function Attention({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) => void }) {
   if (!tasks.length) {
     return (
@@ -57,72 +50,54 @@ function Attention({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =
       </div>
     );
   }
-  const more = tasks.slice(3);
   return (
-    <>
-      <div className="dlp-tasks">
-        {tasks.slice(0, 3).map((task) => (
-        <button key={task.key} type="button" className="dlp-task" onClick={() => onOpen(task.route)}>
-          <span className="dlp-task-head">
-            <span className={'dlp-task-count is-' + task.level}>{formatNumber(task.count)}</span>
-            <b>{task.title}</b>
-          </span>
-          <span className="dlp-task-hint">{task.hint}</span>
-          <span className="dlp-task-go">
-            {task.action}
-            <Icon name="arrow_forward" />
-          </span>
-        </button>
-        ))}
-      </div>
-      {more.length > 0 && (
-        <div className="dlp-tasks-more">
-          <span>{tr("Ещё:")}</span>
-          {more.map((task) => (
-            <button key={task.key} type="button" onClick={() => onOpen(task.route)}>
-              <b className={'is-' + task.level}>{formatNumber(task.count)}</b>
-              {task.title}
-              <Icon name="arrow_forward" />
-            </button>
-          ))}
-        </div>
-      )}
-    </>
+    <ul className="dlp-tasks">
+      {tasks.map((task) => (
+        <li key={task.key}>
+          <button type="button" className="dlp-task" onClick={() => onOpen(task.route)}>
+            <span className="dlp-task-copy">
+              <b>{task.title}</b>
+              <span className="dlp-task-hint">{task.hint}</span>
+            </span>
+            <b className={`dlp-task-count is-${task.level}`}>{formatNumber(task.count)}</b>
+            <Icon name="chevron_right" aria-hidden />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-const severityPlural: Record<string, string> = { critical: tr("критические"), high: tr("высокие"), medium: tr("средние"), low: tr("низкие") };
-
-/** Incidents of the period: their number, one bar of the shares, and a tile for every severity. */
 function Severity({ severity, total, onOpen }: { severity: Record<string, number>; total: number; onOpen?: (key: string) => void }) {
-  const only = severities.find((key) => total > 0 && (severity[key] ?? 0) === total);
-  const caption = !total ? tr("инцидентов за период нет") : only ? tr("всего, все — {0}", severityPlural[only]) : tr("всего за период");
+  const rows = severities.map((key) => ({ key, count: severity[key] ?? 0, color: chartColors.severity[key] }));
+  const segments: string[] = [];
+  let offset = 0;
+  for (const { count, color } of rows) {
+    if (count <= 0 || total <= 0) continue;
+    const end = Math.min(100, offset + (count / total) * 100);
+    segments.push(`${color} ${offset}% ${end}%`);
+    offset = end;
+  }
+  if (offset < 100) segments.push(`var(--dlp-surface-3) ${offset}% 100%`);
   return (
     <div className="dlp-sev">
-      <div className="dlp-sev-total">
-        <b>{formatNumber(total)}</b>
-        <span>{caption}</span>
+      <div className="dlp-sev-ring" style={{ '--dlp-sev-fill': `conic-gradient(${segments.join(', ')})` } as CSSProperties}
+        role="img" aria-label={rows.map(({ key, count }) => `${severityLabel[key]}: ${formatNumber(count)}`).join(', ')}>
+        <span className="dlp-sev-center">
+          <b>{formatNumber(total)}</b>
+          <small>{tr("всего")}</small>
+        </span>
       </div>
-      <div className="dlp-sev-bar" role="img" aria-label={severities.map((key) => `${severityLabel[key]}: ${severity[key] ?? 0}`).join(', ')}>
-        {severities
-          .filter((key) => (severity[key] ?? 0) > 0)
-          .map((key) => (
-            <i key={key} style={{ flexGrow: severity[key], background: chartColors.severity[key] }} />
-          ))}
-      </div>
-      <div className="dlp-sev-tiles">
-        {severities.map((key) => {
-          const count = severity[key] ?? 0;
+      <div className="dlp-sev-legend">
+        {rows.map(({ key, count, color }) => {
           const content = (
             <>
-              <span>
-                <i />
-                {severityLabel[key]}
-              </span>
+              <i aria-hidden />
+              <span>{severityLabel[key]}</span>
               <b>{formatNumber(count)}</b>
             </>
           );
-          const look = { className: cx('dlp-sev-tile', count > 0 && 'is-on'), style: { '--tone': chartColors.severity[key] } as CSSProperties };
+          const look = { className: 'dlp-sev-entry', style: { '--tone': color } as CSSProperties };
           return onOpen ? (
             <button key={key} type="button" {...look} onClick={() => onOpen(key)}>
               {content}
@@ -162,9 +137,9 @@ function scale(peak: number): number[] {
 function DayBars({ trend }: { trend: Row[] }) {
   const values = trend.map((day) => Number(day.events ?? 0));
   const peak = Math.max(0, ...values);
+  const peakIndex = values.lastIndexOf(peak);
   const ticks = scale(peak);
   const top = ticks[ticks.length - 1];
-  const today = new Date().toISOString().slice(0, 10);
   // With a week every bar carries its number; with a month only the busiest one, or they would run together.
   const numbered = trend.length <= 10;
   const every = Math.max(1, Math.ceil(trend.length / 8));
@@ -183,8 +158,8 @@ function DayBars({ trend }: { trend: Row[] }) {
             return (
               <div key={day.date} className="dlp-days-col" title={name} aria-label={name} role="img">
                 {value > 0 ? (
-                  <span className={cx('dlp-days-bar', value === peak && 'is-peak')} style={{ height: `${(value / top) * 100}%` }}>
-                    {(numbered || value === peak) && <em>{formatNumber(value)}</em>}
+                  <span className={cx('dlp-days-bar', index === peakIndex && 'is-peak')} style={{ height: `${(value / top) * 100}%` }}>
+                    {(numbered || index === peakIndex) && <em>{formatNumber(value)}</em>}
                   </span>
                 ) : (
                   <span className="dlp-days-stub" />
@@ -196,7 +171,7 @@ function DayBars({ trend }: { trend: Row[] }) {
       </div>
       <div className="dlp-days-dates" aria-hidden>
         {trend.map((day, index) => (
-          <small key={day.date} className={cx(String(day.date).startsWith(today) && 'is-today')}>
+          <small key={day.date} className={cx(index === trend.length - 1 && 'is-today')}>
             {(trend.length - 1 - index) % every === 0 && (
               <>
                 {dayParts(day.date).day}
@@ -218,32 +193,30 @@ function Channels({ channels, onOpen }: { channels: Record<string, number>; onOp
   const rows = [
     ...sorted.slice(0, 4).map((item) => ({ ...item, label: channelLabel[item.key] ?? item.key, rest: false })),
     { key: '', count: sorted.slice(4).reduce((sum, item) => sum + item.count, 0), label: tr("Остальные каналы"), rest: true },
-  ].filter((row) => !row.rest || row.count > 0);
-  const top = Math.max(1, ...rows.map((row) => row.count));
+  ].filter((row) => row.count > 0);
   return (
     <div className="dlp-channels">
       {rows.map((row) => {
-        const share = row.count ? Math.max(1, Math.round((row.count / total) * 100)) : 0;
+        const share = (row.count / total) * 100;
         const content = (
           <>
-            <span className={cx('dlp-channel-share', row.rest && 'is-rest')}>{share}%</span>
             <span className="dlp-channel-body">
-              <span className="dlp-channel-line">
-                <span>{row.label}</span>
-                <b>{formatNumber(row.count)}</b>
-              </span>
-              <span className={cx('dlp-channel-bar', row.rest && 'is-rest')}>
-                <i style={{ width: `${(row.count / top) * 100}%` }} />
+              <span className="dlp-channel-name">{row.label}</span>
+              <span className={cx('dlp-channel-bar', row.rest && 'is-rest')} aria-hidden>
+                <i style={{ width: `${share}%` }} />
               </span>
             </span>
+            <b className="dlp-channel-count">{formatNumber(row.count)}</b>
+            <span className="dlp-channel-share">{share < 0.5 ? '<1%' : `${Math.round(share)}%`}</span>
+            {onOpen && <Icon name="chevron_right" aria-hidden />}
           </>
         );
         return onOpen ? (
-          <button key={row.label} type="button" className="dlp-channel" onClick={() => onOpen(row.key)}>
+          <button key={row.key} type="button" className="dlp-channel" onClick={() => onOpen(row.key)}>
             {content}
           </button>
         ) : (
-          <div key={row.label} className="dlp-channel">
+          <div key={row.key} className="dlp-channel">
             {content}
           </div>
         );
@@ -283,7 +256,6 @@ export function DashboardPage() {
         level: 'danger',
         title: tr("Открытые критические инциденты"),
         hint: tr("Проверьте их в первую очередь."),
-        action: tr("Разобрать"),
         route: 'incidents?view=open&severity=critical',
       },
       {
@@ -292,7 +264,6 @@ export function DashboardPage() {
         level: 'severe',
         title: tr("Инциденты без ответственного"),
         hint: tr("Назначьте аналитика, чтобы начать расследование."),
-        action: tr("Распределить"),
         route: 'incidents?view=unassigned',
       },
       {
@@ -301,27 +272,24 @@ export function DashboardPage() {
         level: 'danger',
         title: tr("Оперативные тревоги"),
         hint: tr("Сбои связи, доставки политик, сроков или резервных копий."),
-        action: tr("Разобрать"),
         route: 'alerts',
       },
-      { key: 'attention', count: s.attention, level: 'severe', title: tr("Устройства требуют внимания"), hint: tr("Агент сообщает о проблеме."), action: tr("Проверить"), route: 'endpoints?status=attention' },
+      { key: 'attention', count: s.attention, level: 'severe', title: tr("Устройства требуют внимания"), hint: tr("Агент сообщает о проблеме."), route: 'endpoints?status=attention' },
       {
         key: 'agent_stopped',
         count: s.agent_stopped ?? 0,
         level: 'severe',
         title: tr("Агент удалён или остановлен"),
         hint: tr("Компьютер молчит, а его агент был остановлен или удалён."),
-        action: tr("Проверить"),
         route: 'endpoints?status=agent_stopped',
       },
-      { key: 'offline', count: s.offline, level: 'none', title: tr("Устройства не в сети"), hint: tr("Агент давно не выходил на связь."), action: tr("Проверить"), route: 'endpoints?status=offline' },
+      { key: 'offline', count: s.offline, level: 'none', title: tr("Устройства не в сети"), hint: tr("Агент давно не выходил на связь."), route: 'endpoints?status=offline' },
       {
         key: 'unregistered',
         count: s.unregistered,
         level: 'none',
         title: tr("Устройства без регистрации"),
         hint: tr("Регистрация отозвана или не завершена."),
-        action: tr("Проверить"),
         route: 'endpoints?status=unregistered',
       },
       {
@@ -330,30 +298,18 @@ export function DashboardPage() {
         level: 'none',
         title: tr("Агенты версии ниже {0}", s.agent_target_version),
         hint: tr("Запланируйте обновление агентов."),
-        action: tr("Обновить"),
         route: 'endpoints',
       },
     ];
     return candidates.filter((task) => task.count > 0);
   }, [s, incidents.data, alerts.data]);
 
-  const severityCard = s && (
-    <Card title={tr("Критичность")} note={tr("Инциденты за период")}>
-      <Severity severity={s.severity} total={s.incidents} onOpen={investigator ? (key) => navigate('incidents' + query({ view: 'all', severity: key, ...period })) : undefined} />
-    </Card>
-  );
-  const channelCard = s && (
-    <Card title={tr("Каналы контроля")} note={tr("Доля событий")}>
-      <Channels channels={s.channels} onOpen={investigator ? (channel) => navigate('events' + query({ channel, ...period })) : undefined} />
-    </Card>
-  );
   const peak = s ? Math.max(0, ...s.trend.map((day: Row) => Number(day.events ?? 0))) : 0;
   const offline = s ? s.offline + (s.agent_stopped ?? 0) : 0;
 
   return (
     <Page
       title={tr("Обзор")}
-      description={tr("Инциденты, события и состояние агентов за выбранный период")}
       actions={
         <>
           <Segments
@@ -374,13 +330,13 @@ export function DashboardPage() {
       {!s && !summary.error && <Busy />}
       {s && (
         <>
-          <div className={grid.stats}>
+          <div className={cx('dlp-overview-summary', s.open_incidents > 0 && 'has-open-incidents')}>
             <StatCard
               title={tr("Открытые инциденты")}
               value={formatNumber(s.open_incidents)}
               hint={tr("Требуют анализа, за всё время")}
               icon={<Icon name="warning" />}
-              tone="severe"
+              tone={s.open_incidents > 0 ? 'severe' : 'neutral'}
               onClick={investigator ? () => navigate('incidents?view=open') : undefined}
             />
             <StatCard
@@ -392,7 +348,7 @@ export function DashboardPage() {
               onClick={investigator ? () => navigate('incidents' + query({ view: 'all', ...period })) : undefined}
             />
             <StatCard
-              title={tr("Агенты на устройствах")}
+              title={tr("Устройства")}
               value={formatNumber(s.endpoints)}
               hint={
                 <>
@@ -400,10 +356,12 @@ export function DashboardPage() {
                     <i className="dlp-dot is-success" />
                     {tr("{0} активны", formatNumber(s.active))}
                   </span>
-                  <span>
-                    <i className="dlp-dot" />
-                    {tr("{0} не в сети", formatNumber(offline))}
-                  </span>
+                  {offline > 0 && (
+                    <span>
+                      <i className="dlp-dot" />
+                      {tr("{0} не в сети", formatNumber(offline))}
+                    </span>
+                  )}
                 </>
               }
               icon={<Icon name="desktop_windows" />}
@@ -413,44 +371,40 @@ export function DashboardPage() {
               title={tr("События")}
               value={formatNumber(s.events)}
               hint={tr("Все каналы контроля за период")}
-              trend={s.trend.map((day: Row) => Number(day.events ?? 0))}
+              icon={<Icon name="bolt" />}
               onClick={investigator ? () => navigate('events' + query(period)) : undefined}
             />
           </div>
-          {investigator && (
-            <div className={grid.two}>
-              <Card title={tr("Требует внимания")} note={tr("Самое срочное слева")} filled>
-                <Attention tasks={tasks} onOpen={navigate} />
+          <div className="dlp-overview-grid">
+            <div className="dlp-overview-column">
+              {investigator && (
+                <Card kind="attention" title={tr("Требует внимания")}>
+                  <Attention tasks={tasks} onOpen={navigate} />
+                </Card>
+              )}
+              <Card kind="severity" title={tr("Критичность")} subtitle={tr("Инциденты за период")}>
+                <Severity severity={s.severity} total={s.incidents} onOpen={investigator ? (key) => navigate('incidents' + query({ view: 'all', severity: key, ...period })) : undefined} />
               </Card>
-              {severityCard}
             </div>
-          )}
-          <div className={grid.two}>
-            <Card
-              title={tr("Динамика событий")}
-              subtitle={tr("События по календарным дням")}
-              figures={
-                <div className="dlp-ov-figures">
-                  <span>
-                    <small>{tr("Событий")}</small>
-                    <b>{formatNumber(s.events)}</b>
-                  </span>
-                  <span>
-                    <small>{tr("Новых инцидентов")}</small>
-                    <b>{formatNumber(s.incidents)}</b>
-                  </span>
-                  <span>
+            <div className="dlp-overview-column">
+              <Card
+                kind="trend"
+                title={tr("Динамика событий")}
+                subtitle={tr("События по календарным дням")}
+                figures={
+                  <div className="dlp-ov-figures">
                     <small>{tr("Пик за день")}</small>
                     <b>{formatNumber(peak)}</b>
-                  </span>
-                </div>
-              }
-            >
-              <DayBars trend={s.trend} />
-            </Card>
-            {investigator ? channelCard : severityCard}
+                  </div>
+                }
+              >
+                <DayBars trend={s.trend} />
+              </Card>
+              <Card kind="channels" title={tr("Каналы контроля")} subtitle={tr("Доля событий")}>
+                <Channels channels={s.channels} onOpen={investigator ? (channel) => navigate('events' + query({ channel, ...period })) : undefined} />
+              </Card>
+            </div>
           </div>
-          {!investigator && channelCard}
         </>
       )}
     </Page>
