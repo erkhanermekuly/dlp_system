@@ -1,4 +1,4 @@
-//! Threat detections and remediation outcomes written by Microsoft Defender Antivirus.
+//! Threat and controlled folder access events written by Microsoft Defender Antivirus.
 //! The agent observes the Windows journal and leaves remediation to Defender.
 
 use std::io;
@@ -18,6 +18,7 @@ use crate::printing::{attribute, element, record_number, unescape};
 
 pub const CAPABILITY: &str = "defender.events";
 const EVENT: &str = "defender.threat";
+const FOLDER_EVENT: &str = "defender.folder_access";
 const PROVIDER: &str = "Microsoft-Windows-Windows Defender";
 const CHANNEL: &str = "Microsoft-Windows-Windows Defender/Operational";
 const CURSOR_FILE: &str = "defender-journal.cursor";
@@ -28,6 +29,7 @@ const RETRY: Duration = Duration::from_secs(10);
 struct Evidence {
     record: u64,
     time: OffsetDateTime,
+    event_type: &'static str,
     details: Value,
 }
 
@@ -86,16 +88,7 @@ fn put(details: &mut Map<String, Value>, key: &str, value: Option<impl Into<Valu
     }
 }
 
-fn parse(xml: &str) -> Option<Evidence> {
-    let system = element(xml, "System")?;
-    if attribute(system, "Provider", "Name") != Some(PROVIDER) || element(system, "Channel")? != CHANNEL {
-        return None;
-    }
-    let event_id: u16 = element(system, "EventID")?.trim().parse().ok()?;
-    if !(1116..=1119).contains(&event_id) {
-        return None;
-    }
-    let event_data = element(xml, "EventData")?;
+fn threat_details(event_id: u16, event_data: &str) -> Option<Value> {
     let name = bounded(field(event_data, "Threat Name").unwrap_or_default(), 160);
     let threat_id = field(event_data, "Threat ID").and_then(|value| value.parse::<u64>().ok()).filter(|value| *value > 0);
     if name.is_empty() && threat_id.is_none() {
@@ -125,10 +118,35 @@ fn parse(xml: &str) -> Option<Evidence> {
     put(&mut details, "severity_id", severity);
     put(&mut details, "action_id", action);
     put(&mut details, "error_code", error.map(|code| format!("0x{code:08x}")));
+    Some(Value::Object(details))
+}
+
+fn folder_details(event_id: u16, event_data: &str) -> Value {
+    let mut details = Map::from_iter([("windows_event_id".into(), json!(event_id))]);
+    if let Some(process) = field(event_data, "Process Name") {
+        let name = bounded(process.rsplit(['\\', '/']).next().unwrap_or_default(), 120);
+        put(&mut details, "process", (!name.is_empty()).then_some(name));
+    }
+    Value::Object(details)
+}
+
+fn parse(xml: &str) -> Option<Evidence> {
+    let system = element(xml, "System")?;
+    if attribute(system, "Provider", "Name") != Some(PROVIDER) || element(system, "Channel")? != CHANNEL {
+        return None;
+    }
+    let event_id: u16 = element(system, "EventID")?.trim().parse().ok()?;
+    let event_data = element(xml, "EventData")?;
+    let (event_type, details) = match event_id {
+        1116..=1119 => (EVENT, threat_details(event_id, event_data)?),
+        1123 | 1124 | 1127 | 1128 => (FOLDER_EVENT, folder_details(event_id, event_data)),
+        _ => return None,
+    };
     Some(Evidence {
         record: record_number(system)?,
         time: clock::parse(attribute(system, "TimeCreated", "SystemTime")?)?,
-        details: Value::Object(details),
+        event_type,
+        details,
     })
 }
 
@@ -195,7 +213,7 @@ impl Reader {
 
     fn events_after(&self, read: &ReadJournal<'_>) -> Result<Vec<String>, String> {
         let query = format!(
-            "*[System[Provider[@Name='{PROVIDER}'] and (EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119) and EventRecordID > {}]]",
+            "*[System[Provider[@Name='{PROVIDER}'] and (EventID=1116 or EventID=1117 or EventID=1118 or EventID=1119 or EventID=1123 or EventID=1124 or EventID=1127 or EventID=1128) and EventRecordID > {}]]",
             self.cursor.record,
         );
         read(&query, false, BATCH)
@@ -243,7 +261,14 @@ pub fn run(root: &Path, queue: Arc<DurableQueue>, stop: &StopToken, readiness: A
             if reader.is_none() {
                 reader = Some(Reader::open(root, &read)?);
             }
-            reader.as_mut().unwrap().poll(&read, |id, evidence| queue.try_add_observed(id, evidence.time, EVENT, evidence.details, URGENT))
+            reader.as_mut().unwrap().poll(&read, |id, evidence| {
+                let priority = if evidence.event_type == FOLDER_EVENT && matches!(evidence.details["windows_event_id"].as_u64(), Some(1124 | 1128)) {
+                    2
+                } else {
+                    URGENT
+                };
+                queue.try_add_observed(id, evidence.time, evidence.event_type, evidence.details, priority)
+            })
         })();
         let interval = match result {
             Ok(more) => {
@@ -278,6 +303,16 @@ mod tests {
 <Data Name='Detection ID'>{{F14E4A02-A387-4343-B50E-E3EBCAB06ABD}}</Data><Data Name='Threat ID'>2147777777</Data><Data Name='Threat Name'>Ransom:Win32/Synthetic&amp;Fixture</Data>
 <Data Name='Severity ID'>5</Data><Data Name='Category ID'>50</Data><Data Name='Category Name'>Ransomware</Data><Data Name='Action ID'>{action}</Data><Data Name='Error Code'>{error}</Data>
 <Data Name='Path'>private path</Data><Data Name='Detection User'>private account</Data><Data Name='FWLink'>private url</Data></EventData></Event>"#)
+    }
+
+    #[test]
+    fn controlled_folder_access_is_independent_of_threat_detections() {
+        for id in [1123, 1124, 1127, 1128] {
+            let event = format!(r#"<Event><System><Provider Name='{PROVIDER}'/><EventID>{id}</EventID><TimeCreated SystemTime='2026-12-07T10:14:01.1000000Z'/><EventRecordID>42</EventRecordID><Channel>{CHANNEL}</Channel></System><EventData><Data Name='Path'>C:\Private\report.txt</Data><Data Name='Process Name'>C:\Private Tools\fixture.exe</Data><Data Name='User'>private account</Data></EventData></Event>"#);
+            let evidence = parse(&event).unwrap();
+            assert_eq!(evidence.event_type, FOLDER_EVENT);
+            assert_eq!(evidence.details, json!({"windows_event_id": id, "process": "fixture.exe"}));
+        }
     }
 
     #[test]

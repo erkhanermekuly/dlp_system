@@ -13,6 +13,7 @@ import {
   formatNumber,
   incidentStatusLabel,
   incidentStatusTone,
+  isSecurityEvidenceEvent,
   severityLabel,
   severityOrder,
 } from '../services/labels';
@@ -274,7 +275,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
   const [exception, setException] = useState(false);
   // While moving between records the previous answer must not stay on screen: the form below acts on what it shows.
   const data = incident.data?.id === incidentId ? incident.data : undefined;
-  const antivirusIncident = data && data.events.length > 0 && data.events.every((event: Row) => event.event_type === 'defender.threat');
+  const securityIncident = data && data.events.length > 0 && data.events.every((event: Row) => isSecurityEvidenceEvent(event.event_type));
 
   const act = async (payload: Row, done: string) => {
     setBusy(true);
@@ -284,7 +285,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
       onChanged?.();
       refreshCounters();
       notify(done, 'success');
-      if (payload.status === 'false_positive' && can('policies') && !antivirusIncident) setException(true);
+      if (payload.status === 'false_positive' && can('policies') && !securityIncident) setException(true);
     } catch (problem) {
       notify((problem as Error).message, 'error');
     } finally {
@@ -327,7 +328,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               )}
             </Actions>
           </div>
-          {!antivirusIncident && <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>}
+          {!securityIncident && <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>}
           <div className="dlp-sheet-columns">
             <Stack>
               <KeyValues
@@ -381,7 +382,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
               />
             </Stack>
             <div className="dlp-stack">
-              {!antivirusIncident && data.status === 'false_positive' && can('policies') && data.policy_id && (
+              {!securityIncident && data.status === 'false_positive' && can('policies') && data.policy_id && (
                 <Note
                   title={tr("Ложное срабатывание")}
                   actions={
@@ -459,7 +460,7 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
           onClose={() => setWatch(false)}
         />
       )}
-      {data && !antivirusIncident && exception && (
+      {data && !securityIncident && exception && (
         <Modal
           title={tr("Исключение в правило «{0}»", data.title)}
           onClose={() => setException(false)}

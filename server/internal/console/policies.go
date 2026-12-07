@@ -29,7 +29,7 @@ func listPolicies(c *core.Ctx) (any, error) {
 	for _, a := range assignments {
 		scope[a.PolicyID] = append(scope[a.PolicyID], core.M{"target_type": a.TargetType, "target": a.Target, "version": a.Version})
 	}
-	policies, err := core.Select[core.Policy](c.Tx, "SELECT * FROM policies WHERE id<>? ORDER BY updated_at DESC", core.DefenderPolicyID)
+	policies, err := core.Select[core.Policy](c.Tx, "SELECT * FROM policies WHERE id NOT IN (?, ?) ORDER BY updated_at DESC", core.DefenderPolicyID, core.RansomwarePolicyID)
 	if err != nil {
 		return nil, err
 	}
@@ -71,10 +71,11 @@ func createPolicy(c *core.Ctx) (any, error) {
 }
 
 func lockedPolicy(c *core.Ctx) (*core.Policy, error) {
-	if c.Param("policy_id") == core.DefenderPolicyID {
+	id := c.Param("policy_id")
+	if id == core.DefenderPolicyID || id == core.RansomwarePolicyID {
 		return nil, nil
 	}
-	return core.Get[core.Policy](c.Tx, "SELECT * FROM policies WHERE id=?"+c.Tx.ForUpdate(), c.Param("policy_id"))
+	return core.Get[core.Policy](c.Tx, "SELECT * FROM policies WHERE id=?"+c.Tx.ForUpdate(), id)
 }
 
 // saveVersion stores the policy as a new draft version.
@@ -123,7 +124,8 @@ func editPolicy(c *core.Ctx) (any, error) {
 }
 
 func policyStatus(c *core.Ctx) (any, error) {
-	if c.Param("policy_id") == core.DefenderPolicyID {
+	id := c.Param("policy_id")
+	if id == core.DefenderPolicyID || id == core.RansomwarePolicyID {
 		return nil, core.NotFound()
 	}
 	var body struct {
@@ -138,7 +140,7 @@ func policyStatus(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	t := c.Tx
-	policy, err := core.Get[core.Policy](t, "SELECT * FROM policies WHERE id=?", c.Param("policy_id"))
+	policy, err := core.Get[core.Policy](t, "SELECT * FROM policies WHERE id=?", id)
 	if err != nil {
 		return nil, err
 	}

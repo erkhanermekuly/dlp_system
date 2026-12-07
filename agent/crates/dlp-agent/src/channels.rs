@@ -27,7 +27,7 @@ use dlp_media::{block, media_lock, rules, scanner};
 use serde_json::{json, Map, Value};
 use time::OffsetDateTime;
 
-use crate::{downloads, fileetw};
+use crate::{downloads, fileetw, ransomware};
 use crate::files::{self, FileEvent};
 use crate::volumes::Volumes;
 
@@ -237,6 +237,8 @@ pub struct Channels {
     cloud_watches: RwLock<Vec<String>>,
     /// FL-02: the processes behind file operations, from the events of the kernel; unset without them.
     attribution: OnceLock<Arc<fileetw::Attribution>>,
+    ransomware: OnceLock<SyncSender<ransomware::Observation>>,
+    ransomware_folders_watched: AtomicUsize,
     /// Mass export: a counting of its own (the tests); `None` counts with the one of the agent (`dlp_core::bulk`).
     counting: Option<Mutex<bulk::Counting>>,
 }
@@ -285,6 +287,8 @@ impl Channels {
             cloud: RwLock::new(Vec::new()),
             cloud_watches: RwLock::new(Vec::new()),
             attribution: OnceLock::new(),
+            ransomware: OnceLock::new(),
+            ransomware_folders_watched: AtomicUsize::new(0),
             counting: None,
         };
         (Arc::new(channels), queue)
@@ -326,6 +330,14 @@ impl Channels {
     /// Whether file operations name their process (the events of the kernel arrive).
     pub fn names_processes(&self) -> bool {
         self.attribution.get().is_some_and(|attribution| attribution.active())
+    }
+
+    pub fn observe_ransomware_with(&self, sender: SyncSender<ransomware::Observation>) {
+        let _ = self.ransomware.set(sender);
+    }
+
+    pub fn ransomware_ready(&self) -> bool {
+        self.ransomware.get().is_some() && self.ransomware_folders_watched.load(Ordering::SeqCst) > 0 && self.names_processes()
     }
 
     /// The process behind a change of a file, written into the details of its event.
@@ -1301,6 +1313,7 @@ impl Channels {
         let (mut missing_told, mut failure_told) = (false, false);
         let key = folder_key(folder);
         let watches_downloads = !network_share(&key) && self.approved_roots.iter().any(|root| folder_key(root) == key);
+        let watches_ransomware = watches_downloads && ransomware::local_root(folder);
         loop {
             let failed = if !folder.is_dir() {
                 if !missing_told {
@@ -1316,10 +1329,23 @@ impl Channels {
                         if watches_downloads {
                             self.download_folders_watched.fetch_add(1, Ordering::SeqCst);
                         }
-                        let followed = watch.follow(stop, &mut |event| self.on_file_event(event));
+                        if watches_ransomware {
+                            self.ransomware_folders_watched.fetch_add(1, Ordering::SeqCst);
+                        }
+                        let followed = watch.follow(stop, &mut |event| {
+                            if watches_ransomware && self.names_processes() {
+                                if let (Some(sender), Some(observation)) = (self.ransomware.get(), ransomware::Observation::from_event(&event)) {
+                                    let _ = sender.try_send(observation);
+                                }
+                            }
+                            self.on_file_event(event);
+                        });
                         self.folders_watched.fetch_sub(1, Ordering::SeqCst);
                         if watches_downloads {
                             self.download_folders_watched.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        if watches_ransomware {
+                            self.ransomware_folders_watched.fetch_sub(1, Ordering::SeqCst);
                         }
                         if stop.stopped() {
                             return;

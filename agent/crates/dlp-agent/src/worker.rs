@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -237,7 +237,7 @@ struct Agent {
     #[cfg(windows)]
     defender_events_live: Arc<AtomicBool>,
     #[cfg(windows)]
-    defender_realtime: Arc<AtomicBool>,
+    defender_protection: Arc<AtomicU8>,
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
@@ -538,12 +538,14 @@ impl Agent {
         #[cfg(windows)]
         {
             capabilities.push(crate::defender::CAPABILITY.into());
+            capabilities.push("ransomware.behavior".into());
+            if self.channels.ransomware_ready() {
+                capabilities.push("ransomware.behavior_live".into());
+            }
             if self.defender_events_live.load(Ordering::Acquire) {
                 capabilities.push("defender.events_live".into());
             }
-            if self.defender_realtime.load(Ordering::Acquire) {
-                capabilities.push(crate::defender_status::REALTIME_CAPABILITY.into());
-            }
+            capabilities.extend(crate::defender_status::capabilities(&self.defender_protection).map(str::to_string));
         }
         if extension {
             capabilities.push("web.upload".into());
@@ -632,7 +634,7 @@ pub fn run(stop: StopToken) -> u32 {
     let attribution = Arc::new(crate::fileetw::Attribution::new(Some(opened)));
     let attributed = !folders.is_empty() && match crate::fileetw::start(&folders, attribution.clone(), stop.clone()) {
         Ok(()) => {
-            channels.attribute_with(attribution);
+            channels.attribute_with(attribution.clone());
             true
         }
         Err(error) => {
@@ -646,14 +648,14 @@ pub fn run(stop: StopToken) -> u32 {
 
     // Defender remediates threats under Windows policy. These threads record its verdicts and report readiness.
     #[cfg(windows)]
-    let (defender_events_live, defender_realtime) = {
+    let (defender_events_live, defender_protection) = {
         let events_live = Arc::new(AtomicBool::new(false));
-        let realtime = Arc::new(AtomicBool::new(false));
+        let protection = Arc::new(AtomicU8::new(0));
         let (event_root, event_queue, event_stop, ready) = (root.clone(), queue.clone(), stop.clone(), events_live.clone());
         start("defender-events", Box::new(move || crate::defender::run(&event_root, event_queue, &event_stop, ready)));
-        let (status_stop, active) = (stop.clone(), realtime.clone());
-        start("defender-status", Box::new(move || crate::defender_status::run(&status_stop, &active)));
-        (events_live, realtime)
+        let (status_stop, state) = (stop.clone(), protection.clone());
+        start("defender-status", Box::new(move || crate::defender_status::run(&status_stop, &state)));
+        (events_live, protection)
     };
 
     // Files a browser is about to send to a site: the extension asks this gate on the loopback address.
@@ -710,6 +712,12 @@ pub fn run(stop: StopToken) -> u32 {
         }
     }
     if attributed {
+        let (observed, observations) = std::sync::mpsc::sync_channel(crate::ransomware::QUEUE_CAPACITY);
+        let (watcher, tracing, watched, report, watch_stop) = (channels.clone(), attribution.clone(), folders.clone(), emit.clone(), stop.clone());
+        start("ransomware-files", Box::new(move || {
+            watcher.observe_ransomware_with(observed);
+            crate::ransomware::run(observations, tracing, watched, report, &watch_stop);
+        }));
         let (emit, stop) = (emit.clone(), stop.clone());
         start("application-files", Box::new(move || crate::fileetw::run_openings(openings, emit, &stop)));
     }
@@ -867,7 +875,7 @@ pub fn run(stop: StopToken) -> u32 {
         #[cfg(windows)]
         defender_events_live,
         #[cfg(windows)]
-        defender_realtime,
+        defender_protection,
         can_watch,
         https,
         last_purge: None,

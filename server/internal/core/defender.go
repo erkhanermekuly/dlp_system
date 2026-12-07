@@ -8,6 +8,7 @@ import (
 
 const (
 	DefenderThreatEvent    = "defender.threat"
+	DefenderFolderEvent    = "defender.folder_access"
 	DefenderCapability     = "defender.events"
 	DefenderLiveCapability = "defender.events_live"
 	DefenderRealTime       = "defender.realtime"
@@ -16,9 +17,13 @@ const (
 )
 
 func defenderAgent(endpoint *Endpoint) bool {
+	return supportsWindowsEvidence(endpoint, "0.9.18", DefenderCapability)
+}
+
+func supportsWindowsEvidence(endpoint *Endpoint, minimum, capability string) bool {
 	os := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(endpoint.OS)), "microsoft ")
 	windows := os == "windows" || strings.HasPrefix(os, "windows ")
-	return windows && CompareVersions(endpoint.AgentVersion, "0.9.18") >= 0 && endpoint.HasCapability(DefenderCapability)
+	return windows && CompareVersions(endpoint.AgentVersion, minimum) >= 0 && endpoint.HasCapability(capability)
 }
 
 func defenderText(value any, length int) string {
@@ -29,6 +34,48 @@ func defenderText(value any, length int) string {
 		}
 		return c
 	}, valueText)), length)
+}
+
+// processBasename accepts only a name that can be sent without the executable's location.
+func processBasename(value any) string {
+	raw, _ := value.(string)
+	if strings.ContainsAny(raw, `\/:*?"<>|`) {
+		return ""
+	}
+	name := defenderText(value, 160)
+	if name == "." || name == ".." {
+		return ""
+	}
+	return name
+}
+
+// A record of Controlled Folder Access is about an operation. It does not identify a malicious file.
+func defenderFolderDetails(raw M, trusted bool) M {
+	id, ok := wholeNumber(raw["windows_event_id"])
+	if !ok {
+		return M{}
+	}
+	var state string
+	switch id {
+	case 1123:
+		state = "folder_write_blocked"
+	case 1124:
+		state = "folder_write_audited"
+	case 1127:
+		state = "sector_write_blocked"
+	case 1128:
+		state = "sector_write_audited"
+	default:
+		return M{}
+	}
+	details := M{"windows_event_id": id}
+	if name := processBasename(raw["process"]); name != "" {
+		details["process"] = name
+	}
+	if trusted {
+		details["defender_state"] = state
+	}
+	return details
 }
 
 // defenderDetails retains only Defender's structured evidence and derives a display state from the native codes.

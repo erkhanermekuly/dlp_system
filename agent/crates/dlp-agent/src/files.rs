@@ -34,6 +34,10 @@ fn trimmed(path: &Path) -> String {
     path.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
 }
 
+pub(crate) fn ordinary_directory(path: &Path) -> bool {
+    attributes(path).is_ok_and(|flags| flags & REPARSE_POINT == 0) && path.is_dir()
+}
+
 /// Whether the content of a file may be read: it lies inside one of the roots and neither it nor any folder between
 /// it and the root is a link to somewhere else (a junction would lead the agent out of the approved folders).
 pub fn approved_path(path: &Path, roots: &[PathBuf]) -> io::Result<bool> {

@@ -22,7 +22,7 @@ type BatchInput struct {
 	Events []EventInput `json:"events"`
 }
 
-var eventTypeShape = regexp.MustCompile(`^(?:(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+|clipboard\.copy|defender\.threat)$`)
+var eventTypeShape = regexp.MustCompile(`^(?:(usb|file|email|web|print|agent|app|command|device|screen|bulk)(\.[a-z_]+)+|clipboard\.copy|defender\.(threat|folder_access)|ransomware\.suspected)$`)
 
 // isoMoment formats a moment in UTC without a fraction when there is none, as event times were always stored.
 func isoMoment(moment time.Time) string {
@@ -141,6 +141,8 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 	clipboardAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsClipboard(endpoint)
 	downloadAgent := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && SupportsDownloads(endpoint)
 	defenderSource := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && defenderAgent(endpoint)
+	folderProtectionSource := defenderSource && CompareVersions(endpoint.AgentVersion, "0.9.19") >= 0
+	ransomwareSource := c.Endpoint != nil && c.Endpoint.ID == endpoint.ID && supportsWindowsEvidence(endpoint, "0.9.19", RansomwareCapability)
 	accepted, duplicates, notices := []string{}, []string{}, []M{}
 	var warnings []M
 	var openedIncidents []OpenedIncident // every incident this batch opened, for the modules (the official act, for one)
@@ -186,6 +188,10 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			reported = downloadDetails(reported)
 		case DefenderThreatEvent:
 			reported = defenderDetails(reported, defenderSource)
+		case DefenderFolderEvent:
+			reported = defenderFolderDetails(reported, folderProtectionSource)
+		case RansomwareEvent:
+			reported = ransomwareDetails(reported, ransomwareSource)
 		}
 		details, _ := MinimizeMetadata(reported, 0).(M)
 		rule := M{}
@@ -310,6 +316,14 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			case "failed":
 				outcome = "failed"
 			}
+		case item.EventType == DefenderFolderEvent:
+			if reported["defender_state"] == nil {
+				outcome = "unverified"
+			}
+		case item.EventType == RansomwareEvent:
+			if reported["ransomware_state"] != "suspected" {
+				outcome = "unverified"
+			}
 		case item.EventType == DownloadEvent:
 			outcome = downloadOutcome(reported, downloadAgent, matching)
 			if outcome == "unverified" {
@@ -419,11 +433,15 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 			severity = bulk.Severity
 		}
 		defenderThreat := item.EventType == DefenderThreatEvent && outcome != "unverified"
+		ransomwareSuspicion := item.EventType == RansomwareEvent && outcome != "unverified"
 		if defenderThreat {
 			severity = "high"
 			if details["ransomware"] == true {
 				severity = "critical"
 			}
+		}
+		if ransomwareSuspicion {
+			severity = "high"
 		}
 		event := Event{ID: item.EventID, EndpointID: endpoint.ID, EventType: item.EventType, OccurredAt: item.OccurredAt, ReceivedAt: Now(),
 			Username: item.Username, Severity: severity, Outcome: outcome, Details: ToJSON(details), Matches: ToJSON(matched)}
@@ -436,8 +454,15 @@ func Ingest(c *Ctx, endpoint *Endpoint, batch *BatchInput) (M, error) {
 		if err := runEventStored(t, endpoint, &event); err != nil {
 			return nil, err
 		}
-		if defenderThreat {
-			incident, isNew, err := defenderIncident(t, endpoint, details, severity, item.EventID)
+		if defenderThreat || ransomwareSuspicion {
+			var incident *Incident
+			var isNew bool
+			var err error
+			if defenderThreat {
+				incident, isNew, err = defenderIncident(t, endpoint, details, severity, item.EventID)
+			} else {
+				incident, isNew, err = ransomwareIncident(t, endpoint, text(details["episode_id"]), severity, item.EventID)
+			}
 			if err != nil {
 				return nil, err
 			}

@@ -32,6 +32,7 @@ mod extension_watch;
 mod fileetw;
 mod files;
 mod printing;
+mod ransomware;
 mod releases;
 mod selftest;
 mod service;

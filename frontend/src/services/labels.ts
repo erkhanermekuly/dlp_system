@@ -70,6 +70,7 @@ export const channelLabel: Record<string, string> = {
   command: tr("Команды администраторов"),
   device: tr("Телефоны, Bluetooth, диски"),
   defender: 'Microsoft Defender',
+  ransomware: tr("Подозрение на шифрование"),
   agent: tr("Агент"),
 };
 
@@ -153,11 +154,16 @@ export const defenderOutcomeLabel: Record<string, string> = {
   allowed: tr("Угроза разрешена антивирусом"),
   failed: tr("Не удалось устранить угрозу"),
   action_taken: tr("Действие антивируса выполнено"),
+  folder_write_blocked: tr("Запись в папку заблокирована"),
+  folder_write_audited: tr("Запись в папку зафиксирована"),
+  sector_write_blocked: tr("Запись на диск заблокирована"),
+  sector_write_audited: tr("Запись на диск зафиксирована"),
   unverified: tr("Сообщение антивируса не подтверждено"),
 };
 export const defenderOutcomeTone: Record<string, Tone> = {
   detected: 'danger', quarantined: 'success', removed: 'success', cleaned: 'success', blocked: 'success',
   allowed: 'warning', failed: 'danger', action_taken: 'informative', unverified: 'warning',
+  folder_write_blocked: 'success', folder_write_audited: 'informative', sector_write_blocked: 'success', sector_write_audited: 'informative',
 };
 
 export const policyDeliveryLabel: Record<string, string> = {
@@ -352,6 +358,8 @@ export const eventTypeLabel: Record<string, string> = {
   'device.connected': tr("Подключено устройство: телефон, Bluetooth или привод дисков"),
   'device.disconnected': tr("Отключено устройство: телефон, Bluetooth или привод дисков"),
   'defender.threat': tr("Событие из журнала Microsoft Defender"),
+  'defender.folder_access': tr("Контролируемый доступ Microsoft Defender"),
+  'ransomware.suspected': tr("Признаки массового шифрования"),
   'agent.stop_authorized': tr("Агент остановлен или удалён с разрешения"),
   'agent.tamper.stopped': tr("Служба агента остановлена без разрешения"),
   'agent.tamper.killed': tr("Процесс агента завершён без разрешения"),
@@ -377,6 +385,10 @@ export function eventTypeName(type: string): string {
   const [channel, kind] = type.split('.');
   if (kind === 'demo_observation') return tr("Демонстрационное событие · {0}", channelLabel[channel] ?? channel);
   return type;
+}
+
+export function isSecurityEvidenceEvent(type: string): boolean {
+  return type === 'defender.threat' || type === 'defender.folder_access' || type === 'ransomware.suspected';
 }
 
 export const auditActionLabel: Record<string, string> = {
@@ -768,6 +780,20 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
     if (details?.defender_state === 'failed') add(tr("Код ошибки"), details?.error_code);
     return rows;
   }
+  if (type === 'defender.folder_access') {
+    add(tr("Программа"), details?.process);
+    add(tr("Код события Windows"), details?.windows_event_id);
+    return rows;
+  }
+  if (type === 'ransomware.suspected') {
+    add(tr("Программа"), details?.process);
+    add(tr("Затронуто файлов"), details?.affected_files);
+    add(tr("Затронуто папок"), details?.affected_folders);
+    add(tr("Переименовано файлов"), details?.renamed_files);
+    add(tr("Перезаписано файлов"), details?.rewritten_files);
+    add(tr("Время наблюдения, с"), details?.observation_seconds);
+    return rows;
+  }
   if (type === 'clipboard.copy') {
     const found = Array.isArray(details?.classifications) ? (details.classifications as Record<string, unknown>[]) : [];
     add(tr("Типы обнаруженных данных"), found.map((item) => `${classifierLabel[String(item.id)] ?? item.id} × ${item.count}`).join(', '));
@@ -823,6 +849,8 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
 export function eventSubject(details: Record<string, unknown>, type?: string): string {
   if (type === 'clipboard.copy') return tr("Текст из буфера обмена");
   if (type === 'defender.threat') return String(details?.threat_name || 'Microsoft Defender');
+  if (type === 'defender.folder_access') return String(details?.process || 'Microsoft Defender');
+  if (type === 'ransomware.suspected') return String(details?.process || tr("Изменения документов"));
   if (type === 'file.download') return [details?.filename || details?.path, details?.domain].filter(Boolean).join(' · ') || tr("Метаданные события");
   // A screenshot the agent read (the channel «screen»): from the clipboard or a saved file, and the program that took it.
   if (details?.enforcement_mechanism === 'agent.screen') {

@@ -181,7 +181,8 @@ func EventOutcome(event *Event) string {
 func EnforcementStatus(event *Event) string {
 	details := event.Details.Map()
 	outcome := EventOutcome(event)
-	if event.EventType == DefenderThreatEvent {
+	switch event.EventType {
+	case DefenderThreatEvent, DefenderFolderEvent, RansomwareEvent:
 		return outcome
 	}
 	switch {

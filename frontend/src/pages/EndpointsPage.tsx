@@ -156,11 +156,23 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   const capabilities: string[] = data?.capabilities ?? [];
   const uninstallPending = Date.parse(data?.uninstall_allowed_until ?? '') > Date.now();
   const uninstallSupported = capabilities.includes('selfprotect.console_uninstall');
-  const defenderReported = data?.agent_reachable && !detail.error && capabilities.includes('defender.events');
-  const defenderDetails: Array<[string, string]> = defenderReported ? [
-    [tr("Журнал Microsoft Defender"), capabilities.includes('defender.events_live') ? tr("Доступен") : tr("Доступ не подтверждён")],
-    [tr("Защита Microsoft Defender в реальном времени"), capabilities.includes('defender.realtime') ? tr("Подтверждена") : tr("Не подтверждена")],
-  ] : [];
+  const securityDetails: Array<[string, string]> = [];
+  if (data?.agent_reachable && !detail.error) {
+    if (capabilities.includes('defender.events')) {
+      securityDetails.push(
+        [tr("Журнал Microsoft Defender"), capabilities.includes('defender.events_live') ? tr("Доступен") : tr("Доступ не подтверждён")],
+        [tr("Защита Microsoft Defender в реальном времени"), capabilities.includes('defender.realtime') ? tr("Подтверждена") : tr("Не подтверждена")],
+      );
+      if (capabilities.includes('defender.cfa_block')) {
+        securityDetails.push([tr("Контролируемый доступ к папкам"), tr("Блокировка")]);
+      } else if (capabilities.includes('defender.cfa_audit')) {
+        securityDetails.push([tr("Контролируемый доступ к папкам"), tr("Аудит")]);
+      }
+    }
+    if (capabilities.includes('ransomware.behavior')) {
+      securityDetails.push([tr("Наблюдение за изменениями документов"), capabilities.includes('ransomware.behavior_live') ? tr("Ведётся") : tr("Не подтверждено")]);
+    }
+  }
   const recording = showRecording ? data?.screen_recording : undefined;
   const recordingDetails: Array<[string, string]> = [];
   if (recording?.last_reported_at) recordingDetails.push([tr("Последний отчёт о записи"), formatDateTime(recording.last_reported_at)]);
@@ -218,7 +230,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           <KeyValues
             items={[
               ...recordingDetails,
-              ...defenderDetails,
+              ...securityDetails,
               [tr("ID устройства"), <Mono key="id">{data.id}</Mono>],
               [tr("Пользователь"), data.username],
               [tr("IP-адрес"), data.ip],

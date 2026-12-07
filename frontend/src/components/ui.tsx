@@ -534,11 +534,19 @@ export function StatusBadge({ value, labels, tones }: { value: string; labels: R
 }
 
 export function EventOutcomeBadge({ event }: { event: Row }) {
-  if (event.event_type === 'defender.threat') {
+  if (event.event_type === 'defender.threat' || event.event_type === 'defender.folder_access') {
     const trusted = event.outcome === 'audit' || event.outcome === 'failed';
     const state = trusted ? event.details?.defender_state : 'unverified';
     if (typeof state === 'string' && Object.hasOwn(defenderOutcomeLabel, state)) {
       return <StatusBadge value={state} labels={defenderOutcomeLabel} tones={defenderOutcomeTone} />;
+    }
+  }
+  if (event.event_type === 'ransomware.suspected') {
+    if (event.outcome === 'audit' && event.details?.ransomware_state === 'suspected') {
+      return <ToneBadge tone="warning">{tr("Возможный шифровальщик")}</ToneBadge>;
+    }
+    if (event.outcome === 'unverified') {
+      return <ToneBadge tone="warning">{tr("Сигнал не подтверждён")}</ToneBadge>;
     }
   }
   return <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />;

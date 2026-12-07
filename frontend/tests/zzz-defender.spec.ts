@@ -70,3 +70,62 @@ test('Defender events distinguish detection, quarantine, removal and failed reme
   await expect(device.getByText('Доступен', { exact: true })).toBeVisible();
   await expect(device.getByText('Не подтверждена', { exact: true })).toBeVisible();
 });
+
+test('Suspected ransomware and a Defender folder write block have distinct results', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'RANSOM-FIXTURE-' + randomUUID().slice(0, 8);
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic security fixture' } });
+  expect(token.ok()).toBe(true);
+  const registration = await page.request.post('/api/v1/agents/enroll', {
+    data: { token: (await token.json()).token, hostname, os: 'Windows 11', agent_version: '0.9.19' },
+  });
+  expect(registration.status()).toBe(201);
+  const headers = { Authorization: 'Bearer ' + (await registration.json()).agent_token };
+  const capabilities = ['defender.events', 'defender.events_live', 'defender.cfa_block', 'ransomware.behavior', 'ransomware.behavior_live'];
+  const heartbeat = await page.request.post('/api/v1/agents/heartbeat', {
+    headers,
+    data: { agent_version: '0.9.19', os: 'Windows 11', capabilities },
+  });
+  expect(heartbeat.ok()).toBe(true);
+
+  const processName = 'console-observation-fixture.exe';
+  const reported = await page.request.post('/api/v1/agents/events:batch', {
+    headers,
+    data: {
+      events: [
+        {
+          event_type: 'ransomware.suspected',
+          details: { episode_id: randomUUID(), process: processName, affected_files: 24, affected_folders: 4, renamed_files: 18, rewritten_files: 6, observation_seconds: 22 },
+        },
+        { event_type: 'defender.folder_access', details: { process: processName, windows_event_id: 1123 } },
+      ].map((event) => ({ ...event, event_id: randomUUID(), occurred_at: new Date().toISOString() })),
+    },
+  });
+  expect(reported.ok()).toBe(true);
+
+  await open(page, 'События');
+  const channels = page.getByRole('group', { name: 'Канал' });
+  const events = page.getByRole('table', { name: 'События' });
+  const row = events.getByRole('row').filter({ hasText: hostname });
+  await channels.getByRole('button', { name: 'Подозрение на шифрование', exact: true }).click();
+  await expect(row.getByText('Возможный шифровальщик', { exact: true })).toBeVisible();
+  await row.click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Затронуто файлов', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('Перезаписано файлов', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('Сработавшие политики', { exact: true })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Закрыть' }).click();
+
+  await channels.getByRole('button', { name: 'Microsoft Defender', exact: true }).click();
+  await expect(row.getByText('Запись в папку заблокирована', { exact: true })).toBeVisible();
+  await row.click();
+  await expect(sheet.getByText('Код события Windows', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('1123', { exact: true })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Закрыть' }).click();
+
+  await open(page, 'Инциденты');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill('Признаки массового шифрования');
+  await page.getByRole('table', { name: 'Инциденты' }).getByRole('row').filter({ hasText: hostname }).click();
+  await expect(sheet.getByText('Возможный шифровальщик', { exact: true })).toBeVisible();
+  await expect(sheet.getByText('Запись в папку заблокирована', { exact: true })).toHaveCount(0);
+});

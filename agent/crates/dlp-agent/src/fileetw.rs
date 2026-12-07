@@ -144,6 +144,15 @@ impl Attribution {
         None
     }
 
+    /// A strongly matching kernel operation close to the corresponding folder notification.
+    pub(crate) fn actor_near(&self, path: &Path, operation: Op, observed: Instant, tolerance: Duration) -> Option<Actor> {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.get(&key(&path.to_string_lossy()))?.iter().filter(|entry| entry.op == operation && !self.reader(&entry.actor))
+            .min_by_key(|entry| observed.saturating_duration_since(entry.at).max(entry.at.saturating_duration_since(observed)))
+            .filter(|entry| observed.saturating_duration_since(entry.at).max(entry.at.saturating_duration_since(observed)) <= tolerance)
+            .map(|entry| entry.actor.clone())
+    }
+
     /// As [`actor_of`](Self::actor_of), waiting up to `budget` for the events of the kernel, which come in batches
     /// (about a second when the computer is idle).
     pub fn wait_for(&self, path: &Path, change: Change, budget: Duration) -> Option<(Actor, &'static str)> {

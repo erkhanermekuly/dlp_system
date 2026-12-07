@@ -3,7 +3,7 @@ import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
 import { useReportPeriod } from '../services/report-period';
-import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, severityLabel } from '../services/labels';
+import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, isSecurityEvidenceEvent, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
   Cell,
@@ -46,6 +46,7 @@ const channelFilters = [
   { value: 'screen', label: tr("Снимки экрана") },
   { value: 'clipboard', label: tr("Буфер обмена") },
   { value: 'defender', label: channelLabel.defender },
+  { value: 'ransomware', label: channelLabel.ransomware },
 ];
 
 const columns: Column<Row>[] = [
@@ -58,10 +59,13 @@ const columns: Column<Row>[] = [
 
 function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
   const facts = eventFacts(event.event_type, event.details);
-  const defender = event.event_type === 'defender.threat';
+  const securityEvidence = isSecurityEvidenceEvent(event.event_type);
+  const suspiciousChanges = event.event_type === 'ransomware.suspected';
   const clipboard = event.event_type === 'clipboard.copy';
   const download = event.event_type === 'file.download';
-  const factsTitle = defender ? tr("Сведения об угрозе")
+  const factsTitle = suspiciousChanges ? tr("Наблюдаемые изменения")
+    : event.event_type === 'defender.threat' ? tr("Сведения об угрозе")
+    : event.event_type === 'defender.folder_access' ? tr("Сведения о попытке записи")
     : download ? tr("Сведения о загрузке")
     : clipboard ? tr("Буфер обмена")
     : event.event_type.startsWith('app.') ? tr("Программа") : tr("Остановка агента");
@@ -82,7 +86,7 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
             [tr("ID события"), <Mono key="id">{event.id}</Mono>],
           ]}
         />
-        {!defender && (
+        {!securityEvidence && (
           <>
             <SectionTitle>{tr("Сработавшие политики")}</SectionTitle>
             {event.matches.length ? (
@@ -105,7 +109,7 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
           </>
         )}
         <SectionTitle>{tr("Метаданные")}</SectionTitle>
-        {!defender && <Muted>{clipboard ? tr("На сервер передаются типы обнаруженных данных и число совпадений.") : tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>}
+        {!securityEvidence && <Muted>{clipboard ? tr("На сервер передаются типы обнаруженных данных и число совпадений.") : tr("Текст документов на сервер не передаётся: только путь, классификаторы и число совпадений.")}</Muted>}
         <Json value={event.details} />
       </Stack>
     </SideSheet>
