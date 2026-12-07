@@ -113,16 +113,6 @@ for (const visit of visits) {
   number += 1;
 }
 
-// The pane folded: the rail alone, and the sections of a group beside it.
-await page.getByRole('button', { name: 'Свернуть навигацию' }).click();
-await page.waitForTimeout(400);
-await shot('90-rail');
-await rail.getByRole('button', { name: 'Защита', exact: true }).click();
-await page.waitForTimeout(400);
-await shot('90-rail-sections');
-await page.keyboard.press('Escape');
-await page.getByRole('button', { name: 'Развернуть навигацию' }).click();
-
 // A card beside the list, a form, the palette of commands.
 await openSection({ group: 'Расследование', section: 'Инциденты' });
 await page.locator('tbody tr').first().click();

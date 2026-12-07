@@ -4,14 +4,14 @@
  * commands; below it on the left a narrow dark rail with the groups of sections, an icon over a short label each; beside
  * the rail a light pane with the sections of the chosen group; the page on the canvas, its path above its title.
  *
- * A click on a group opens the section of it that was open last (the first one at the beginning). The pane folds; folded,
- * a group opens its sections as a menu beside the rail. The overview is a group of one section: it has no pane.
- * On a phone the rail and the pane give way to a drawer with every group.
+ * A click on a group opens its last visited section, or its first section on the first visit. The selected group's
+ * sections stay visible beside the rail. The overview has one section and uses the full space beside the rail.
+ * On a phone the rail and the pane give way to a drawer with every group expanded.
  */
 import { useEffect, useState, type ReactNode } from 'react';
-import { Avatar, Button, Drawer, Dropdown, Popover, Tooltip } from 'antd';
+import { Avatar, Button, Drawer, Dropdown, Tooltip } from 'antd';
 import { Icon } from './icons';
-import { useMediaQuery, useStored } from '../services/hooks';
+import { useStored } from '../services/hooks';
 import { roleLabel } from '../services/labels';
 import { lockMessage, useApp } from './app-context';
 import { CommandPalette } from './CommandPalette';
@@ -67,29 +67,15 @@ function SectionButton({ item, route, onNavigate }: { item: NavItem; route: stri
 /** Every group with its sections: the drawer of a phone. */
 function NavList({ route, onNavigate }: { route: string; onNavigate: (id: string) => void }) {
   const { can } = useApp();
-  const [closedGroups, setClosedGroups] = useStored('dlp-nav-groups', '');
-  const folded = closedGroups.split('|').filter(Boolean);
   return (
     <>
       {menuGroups.map((group) => {
         const items = group.items.filter((item) => can(item.permission));
         if (!items.length) return null;
-        // The open section is never hidden inside a folded group.
-        const isFolded = folded.includes(group.title) && !items.some((item) => item.id === route);
         return (
           <div key={group.id} role="group" aria-label={group.title || tr("Главная")} className="dlp-nav-group">
-            {group.title && (
-              <button
-                type="button"
-                className="dlp-nav-title"
-                aria-expanded={!isFolded}
-                onClick={() => setClosedGroups((isFolded ? folded.filter((title) => title !== group.title) : [...folded, group.title]).join('|'))}
-              >
-                {group.title}
-                <Icon name={isFolded ? 'expand_more' : 'expand_less'} />
-              </button>
-            )}
-            {!isFolded && items.map((item) => <SectionButton key={item.id} item={item} route={route} onNavigate={onNavigate} />)}
+            {group.title && <h2 className="dlp-nav-title">{group.title}</h2>}
+            {items.map((item) => <SectionButton key={item.id} item={item} route={route} onNavigate={onNavigate} />)}
           </div>
         );
       })}
@@ -120,49 +106,37 @@ function SideFoot({ version }: { version: string }) {
   );
 }
 
-/** The rail: the groups as icons over their labels, the fold of the pane above them, the state of the server below. */
+/** The rail shows the groups and the server status. */
 function Rail({
   groups,
   current,
-  route,
-  folded,
   version,
-  onFold,
   onGroup,
-  onNavigate,
 }: {
   groups: NavGroup[];
   current: string;
-  route: string;
-  folded: boolean;
   version: string;
-  onFold: () => void;
   onGroup: (group: NavGroup) => void;
-  onNavigate: (id: string) => void;
 }) {
   const { counters } = useApp();
-  // The group whose sections are open beside the folded rail.
-  const [flyout, setFlyout] = useState('');
   return (
     <nav className="dlp-rail" aria-label={tr("Группы разделов")}>
-      <Tooltip placement="right" title={folded ? tr("Развернуть навигацию") : tr("Свернуть навигацию")}>
-        <Button type="text" className="dlp-rail-fold" aria-label={folded ? tr("Развернуть навигацию") : tr("Свернуть навигацию")} aria-expanded={!folded} icon={<Icon name="menu" />} onClick={onFold} />
-      </Tooltip>
       {groups.map((group) => {
         const active = group.id === current;
         // Open incidents are counted on the icon of their group, as Teams counts what is new; anything else waiting
         // in a group is a dot.
         const incidents = group.items.some((item) => item.id === 'incidents') ? counters.openIncidents : 0;
         const waiting = group.items.some((item) => countOf(item, counters) > 0);
-        const button = (
+        return (
           <button
+            key={group.id}
             type="button"
             className={'dlp-rail-item' + (active ? ' is-current' : '')}
             aria-label={group.label}
             aria-current={active ? 'true' : undefined}
             // The sections the group holds: the browser scenarios and look.mjs find a section's group by it.
             data-sections={group.items.map((item) => item.label).join('\n')}
-            onClick={() => (folded && group.items.length > 1 ? undefined : onGroup(group))}
+            onClick={() => onGroup(group)}
           >
             <span className="dlp-rail-icon">
               <Icon name={group.icon} filled={active} />
@@ -176,39 +150,6 @@ function Rail({
             </span>
             <span className="dlp-rail-label">{group.label}</span>
           </button>
-        );
-        if (!folded || group.items.length < 2) return <div key={group.id}>{button}</div>;
-        // The pane is folded: the sections of the group open beside the rail, as the pane would show them.
-        return (
-          <Popover
-            key={group.id}
-            trigger="click"
-            placement="rightTop"
-            arrow={false}
-            open={flyout === group.id}
-            onOpenChange={(open) => setFlyout(open ? group.id : '')}
-            styles={{ container: { padding: 0 } }}
-            content={
-              <div className="dlp-flyout-nav">
-                <div className="dlp-pane-title">{group.title}</div>
-                <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
-                  {group.items.map((item) => (
-                    <SectionButton
-                      key={item.id}
-                      item={item}
-                      route={route}
-                      onNavigate={(id) => {
-                        setFlyout('');
-                        onNavigate(id);
-                      }}
-                    />
-                  ))}
-                </nav>
-              </div>
-            }
-          >
-            <div>{button}</div>
-          </Popover>
         );
       })}
       <Tooltip placement="right" title={`${tr("Сервер на связи")}${version ? ' · ' + version : ''} · ${tr("Пилот · данные внутри университета")}`}>
@@ -237,10 +178,6 @@ export function Shell({
   version: string;
 }) {
   const { me, navigate, signOut, can, locked } = useApp();
-  // Until the user chooses, a laptop-width window gives the room to the tables and keeps only the rail.
-  const [paneState, setPaneState] = useStored('dlp-nav', 'auto');
-  const tight = useMediaQuery('(max-width: 1200px)');
-  const folded = paneState === 'rail' || (paneState === 'auto' && tight);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const dark = theme !== 'light';
@@ -267,7 +204,6 @@ export function Shell({
   useEffect(() => {
     if (routeGroup && !section?.hiddenFromMenu && last[routeGroup.id] !== route) setLastOpened(Object.entries({ ...last, [routeGroup.id]: route }).map((pair) => pair.join(':')).join('|'));
   }, [route]);
-  const showPane = !folded && !!group && group.items.length > 1;
 
   const go = (id: string) => {
     setDrawer(false);
@@ -365,17 +301,8 @@ export function Shell({
           </Dropdown>
         </div>
       </header>
-      <Rail
-        groups={groups}
-        current={group?.id ?? ''}
-        route={route}
-        folded={folded}
-        version={version}
-        onFold={() => setPaneState(folded ? 'open' : 'rail')}
-        onGroup={openGroup}
-        onNavigate={go}
-      />
-      {showPane && group && (
+      <Rail groups={groups} current={group?.id ?? ''} version={version} onGroup={openGroup} />
+      {group && group.items.length > 1 && (
         <aside className="dlp-side dlp-pane">
           <h2 className="dlp-pane-title">{group.title}</h2>
           <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>

@@ -108,24 +108,6 @@ body {
   color: var(--dlp-rail-text);
 }
 
-.dlp-rail .ant-btn.dlp-rail-fold {
-  align-self: center;
-  width: 40px;
-  height: 36px;
-  margin-bottom: 4px;
-  color: var(--dlp-rail-text);
-}
-
-.dlp-rail .ant-btn.dlp-rail-fold:hover {
-  background: var(--dlp-rail-hover);
-  color: var(--dlp-rail-strong);
-}
-
-.dlp-rail .ant-btn.dlp-rail-fold:focus-visible {
-  outline: 2px solid var(--dlp-rail-strong);
-  outline-offset: -2px;
-}
-
 .dlp-rail-item {
   position: relative;
   display: flex;
@@ -237,10 +219,8 @@ body {
 
 /* ---------- the pane of the sections ---------- */
 /* Fluent's navigation: a white pane with a thin edge; the open section lies under a grey veil, carries a short blue
-   bar on the left, its label in semibold and its icon filled in blue. The same rules serve the pane, the sections
-   beside the folded rail and the drawer of a phone. */
-.dlp-side,
-.dlp-flyout-nav {
+   bar on the left, its label in semibold and its icon filled in blue. The pane and phone drawer share these rules. */
+.dlp-side {
   --dlp-text: var(--dlp-nav-strong);
   --dlp-text-2: var(--dlp-nav-quiet);
   --dlp-text-3: var(--dlp-nav-quiet);
@@ -267,19 +247,6 @@ body {
   padding: 16px 16px 10px 20px;
   color: var(--dlp-text);
   font: 600 16px/22px var(--dlp-font);
-}
-
-.dlp-flyout-nav {
-  width: 248px;
-  padding: 8px 4px 8px 0;
-}
-
-.dlp-flyout-nav .dlp-pane-title {
-  padding: 2px 12px 8px 20px;
-}
-
-.dlp-flyout-nav .dlp-nav {
-  max-height: min(70vh, 520px);
 }
 
 /* The head of the drawer of a phone: the mark and the name of the system. */
@@ -342,26 +309,10 @@ body {
 
 /* The heading of a group of sections, as Fluent's section header: small, semibold, quiet. */
 .dlp-nav-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  margin-top: 12px;
+  margin: 12px 0 0;
   padding: 6px 8px 4px 12px;
-  border: 0;
-  border-radius: var(--dlp-radius);
-  background: none;
   color: var(--dlp-text-2);
   font: 600 12px/16px var(--dlp-font);
-  cursor: pointer;
-}
-
-.dlp-nav-title:hover {
-  color: var(--dlp-text);
-}
-
-.dlp-nav-title .dlp-icon {
-  font-size: 16px;
 }
 
 .dlp-nav-divider {
@@ -419,7 +370,6 @@ body {
 }
 
 .dlp-nav-item:focus-visible,
-.dlp-nav-title:focus-visible,
 .dlp-chip:focus-visible,
 .dlp-task:focus-visible,
 .dlp-stat.is-link:focus-visible,

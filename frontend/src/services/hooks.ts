@@ -134,20 +134,7 @@ export function useDebounced<T>(value: T, delay = 250): T {
   return settled;
 }
 
-/** Whether a CSS media query currently matches. */
-export function useMediaQuery(media: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(media).matches);
-  useEffect(() => {
-    const list = window.matchMedia(media);
-    const onChange = () => setMatches(list.matches);
-    onChange();
-    list.addEventListener('change', onChange);
-    return () => list.removeEventListener('change', onChange);
-  }, [media]);
-  return matches;
-}
-
-/** Remembered preference in localStorage (theme, collapsed navigation). */
+/** Remembered preference in localStorage. */
 export function useStored(key: string, initial: string): [string, (value: string) => void] {
   const [value, setValue] = useState(() => {
     try {

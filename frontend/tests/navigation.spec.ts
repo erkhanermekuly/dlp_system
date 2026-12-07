@@ -51,10 +51,25 @@ test('navigation: search, links that carry filters, moving between records, navi
   await expect(incident.getByText(/^1 из \d+$/)).toBeVisible();
   await incident.getByRole('button', { name: 'Закрыть' }).click();
 
-  // Below laptop width the navigation gives its room to the content by itself
+  // Older preferences must not hide sections at laptop width or in the phone menu.
+  await page.evaluate(() => {
+    window.localStorage.setItem('dlp-nav', 'rail');
+    window.localStorage.setItem('dlp-nav-groups', 'Расследование|Защита');
+  });
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect(page.getByRole('button', { name: 'Развернуть навигацию' })).toBeVisible();
+  await page.reload();
+  const sections = page.getByRole('navigation', { name: 'Разделы консоли' });
+  await expect(sections.getByRole('button', { name: 'Инциденты', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Свернуть|Развернуть) навигацию$/ })).toHaveCount(0);
   await expectContentFits(page);
+  await page.getByRole('navigation', { name: 'Группы разделов' }).getByRole('button', { name: 'Защита', exact: true }).click();
+  await expect(sections.getByRole('button', { name: 'Устройства', exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Открыть навигацию' }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByRole('group', { name: 'Расследование' }).getByRole('button', { name: 'Контроль', exact: true })).toBeVisible();
+  await expect(drawer.getByRole('group', { name: 'Защита' }).getByRole('button', { name: 'Устройства', exact: true })).toBeVisible();
 
   expect(errors).toEqual([]);
 });
