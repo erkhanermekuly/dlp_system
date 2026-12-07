@@ -116,6 +116,7 @@ const recordingEndLabel: Record<string, string> = {
   abandoned: tr("страница просмотра закрылась"),
   unattended: tr("период записи без открытого просмотра истёк"),
   signed_out: tr("записавший вышел из системы"),
+  viewer_access_revoked: tr("доступ к контролю отозван"),
   control_off: tr("компьютер сняли с контроля"),
   disabled: tr("компьютер отключили в «Устройствах»"),
   unregistered: tr("регистрацию компьютера отозвали"),
@@ -167,12 +168,12 @@ interface Watching {
   recording?: Row | null;
 }
 
-/** Ends a viewing on the server; also when the tab is being closed. */
-function endViewing(id: string) {
-  void fetch(`/api/v1/control/views/${id}/end`, { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => undefined);
+/** Releases an ordinary view when the page leaves. The server keeps any recording it has started. */
+function leaveViewing(id: string) {
+  void fetch(`/api/v1/control/views/${id}/end?leave=1`, { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => undefined);
 }
 
-/** A recording of the viewing on screen; `since` is when it started by the clock of this browser. */
+/** A recording of the viewing on screen; `since` is its start time on the server. */
 interface Recording {
   id: string;
   since: number;
@@ -185,10 +186,8 @@ function recordingFrom(kept: Row | null | undefined): Recording | null {
 
 /**
  * The live picture of one computer. Pictures are asked for one after another: the server answers as soon as the
- * next one arrives, so the picture follows the screen with a delay of about a second. «Записать видео» keeps what
- * is shown on the server while the viewing goes on; the end of the viewing, whatever ends it, ends the recording.
- * A viewing being recorded is not ended by leaving the page: the recording goes on and the page shows it again on
- * return, with «Остановить запись».
+ * next one arrives, so the picture follows the screen with a delay of about a second. The server keeps a recording
+ * after the browser closes and restores its controls when the officer returns.
  */
 function LiveScreen({
   watching,
@@ -201,7 +200,7 @@ function LiveScreen({
   watching: Watching;
   /** How many days a recording is kept (the period on the page «Хранение данных»). */
   keep: number;
-  onStop: (recorded: boolean) => void;
+  onStop: (recorded: boolean) => Promise<void>;
   onEnded: (recorded: boolean) => void;
   onRecorded: () => void;
   onRecording: (on: boolean) => void;
@@ -219,6 +218,7 @@ function LiveScreen({
   const recorded = useRef(recording);
   recorded.current = recording;
   const startingRecording = useRef(false);
+  const stoppingView = useRef(false);
   // When the recording was last started or stopped here: the answer to a question asked before tells the old state.
   const changed = useRef(0);
   const told = useRef(onRecording);
@@ -247,7 +247,7 @@ function LiveScreen({
         } catch (error) {
           if (stopped) break;
           if ((error as ApiError).status === 404) {
-            ended.current(recorded.current !== null);
+            if (!stoppingView.current) ended.current(recorded.current !== null);
             break;
           }
           setProblem((error as Error).message);
@@ -255,9 +255,9 @@ function LiveScreen({
         }
       }
     })();
-    // A closed tab ends the viewing, unless it is being recorded: the recording goes on until it is stopped.
+    // Give a start request already sent by this tab time to reach the server.
     const onHide = () => {
-      if (!recorded.current && !startingRecording.current) endViewing(watching.view_id);
+      if (!recorded.current && !startingRecording.current) leaveViewing(watching.view_id);
     };
     window.addEventListener('pagehide', onHide);
     return () => {
@@ -283,13 +283,13 @@ function LiveScreen({
     }
     try {
       if (on) {
-        const started = await api<Row>(`/control/views/${watching.view_id}/recording`, 'POST');
+        const started = await api<Row>(`/control/views/${watching.view_id}/recording`, 'POST', undefined, { keepalive: true });
         changed.current = performance.now();
-        const next = { id: String(started.recording_id), since: Date.now() };
+        const next = recordingFrom({ id: started.recording_id, started_at: started.started_at });
         recorded.current = next;
         setRecording(next);
       } else {
-        await api(`/control/views/${watching.view_id}/recording`, 'DELETE');
+        await api(`/control/views/${watching.view_id}/recording`, 'DELETE', undefined, { keepalive: true });
         changed.current = performance.now();
         setRecording(null);
         notify(tr("Запись сохранена: она во вкладке «Записи» и хранится {0} дней", keep), 'success');
@@ -311,6 +311,17 @@ function LiveScreen({
     }
   };
 
+  const stop = async () => {
+    stoppingView.current = true;
+    setSwitching(true);
+    try {
+      await onStop(recorded.current !== null);
+    } finally {
+      stoppingView.current = false;
+      setSwitching(false);
+    }
+  };
+
   const state = String(frame?.state ?? 'connecting');
   return (
     <Panel
@@ -319,7 +330,7 @@ function LiveScreen({
         recording
           ? tr("Трансляция в реальном времени идёт с записью: показанное сохраняется на сервере и хранится {0} дней.", keep) +
             ' ' +
-            tr("Запись продолжится, если перейти на другую страницу: вернитесь в «Контроль», чтобы её остановить.")
+            tr("Запись продолжается после закрытия браузера. Вернитесь в «Контроль», чтобы её остановить.")
           : tr("Трансляция в реальном времени. Пока запись не включена, кадры не сохраняются ни на сервере, ни в браузере.")
       }
       actions={
@@ -345,7 +356,7 @@ function LiveScreen({
             
             {tr("На весь экран")}
           </Button>
-          <Button appearance="danger" icon={<Icon name="stop_circle" />} onClick={() => onStop(recorded.current !== null)}>
+          <Button appearance="danger" icon={<Icon name="stop_circle" />} disabled={switching} onClick={() => void stop()}>
             
             {tr("Остановить")}
           </Button>
@@ -777,19 +788,16 @@ export function ControlPage() {
   const [opened, setOpened] = useState<Row | null>(null);
   // Grows when a recording starts or ends: the list of recordings is asked for again.
   const [version, setVersion] = useState(0);
-  // The server closes the recording with the viewing, a moment after the page has ended it.
-  const recordingsChanged = (later = 0) => window.setTimeout(() => setVersion((now) => now + 1), later);
+  const recordingsChanged = () => setVersion((now) => now + 1);
   // Whether the viewing on screen is being recorded: such a viewing is not ended by leaving the page.
   const recordingNow = useRef(false);
   // How long recordings are kept: set on the page «Хранение данных».
   const keep = Number(data.data?.keep_days ?? keepDays);
 
-  // Leaving the page ends the viewing (a page closed without it is ended by the server half a minute later), unless
-  // it is being recorded: the recording goes on, and the page shows it again on return. Signing out ends every
-  // viewing of the officer on the server.
+  // Leaving the page releases ordinary viewing. A recording can be resumed after opening the console again.
   useEffect(
     () => () => {
-      if (current.current && !recordingNow.current) endViewing(current.current.view_id);
+      if (current.current && !recordingNow.current) leaveViewing(current.current.view_id);
     },
     [],
   );
@@ -827,22 +835,32 @@ export function ControlPage() {
     }
   }, [data.data, recordedViews, notify]);
 
-  const stop = (recorded: boolean) => {
-    if (watching) endViewing(watching.view_id);
-    recordingNow.current = false;
-    setWatching(null);
+  const stop = async (recorded: boolean) => {
+    if (!watching) return;
+    try {
+      await api(`/control/views/${watching.view_id}/end`, 'POST', undefined, { keepalive: true });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) {
+        notify((error as Error).message, 'error');
+        return;
+      }
+    }
+    if (current.current?.view_id === watching.view_id) {
+      recordingNow.current = false;
+      setWatching(null);
+    }
     if (recorded) {
       notify(tr("Просмотр остановлен, запись сохранена: она во вкладке «Записи» и хранится {0} дней", keep), 'success');
-      recordingsChanged(600);
+      recordingsChanged();
     }
-    window.setTimeout(() => void data.reload(), 300);
+    void data.reload();
   };
 
   const start = (next: Watching) => {
     // Another computer is shown: a viewing being recorded goes on behind (its button in the list brings it back).
     if (watching && watching.view_id !== next.view_id) {
       if (recordingNow.current) notify(tr("Запись экрана {0} продолжается: вернуться к ней — кнопка «Идёт запись» в списке", watching.hostname), 'info');
-      else endViewing(watching.view_id);
+      else leaveViewing(watching.view_id);
     }
     recordingNow.current = Boolean(next.recording);
     setWatching(next);

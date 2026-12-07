@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
+import { capture, expectNoHorizontalScroll, signIn, watchErrors } from './helpers';
 
 // The demo fixture has two made-up protected servers (DEMO-SRV-AD01 on Windows, DEMO-SRV-DB01 on Linux), an RDP
 // session with drawn pictures (SES-DEMO0001), an SSH session with made-up terminal output (SES-DEMO0002) and an
@@ -8,7 +8,7 @@ import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErro
 test('sessions on servers: who logged in, RDP pictures and SSH replay open only with a reason', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page, 'ib.aigerim');
-  await open(page, 'Сеансы на серверах');
+  await page.goto('/#/servers');
   const views = page.getByRole('group', { name: 'Вид списка сеансов' });
   await expect(views.getByRole('button', { name: /Все входы/ })).toContainText('4');
   await expect(views.getByRole('button', { name: /Запись прервана/ })).toContainText('1');
@@ -91,10 +91,9 @@ test('sessions on servers: who logged in, RDP pictures and SSH replay open only 
   expect(errors).toEqual([]);
 });
 
-test('one role: the bootstrap administrator also sees sessions on servers', async ({ page }) => {
+test('the bootstrap administrator can open the server sessions link', async ({ page }) => {
   await signIn(page);
-  await showSection(page, 'Сеансы на серверах');
-  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Сеансы на серверах', exact: true })).toBeVisible();
   await page.goto('/#/servers');
   await expect(page.getByRole('group', { name: 'Вид списка сеансов' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Сеансы на серверах', exact: true })).toHaveCount(0);
 });

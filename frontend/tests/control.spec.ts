@@ -5,7 +5,7 @@ import { capture, expectNoHorizontalScroll, open, showSection, signIn, watchErro
 // open, so the viewing says the agent is connecting. The pictures themselves are covered by the contract tests and
 // by the check with the real agent.
 
-test('live control: the empty list links to enrollment and a newly connected agent appears with its recording state', async ({ page }) => {
+test('live control: a newly connected agent keeps recording when the browser closes', async ({ page, browser, baseURL, request }) => {
   await signIn(page);
   const hostname = 'UI-CONTROL-' + Date.now();
   // Keep the demo computers out of this list while exercising the real enrollment and live control APIs.
@@ -38,18 +38,42 @@ test('live control: the empty list links to enrollment and a newly connected age
   await page.getByRole('button', { name: 'Записать видео', exact: true }).click();
   await expect(row.getByText('Ожидает начала записи')).toBeVisible();
 
+  const original = await (await page.request.get('/api/v1/control')).json();
+  const view = original.recording_views.find((entry: { hostname: string }) => entry.hostname === hostname);
+  expect(view?.recording?.id).toBeTruthy();
+  const storageState = await page.context().storageState();
   const jpeg = await page.screenshot({ type: 'jpeg' });
-  expect((await page.request.post('/api/v1/agents/live-frame', {
+  await page.context().close();
+
+  // This picture reaches the server without any browser context viewing the screen.
+  expect((await request.post('/api/v1/agents/live-frame', {
     headers,
     multipart: {
       state: 'streaming', captured_at: new Date().toISOString(), width: '1440', height: '1000', monitors: '1',
       frame: { name: 'frame.jpg', mimeType: 'image/jpeg', buffer: jpeg },
     },
   })).ok()).toBe(true);
-  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
-  await expect(row.getByText('Идёт запись экрана')).toBeVisible();
-  await row.getByRole('switch', { name: 'Контроль ' + hostname }).click();
-  await expect(row.getByRole('switch', { name: 'Контроль ' + hostname })).not.toBeChecked();
+
+  const reopened = await browser.newContext({ baseURL, storageState });
+  try {
+    const tab = await reopened.newPage();
+    await tab.goto('/#/control');
+    await expect(tab.getByText('Запись продолжается после закрытия браузера.', { exact: false })).toBeVisible();
+    const resumedRow = tab.locator('tbody tr').filter({ hasText: hostname });
+    await expect(resumedRow.getByText('Идёт запись экрана')).toBeVisible();
+    await tab.getByRole('button', { name: 'Остановить запись', exact: true }).click();
+    await expect(tab.getByRole('button', { name: 'Записать видео', exact: true })).toBeVisible();
+
+    // The same recording contains the picture captured while the browser was closed.
+    const recording = await (await tab.request.get(`/api/v1/control/recordings/${view.recording.id}`)).json();
+    expect(recording.recording.recording).toBe(false);
+    expect(recording.frames).toHaveLength(1);
+    const toggle = resumedRow.getByRole('switch', { name: 'Контроль ' + hostname });
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+  } finally {
+    await reopened.close();
+  }
 });
 
 test('live control: switching a computer on opens its screen, the switch and the stop button end it', async ({ page }) => {
@@ -247,7 +271,7 @@ test('live control: a recording goes on while the officer is on other pages and 
   // Back on the page the recording is shown again at once, with the button to stop it.
   await expect(page.locator('.ant-notification-notice').filter({ hasText: 'Запись экрана DEMO-PC-003 продолжается' })).toBeVisible();
   await expect(screen.getByRole('heading', { name: /DEMO-PC-003/ })).toBeVisible();
-  await expect(screen.getByText(/Запись продолжится, если перейти на другую страницу/)).toBeVisible();
+  await expect(screen.getByText(/Запись продолжается после закрытия браузера/)).toBeVisible();
   await expect(screen.locator('.dlp-recording')).toContainText(/Запись \d+:\d\d/);
   await capture(page, 'control-recording-resumed');
   await screen.getByRole('button', { name: 'Остановить запись' }).click();

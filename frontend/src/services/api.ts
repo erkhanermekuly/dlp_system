@@ -57,6 +57,8 @@ export interface RequestOptions {
    * open on an unattended computer still signs out after 30 minutes.
    */
   background?: boolean;
+  /** Allows a short request already sent by the user to finish when the tab closes. */
+  keepalive?: boolean;
   signal?: AbortSignal;
 }
 
@@ -86,6 +88,7 @@ export async function api<T = Row>(path: string, method = 'GET', body?: unknown,
     method,
     credentials: 'same-origin',
     signal: options.signal,
+    keepalive: options.keepalive,
     headers,
     body: form ? (body as FormData) : body === undefined ? undefined : JSON.stringify(body),
   });

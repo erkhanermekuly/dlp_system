@@ -6,9 +6,11 @@ export interface NavItem {
   id: string;
   label: string;
   icon: IconName;
-  /** Permission that makes the section visible; several separated by "|" mean "any of them". */
+  /** Permission required to open the section; several separated by "|" mean "any of them". */
   permission: string;
   description: string;
+  /** The section can still be opened through links and search. */
+  hiddenFromMenu?: true;
 }
 
 export interface NavGroup {
@@ -45,6 +47,7 @@ export const navigation: NavGroup[] = [
         icon: 'person',
         permission: 'read',
         description: tr("Люди, которых называют события: срабатывания правил, инциденты и уровень риска за период."),
+        hiddenFromMenu: true,
       },
       {
         id: 'approvals',
@@ -52,6 +55,7 @@ export const navigation: NavGroup[] = [
         icon: 'check_circle',
         permission: 'read',
         description: tr("Запросы сотрудников на отправку через браузер того, что задержала политика: разрешить на срок или отклонить."),
+        hiddenFromMenu: true,
       },
       { id: 'notifications', label: tr("Уведомления"), icon: 'notifications', permission: 'read', description: tr("Предупреждения о новых инцидентах.") },
       {
@@ -81,6 +85,7 @@ export const navigation: NavGroup[] = [
         icon: 'dns',
         permission: watchPermissions,
         description: tr("Входы администраторов на защищаемые серверы по RDP и SSH, их записи и настройки записи."),
+        hiddenFromMenu: true,
       },
     ],
   },

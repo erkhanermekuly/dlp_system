@@ -34,7 +34,7 @@ test('sending approvals: a request is approved for a term or rejected with a rea
   });
   expect(sent.ok()).toBe(true);
 
-  await open(page, 'Согласования', 'Согласования отправки');
+  await page.goto('/#/approvals');
   const requests = page.getByRole('table', { name: 'Запросы на отправку' });
   await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
   await expect(requests.locator('tbody tr')).toHaveCount(2);

@@ -35,6 +35,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
@@ -60,9 +61,6 @@ const (
 	viewerWait = 8 * time.Second
 	// A viewer that has not asked for a picture this long has closed the page: the viewing ends.
 	viewerGone = 30 * time.Second
-	// A viewing being recorded goes on while the officer works on other pages, and the page picks it up again on
-	// return; the recording nobody comes back to ends after this long without a page.
-	recordingUnattended = 24 * time.Hour
 	// An agent that has not asked for work this long is not connected to live control.
 	agentGone = agentWait + 20*time.Second
 	// An older picture no longer confirms the current capture state; the agent posts states every few seconds.
@@ -97,6 +95,10 @@ type view struct {
 	// ending: somebody is ending this viewing (its audit record is being stored). It shows nothing more and nobody
 	// else ends it; it leaves the hub once the record is durable.
 	ending bool
+	// viewerID identifies the account whose permission sustains the recording independently of any login session.
+	viewerID string
+	// recordingPending protects a start being committed from an automatic viewer departure.
+	recordingPending bool
 	// recording: the viewing is being recorded (nil when it is not).
 	recording *recording
 }
@@ -118,19 +120,14 @@ type hub struct {
 
 var state = &hub{channels: map[string]*channel{}, views: map[string]*view{}}
 
-// followed says whether a viewing still goes on: its page asks for pictures, or it is being recorded and its page
-// has not been gone for recordingUnattended. The caller holds the lock.
-func (v *view) followed(now time.Time) bool {
-	idle := now.Sub(v.polled)
-	return idle < viewerGone || (v.recording != nil && idle < recordingUnattended)
-}
+// holdsRecording includes a start in progress, so browser departure cannot cancel a recording being committed.
+// The caller holds the lock.
+func (v *view) holdsRecording() bool { return v.recordingPending || v.recording != nil }
 
-// lapsed is how a viewing nobody follows any more ended: its page closed, or its recording was left too long.
-func (v view) lapsed() string {
-	if v.recording != nil {
-		return "unattended"
-	}
-	return "abandoned"
+// followed says whether a viewing still goes on. Recordings continue independently of viewer activity.
+// The caller holds the lock.
+func (v *view) followed(now time.Time) bool {
+	return v.holdsRecording() || now.Sub(v.polled) < viewerGone
 }
 
 // channelOf returns the channel of a computer; the caller holds the lock.
@@ -154,13 +151,13 @@ func (h *hub) watchers(endpointID string, now time.Time) int {
 	return count
 }
 
-// claim marks a viewing as being ended and returns a copy for its audit record; false when it is gone, already
-// being ended or not this viewer's (viewer "" matches anyone).
-func claim(id, viewer string) (view, bool) {
+// claim marks a viewing as being ended and returns a copy for its audit record. A browser departure only claims
+// an ordinary viewing. An empty viewer matches any owner.
+func claim(id, viewer string, leave bool) (view, bool) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	v := state.views[id]
-	if v == nil || v.ending || (viewer != "" && v.viewer != viewer) {
+	if v == nil || v.ending || (viewer != "" && v.viewer != viewer) || (leave && v.holdsRecording()) {
 		return view{}, false
 	}
 	v.ending = true
@@ -270,31 +267,25 @@ func register(app *core.App) {
 			}
 			return core.M{"aged": len(state.views)}, nil
 		})
-		// Ends the viewings whose page stopped asking, as the background work does every ten seconds.
+		// Runs the same viewing cleanup as the background work.
 		app.Route("POST /api/v1/_test/live-sweep", core.Public, func(c *core.Ctx) (any, error) {
 			var body struct {
 				AfterSeconds int `json:"after_seconds"`
 			}
 			_ = c.Bind(&body)
-			ended := abandoned(time.Now().Add(time.Duration(body.AfterSeconds) * time.Second))
-			ids := make([]string, len(ended))
-			for i, v := range ended {
-				ids[i] = v.id
-			}
-			for _, v := range ended {
-				if err := auditEnd(c.Tx, v, v.lapsed()); err != nil {
-					unclaim(ids...)
-					return nil, err
-				}
+			ids, err := sweepViews(c.App, c.Tx, time.Now().Add(time.Duration(body.AfterSeconds)*time.Second))
+			if err != nil {
+				unclaim(ids...)
+				return nil, err
 			}
 			c.AfterCommit(func() { drop(ids...) })
-			return core.M{"ended": len(ended)}, nil
+			return core.M{"ended": len(ids)}, nil
 		})
 	}
 }
 
-// background ends the viewings of pages that were closed without saying so, and deletes the recordings whose
-// period is over.
+// background ends abandoned ordinary viewings and recordings whose authorization has been withdrawn. It also
+// deletes the recordings whose retention period is over.
 func background(ctx context.Context, app *core.App) {
 	if app.Cfg.TestHooks {
 		return
@@ -332,25 +323,21 @@ func background(ctx context.Context, app *core.App) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				ended := abandoned(time.Now())
-				if len(ended) == 0 {
+				state.mu.Lock()
+				active := len(state.views) > 0
+				state.mu.Unlock()
+				if !active {
 					continue
 				}
-				ids := make([]string, len(ended))
-				for i, v := range ended {
-					ids[i] = v.id
-				}
+				var ids []string
 				if err := app.DB.InTx(func(t *core.Tx) error {
-					for _, v := range ended {
-						if err := auditEnd(t, v, v.lapsed()); err != nil {
-							return err
-						}
-					}
-					return nil
+					var err error
+					ids, err = sweepViews(app, t, time.Now())
+					return err
 				}); err != nil {
 					// Not recorded: the viewings stay in the hub and the next round tries again.
 					unclaim(ids...)
-					app.Log.Error("live control: closing abandoned viewings failed", "error", err.Error())
+					app.Log.Error("live control: closing inactive viewings failed", "error", err.Error())
 					continue
 				}
 				drop(ids...)
@@ -359,19 +346,111 @@ func background(ctx context.Context, app *core.App) {
 	}()
 }
 
-// abandoned claims the viewings not followed since before the moment and returns copies of them; they leave the
-// hub once their records are stored (drop).
-func abandoned(now time.Time) []view {
+// sweepViews claims expired viewings or recordings whose authorization was withdrawn, then stores their ends.
+// The caller drops the claims after commit, or gives them back if the transaction fails.
+func sweepViews(app *core.App, t *core.Tx, now time.Time) ([]string, error) {
 	state.mu.Lock()
-	defer state.mu.Unlock()
-	var ended []view
+	var recordings []view
 	for _, v := range state.views {
-		if !v.ending && !v.followed(now) {
-			v.ending = true
-			ended = append(ended, *v)
+		if !v.ending && v.recording != nil {
+			recordings = append(recordings, *v)
 		}
 	}
-	return ended
+	state.mu.Unlock()
+	targets, viewers := map[string]string{}, map[string]bool{}
+	reasons := map[string]string{}
+	for _, v := range recordings {
+		why, known := targets[v.endpointID]
+		if !known {
+			var err error
+			why, err = recordingTargetEnd(t, v.endpointID)
+			if err != nil {
+				return nil, err
+			}
+			targets[v.endpointID] = why
+		}
+		if why == "" {
+			allowed, known := viewers[v.viewerID]
+			if !known {
+				var err error
+				allowed, err = recordingViewerAllowed(app, t, v.viewerID)
+				if err != nil {
+					return nil, err
+				}
+				viewers[v.viewerID] = allowed
+			}
+			if !allowed {
+				why = "viewer_access_revoked"
+			}
+		}
+		if why != "" {
+			reasons[v.id] = why
+		}
+	}
+	state.mu.Lock()
+	var ended []view
+	for _, v := range state.views {
+		if v.ending {
+			continue
+		}
+		if reasons[v.id] == "" {
+			if v.followed(now) {
+				continue
+			}
+			reasons[v.id] = "abandoned"
+		}
+		v.ending = true
+		ended = append(ended, *v)
+	}
+	state.mu.Unlock()
+	ids := make([]string, len(ended))
+	for i, v := range ended {
+		ids[i] = v.id
+	}
+	for _, v := range ended {
+		if err := auditEnd(t, v, reasons[v.id]); err != nil {
+			return ids, err
+		}
+	}
+	return ids, nil
+}
+
+func recordingTargetEnd(t *core.Tx, id string) (string, error) {
+	type target struct {
+		Registered bool `db:"registered"`
+		Enabled    bool `db:"enabled"`
+		Controlled bool `db:"controlled"`
+	}
+	row, err := core.Get[target](t, `SELECT e.registered, e.enabled, (c.endpoint_id IS NOT NULL) AS controlled
+		FROM endpoints e LEFT JOIN controlled_endpoints c ON c.endpoint_id=e.id WHERE e.id=?`, id)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case row == nil || !row.Registered:
+		return "unregistered", nil
+	case !row.Enabled:
+		return "disabled", nil
+	case !row.Controlled:
+		return "control_off", nil
+	default:
+		return "", nil
+	}
+}
+
+func recordingViewerAllowed(app *core.App, t *core.Tx, id string) (bool, error) {
+	viewer, err := core.Get[core.User](t, "SELECT * FROM users WHERE id=?", id)
+	if err != nil || viewer == nil || !viewer.Enabled {
+		return false, err
+	}
+	if err := core.Authorize(&core.Ctx{App: app, Tx: t}, viewer, "watch"); err != nil {
+		var denied *core.Error
+		if errors.As(err, &denied) && denied.Status == http.StatusForbidden {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // auditEnd records the end of a viewing, and of its recording when it was being recorded: however a viewing ends,
@@ -495,7 +574,7 @@ func overview(c *core.Ctx) (any, error) {
 	}
 	sort.Slice(recorded, func(i, j int) bool { return recorded[i]["hostname"].(string) < recorded[j]["hostname"].(string) })
 	return core.M{"show_indicator": rules.ShowIndicator, "endpoints": list, "unregistered": unregistered, "limited": len(endpoints) == listLimit,
-		"recording_views": recorded, "unattended_hours": int(recordingUnattended.Hours()), "keep_days": days}, nil
+		"recording_views": recorded, "keep_days": days}, nil
 }
 
 func liveState(ready, shows, online bool, version string) string {
@@ -640,7 +719,8 @@ func startView(c *core.Ctx) (any, error) {
 	// An agent that cannot show its screen yet does not stop the viewing: the viewer says what to do, and the
 	// picture comes by itself once a new agent of this computer connects.
 	now := time.Now()
-	watching := &view{id: core.UID(), endpointID: endpoint.ID, hostname: endpoint.Hostname, person: endpoint.Username, viewer: c.User.Username, reason: body.Reason, started: now, polled: now}
+	watching := &view{id: core.UID(), endpointID: endpoint.ID, hostname: endpoint.Hostname, person: endpoint.Username, viewer: c.User.Username,
+		viewerID: c.User.ID, reason: body.Reason, started: now, polled: now}
 	if err := c.Audit(c.User.Username, "live.view_started", endpoint.ID, core.M{
 		"hostname": endpoint.Hostname, "username": endpoint.Username, "reason": body.Reason, "view_id": watching.id,
 	}); err != nil {
@@ -675,7 +755,7 @@ func viewOf(c *core.Ctx) (*view, error) {
 // endNow ends a viewing on the server's own decision (the computer left control, was switched off or unregistered):
 // the record is stored with this request, then the viewing leaves the hub and the page hears that it is over.
 func endNow(c *core.Ctx, id, how string) (any, error) {
-	if snapshot, ok := claim(id, ""); ok {
+	if snapshot, ok := claim(id, "", false); ok {
 		if err := auditEnd(c.Tx, snapshot, how); err != nil {
 			unclaim(id)
 			return nil, err
@@ -791,11 +871,19 @@ func nextFrame(c *core.Ctx) (any, error) {
 }
 
 func endView(c *core.Ctx) (any, error) {
-	snapshot, ok := claim(c.Param("view_id"), c.User.Username)
+	leave := c.Query("leave") == "1"
+	snapshot, ok := claim(c.Param("view_id"), c.User.Username, leave)
 	if !ok {
+		if leave {
+			return core.M{"ended": false}, nil
+		}
 		return nil, viewingOver
 	}
-	if err := auditEnd(c.Tx, snapshot, "stopped"); err != nil {
+	why := "stopped"
+	if leave {
+		why = "abandoned"
+	}
+	if err := auditEnd(c.Tx, snapshot, why); err != nil {
 		unclaim(snapshot.id)
 		return nil, err
 	}
@@ -803,13 +891,13 @@ func endView(c *core.Ctx) (any, error) {
 	return core.M{"ended": true, "frames": snapshot.frames}, nil
 }
 
-// endMine ends every viewing of the signed-in officer, with its recording, when the officer signs out: no recording
-// of a computer goes on after the officer has left (also one going on behind other pages).
+// endMine ends the officer's ordinary viewings on sign-out. Recordings belong to the account and can be resumed
+// after signing in again.
 func endMine(c *core.Ctx) error {
 	state.mu.Lock()
 	var ended []view
 	for _, v := range state.views {
-		if v.viewer == c.User.Username && !v.ending {
+		if v.viewer == c.User.Username && !v.ending && !v.holdsRecording() {
 			v.ending = true
 			ended = append(ended, *v)
 		}

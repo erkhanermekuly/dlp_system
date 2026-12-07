@@ -14,9 +14,8 @@ import (
 // Recording a live viewing (the button «Записать видео»). The officer who watches a computer may record what is
 // shown: the viewing goes on, and every picture that comes for it is also kept — sealed in the recordings folder
 // like the recordings of special control — until the officer stops the recording or the viewing ends, whatever
-// ends it. A viewing being recorded does not end when its page is left: the officer may work on other pages, and
-// the page of live control picks the viewing up again on return (GET /api/v1/control lists it under
-// «recording_views»); a recording left without its page for recordingUnattended ends («unattended»). A picture
+// ends it. Browser departure and console sign-out leave a recording running on the server. The officer can
+// reopen it after returning or signing in again (GET /api/v1/control lists it under «recording_views»). A picture
 // equal to the one kept just before is not stored again (a still screen costs nothing); a
 // state without a picture (locked, excluded window, nobody signed in) is kept as a row without a file. A
 // recording is kept for its period from its start (keepDays), then deleted with its files by the background work.
@@ -170,7 +169,7 @@ func (h *hub) toKeep(endpointID string, shown *picture, sum string, now time.Tim
 	recorded := false
 	mark := sum + "|" + shown.state + "|" + shown.title
 	for _, v := range h.views {
-		if v.endpointID != endpointID || v.ending || v.recording == nil || !v.followed(now) {
+		if v.endpointID != endpointID || v.ending || v.recording == nil {
 			continue
 		}
 		recorded = true
@@ -256,12 +255,22 @@ func startRecording(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	state.mu.Lock()
-	busy := watching.recording != nil
-	viewID, reason := watching.id, watching.reason
-	state.mu.Unlock()
-	if busy {
+	if state.views[watching.id] != watching || watching.ending {
+		state.mu.Unlock()
+		return nil, viewingOver
+	}
+	if watching.holdsRecording() {
+		state.mu.Unlock()
 		return nil, core.Fail(http.StatusConflict, "Этот просмотр уже записывается")
 	}
+	watching.recordingPending = true
+	state.mu.Unlock()
+	defer func() {
+		state.mu.Lock()
+		watching.recordingPending = false
+		state.mu.Unlock()
+	}()
+	viewID, reason := watching.id, watching.reason
 	endpoint, err := core.EndpointByID(c.Tx, watching.endpointID)
 	if err != nil {
 		return nil, err
@@ -285,25 +294,23 @@ func startRecording(c *core.Ctx) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	// The recording counts only once its row and audit record are stored; a viewing that ended meanwhile closes it.
-	app := c.App
-	c.AfterCommit(func() {
-		state.mu.Lock()
-		v := state.views[viewID]
-		attached := v != nil && !v.ending && v.recording == nil
-		if attached {
-			v.recording = started
-			if v.polled.Before(started.started) {
-				v.polled = started.started
-			}
+	// Hold on to the pending reservation through the commit and attach only a durable recording. An explicit end
+	// of the viewing or removal from control can still win this race.
+	if err := c.FinishTransaction(); err != nil {
+		return nil, err
+	}
+	state.mu.Lock()
+	attached := state.views[viewID] == watching && !watching.ending
+	if attached {
+		watching.recording = started
+	}
+	state.mu.Unlock()
+	if !attached {
+		if err := c.App.DB.InTx(func(t *core.Tx) error { return closeRecording(t, started.id, "system", "not_started") }); err != nil {
+			return nil, err
 		}
-		state.mu.Unlock()
-		if !attached {
-			if err := app.DB.InTx(func(t *core.Tx) error { return closeRecording(t, started.id, "system", "not_started") }); err != nil {
-				app.Log.Error("live control: closing a recording that could not start failed", "error", err.Error())
-			}
-		}
-	})
+		return nil, viewingOver
+	}
 	return core.Created(core.M{"recording_id": started.id, "started_at": core.Stamp(now), "expires_at": expires, "keep_days": days}), nil
 }
 

@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { capture, expectContentFits, open, signIn, watchErrors } from './helpers';
+import { capture, expectContentFits, signIn, watchErrors } from './helpers';
 
 test('people: accounts ranked by risk, the card shows what the level is made of and leads to the incident and the events', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
-  await open(page, 'Сотрудники');
+  await page.goto('/#/people');
   const people = page.getByRole('table', { name: 'Сотрудники' });
   await expect(people.locator('tbody tr').first()).toContainText('demo.user');
   const levels = page.getByRole('group', { name: 'Уровень риска' });
@@ -37,7 +37,7 @@ test('people: accounts ranked by risk, the card shows what the level is made of 
   await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
 
   // …and to the events of the person: the list opens filtered by the account.
-  await open(page, 'Сотрудники');
+  await page.goto('/#/people');
   await page.getByRole('searchbox', { name: 'Поиск' }).fill('demo.user3');
   await expect(people.locator('tbody tr')).toHaveCount(1);
   await people.locator('tbody tr').first().click();
@@ -47,7 +47,7 @@ test('people: accounts ranked by risk, the card shows what the level is made of 
   await expect(page.locator('tbody tr').first()).toContainText('DEMO-PC-003');
 
   // A level of the list: the card of the level is pressed and the list holds that level only, or says nobody is there.
-  await open(page, 'Сотрудники');
+  await page.goto('/#/people');
   await levels.getByRole('button', { name: /Критический/ }).click();
   await expect(levels.getByRole('button', { name: /Критический/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/Показаны|На этом уровне никого нет/).first()).toBeVisible();

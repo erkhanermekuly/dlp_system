@@ -183,10 +183,10 @@ test('administration: users with the one role, privileged accounts, external sys
   await page.getByRole('dialog').getByRole('button', { name: 'Отмена' }).click();
   await capture(page, 'retention');
 
-  // The screen recording sections are back (24.11.2026); the other sections the owner removed are gone from the menu,
-  // and their addresses lead to the overview
+  // The remaining screen recording sections are in the menu. Retired addresses lead to the overview.
   const menu = await sectionNames(page);
-  for (const back of ['Контроль', 'Сеансы на серверах', 'Особый контроль']) expect(menu.filter((name) => name === back)).toHaveLength(1);
+  for (const retained of ['Контроль', 'Особый контроль']) expect(menu.filter((name) => name === retained)).toHaveLength(1);
+  for (const hidden of ['Сотрудники', 'Согласования', 'Сеансы на серверах']) expect(menu).not.toContain(hidden);
   for (const removed of ['Подразделения и группы', 'Агент', 'Каталог (AD/LDAP)', 'Единый вход (Keycloak)', 'Интеграции', 'Диагностика', 'Надзор за администраторами'])
     expect(menu).not.toContain(removed);
   for (const address of ['directories', 'agent', 'directory', 'sso', 'integrations', 'diagnostics', 'oversight']) {

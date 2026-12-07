@@ -101,7 +101,7 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
   const [booting, setBooting] = useState(true);
   const [version, setVersion] = useState('');
   const [route, navigate, visit] = useHashRoute('dashboard');
-  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, sessions: 0, media: 0, mail: 0, approvals: 0 });
+  const [counters, setCounters] = useState({ openIncidents: 0, unread: 0, watch: 0, media: 0, mail: 0 });
   // The server serves a newer build of the console than the one this page runs (restarted after an update).
   const [newerConsole, setNewerConsole] = useState(false);
   // Requests for access to a medium this console has already told the officer about.
@@ -180,20 +180,10 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
       api<Row>('/mail/status', 'GET', undefined, background)
         .then((status) => setCounters((now) => ({ ...now, mail: Number(status.waiting ?? 0) })))
         .catch(() => undefined);
-    if (holds('read'))
-      // People who wait for a decision on what a rule held in their browser.
-      api<Row>('/web-approvals/attention', 'GET', undefined, background)
-        .then((attention) => setCounters((now) => ({ ...now, approvals: Number(attention.pending ?? 0) })))
-        .catch(() => undefined);
     // Special control: orders of a colleague that wait for this officer's decision, and own orders about to end.
     if (holds('watch') || holds('watch_approve'))
       api<Row>('/watch/attention')
         .then((attention) => setCounters((now) => ({ ...now, watch: Number(attention.pending_approval ?? 0) + Number(attention.expiring ?? 0) })))
-        .catch(() => undefined);
-    // Sessions on protected servers: how many administrators are logged on right now.
-    if (['watch', 'watch_approve', 'recordings', 'watch_audit'].some(holds))
-      api<Row>('/server-sessions/attention')
-        .then((attention) => setCounters((now) => ({ ...now, sessions: Number(attention.open ?? 0) })))
         .catch(() => undefined);
   }, [me, locked, notification]);
 

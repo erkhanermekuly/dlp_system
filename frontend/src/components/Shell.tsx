@@ -28,15 +28,13 @@ const countOf = (item: NavItem, counters: Counters) =>
       ? counters.unread
       : item.id === 'watch'
         ? counters.watch
-        : item.id === 'servers'
-          ? counters.sessions
-          : item.id === 'media'
-            ? counters.media
-            : item.id === 'mail'
-              ? counters.mail
-              : item.id === 'approvals'
-                ? counters.approvals
-                : 0;
+        : item.id === 'media'
+          ? counters.media
+          : item.id === 'mail'
+            ? counters.mail
+            : 0;
+
+const menuGroups = navigation.map((group) => ({ ...group, items: group.items.filter((item) => !item.hiddenFromMenu) }));
 
 /** A section of the navigation: its icon, its name and how many things wait in it. */
 function SectionButton({ item, route, onNavigate }: { item: NavItem; route: string; onNavigate: (id: string) => void }) {
@@ -73,7 +71,7 @@ function NavList({ route, onNavigate }: { route: string; onNavigate: (id: string
   const folded = closedGroups.split('|').filter(Boolean);
   return (
     <>
-      {navigation.map((group) => {
+      {menuGroups.map((group) => {
         const items = group.items.filter((item) => can(item.permission));
         if (!items.length) return null;
         // The open section is never hidden inside a folded group.
@@ -249,8 +247,9 @@ export function Shell({
   const section = allSections.find((item) => item.id === route);
 
   // The groups this account sees, each with the sections it may open.
-  const groups = navigation.map((group) => ({ ...group, items: group.items.filter((item) => can(item.permission)) })).filter((group) => group.items.length);
-  const routeGroup = groups.find((group) => group.items.some((item) => item.id === route));
+  const groups = menuGroups.map((group) => ({ ...group, items: group.items.filter((item) => can(item.permission)) })).filter((group) => group.items.length);
+  const routeGroupId = navigation.find((group) => group.items.some((item) => item.id === route))?.id;
+  const routeGroup = groups.find((group) => group.id === routeGroupId);
   // The group of the pane follows the open section; a page outside the groups (the profile) keeps the last one.
   const [chosen, setChosen] = useState(routeGroup?.id ?? groups[0]?.id ?? '');
   useEffect(() => {
@@ -266,7 +265,7 @@ export function Shell({
       .map((pair) => pair.split(':')),
   ) as Record<string, string>;
   useEffect(() => {
-    if (routeGroup && last[routeGroup.id] !== route) setLastOpened(Object.entries({ ...last, [routeGroup.id]: route }).map((pair) => pair.join(':')).join('|'));
+    if (routeGroup && !section?.hiddenFromMenu && last[routeGroup.id] !== route) setLastOpened(Object.entries({ ...last, [routeGroup.id]: route }).map((pair) => pair.join(':')).join('|'));
   }, [route]);
   const showPane = !folded && !!group && group.items.length > 1;
 
