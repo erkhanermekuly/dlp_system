@@ -62,7 +62,15 @@
   (`overview`, `priority`, `trends`). Ответ содержит `answer`, `mode` (`ai` или `local`), `model_status`
   (`ready`, `unconfigured`, `unavailable`), `coverage` с числом доступных инцидентов, компьютеров и политик
   (`incidents`, `endpoints`, `policies`) и `sources` с идентификаторами и номерами карточек (`id`, `number`).
-  В режиме `local` сервер рассчитывает сводки по данным базы. Выбор недоступного инцидента даёт 404.
+  Для общей сводки сервер возвращает `project` с полями `open_incidents`, `unassigned_incidents`,
+  `active_policies`, `silent_endpoints`. Для выбранного инцидента возвращается `incident` с
+  полями `number`, `severity`, `status`, `event_count` и `channels`. Сводки в режиме `local` рассчитываются по данным базы.
+  Выбор недоступного инцидента даёт 404.
+  `POST /api/v1/assistant/query` (право `read`) принимает те же поля, а также `days` и `use_model`.
+  `days` задаёт период в 7, 30 или 90 суток до запроса по времени регистрации инцидентов.
+  Значение 0 или отсутствие поля включает всю историю. Ненулевой период применим к общей сводке
+  и возвращается в поле `days`. Запрос с `use_model: false` формирует встроенную сводку без обращения
+  к модели и возвращает `mode: local` и `model_status: skipped`.
   `GET /api/v1/assistant/status` (право `read`) возвращает `model_status` (`configured`, `unconfigured` или
   `unavailable`) и для настроенной модели поля `model` и `provider` (`local` или `remote`). Запрос читает
   конфигурацию без обращения к модели. `POST /api/v1/assistant/test` (право `read`, без тела) отправляет

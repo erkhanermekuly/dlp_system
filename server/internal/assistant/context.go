@@ -32,6 +32,7 @@ type ModuleContext struct {
 }
 
 type IncidentSummary struct {
+	PeriodDays     int               `json:"period_days,omitempty"`
 	Total          int64             `json:"total"`
 	Open           int64             `json:"open"`
 	Unassigned     int64             `json:"unassigned_open"`
@@ -55,15 +56,14 @@ type IncidentContext struct {
 
 const priorityLimit = 8
 
-const incidentFacts = `i.id, i.number, i.severity, i.status, i.created_at, i.updated_at,
-	(SELECT COUNT(*) FROM incident_events e WHERE e.incident_id = i.id) AS event_count`
+const incidentFacts = "i.id, i.number, i.severity, i.status, i.created_at, i.updated_at"
 
 const incidentFrom = " FROM incidents i WHERE 1=1"
 const openIncident = "i.status NOT IN ('closed','false_positive')"
 
-// LoadContext reads every visible incident into bounded aggregates. Individual references are limited to the
-// highest-priority open cases and the selected case. Restrictions mirror the incident list in the console.
-func LoadContext(app *core.App, tx *core.Tx, incidentID string) (Snapshot, error) {
+// LoadContext aggregates visible incidents over the requested period or the full history. Individual references
+// are limited to the highest-priority open cases and the selected case.
+func LoadContext(app *core.App, tx *core.Tx, incidentID string, days int) (Snapshot, error) {
 	restriction, args, err := core.RestrictedIncidents(tx, "i")
 	if err != nil {
 		return Snapshot{}, err
@@ -76,7 +76,7 @@ func LoadContext(app *core.App, tx *core.Tx, incidentID string) (Snapshot, error
 		}
 	}
 	now := time.Now().UTC()
-	incidents, err := summarizeIncidents(tx, now, restriction, args)
+	incidents, err := summarizeIncidents(tx, now, days, restriction, args)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -95,16 +95,26 @@ type incidentBucket struct {
 	Unassigned int64  `db:"unassigned"`
 }
 
-func summarizeIncidents(tx *core.Tx, now time.Time, restriction string, args []any) (IncidentSummary, error) {
+func summarizeIncidents(tx *core.Tx, now time.Time, days int, restriction string, args []any) (IncidentSummary, error) {
 	summary := IncidentSummary{
+		PeriodDays: days,
 		BySeverity: map[string]int64{}, ByStatus: map[string]int64{}, OpenBySeverity: map[string]int64{},
 		Monthly: map[string]int64{}, Priority: []IncidentContext{},
 	}
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	const displayedMonths = 12
+	firstMonth := month.AddDate(0, 1-displayedMonths, 0)
+	if days > 0 {
+		since := now.AddDate(0, 0, -days)
+		firstMonth = time.Date(since.Year(), since.Month(), 1, 0, 0, 0, 0, time.UTC)
+		period := core.ReportBounds{Since: core.Stamp(since), Until: core.Stamp(now)}
+		filter, values := period.SQL("i.created_at")
+		restriction += filter
+		args = append(append([]any{}, args...), values...)
+	}
 	labels := make([]string, 0, displayedMonths)
-	for offset := 1 - displayedMonths; offset <= 0; offset++ {
-		label := month.AddDate(0, offset, 0).Format("2006-01")
+	for current := firstMonth; !current.After(month); current = current.AddDate(0, 1, 0) {
+		label := current.Format("2006-01")
 		labels = append(labels, label)
 		summary.Monthly[label] = 0
 	}
@@ -136,7 +146,8 @@ func summarizeIncidents(tx *core.Tx, now time.Time, restriction string, args []a
 			summary.OpenBySeverity[row.Severity] += row.Count
 		}
 	}
-	priorityQuery := "SELECT " + incidentFacts + incidentFrom + restriction +
+	priorityQuery := "SELECT " + incidentFacts +
+		", (SELECT COUNT(*) FROM incident_events e WHERE e.incident_id = i.id) AS event_count" + incidentFrom + restriction +
 		" AND " + openIncident + " AND i.severity IN ('critical','high')" +
 		" ORDER BY i.severity, i.created_at, i.id LIMIT ?"
 	priority, err := core.Select[incidentFactRow](tx, priorityQuery, append(append([]any{}, args...), priorityLimit)...)
@@ -214,6 +225,7 @@ func loadSelectedIncident(tx *core.Tx, id, restriction string, args []any) (*Inc
 	detail.Channels = map[string]int64{}
 	for eventType, count := range byType {
 		detail.Channels[eventChannel(eventType)] += int64(count)
+		detail.EventCount += int64(count)
 	}
 	return &detail, nil
 }

@@ -8,6 +8,7 @@ import (
 
 type localCopy struct {
 	summary, priority, severities, noIncidents, urgent, assign, stable   string
+	periodSummary, noIncidentsInPeriod                                   string
 	project, coverageGap, monitorOff, noPolicies, trend, earlier         string
 	incident, created, eventChannels, reviewOpen, reviewClosed, noEvents string
 	severity, status, channels                                           map[string]string
@@ -15,12 +16,14 @@ type localCopy struct {
 
 var localText = map[string]localCopy{
 	"ru": {
-		summary:    "В сводке %d доступных инцидентов за всё время. Открыто %d, без ответственного %d.",
-		priority:   "Среди открытых инцидентов %d критических и %d высокой важности.",
-		severities: "Распределение по важности — %s.", noIncidents: "В журнале пока нет доступных инцидентов.",
+		summary:             "В сводке %d доступных инцидентов за всё время. Открыто %d, без ответственного %d.",
+		periodSummary:       "За последние %d дн. зарегистрировано %d доступных инцидентов. Открыто %d, без ответственного %d.",
+		noIncidentsInPeriod: "За последние %d дн. доступных инцидентов нет.",
+		priority:            "Среди открытых инцидентов %d критических и %d высокой важности.",
+		severities:          "Распределение по важности — %s.", noIncidents: "В журнале пока нет доступных инцидентов.",
 		urgent:      "Откройте карточки приоритетных инцидентов ниже. Они отсортированы по важности и сроку ожидания.",
 		assign:      "Назначьте ответственных за открытые инциденты, которые ещё никто не взял в работу.",
-		stable:      "Открытых инцидентов высокой и критической важности сейчас нет.",
+		stable:      "Среди инцидентов в сводке нет открытых случаев высокой или критической важности.",
 		project:     "В проекте %d компьютеров и %d политик, из которых активно %d. Сервер DLP %s, подключено модулей %d.",
 		coverageGap: "У %d зарегистрированных компьютеров нет свежего сигнала от агента. Проверьте их состояние в разделе «Компьютеры».",
 		monitorOff:  "Мониторинг системы выключен.", noPolicies: "Активных политик нет. Проверьте покрытие в разделе «Политики».",
@@ -33,11 +36,13 @@ var localText = map[string]localCopy{
 		channels: map[string]string{"usb": "USB", "file": "файлы", "cloud": "облачные хранилища", "web": "веб", "email": "почта", "print": "печать", "app": "приложения", "screen": "экран", "clipboard": "буфер обмена", "agent": "агент", "bulk": "массовые операции", "device": "устройства", "command": "команды", "watch": "особый контроль", "other": "прочие"},
 	},
 	"en": {
-		summary:    "The summary covers %d incidents across all available history. %d are open and %d have no assignee.",
-		priority:   "%d open incidents are critical and %d are high severity.",
-		severities: "Incidents by severity — %s.", noIncidents: "The incident register contains no visible incidents yet.",
+		summary:             "The summary covers %d incidents across all available history. %d are open and %d have no assignee.",
+		periodSummary:       "The past %d days include %d visible incidents. %d are open and %d have no assignee.",
+		noIncidentsInPeriod: "There are no visible incidents in the past %d days.",
+		priority:            "%d open incidents are critical and %d are high severity.",
+		severities:          "Incidents by severity — %s.", noIncidents: "The incident register contains no visible incidents yet.",
 		urgent: "Review the priority cases linked below. They are ordered by severity and time open.",
-		assign: "Assign an owner to any open cases that are still unassigned.", stable: "There are no open critical or high-severity incidents.",
+		assign: "Assign an owner to any open cases that are still unassigned.", stable: "There are no open critical or high-severity incidents in this summary.",
 		project:     "The project has %d computers and %d policies, with %d policies active. DLP server %s has %d modules.",
 		coverageGap: "%d registered computers have no recent agent heartbeat. Check their status in Computers.",
 		monitorOff:  "System monitoring is turned off.", noPolicies: "There are no active policies. Check coverage in Policies.",
@@ -50,11 +55,13 @@ var localText = map[string]localCopy{
 		channels: map[string]string{"usb": "USB", "file": "files", "cloud": "cloud storage", "web": "web", "email": "email", "print": "printing", "app": "applications", "screen": "screen", "clipboard": "clipboard", "agent": "agent", "bulk": "bulk operations", "device": "devices", "command": "commands", "watch": "special monitoring", "other": "other"},
 	},
 	"kk": {
-		summary:    "Жиынтық барлық кезеңдегі қолжетімді %d инцидентті қамтиды. %d инцидент ашық, %d инцидентке жауапты адам тағайындалмаған.",
-		priority:   "Ашық инциденттердің %d-і аса маңызды, %d-інің маңыздылығы жоғары.",
-		severities: "Маңыздылық бойынша бөлінісі — %s.", noIncidents: "Журналда әзірге қолжетімді инциденттер жоқ.",
+		summary:             "Жиынтық барлық кезеңдегі қолжетімді %d инцидентті қамтиды. %d инцидент ашық, %d инцидентке жауапты адам тағайындалмаған.",
+		periodSummary:       "Соңғы %d күнде %d қолжетімді инцидент тіркелді. %d инцидент ашық, %d инцидентке жауапты адам тағайындалмаған.",
+		noIncidentsInPeriod: "Соңғы %d күнде қолжетімді инциденттер болған жоқ.",
+		priority:            "Ашық инциденттердің %d-і аса маңызды, %d-інің маңыздылығы жоғары.",
+		severities:          "Маңыздылық бойынша бөлінісі — %s.", noIncidents: "Журналда әзірге қолжетімді инциденттер жоқ.",
 		urgent: "Төмендегі сілтемелер арқылы басым инциденттерді тексеріңіз. Олар маңыздылығы мен ашылған уақыты бойынша сұрыпталған.",
-		assign: "Жауапты адамы әлі тағайындалмаған ашық инциденттерді бөліп беріңіз.", stable: "Қазір аса маңызды немесе маңыздылығы жоғары ашық инциденттер жоқ.",
+		assign: "Жауапты адамы әлі тағайындалмаған ашық инциденттерді бөліп беріңіз.", stable: "Жиынтықта аса маңызды немесе маңыздылығы жоғары ашық инциденттер жоқ.",
 		project:     "Жобада %d компьютер және %d саясат бар, оның %d-і белсенді. DLP серверінің нұсқасы %s, модульдер саны %d.",
 		coverageGap: "Тіркелген %d компьютердің агентінен соңғы уақытта сигнал түспеген. Олардың күйін «Компьютерлер» бөлімінен тексеріңіз.",
 		monitorOff:  "Жүйелік мониторинг өшірілген.", noPolicies: "Белсенді саясаттар жоқ. Қамтуды «Саясаттар» бөлімінен тексеріңіз.",
@@ -80,9 +87,16 @@ func localAnalysis(snapshot Snapshot, language, focus string) string {
 			project.Policies["active"], project.Version, len(project.Modules)))
 	}
 	if cases.Total == 0 {
-		paragraphs = append(paragraphs, copy.noIncidents)
+		noIncidents := copy.noIncidents
+		if cases.PeriodDays > 0 {
+			noIncidents = fmt.Sprintf(copy.noIncidentsInPeriod, cases.PeriodDays)
+		}
+		paragraphs = append(paragraphs, noIncidents)
 	} else {
 		status := fmt.Sprintf(copy.summary, cases.Total, cases.Open, cases.Unassigned)
+		if cases.PeriodDays > 0 {
+			status = fmt.Sprintf(copy.periodSummary, cases.PeriodDays, cases.Total, cases.Open, cases.Unassigned)
+		}
 		if focus == "trends" {
 			paragraphs = append(paragraphs, status, localTrends(copy, cases.Monthly))
 		} else {

@@ -16,6 +16,8 @@ type analyzeRequest struct {
 	Language   string `json:"language"`
 	IncidentID string `json:"incident_id"`
 	Focus      string `json:"focus"`
+	Days       int    `json:"days"`
+	UseModel   bool   `json:"use_model"`
 }
 
 type source struct {
@@ -29,12 +31,30 @@ type coverage struct {
 	Policies  int64 `json:"policies"`
 }
 
+type projectReport struct {
+	OpenIncidents       int64 `json:"open_incidents"`
+	UnassignedIncidents int64 `json:"unassigned_incidents"`
+	ActivePolicies      int64 `json:"active_policies"`
+	SilentEndpoints     int64 `json:"silent_endpoints"`
+}
+
+type incidentReport struct {
+	Number     string           `json:"number"`
+	Severity   string           `json:"severity"`
+	Status     string           `json:"status"`
+	EventCount int64            `json:"event_count"`
+	Channels   map[string]int64 `json:"channels"`
+}
+
 type analysis struct {
-	Answer      string   `json:"answer"`
-	Mode        string   `json:"mode"`
-	ModelStatus string   `json:"model_status"`
-	Coverage    coverage `json:"coverage"`
-	Sources     []source `json:"sources"`
+	Answer      string          `json:"answer"`
+	Mode        string          `json:"mode"`
+	ModelStatus string          `json:"model_status"`
+	Coverage    coverage        `json:"coverage"`
+	Sources     []source        `json:"sources"`
+	Days        int             `json:"days,omitempty"`
+	Project     *projectReport  `json:"project,omitempty"`
+	Incident    *incidentReport `json:"incident,omitempty"`
 }
 
 type providerStatus struct {
@@ -83,7 +103,8 @@ func register(app *core.App) {
 		return status, nil
 	})
 	app.Route("POST /api/v1/assistant/test", core.Permission("read"), testConnection(model, status, slots))
-	app.Route("POST /api/v1/assistant/analyze", core.Permission("read"), analyze(model, analysisStatus, slots))
+	app.Route("POST /api/v1/assistant/analyze", core.Permission("read"), analyze(model, analysisStatus, slots, false))
+	app.Route("POST /api/v1/assistant/query", core.Permission("read"), analyze(model, analysisStatus, slots, true))
 }
 
 func testConnection(model *Provider, status providerStatus, slots chan struct{}) core.Handler {
@@ -104,25 +125,26 @@ func testConnection(model *Provider, status providerStatus, slots chan struct{})
 			return nil, err
 		}
 		result := status
-		if err := model.checkConnection(c.R.Context()); err == nil {
+		err := model.checkConnection(c.R.Context())
+		if err == nil {
 			result.ModelStatus = "ready"
 			return result, nil
 		}
 		if c.R.Context().Err() != nil {
 			return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
 		}
-		c.App.Log.Warn("assistant model connection check failed", "id", c.ID)
+		c.App.Log.Warn("assistant model connection check failed", "id", c.ID, "reason", err.Error())
 		result.ModelStatus = "unavailable"
 		return result, nil
 	}
 }
 
-func analyze(model *Provider, status string, slots chan struct{}) core.Handler {
+func analyze(model *Provider, status string, slots chan struct{}, queryOptions bool) core.Handler {
 	return func(c *core.Ctx) (any, error) {
 		if len(c.Body) > 16<<10 {
 			return nil, core.Fail(http.StatusRequestEntityTooLarge, "Запрос превышает 16 KiB")
 		}
-		var request analyzeRequest
+		request := analyzeRequest{UseModel: true}
 		if err := c.Bind(&request); err != nil {
 			return nil, err
 		}
@@ -134,8 +156,12 @@ func analyze(model *Provider, status string, slots chan struct{}) core.Handler {
 		check.Len("question", request.Question, 1, 2000)
 		check.OneOf("language", request.Language, "ru", "kk", "en")
 		check.OneOf("focus", request.Focus, "", "overview", "priority", "trends")
+		check.That(request.Days == 0 || (queryOptions && (request.Days == 7 || request.Days == 30 || request.Days == 90)),
+			"days", "Недопустимое значение")
+		check.That(queryOptions || request.UseModel, "use_model", "Недопустимое значение")
 		if request.IncidentID != "" {
 			check.That(core.IsUUID(request.IncidentID), "incident_id", "Недопустимый идентификатор инцидента")
+			check.That(request.Days == 0, "days", "Недопустимое значение")
 		}
 		if err := check.Err(); err != nil {
 			return nil, err
@@ -146,7 +172,11 @@ func analyze(model *Provider, status string, slots chan struct{}) core.Handler {
 		default:
 			return nil, core.Fail(http.StatusTooManyRequests, "Ассистент занят. Повторите запрос позже.")
 		}
-		snapshot, err := LoadContext(c.App, c.Tx, request.IncidentID)
+		ctx := c.R.Context()
+		if ctx.Err() != nil {
+			return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
+		}
+		snapshot, err := LoadContext(c.App, c.Tx, request.IncidentID, request.Days)
 		if err != nil {
 			return nil, err
 		}
@@ -154,20 +184,37 @@ func analyze(model *Provider, status string, slots chan struct{}) core.Handler {
 			Mode: "local", ModelStatus: status,
 			Coverage: coverage{Incidents: snapshot.Incidents.Total, Endpoints: total(snapshot.Project.Endpoints), Policies: total(snapshot.Project.Policies)},
 			Sources:  incidentSources(snapshot),
+			Days:     request.Days,
 		}
-		if model != nil {
+		if selected := snapshot.Incident; selected != nil {
+			response.Incident = &incidentReport{
+				Number: selected.Number, Severity: selected.Severity, Status: selected.Status,
+				EventCount: selected.EventCount, Channels: selected.Channels,
+			}
+		} else {
+			response.Project = &projectReport{
+				OpenIncidents: snapshot.Incidents.Open, UnassignedIncidents: snapshot.Incidents.Unassigned,
+				ActivePolicies: snapshot.Project.Policies["active"], SilentEndpoints: snapshot.Project.Endpoints["silent"],
+			}
+		}
+		if !request.UseModel {
+			response.ModelStatus = "skipped"
+		} else if model != nil {
 			if err := c.FinishTransaction(); err != nil {
 				return nil, err
 			}
-			answer, err := model.Generate(c.R.Context(), request.Language, request.Question, snapshot)
+			if ctx.Err() != nil {
+				return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
+			}
+			answer, err := model.Generate(ctx, request.Language, request.Question, snapshot)
 			if err == nil {
 				response.Answer, response.Mode = answer, "ai"
 				return response, nil
 			}
-			if c.R.Context().Err() != nil {
+			if ctx.Err() != nil {
 				return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
 			}
-			c.App.Log.Warn("assistant model did not return an answer", "id", c.ID)
+			c.App.Log.Warn("assistant model did not return an answer", "id", c.ID, "reason", err.Error())
 			response.ModelStatus = "unavailable"
 		}
 		response.Answer = localAnalysis(snapshot, request.Language, request.Focus)

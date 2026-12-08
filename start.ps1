@@ -133,6 +133,9 @@ try {
                 if ($assistantConfig.allow_remote_https -is [bool] -and $assistantConfig.allow_remote_https) {
                     $env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS='true'
                 }
+                if (!$env:DLP_ASSISTANT_TIMEOUT -and $assistantConfig.timeout) {
+                    $env:DLP_ASSISTANT_TIMEOUT=$assistantConfig.timeout
+                }
                 Write-Host 'ИИ-ассистент: используется data/local-assistant.json.'
             } catch {
                 $env:DLP_ASSISTANT_BASE_URL=$env:DLP_ASSISTANT_MODEL=$env:DLP_ASSISTANT_API_KEY=$env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS=$null

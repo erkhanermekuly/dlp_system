@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestProviderSendsContextToLocalModel(t *testing.T) {
@@ -64,16 +65,16 @@ func TestProviderSendsContextToLocalModel(t *testing.T) {
 
 func TestProviderRejectsUnusableResponses(t *testing.T) {
 	tests := []struct {
-		name   string
-		status int
-		body   string
-		want   error
+		name, body, reason string
+		status             int
+		want               error
 	}{
-		{"upstream error", http.StatusUnauthorized, `{"secret":"model-key"}`, ErrUnavailable},
-		{"empty", http.StatusOK, `{"choices":[{"message":{"content":" "}}]}`, ErrInvalidResponse},
-		{"tool call", http.StatusOK, `{"choices":[{"message":{"content":"answer", "tool_calls":[{}]}}]}`, ErrInvalidResponse},
-		{"truncated", http.StatusOK, `{"choices":[{"finish_reason":"length","message":{"content":"answer"}}]}`, ErrInvalidResponse},
-		{"oversized", http.StatusOK, strings.Repeat("x", maxResponseBytes+1), ErrInvalidResponse},
+		{"upstream error", `{"secret":"model-key"}`, "upstream HTTP 401", http.StatusUnauthorized, ErrUnavailable},
+		{"empty", `{"choices":[{"message":{"content":" "}}]}`, "missing final answer", http.StatusOK, ErrInvalidResponse},
+		{"reasoning only", `{"choices":[{"finish_reason":"stop","message":{"reasoning_content":"provider-private"}}]}`, "missing final answer", http.StatusOK, ErrInvalidResponse},
+		{"tool call", `{"choices":[{"message":{"content":"answer", "tool_calls":[{}]}}]}`, "", http.StatusOK, ErrInvalidResponse},
+		{"truncated", `{"choices":[{"finish_reason":"length","message":{"content":"answer"}}]}`, "completion hit the token limit", http.StatusOK, ErrInvalidResponse},
+		{"oversized", strings.Repeat("x", maxResponseBytes+1), "", http.StatusOK, ErrInvalidResponse},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,7 +91,34 @@ func TestProviderRejectsUnusableResponses(t *testing.T) {
 			if answer != "" || !errors.Is(err, tt.want) {
 				t.Fatalf("Generate returned %q, %v; want empty answer and %v", answer, err, tt.want)
 			}
+			message := tt.want.Error()
+			if tt.reason != "" {
+				message += ": " + tt.reason
+			}
+			if err.Error() != message {
+				t.Fatalf("Generate diagnostic %q; want %q", err.Error(), message)
+			}
 		})
+	}
+}
+
+func TestProviderReportsClientTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	provider, err := NewProvider(Config{BaseURL: server.URL, Model: "local-model", Timeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := provider.Generate(t.Context(), "en", "What is the current status?", Snapshot{})
+	if answer != "" || !errors.Is(err, errModelTimeout) || !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Generate returned %q, %v; want a sanitized timeout", answer, err)
 	}
 }
 

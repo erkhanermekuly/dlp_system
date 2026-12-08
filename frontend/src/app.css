@@ -719,6 +719,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.dlp-assistant-facts {
+  display: grid;
+  gap: 8px;
+}
+
+.dlp-assistant-facts h3,
 .dlp-assistant-sources h3 {
   margin: 0;
   font-size: 14px;
