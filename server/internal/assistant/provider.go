@@ -28,21 +28,23 @@ var (
 )
 
 type Config struct {
-	BaseURL string
-	Model   string
-	APIKey  string
-	Timeout time.Duration
+	BaseURL          string
+	Model            string
+	APIKey           string
+	Timeout          time.Duration
+	AllowRemoteHTTPS bool
 }
 
 type Provider struct {
-	endpoint string
-	model    string
-	apiKey   string
-	client   *http.Client
+	endpoint        string
+	model           string
+	apiKey          string
+	reasoningEffort string
+	client          *http.Client
 }
 
-// NewProvider configures a local OpenAI-compatible Chat Completions endpoint.
-// An empty configuration leaves the model disabled.
+// NewProvider configures an OpenAI-compatible Chat Completions endpoint.
+// Private and loopback endpoints are the default. Public endpoints require explicit HTTPS opt-in.
 func NewProvider(config Config) (*Provider, error) {
 	baseURL, model := strings.TrimSpace(config.BaseURL), strings.TrimSpace(config.Model)
 	key := strings.TrimSpace(config.APIKey)
@@ -65,8 +67,15 @@ func NewProvider(config Config) (*Provider, error) {
 		endpoint.User != nil || endpoint.ForceQuery || endpoint.RawQuery != "" || strings.Contains(baseURL, "#") {
 		return nil, errors.New("assistant model requires a valid HTTP or HTTPS base URL without credentials, query or fragment")
 	}
-	if address, err := netip.ParseAddr(endpoint.Hostname()); err == nil && !allowedModelAddress(address) {
-		return nil, errors.New("assistant model address must be loopback or private")
+	allowAddress := allowedModelAddress
+	if config.AllowRemoteHTTPS {
+		if endpoint.Scheme != "https" {
+			return nil, errors.New("remote assistant model requires an HTTPS base URL")
+		}
+		allowAddress = allowedRemoteModelAddress
+	}
+	if address, err := netip.ParseAddr(endpoint.Hostname()); err == nil && !allowAddress(address) {
+		return nil, errors.New("assistant model address is outside the configured network scope")
 	}
 	if config.Timeout < 0 || config.Timeout > MaxTimeout {
 		return nil, errors.New("assistant model timeout must be between zero and 90 seconds")
@@ -75,17 +84,26 @@ func NewProvider(config Config) (*Provider, error) {
 		config.Timeout = DefaultTimeout
 	}
 
+	// Local Qwen3 can spend its completion budget on thinking unless explicitly disabled.
+	// Remote endpoints use only standard Chat Completions fields.
+	reasoningEffort := ""
+	if !config.AllowRemoteHTTPS && strings.HasPrefix(modelName, "qwen3") {
+		reasoningEffort = "none"
+	}
 	return &Provider{
-		endpoint: endpoint.JoinPath("chat/completions").String(),
-		model:    model,
-		apiKey:   key,
+		endpoint:        endpoint.JoinPath("chat/completions").String(),
+		model:           model,
+		apiKey:          key,
+		reasoningEffort: reasoningEffort,
 		client: &http.Client{
 			Timeout: config.Timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
 			Transport: &http.Transport{
-				DialContext:            dialModel,
+				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+					return dialModel(ctx, network, address, allowAddress)
+				},
 				MaxResponseHeaderBytes: 16 << 10,
 				MaxIdleConns:           2,
 				IdleConnTimeout:        30 * time.Second,
@@ -99,9 +117,40 @@ func allowedModelAddress(address netip.Addr) bool {
 	return address.IsLoopback() || address.IsPrivate()
 }
 
+var nonPublicModelNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),      // This network.
+	netip.MustParsePrefix("100.64.0.0/10"),  // Carrier-grade NAT.
+	netip.MustParsePrefix("192.0.0.0/24"),   // IETF protocol assignments.
+	netip.MustParsePrefix("192.0.2.0/24"),   // Documentation.
+	netip.MustParsePrefix("192.88.99.0/24"), // Deprecated 6to4 relay.
+	netip.MustParsePrefix("198.18.0.0/15"),  // Benchmarking.
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"), // Reserved.
+	netip.MustParsePrefix("2001::/23"),   // IETF protocol assignments.
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"), // Deprecated 6to4 tunneling.
+	netip.MustParsePrefix("3fff::/20"), // Documentation.
+}
+
+var publicModelIPv6Network = netip.MustParsePrefix("2000::/3")
+
+func allowedRemoteModelAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	if !address.IsGlobalUnicast() || address.IsPrivate() || (address.Is6() && !publicModelIPv6Network.Contains(address)) {
+		return false
+	}
+	for _, network := range nonPublicModelNetworks {
+		if network.Contains(address) {
+			return false
+		}
+	}
+	return true
+}
+
 // Resolve and connect to an allowed address directly so the HTTP transport cannot
 // use a proxy or resolve the hostname again after the address has been checked.
-func dialModel(ctx context.Context, network, address string) (net.Conn, error) {
+func dialModel(ctx context.Context, network, address string, allowAddress func(netip.Addr) bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -112,7 +161,7 @@ func dialModel(ctx context.Context, network, address string) (net.Conn, error) {
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	for _, resolved := range addresses {
-		if !allowedModelAddress(resolved) {
+		if !allowAddress(resolved) {
 			continue
 		}
 		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(resolved.String(), port))
@@ -203,11 +252,8 @@ func (p *Provider) Generate(ctx context.Context, language, question string, snap
 			{Role: "system", Content: instructions + answerLanguage(language)},
 			{Role: "user", Content: string(input)},
 		},
-		MaxTokens: 900,
-	}
-	// Qwen3 can spend its completion budget on thinking unless explicitly disabled.
-	if strings.HasPrefix(strings.ToLower(p.model), "qwen3") {
-		completion.ReasoningEffort = "none"
+		MaxTokens:       900,
+		ReasoningEffort: p.reasoningEffort,
 	}
 	body, err := json.Marshal(completion)
 	if err != nil || len(body) > maxRequestBytes {

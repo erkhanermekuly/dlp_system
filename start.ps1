@@ -115,20 +115,42 @@ try {
     $env:DLP_MFA=if($mfaRequired){'required'}else{'off'}
     $env:DLP_LISTEN="127.0.0.1:$Port"
     $env:DLP_STATIC_DIR=Join-Path $PSScriptRoot 'frontend/dist'
+    $assistantConfigPath=Join-Path $dataPath 'local-assistant.json'
     if ($NoAssistant) {
-        $env:DLP_ASSISTANT_BASE_URL=$env:DLP_ASSISTANT_MODEL=$env:DLP_ASSISTANT_API_KEY=$env:DLP_ASSISTANT_TIMEOUT=$null
+        $env:DLP_ASSISTANT_BASE_URL=$env:DLP_ASSISTANT_MODEL=$env:DLP_ASSISTANT_API_KEY=$env:DLP_ASSISTANT_TIMEOUT=$env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS=$null
     } elseif (!$env:DLP_ASSISTANT_BASE_URL -and !$env:DLP_ASSISTANT_MODEL -and !$env:DLP_ASSISTANT_API_KEY) {
-        # Use the already installed local model when this machine is running Ollama.
-        try {
-            $localModels=Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2
-            if ($localModels.models.name -contains 'qwen3:8b') {
-                $env:DLP_ASSISTANT_BASE_URL='http://127.0.0.1:11434/v1'
-                $env:DLP_ASSISTANT_MODEL='qwen3:8b'
-                if (!$env:DLP_ASSISTANT_TIMEOUT) { $env:DLP_ASSISTANT_TIMEOUT='60s' }
-                Write-Host 'ИИ-ассистент: локальная модель qwen3:8b (Ollama).'
+        $env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS=$null
+        if (!$Demo -and !$Lan -and (Test-Path -LiteralPath $assistantConfigPath -PathType Leaf)) {
+            try {
+                $assistantConfig=[IO.File]::ReadAllText($assistantConfigPath) | ConvertFrom-Json
+                if ($assistantConfig.api_key_dpapi) {
+                    $assistantKey=ConvertTo-SecureString -String $assistantConfig.api_key_dpapi
+                    try { $env:DLP_ASSISTANT_API_KEY=[Net.NetworkCredential]::new('', $assistantKey).Password }
+                    finally { $assistantKey.Dispose() }
+                }
+                $env:DLP_ASSISTANT_BASE_URL=$assistantConfig.base_url
+                $env:DLP_ASSISTANT_MODEL=$assistantConfig.model
+                if ($assistantConfig.allow_remote_https -is [bool] -and $assistantConfig.allow_remote_https) {
+                    $env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS='true'
+                }
+                Write-Host 'ИИ-ассистент: используется data/local-assistant.json.'
+            } catch {
+                $env:DLP_ASSISTANT_BASE_URL=$env:DLP_ASSISTANT_MODEL=$env:DLP_ASSISTANT_API_KEY=$env:DLP_ASSISTANT_ALLOW_REMOTE_HTTPS=$null
+                Write-Warning 'Не удалось прочитать настройки ИИ из data/local-assistant.json. Доступна статистическая сводка.'
             }
-        } catch {
-            # The console can still calculate statistics when Ollama is unavailable.
+        } else {
+            # Use the already installed local model when this machine is running Ollama.
+            try {
+                $localModels=Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' -TimeoutSec 2
+                if ($localModels.models.name -contains 'qwen3:8b') {
+                    $env:DLP_ASSISTANT_BASE_URL='http://127.0.0.1:11434/v1'
+                    $env:DLP_ASSISTANT_MODEL='qwen3:8b'
+                    if (!$env:DLP_ASSISTANT_TIMEOUT) { $env:DLP_ASSISTANT_TIMEOUT='60s' }
+                    Write-Host 'ИИ-ассистент: локальная модель qwen3:8b (Ollama).'
+                }
+            } catch {
+                # The console can still calculate statistics when Ollama is unavailable.
+            }
         }
     }
     # Готовые политики (блокировка ИИН, счетов, паролей и грифа на съёмных носителях, учёт записи): включаются один раз,

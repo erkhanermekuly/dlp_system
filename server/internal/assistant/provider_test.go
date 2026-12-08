@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -122,8 +123,83 @@ func TestProviderRejectsPublicAndLinkLocalAddresses(t *testing.T) {
 			t.Errorf("rejected local address %s", literal)
 		}
 	}
-	if conn, err := dialModel(context.Background(), "tcp", "169.254.169.254:80"); !errors.Is(err, ErrUnavailable) || conn != nil {
+	if conn, err := dialModel(context.Background(), "tcp", "169.254.169.254:80", allowedModelAddress); !errors.Is(err, ErrUnavailable) || conn != nil {
 		t.Fatalf("dialModel accepted an out-of-scope address: %v", err)
+	}
+}
+
+func TestRemoteProviderRequiresHTTPSAndPublicAddress(t *testing.T) {
+	for _, baseURL := range []string{"http://8.8.8.8/v1", "https://127.0.0.1/v1", "https://169.254.169.254/v1"} {
+		provider, err := NewProvider(Config{BaseURL: baseURL, Model: "model", AllowRemoteHTTPS: true})
+		if err == nil || provider != nil {
+			t.Errorf("accepted remote model base URL %s", baseURL)
+		}
+	}
+	for _, address := range []string{"8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8"} {
+		if !allowedRemoteModelAddress(netip.MustParseAddr(address)) {
+			t.Errorf("rejected public address %s", address)
+		}
+	}
+	for _, address := range []string{"0.1.2.3", "10.0.0.1", "100.64.0.2", "127.0.0.1", "169.254.169.254", "192.0.2.1", "198.18.0.1",
+		"224.0.0.1", "240.0.0.1", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1", "2001:db8::1", "2002:7f00:1::1", "fc00::1", "fe80::1"} {
+		if allowedRemoteModelAddress(netip.MustParseAddr(address)) {
+			t.Errorf("accepted nonpublic address %s", address)
+		}
+	}
+	provider, err := NewProvider(Config{BaseURL: "https://8.8.8.8/v1", Model: "model", AllowRemoteHTTPS: true})
+	if err != nil || provider.endpoint != "https://8.8.8.8/v1/chat/completions" {
+		t.Fatalf("could not configure remote HTTPS endpoint: %v", err)
+	}
+}
+
+func TestRemoteProviderRejectsHostnameResolvingToLoopback(t *testing.T) {
+	server := httptest.NewServer(nil)
+	t.Cleanup(server.Close)
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := net.JoinHostPort("localhost", port)
+	provider, err := NewProvider(Config{BaseURL: "https://" + address, Model: "model", AllowRemoteHTTPS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := provider.client.Transport.(*http.Transport)
+	conn, err := transport.DialContext(t.Context(), "tcp", address)
+	if conn != nil {
+		conn.Close()
+	}
+	if !errors.Is(err, ErrUnavailable) || conn != nil {
+		t.Fatalf("dialed loopback through a hostname: %v", err)
+	}
+}
+
+func TestRemoteQwenProviderOmitsLocalReasoningOption(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if _, present := request["reasoning_effort"]; present {
+			t.Error("remote Qwen request sent a local reasoning option")
+		}
+		if string(request["model"]) != `"qwen3-8"` || r.Header.Get("Authorization") != "Bearer test-key" {
+			t.Error("remote model request omitted its model name or authorization")
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+	provider, err := NewProvider(Config{BaseURL: "https://8.8.8.8/v1", Model: "qwen3-8", APIKey: "test-key", AllowRemoteHTTPS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the real request payload against a trusted loopback stand-in for the remote service.
+	provider.endpoint = server.URL + "/v1/chat/completions"
+	provider.client.Transport = server.Client().Transport
+	if answer, err := provider.Generate(t.Context(), "en", "Check the installation", Snapshot{}); err != nil || answer != "OK" {
+		t.Fatalf("Generate returned %q, %v", answer, err)
 	}
 }
 

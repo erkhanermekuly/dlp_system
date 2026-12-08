@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,6 +55,9 @@ func register(app *core.App) {
 	var err error
 	if value := strings.TrimSpace(os.Getenv("DLP_ASSISTANT_TIMEOUT")); value != "" {
 		config.Timeout, err = time.ParseDuration(value)
+	}
+	if value := strings.TrimSpace(os.Getenv("DLP_ASSISTANT_ALLOW_REMOTE_HTTPS")); err == nil && value != "" {
+		config.AllowRemoteHTTPS, err = strconv.ParseBool(value)
 	}
 	status := "unconfigured"
 	var model generator
