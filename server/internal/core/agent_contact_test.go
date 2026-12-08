@@ -14,6 +14,41 @@ import (
 	"time"
 )
 
+func TestAgentDiagnosticsUsesHeartbeatTimestampOnly(t *testing.T) {
+	clock := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.UTC)
+	limit := clock.Add(-3 * time.Minute)
+	older := limit.Add(-time.Microsecond)
+	priorRefusal := clock.Add(-time.Hour)
+	for _, item := range []struct {
+		name, state         string
+		endpoint            Endpoint
+		heartbeat, rejected any
+	}{
+		{"enrollment is not a heartbeat", "missing", Endpoint{
+			LastSeen: Stamp(limit), EnrolledAt: limit.In(time.FixedZone("fixture", 5*3600)).Format(time.RFC3339)},
+			nil, nil},
+		{"invalid timestamps", "missing", Endpoint{LastSeen: "invalid", LastAgentRejectedAt: "invalid"}, nil, nil},
+		{"future timestamps", "missing", Endpoint{
+			LastSeen: Stamp(clock.Add(time.Second)), LastAgentRejectedAt: Stamp(clock.Add(time.Minute))}, nil, nil},
+		{"inclusive threshold", "fresh", Endpoint{LastSeen: Stamp(limit)}, Stamp(limit), nil},
+		{"later traffic does not refresh a heartbeat", "stale", Endpoint{
+			LastSeen: Stamp(older), LastAgentContactAt: Stamp(clock), LastEventReceived: Stamp(clock), LastAgentRejectedAt: Stamp(priorRefusal)},
+			Stamp(older), Stamp(priorRefusal)},
+		{"stopping or rejection does not age a heartbeat", "fresh", Endpoint{
+			LastSeen: Stamp(limit), LastAgentRejectedAt: Stamp(clock), LastEventType: "agent.stop_authorized", LastEventReceived: Stamp(clock)},
+			Stamp(limit), Stamp(clock)},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			const timeout = 180
+			got := AgentDiagnostics(&item.endpoint, timeout, clock)
+			if got["heartbeat_state"] != item.state || got["last_heartbeat_at"] != item.heartbeat ||
+				got["last_rejected_at"] != item.rejected || got["timeout_seconds"] != timeout {
+				t.Errorf("unexpected diagnostics: %+v", got)
+			}
+		})
+	}
+}
+
 func TestLegacyRevokedAgentContactRequiresBoundTLSCertificate(t *testing.T) {
 	t.Setenv("DLP_EVIDENCE_KEY_FILE", filepath.Join(t.TempDir(), "evidence.key"))
 	authorityMu.Lock()

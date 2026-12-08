@@ -134,24 +134,33 @@ def test_agent_contact_is_reported_separately_from_registration(client):
     url = f"/api/v1/endpoints/{endpoint}"
     enrolled = client.get(url).json()
     assert enrolled["registered"] and enrolled["agent_contact_state"] == "unknown" and enrolled["agent_last_contact_at"] is None
+    timeout = client.get("/api/v1/operations/monitor-config").json()["offline_seconds"]
+    assert enrolled["agent_diagnostics"] == {
+        "heartbeat_state": "missing", "last_heartbeat_at": None, "last_rejected_at": None, "timeout_seconds": timeout,
+    }
     with write_session() as db:
         db.get(Endpoint, endpoint).last_seen = LONG_AGO
         db.commit()
 
-    def check(management, contact):
+    def check(management, contact, heartbeat_state="stale"):
         detail = client.get(url).json()
         row = client.get("/api/v1/endpoints", params={"department": department}).json()[0]
         for record in (detail, row):
             assert record["status"] == management and record["agent_contact_state"] == contact
             assert record["agent_last_contact_at"] == detail["agent_last_contact_at"]
+        assert "agent_diagnostics" not in row
+        diagnostics = detail["agent_diagnostics"]
+        assert diagnostics["heartbeat_state"] == heartbeat_state and diagnostics["timeout_seconds"] == timeout
         return detail
 
     initial = check("offline", "offline")
     assert initial["agent_last_contact_at"].startswith("2001-01-01")
+    assert initial["agent_diagnostics"]["last_heartbeat_at"] == initial["agent_last_contact_at"]
     assert client.get("/api/v1/agents/policy", headers=headers).status_code == 200
     answer = check("offline", "online")
     assert answer["agent_last_contact_at"] > initial["agent_last_contact_at"]
     assert answer["last_seen"] == initial["last_seen"] and not answer["agent_reachable"]
+    assert answer["agent_diagnostics"] == initial["agent_diagnostics"]
     send(client, headers, event("file.created", datetime.now(timezone.utc) - timedelta(days=2), path="C:\\late-fixture.txt"))
     late = check("offline", "online")
     assert late["agent_last_contact_at"] > answer["agent_last_contact_at"] and late["last_seen"] == initial["last_seen"]
@@ -159,27 +168,31 @@ def test_agent_contact_is_reported_separately_from_registration(client):
     send(client, headers, event("agent.stop_authorized"))
     check("agent_stopped", "stopped")
     assert client.post("/api/v1/agents/heartbeat", headers=headers, json={"agent_version": "0.9.15"}).status_code == 200
-    heartbeat = check("active", "online")
+    heartbeat = check("active", "online", "fresh")
+    assert heartbeat["agent_diagnostics"]["last_heartbeat_at"] == heartbeat["agent_last_contact_at"]
     assert client.patch(url, json={"enabled": False}).status_code == 200
-    check("disabled", "online")
+    check("disabled", "online", "fresh")
     disabled = client.get("/api/v1/agents/policy", headers=headers)
     assert disabled.status_code == 401 and disabled.json()["agent"] == "disabled"
-    check("disabled", "rejected")
+    rejected = check("disabled", "rejected", "fresh")
+    assert rejected["agent_diagnostics"]["last_rejected_at"] == rejected["agent_last_contact_at"]
 
     assert client.post(url + "/unregister", json={"reason": "Revoke the synthetic agent"}).status_code == 200
     with write_session() as db:
         # Age the prior refusal so the revoked-token case must record a new contact.
         db.execute(text("UPDATE endpoints SET last_agent_rejected_at=:at WHERE id=:id"), {"at": LONG_AGO, "id": endpoint})
         db.commit()
-    before = check("unregistered", "online")
+    before = check("unregistered", "online", "fresh")
     unknown = client.post("/api/v1/agents/heartbeat", headers={"Authorization": "Bearer unrelated-fixture"},
                           json={"hostname": before["hostname"], "agent_version": "7.7.7"})
     assert unknown.status_code == 401 and unknown.json()["agent"] == "unknown"
-    assert check("unregistered", "online")["agent_last_contact_at"] == before["agent_last_contact_at"]
+    assert check("unregistered", "online", "fresh")["agent_last_contact_at"] == before["agent_last_contact_at"]
 
     revoked = client.post("/api/v1/agents/heartbeat", headers=headers, json={"agent_version": "7.7.7", "capabilities": ["clipboard.copy"]})
     assert revoked.status_code == 401 and revoked.json() == unknown.json()
-    final = check("unregistered", "rejected")
+    final = check("unregistered", "rejected", "fresh")
     assert not final["registered"] and not final["agent_reachable"]
     assert final["last_seen"] == heartbeat["last_seen"] and final["agent_version"] == heartbeat["agent_version"]
     assert final["capabilities"] == heartbeat["capabilities"] and final["policy_state"] == heartbeat["policy_state"]
+    assert final["agent_diagnostics"]["last_heartbeat_at"] == heartbeat["agent_diagnostics"]["last_heartbeat_at"]
+    assert final["agent_diagnostics"]["last_rejected_at"] == final["agent_last_contact_at"]

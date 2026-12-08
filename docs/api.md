@@ -46,6 +46,10 @@
 
 ## Получение данных
 
+- Карточка устройства `GET /api/v1/endpoints/{endpoint_id}` (право `read`) содержит `agent_diagnostics`.
+  В объекте указаны `last_heartbeat_at` и `last_rejected_at` (время ISO 8601 либо `null`),
+  `heartbeat_state` (`fresh`, `stale` или `missing`) и `timeout_seconds` (порог свежести отчёта).
+  `agent_last_contact_at` учитывает также успешные запросы политик и событий.
 - События: `GET /api/v1/events` — поиск по тексту `q`, пользователю `username`, компьютеру `endpoint_id`, подразделению
   `department`, каналу `channel`, политике `policy_id`, критичности `severity`, периоду `since`/`until`, хешу файла
   `hash`; `limit` (до 500) и `offset`. Границы периода — моменты ISO 8601 с часовым поясом

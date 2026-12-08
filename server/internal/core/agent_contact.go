@@ -66,27 +66,50 @@ func rememberRejectedAgentContact(c *Ctx, endpoint *Endpoint) {
 	}
 }
 
-func agentContactState(endpoint *Endpoint, offlineSeconds int, clock time.Time) (string, *string) {
-	parse := func(value string) time.Time {
-		at, err := ParseTime(value)
-		if err != nil || at.After(clock) {
-			return time.Time{}
-		}
-		return at
+func agentContactTime(value string, clock time.Time) time.Time {
+	at, err := ParseTime(value)
+	if err != nil || at.After(clock) {
+		return time.Time{}
 	}
-	heartbeat := parse(endpoint.LastSeen)
-	received := parse(endpoint.LastEventReceived)
+	return at
+}
+
+func agentHeartbeatTime(endpoint *Endpoint, clock time.Time) (time.Time, bool) {
+	heartbeat := agentContactTime(endpoint.LastSeen, clock)
+	// Enrollment sets a compatibility timestamp for the registry before the first heartbeat.
+	return heartbeat, !heartbeat.IsZero() && !heartbeat.Equal(agentContactTime(endpoint.EnrolledAt, clock))
+}
+
+// AgentDiagnostics describes heartbeat freshness and the latest recorded refusal independently of registration.
+func AgentDiagnostics(endpoint *Endpoint, offlineSeconds int, clock time.Time) M {
+	result := M{"heartbeat_state": "missing", "last_heartbeat_at": nil, "last_rejected_at": nil, "timeout_seconds": offlineSeconds}
+	if heartbeat, known := agentHeartbeatTime(endpoint, clock); known {
+		state := "fresh"
+		if clock.Sub(heartbeat) > time.Duration(offlineSeconds)*time.Second {
+			state = "stale"
+		}
+		result["heartbeat_state"] = state
+		result["last_heartbeat_at"] = Stamp(heartbeat)
+	}
+	if rejected := agentContactTime(endpoint.LastAgentRejectedAt, clock); !rejected.IsZero() {
+		result["last_rejected_at"] = Stamp(rejected)
+	}
+	return result
+}
+
+func agentContactState(endpoint *Endpoint, offlineSeconds int, clock time.Time) (string, *string) {
+	heartbeat, known := agentHeartbeatTime(endpoint, clock)
+	received := agentContactTime(endpoint.LastEventReceived, clock)
 	accepted := heartbeat
-	if heartbeat.Equal(parse(endpoint.EnrolledAt)) {
-		// Enrollment sets a compatibility timestamp for the registry but the agent has not sent a heartbeat yet.
+	if !known {
 		accepted = time.Time{}
 	}
-	for _, at := range []time.Time{parse(endpoint.LastAgentContactAt), received} {
+	for _, at := range []time.Time{agentContactTime(endpoint.LastAgentContactAt, clock), received} {
 		if at.After(accepted) {
 			accepted = at
 		}
 	}
-	rejected := parse(endpoint.LastAgentRejectedAt)
+	rejected := agentContactTime(endpoint.LastAgentRejectedAt, clock)
 	freshness := time.Duration(offlineSeconds) * time.Second
 	if rejected.After(accepted) {
 		stamp := Stamp(rejected)

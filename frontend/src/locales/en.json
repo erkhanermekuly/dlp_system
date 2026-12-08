@@ -3797,5 +3797,17 @@
  "Скопировать ответ": "Copy answer",
  "Номер инцидента": "Incident number",
  "Другое": "Other",
- "Массовые операции": "Bulk operations"
+ "Массовые операции": "Bulk operations",
+ "Диагностика связи": "Connection diagnostics",
+ "Последний принятый отчёт агента": "Last accepted agent report",
+ "Свежесть отчёта": "Report freshness",
+ "Отчёт получен недавно": "Report received recently",
+ "Отчёт устарел": "Report is stale",
+ "Отчёт ещё не получен": "No report received yet",
+ "Последний отказ в доступе": "Last access denial",
+ "Порог устаревания отчёта": "Report freshness threshold",
+ "Сервер недавно получил запрос агента. Свежий отчёт о состоянии пока не поступил.": "The server received a recent request from the agent. A fresh status report has yet to arrive.",
+ "Проверка на компьютере": "Check on the computer",
+ "Запустите команду из папки комплекта агента, чтобы проверить службы Windows и доступность сервера.": "Run the command from the agent kit directory to check the Windows services and server connectivity.",
+ "Скопировать команду": "Copy command"
 }

@@ -240,6 +240,7 @@ func endpointDetail(c *core.Ctx) (any, error) {
 		return nil, err
 	}
 	out := core.EndpointJSON(endpoint, offline)
+	out["agent_diagnostics"] = core.AgentDiagnostics(endpoint, offline, time.Now())
 	captures, err := watchCaptureStatus(c, []core.Endpoint{*endpoint}, offline)
 	if err != nil {
 		return nil, err

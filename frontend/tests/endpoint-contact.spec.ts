@@ -32,7 +32,7 @@ test('devices show registration, last agent contact and its freshness independen
     const detail = await route.fetch();
     await route.fulfill({
       response: detail,
-      json: { ...(await detail.json()), ...revoked, agent_reachable: false },
+      json: { ...(await detail.json()), ...revoked, agent_reachable: false, agent_diagnostics: undefined },
     });
   });
 
@@ -60,6 +60,7 @@ test('devices show registration, last agent contact and its freshness independen
   await expect(details.getByText('Нет недавней связи', { exact: true })).toBeVisible();
   await expect(details.getByText('Последняя известная версия агента')).toBeVisible();
   await expect(details.getByText('Последний контакт агента')).toBeVisible();
+  await expect(details.getByRole('heading', { name: 'Диагностика связи', exact: true })).toHaveCount(0);
   await details.getByRole('button', { name: 'Закрыть', exact: true }).click();
 
   await page.setViewportSize({ width: 420, height: 900 });
@@ -71,6 +72,66 @@ test('devices show registration, last agent contact and its freshness independen
   await expect(previouslyOnline.getByText('Данные о связи недоступны', { exact: true })).toBeVisible();
   await expect(previouslyOnline.getByText('На связи', { exact: true })).toHaveCount(0);
   await expect(previouslyOnline.locator('time')).toHaveAttribute('datetime', recent);
+  expect(errors).toEqual([]);
+});
+
+test('a Windows device card distinguishes recent contact from a stale report and offers a local check', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page);
+  const response = await page.request.get('/api/v1/endpoints');
+  expect(response.ok()).toBe(true);
+  const devices: Array<{ id: string; hostname: string }> = await response.json();
+  const device = devices.find(({ hostname }) => hostname === 'DEMO-PC-001')!;
+  expect(device).toBeDefined();
+
+  const now = Date.now();
+  const hour = 60 * 60 * 1_000;
+  const contact = new Date(now).toISOString();
+  const heartbeat = new Date(now - 21 * hour).toISOString();
+  const rejected = new Date(now - 3 * hour).toISOString();
+  await page.route(`**/api/v1/endpoints/${device.id}`, async (route) => {
+    const result = await route.fetch();
+    await route.fulfill({
+      response: result,
+      json: {
+        ...await result.json(),
+        registered: true,
+        enabled: true,
+        os: 'Microsoft Windows NT 10.0.22631.0',
+        status: 'offline',
+        last_seen: heartbeat,
+        agent_reachable: false,
+        agent_contact_state: 'online',
+        agent_last_contact_at: contact,
+        agent_diagnostics: {
+          heartbeat_state: 'stale',
+          last_heartbeat_at: heartbeat,
+          last_rejected_at: rejected,
+          timeout_seconds: 180,
+        },
+      },
+    });
+  });
+
+  await open(page, 'Устройства');
+  await page.getByRole('table', { name: 'Устройства' }).getByRole('row').filter({ hasText: device.hostname }).click();
+  const card = page.getByRole('dialog', { name: device.hostname });
+  await expect(card.getByText('На связи', { exact: true })).toBeVisible();
+  await expect(card.getByRole('heading', { name: 'Диагностика связи', exact: true })).toBeVisible();
+  const diagnosticValue = (label: string) => card.getByText(label, { exact: true }).locator('..').locator('dd');
+  await expect(diagnosticValue('Последний контакт агента').locator('time')).toHaveAttribute('datetime', contact);
+  await expect(diagnosticValue('Последний принятый отчёт агента').locator('time')).toHaveAttribute('datetime', heartbeat);
+  await expect(diagnosticValue('Последний отказ в доступе').locator('time')).toHaveAttribute('datetime', rejected);
+  await expect(diagnosticValue('Свежесть отчёта')).toHaveText('Отчёт устарел');
+  await expect(diagnosticValue('Порог устаревания отчёта')).toHaveText('180 с');
+  await expect(card.getByText('Сервер недавно получил запрос агента. Свежий отчёт о состоянии пока не поступил.', { exact: true })).toBeVisible();
+  await expect(card.getByText('Проверка на компьютере', { exact: true })).toBeVisible();
+  const command = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\agent-status.ps1';
+  await expect(card.getByText(command, { exact: true })).toBeVisible();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+  await card.getByRole('button', { name: 'Скопировать команду', exact: true }).click();
+  await expect(card.getByRole('button', { name: 'Скопировано', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
   expect(errors).toEqual([]);
 });
 

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/icons';
 import { api, ApiError, formValues, query, withRequestDeadline, type Row } from '../services/api';
 import { routeParams, useDebounced, useLoader, useReportDownload } from '../services/hooks';
@@ -8,6 +8,7 @@ import {
   eventSubject,
   eventTypeName,
   formatDateTime,
+  formatNumber,
   outcomeLabel,
   outcomeTone,
   policyDeliveryLabel,
@@ -122,6 +123,72 @@ function AgentContactBadge({ endpoint, unavailable = false }: { endpoint: Row; u
   }
   const { label, tone } = agentContacts[state];
   return <ToneBadge tone={tone}>{label}</ToneBadge>;
+}
+
+interface AgentDiagnostics {
+  heartbeat_state: 'fresh' | 'stale' | 'missing';
+  last_heartbeat_at: string | null;
+  last_rejected_at: string | null;
+  timeout_seconds: number;
+}
+
+const heartbeatLabels = {
+  fresh: tr("Отчёт получен недавно"),
+  stale: tr("Отчёт устарел"),
+  missing: tr("Отчёт ещё не получен"),
+};
+
+const heartbeatTones = { fresh: 'success', stale: 'warning', missing: 'subtle' } as const;
+const agentStatusCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\agent-status.ps1';
+
+function diagnosticTime(value?: string | null) {
+  return value ? <time dateTime={value}>{formatDateTime(value)}</time> : '—';
+}
+
+function AgentConnectionDiagnostics({ endpoint, unavailable }: { endpoint: Row; unavailable: boolean }) {
+  const diagnostics = endpoint.agent_diagnostics as AgentDiagnostics | undefined;
+  const lastContact: [string, ReactNode] = [tr("Последний контакт агента"), diagnosticTime(lastAgentContact(endpoint))];
+  if (!diagnostics) return <KeyValues items={[lastContact]} />;
+
+  const items: [string, ReactNode][] = [lastContact, [tr("Последний принятый отчёт агента"), diagnosticTime(diagnostics.last_heartbeat_at)]];
+  if (!unavailable) {
+    items.push(
+      [tr("Свежесть отчёта"), <StatusBadge value={diagnostics.heartbeat_state} labels={heartbeatLabels} tones={heartbeatTones} />],
+      [tr("Порог устаревания отчёта"), tr("{0} с", formatNumber(diagnostics.timeout_seconds))],
+    );
+  }
+  if (diagnostics.last_rejected_at) items.push([tr("Последний отказ в доступе"), diagnosticTime(diagnostics.last_rejected_at)]);
+
+  const contact = agentContactState(endpoint);
+  const needsCheck = !unavailable && endpoint.registered && endpoint.enabled &&
+    (diagnostics.heartbeat_state !== 'fresh' || contact === 'stopped');
+  const contactWithoutHeartbeat = needsCheck && contact === 'online';
+  const windowsCheck = needsCheck && String(endpoint.os ?? '').toLowerCase().includes('windows');
+
+  return (
+    <>
+      <SectionTitle>{tr("Диагностика связи")}</SectionTitle>
+      <KeyValues items={items} />
+      {(contactWithoutHeartbeat || windowsCheck) && (
+        <Note intent="warning" title={windowsCheck ? tr("Проверка на компьютере") : undefined}>
+          <Stack>
+            {contactWithoutHeartbeat && (
+              <span>{tr("Сервер недавно получил запрос агента. Свежий отчёт о состоянии пока не поступил.")}</span>
+            )}
+            {windowsCheck && (
+              <>
+                <span>{tr("Запустите команду из папки комплекта агента, чтобы проверить службы Windows и доступность сервера.")}</span>
+                <Actions>
+                  <Mono>{agentStatusCommand}</Mono>
+                  {typeof navigator.clipboard?.writeText === 'function' && <CopyButton value={agentStatusCommand} label={tr("Скопировать команду")} />}
+                </Actions>
+              </>
+            )}
+          </Stack>
+        </Note>
+      )}
+    </>
+  );
 }
 
 function ScreenRecordingStatus({ recording, unavailable }: { recording: Row; unavailable?: boolean }) {
@@ -251,7 +318,6 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               [tr("Подразделение"), data.department],
               [tr("Группы устройств"), (data.groups ?? []).join(', ')],
               [tr("Зарегистрировано"), formatDateTime(data.enrolled_at)],
-              [tr("Последний контакт агента"), formatDateTime(lastAgentContact(data))],
               [tr("Возможности агента"), !detail.error && data.agent_reachable ? capabilities.join(', ') : policyDeliveryLabel.agent_unavailable],
               [
                 tr("Обновление агента"),
@@ -262,6 +328,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               ],
             ]}
           />
+          <AgentConnectionDiagnostics endpoint={data} unavailable={Boolean(detail.error)} />
           {can('devices') && data.registered && (
             <form
               className={form}
