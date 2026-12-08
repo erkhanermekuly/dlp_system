@@ -187,6 +187,7 @@ mod tests {
         assert_eq!(interception.stage(), "standard");
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_is_watched_taken_and_purged_through_the_interface() {
         let root = std::env::temp_dir().join(format!("dlp-media-interface-{}", uuid::Uuid::new_v4()));

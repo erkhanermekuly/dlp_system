@@ -9,18 +9,26 @@
 //! is gone from the medium, «failed» with the reason otherwise. Nothing is destroyed: the quarantined copy stays
 //! on the computer until the retention term passes.
 //!
-//! The folder and the record kept beside each file are those of the C# agent: `quarantine\<id>.bin` and
-//! `quarantine\<id>.json`.
+//! The payload is encrypted for this Windows computer. The filenames and the record beside the payload are
+//! compatible with the former quarantine: `quarantine\<id>.bin` and `quarantine\<id>.json`.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use dlp_core::clock;
 use dlp_core::intercept::{Kept, Returned, Taken};
 use ring::digest;
 use serde_json::{json, Value};
+
+mod crypto;
+#[cfg(windows)]
+mod legacy;
+
+#[cfg(windows)]
+pub use legacy::encrypt_legacy;
 
 /// How the mechanism is named in events; the server counts «quarantined» as a block only with a rule behind it.
 pub const MECHANISM: &str = "agent.removable.quarantine";
@@ -39,6 +47,8 @@ struct Limits {
 /// A part of a copy that was never finished is removed after this time.
 const STALE_PART: Duration = Duration::from_secs(60 * 60);
 const BLOCK: usize = 1024 * 1024;
+// Serializes changes to stored entries, including quota checks and replacements during migration.
+static MUTATION: Mutex<()> = Mutex::new(());
 
 /// How long quarantined files are kept is chosen at installation, in days.
 pub const KEEP_DAYS_SWITCH: &str = "DLP_QUARANTINE_DAYS";
@@ -175,20 +185,21 @@ fn refused_by_system(error: &io::Error) -> bool {
     matches!(error.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem)
 }
 
-/// Copies the file into `part` and returns the SHA-256 of what was copied, in lower-case hexadecimal.
-fn copy_hashed(file: &Path, part: &Path) -> io::Result<String> {
+fn open_for_reading(file: &Path) -> io::Result<File> {
     let mut reading = OpenOptions::new();
     reading.read(true);
     system::shared_for_reading(&mut reading);
-    let mut from = open_patiently(file, &reading)?;
-    write_copy(&mut from, part)
+    open_patiently(file, &reading)
 }
 
-fn write_copy(from: &mut File, part: &Path) -> io::Result<String> {
+fn create_exclusive(path: &Path) -> io::Result<File> {
     let mut writing = OpenOptions::new();
     writing.write(true).create_new(true);
     system::exclusive(&mut writing);
-    let mut to = writing.open(part)?;
+    writing.open(path)
+}
+
+fn copy_plain(from: &mut File, to: &mut impl Write) -> io::Result<String> {
     let mut hash = digest::Context::new(&digest::SHA256);
     let mut buffer = vec![0u8; BLOCK];
     loop {
@@ -199,7 +210,6 @@ fn write_copy(from: &mut File, part: &Path) -> io::Result<String> {
         hash.update(&buffer[..read]);
         to.write_all(&buffer[..read])?;
     }
-    to.sync_all()?;
     Ok(hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -264,8 +274,65 @@ fn files_with_extension(folder: &Path, extension: &str) -> io::Result<Vec<(PathB
     Ok(found)
 }
 
-fn move_into(file: &Path, folder: &Path, id: &str, part: &Path, about: &Value, limits: &Limits) -> io::Result<Taken> {
+fn save_copy(from: &mut File, file: &Path, folder: &Path, id: &str, size: u64, about: &Value, limits: &Limits) -> io::Result<Result<String, &'static str>> {
+    let _mutation = MUTATION.lock().unwrap_or_else(|error| error.into_inner());
+    if size > limits.file {
+        return Ok(Err("too_large"));
+    }
     fs::create_dir_all(folder)?;
+    let used: u64 = files_with_extension(folder, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
+    let max_disk_size = size + crypto::maximum_overhead(size);
+    if used + max_disk_size > limits.folder || system::free_space(folder)? < max_disk_size + FREE_SPACE_MARGIN {
+        return Ok(Err("quarantine_full"));
+    }
+
+    let part = folder.join(format!("{id}.bin.part"));
+    let payload = folder.join(format!("{id}.bin"));
+    let note_part = folder.join(format!("{id}.json.part"));
+    let note = folder.join(format!("{id}.json"));
+    let mut staged = create_exclusive(&part)?;
+    let sealed = crypto::seal(from, &mut staged, id, size).and_then(|sha256| {
+        staged.sync_all()?;
+        Ok(sha256)
+    });
+    drop(staged);
+    let result = (|| {
+        let sha256 = match sealed {
+            Ok(sha256) => sha256,
+            Err(error) if matches!(error.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData) => return Ok(Err("changed_while_copying")),
+            Err(error) => return Err(error),
+        };
+        let mut sealed_file = open_for_reading(&part)?;
+        if crypto::open(&mut sealed_file, &mut io::sink(), id, size)? != sha256 {
+            return Err(io::Error::other("quarantine copy failed verification"));
+        }
+        drop(sealed_file);
+
+        let record = record(id, file, size, &sha256, about)?;
+        let mut metadata = create_exclusive(&note_part)?;
+        metadata.write_all(record.as_bytes())?;
+        metadata.sync_all()?;
+        drop(metadata);
+        fs::rename(&part, &payload)?;
+        if let Err(error) = fs::rename(&note_part, &note) {
+            let _ = fs::remove_file(&payload);
+            return Err(error);
+        }
+        Ok(Ok(sha256))
+    })();
+    if !matches!(result, Ok(Ok(_))) {
+        let _ = fs::remove_file(&part);
+        let _ = fs::remove_file(&note_part);
+    }
+    result
+}
+
+fn discard_copy(folder: &Path, id: &str) {
+    let _ = fs::remove_file(folder.join(format!("{id}.bin")));
+    let _ = fs::remove_file(folder.join(format!("{id}.json")));
+}
+
+fn move_into(file: &Path, folder: &Path, id: &str, about: &Value, limits: &Limits) -> io::Result<Taken> {
     // A file that is no longer there, or is a folder, or cannot even be looked at, is not there to be taken.
     let Ok(source) = fs::symlink_metadata(file) else { return Ok(failed("gone")) };
     if system::is_folder(&source) {
@@ -278,25 +345,17 @@ fn move_into(file: &Path, folder: &Path, id: &str, part: &Path, about: &Value, l
     if size > limits.file {
         return Ok(failed("too_large"));
     }
-    let used: u64 = files_with_extension(folder, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
-    if used + size > limits.folder || system::free_space(folder)? < size + FREE_SPACE_MARGIN {
-        return Ok(failed("quarantine_full"));
-    }
-    // The copy is finished and verified before the original is touched.
-    let sha256 = copy_hashed(file, part)?;
-    if fs::metadata(part)?.len() != size {
-        fs::remove_file(part)?;
-        return Ok(failed("changed_while_copying"));
-    }
-    let kept = folder.join(format!("{id}.bin"));
-    let note = folder.join(format!("{id}.json"));
-    fs::rename(part, &kept)?;
-    fs::write(&note, record(id, file, size, &sha256, about)?)?;
+    let mut from = open_for_reading(file)?;
+    let saved = save_copy(&mut from, file, folder, id, size, about, limits)?;
+    drop(from);
+    let sha256 = match saved {
+        Ok(sha256) => sha256,
+        Err(reason) => return Ok(failed(reason)),
+    };
     match wipe_and_delete(file, size) {
         // The file is on the medium as it was (write-protected, held open): nothing was blocked, nothing is kept.
         Err(Removal::Untouched(error)) if file.exists() => {
-            fs::remove_file(&kept)?;
-            fs::remove_file(&note)?;
+            discard_copy(folder, id);
             return Ok(failed(if refused_by_system(&error) { "medium_read_only" } else { "file_in_use" }));
         }
         // Removed; or gone by itself meanwhile; or what is left on the medium is no longer the document — then
@@ -312,14 +371,7 @@ fn move_into(file: &Path, folder: &Path, id: &str, part: &Path, about: &Value, l
 fn take_within(file: &Path, data_root: &Path, about: &Value, limits: &Limits) -> Taken {
     let folder = folder(data_root);
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let part = folder.join(format!("{id}.bin.part"));
-    match move_into(file, &folder, &id, &part, about, limits) {
-        Ok(taken) => taken,
-        Err(error) => {
-            let _ = fs::remove_file(&part);
-            failed(failure_name(&error))
-        }
-    }
+    move_into(file, &folder, &id, about, limits).unwrap_or_else(|error| failed(failure_name(&error)))
 }
 
 /// Moves the file from the medium into quarantine and keeps `about` (the policies, the person, the medium)
@@ -420,47 +472,29 @@ mod download {
             }
             let saved = folder(data_root);
             let id = uuid::Uuid::new_v4().simple().to_string();
-            let part = saved.join(format!("{id}.bin.part"));
-            let kept = saved.join(format!("{id}.bin"));
-            let note = saved.join(format!("{id}.json"));
             let result = (|| -> io::Result<_> {
                 self.check_file()?;
                 let size = self.file.metadata()?.len();
-                if size > MAX_FILE_BYTES {
-                    return Ok(Err("too_large"));
+                let limits = Limits { file: MAX_FILE_BYTES, folder: MAX_FOLDER_BYTES };
+                let sha256 = match save_copy(&mut self.file, path, &saved, &id, size, about, &limits)? {
+                    Ok(sha256) => sha256,
+                    Err(reason) => return Ok(Err(reason)),
+                };
+                if let Err(error) = self.check_file().and_then(|()| self.unlink()) {
+                    discard_copy(&saved, &id);
+                    return Err(error);
                 }
-                fs::create_dir_all(&saved)?;
-                let used: u64 = files_with_extension(&saved, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
-                if used + size > MAX_FOLDER_BYTES || system::free_space(&saved)? < size + FREE_SPACE_MARGIN {
-                    return Ok(Err("quarantine_full"));
-                }
-                let sha256 = write_copy(&mut self.file, &part)?;
-                if fs::metadata(&part)?.len() != size {
-                    return Ok(Err("changed_while_copying"));
-                }
-                fs::rename(&part, &kept)?;
-                let mut metadata = OpenOptions::new().write(true).create_new(true).open(&note)?;
-                metadata.write_all(record(&id, path, size, &sha256, about)?.as_bytes())?;
-                metadata.sync_all()?;
-                self.check_file()?;
-                self.unlink()?;
                 Ok(Ok(sha256))
             })();
             drop(self);
-            let reason = match result {
-                Ok(Ok(sha256)) => {
-                    return match fs::symlink_metadata(path) {
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => Taken { status: "quarantined".into(), id, sha256, ..Taken::default() },
-                        _ => Taken { status: "failed".into(), reason: "download_removal_unverified".into(), id, sha256 },
-                    };
-                }
-                Ok(Err(reason)) => reason,
-                Err(error) => failure_name(&error),
-            };
-            for staged in [&part, &kept, &note] {
-                let _ = fs::remove_file(staged);
+            match result {
+                Ok(Ok(sha256)) => match fs::symlink_metadata(path) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Taken { status: "quarantined".into(), id, sha256, ..Taken::default() },
+                    _ => Taken { status: "failed".into(), reason: "download_removal_unverified".into(), id, sha256 },
+                },
+                Ok(Err(reason)) => failed(reason),
+                Err(error) => failed(failure_name(&error)),
             }
-            failed(reason)
         }
     }
 }
@@ -516,24 +550,16 @@ fn not_returned(reason: &str) -> Returned {
     Returned { status: "failed".into(), reason: reason.into() }
 }
 
-fn sha256_of(file: &Path) -> io::Result<String> {
-    let mut reading = OpenOptions::new();
-    reading.read(true);
-    system::shared_for_reading(&mut reading);
-    let mut from = open_patiently(file, &reading)?;
-    let mut hash = digest::Context::new(&digest::SHA256);
-    let mut buffer = vec![0u8; BLOCK];
-    loop {
-        let read = from.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hash.update(&buffer[..read]);
+fn read_payload(from: &mut File, to: &mut impl Write, legacy: bool, id: &str, size: u64) -> io::Result<String> {
+    if legacy {
+        copy_plain(from, to)
+    } else {
+        crypto::open(from, to, id, size)
     }
-    Ok(hash.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn put_back(data_root: &Path, id: &str) -> io::Result<Returned> {
+    let _mutation = MUTATION.lock().unwrap_or_else(|error| error.into_inner());
     let Some(record) = kept(data_root, id) else { return Ok(not_returned("gone")) };
     let folder = folder(data_root);
     let (bin, note) = (folder.join(format!("{id}.bin")), folder.join(format!("{id}.json")));
@@ -541,28 +567,55 @@ fn put_back(data_root: &Path, id: &str) -> io::Result<Returned> {
     if !record.path.parent().is_some_and(Path::is_dir) {
         return Ok(not_returned("medium_absent"));
     }
-    if fs::symlink_metadata(&record.path).is_ok() {
+    match fs::symlink_metadata(&record.path) {
         // The very file is there already (a request repeated after the answer was lost): nothing more to do.
-        if record.path.is_file() && sha256_of(&record.path)? == record.sha256 {
+        Ok(metadata) if metadata.is_file() && !system::is_link(&metadata) && metadata.len() == record.size &&
+            copy_plain(&mut open_for_reading(&record.path)?, &mut io::sink())? == record.sha256 => {
             fs::remove_file(&bin)?;
             let _ = fs::remove_file(&note);
             return Ok(Returned { status: "restored".into(), reason: String::new() });
         }
-        return Ok(not_returned("exists"));
+        Ok(_) => return Ok(not_returned("exists")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
+
+    let mut from = open_for_reading(&bin)?;
+    // A protected payload always occupies more bytes than its document. A legacy payload is accepted only
+    // when its recorded size and plaintext hash match, including files that happen to start with the new magic.
+    let legacy = from.metadata()?.len() == record.size;
+    match read_payload(&mut from, &mut io::sink(), legacy, id, record.size) {
+        Ok(sha256) if sha256 == record.sha256 => {}
+        Ok(_) => return Ok(not_returned("hash_mismatch")),
+        Err(error) if matches!(error.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput) =>
+            return Ok(not_returned("hash_mismatch")),
+        Err(error) => return Err(error),
+    }
+    from.rewind()?;
+
+    // Verify the entire payload before producing anything on the medium. The same read handle remains locked
+    // against writes between verification and restoration.
     // Written under its own name at once: a part under another name would be a new file on the medium to the watch.
-    let written = match copy_hashed(&bin, &record.path) {
-        Ok(written) => written,
-        Err(error) => {
-            let _ = fs::remove_file(&record.path);
-            return Ok(not_returned(if refused_by_system(&error) { "medium_read_only" } else { failure_name(&error) }));
-        }
+    let mut to = match create_exclusive(&record.path) {
+        Ok(to) => to,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(not_returned("exists")),
+        Err(error) if refused_by_system(&error) => return Ok(not_returned("medium_read_only")),
+        Err(error) => return Err(error),
     };
-    if written != record.sha256 {
-        // What was kept is not what was taken: it stays kept for the officer, and nothing is put on the medium.
+    let written = read_payload(&mut from, &mut to, legacy, id, record.size).and_then(|sha256| {
+        to.sync_all()?;
+        Ok(sha256)
+    });
+    drop(to);
+    if !matches!(&written, Ok(sha256) if sha256 == &record.sha256) {
         let _ = fs::remove_file(&record.path);
-        return Ok(not_returned("hash_mismatch"));
+        return match written {
+            Ok(_) => Ok(not_returned("hash_mismatch")),
+            Err(error) if refused_by_system(&error) => Ok(not_returned("medium_read_only")),
+            Err(error) => Err(error),
+        };
     }
+    drop(from);
     fs::remove_file(&bin)?;
     let _ = fs::remove_file(&note);
     Ok(Returned { status: "restored".into(), reason: String::new() })
@@ -581,6 +634,7 @@ pub fn give_back(data_root: &Path, id: &str) -> Returned {
 /// Deletes quarantined files kept for `retention` or longer, with their records, and parts of copies that were
 /// never finished; returns how many files were deleted.
 pub fn purge(data_root: &Path, retention: Duration, now: SystemTime) -> usize {
+    let _mutation = MUTATION.lock().unwrap_or_else(|error| error.into_inner());
     let folder = folder(data_root);
     // How long ago a moment was; a moment after `now` (a clock set back) is not «long ago».
     let age = |moment: io::Result<SystemTime>| moment.ok().and_then(|moment| now.duration_since(moment).ok()).unwrap_or(Duration::ZERO);
@@ -671,7 +725,11 @@ mod tests {
         assert_eq!((taken.status.as_str(), taken.reason.as_str()), ("quarantined", ""));
         assert!(matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == io::ErrorKind::NotFound));
         assert_eq!(taken.sha256, sha256(b"sample document"));
-        assert_eq!(fs::read(folder(scratch.root()).join(format!("{}.bin", taken.id))).unwrap(), b"sample document");
+        let protected = fs::read(folder(scratch.root()).join(format!("{}.bin", taken.id))).unwrap();
+        assert!(!protected.windows(b"sample document".len()).any(|bytes| bytes == b"sample document"));
+        let mut restored = Vec::new();
+        assert_eq!(crypto::open(&mut protected.as_slice(), &mut restored, &taken.id, 15).unwrap(), taken.sha256);
+        assert_eq!(restored, b"sample document");
         assert_eq!(kept(scratch.root(), &taken.id).unwrap().path, path);
     }
 
@@ -694,11 +752,13 @@ mod tests {
         assert!(scratch.kept().is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
-    fn a_file_is_moved_into_quarantine_intact_and_is_gone_from_the_medium() {
+    fn a_file_is_encrypted_in_quarantine_and_is_gone_from_the_medium() {
         let scratch = Scratch::new("move");
-        let file = scratch.on_stick("ведомость.txt", "synthetic document that must leave the medium");
-        let expected = sha256(&fs::read(&file).unwrap());
+        let content = "synthetic document that must leave the medium";
+        let file = scratch.on_stick("ведомость.txt", content);
+        let expected = sha256(content.as_bytes());
         let about = json!({"policies": ["ИИН"], "user": r"KAZTBU\student", "serial": "STICK-1"});
         let taken = take(&file, scratch.root(), &about);
         assert_eq!(taken.status, "quarantined");
@@ -707,7 +767,8 @@ mod tests {
         assert_eq!(taken.id.len(), 32);
         assert!(!file.exists());
         let kept = folder(scratch.root()).join(format!("{}.bin", taken.id));
-        assert_eq!(sha256(&fs::read(&kept).unwrap()), expected);
+        let protected = fs::read(&kept).unwrap();
+        assert!(!protected.windows(content.len()).any(|bytes| bytes == content.as_bytes()));
         assert_eq!(scratch.kept(), vec![format!("{}.bin", taken.id), format!("{}.json", taken.id)]);
 
         let text = fs::read_to_string(kept.with_extension("json")).unwrap();
@@ -766,6 +827,7 @@ mod tests {
         assert!(scratch.kept().is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_the_quarantine_has_no_room_for_stays_on_the_medium_and_the_reason_is_told() {
         let scratch = Scratch::new("limits");
@@ -774,7 +836,7 @@ mod tests {
         assert_eq!((too_large.status.as_str(), too_large.reason.as_str()), ("failed", "too_large"));
         assert!(first.exists() && scratch.kept().is_empty());
 
-        let room_for_one = Limits { file: 16, folder: 20 };
+        let room_for_one = Limits { file: 16, folder: 16 + crypto::maximum_overhead(16) };
         assert_eq!(take_within(&first, scratch.root(), &json!({}), &room_for_one).status, "quarantined");
         let second = scratch.on_stick("second.txt", "0123456789ABCDEF");
         let full = take_within(&second, scratch.root(), &json!({}), &room_for_one);
@@ -783,6 +845,7 @@ mod tests {
         assert_eq!(scratch.kept().len(), 2, "only the first file and its record are kept");
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_fresh_file_is_kept_and_an_expired_one_is_purged_with_its_record() {
         let scratch = Scratch::new("purge");
@@ -802,6 +865,7 @@ mod tests {
         assert_eq!(purge(&scratch.root().join("nowhere"), month, now), 0);
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_kept_file_is_given_back_intact_where_it_was_taken_from_and_leaves_the_quarantine() {
         let scratch = Scratch::new("back");
@@ -821,6 +885,7 @@ mod tests {
         assert_eq!(give_back(scratch.root(), &taken.id).reason, "gone");
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_file_that_stands_there_now_is_never_overwritten_and_a_missing_medium_keeps_the_file_kept() {
         let scratch = Scratch::new("refuse");
@@ -844,6 +909,7 @@ mod tests {
         assert_eq!(scratch.kept().len(), 2, "the file stays kept until the medium is back");
     }
 
+    #[cfg(windows)]
     #[test]
     fn an_identifier_is_never_read_as_a_path_and_a_changed_copy_is_not_put_on_the_medium() {
         let scratch = Scratch::new("ids");
@@ -854,11 +920,45 @@ mod tests {
             assert_eq!(give_back(scratch.root(), id).reason, "unknown", "{id:?}");
             assert_eq!(kept(scratch.root(), id), None, "{id:?}");
         }
-        // The kept copy was altered: it is not what was taken, and does not go back to the medium.
-        fs::write(folder(scratch.root()).join(format!("{}.bin", taken.id)), "altered").unwrap();
+        let payload = folder(scratch.root()).join(format!("{}.bin", taken.id));
+        // The authenticated payload was altered. It stays in quarantine.
+        let mut tampered = fs::read(&payload).unwrap();
+        *tampered.last_mut().unwrap() ^= 1;
+        fs::write(&payload, &tampered).unwrap();
+        assert_eq!(give_back(scratch.root(), &taken.id).reason, "hash_mismatch");
+        assert!(!file.exists());
+
+        // Cutting a payload down to its original size is not enough to pass as legacy.
+        fs::write(&payload, &tampered[..b"content".len()]).unwrap();
         assert_eq!(give_back(scratch.root(), &taken.id), Returned { status: "failed".into(), reason: "hash_mismatch".into() });
         assert!(!file.exists());
         assert_eq!(scratch.kept().len(), 2);
+    }
+
+    #[test]
+    fn a_plaintext_entry_from_an_earlier_agent_can_still_be_restored() {
+        let scratch = Scratch::new("old-entry");
+        let content = b"UDLPQ\0\0\x01an older file that happens to begin with the new magic";
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let dir = folder(scratch.root());
+        fs::create_dir_all(&dir).unwrap();
+        let file = scratch.root().join("stick").join("legacy.txt");
+        fs::write(dir.join(format!("{id}.bin")), content).unwrap();
+        fs::write(dir.join(format!("{id}.json")), record(&id, &file, content.len() as u64, &sha256(content), &json!({})).unwrap()).unwrap();
+
+        assert_eq!(give_back(scratch.root(), &id).status, "restored");
+        assert_eq!(fs::read(file).unwrap(), content);
+        assert!(scratch.kept().is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn an_unavailable_key_store_leaves_the_original_and_no_plaintext_copy() {
+        let scratch = Scratch::new("no-keystore");
+        let file = scratch.on_stick("item.txt", "protected document");
+        assert_eq!(take(&file, scratch.root(), &json!({})).status, "failed");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "protected document");
+        assert!(scratch.kept().is_empty());
     }
 
     #[test]

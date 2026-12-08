@@ -112,6 +112,8 @@ def test_the_officer_gives_a_quarantined_file_back_and_the_rule_does_not_take_it
     event = agent.wait_event("file.inspected", lambda e: e["details"].get("path", "").endswith("ведомость.txt") and e["details"].get("enforcement_status") == "quarantined")
     kept = event["details"]["quarantine_id"]
     assert not secret.exists()
+    stored = (agent.data / "quarantine" / f"{kept}.bin").read_bytes()
+    assert stored and text.encode("utf-8") not in stored and IIN.encode("ascii") not in stored
 
     def listed(view="kept"):
         items = console.http.get("/api/v1/quarantine", params={"endpoint_id": agent.endpoint_id, "view": view}).json()["items"]
@@ -199,6 +201,8 @@ def test_a_file_written_into_a_cloud_folder_is_taken_by_a_rule_for_such_folders_
 
     # The officer gives the file back; the watch of the folder does not make the agent take it again.
     kept = event["details"]["quarantine_id"]
+    stored = (agent.data / "quarantine" / f"{kept}.bin").read_bytes()
+    assert stored and text.encode("utf-8") not in stored and IIN.encode("ascii") not in stored
     r = console.http.post(f"/api/v1/quarantine/{kept}/release", json={"reason": "Согласовано: рабочая папка подразделения"})
     assert r.status_code == 200, r.text
     released = agent.wait_event("file.quarantine_released", lambda e: e["details"].get("quarantine_id") == kept)

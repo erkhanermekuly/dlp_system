@@ -646,6 +646,25 @@ pub fn run(stop: StopToken) -> u32 {
     let mut threads: Vec<JoinHandle<()>> = Vec::new();
     let mut start = |name: &str, body: Box<dyn FnOnce() + Send>| threads.extend(spawn(name, body));
 
+    #[cfg(windows)]
+    {
+        let (root, stop) = (root.clone(), stop.clone());
+        start("quarantine-encryption", Box::new(move || {
+            while !stop.stopped() {
+                // Keep old files readable by the prior version until a signed update has passed probation.
+                let pause = if update::pending_update(&root).is_some() {
+                    Duration::from_secs(5)
+                } else {
+                    dlp_media::quarantine::encrypt_legacy(&root, &stop);
+                    Duration::from_secs(3600)
+                };
+                if stop.wait(pause) {
+                    break;
+                }
+            }
+        }));
+    }
+
     // Defender remediates threats under Windows policy. These threads record its verdicts and report readiness.
     #[cfg(windows)]
     let (defender_events_live, defender_protection) = {
