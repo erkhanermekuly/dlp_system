@@ -246,12 +246,24 @@ func (p *Provider) Generate(ctx context.Context, language, question string, snap
 	if err != nil {
 		return "", ErrUnavailable
 	}
+	return p.complete(ctx, []modelMessage{
+		{Role: "system", Content: instructions + answerLanguage(language)},
+		{Role: "user", Content: string(input)},
+	})
+}
+
+func (p *Provider) checkConnection(ctx context.Context) error {
+	_, err := p.complete(ctx, []modelMessage{
+		{Role: "system", Content: "This is a connection check. Reply with a short confirmation."},
+		{Role: "user", Content: "Reply with exactly OK."},
+	})
+	return err
+}
+
+func (p *Provider) complete(ctx context.Context, messages []modelMessage) (string, error) {
 	completion := completionRequest{
-		Model: p.model,
-		Messages: []modelMessage{
-			{Role: "system", Content: instructions + answerLanguage(language)},
-			{Role: "user", Content: string(input)},
-		},
+		Model:           p.model,
+		Messages:        messages,
 		MaxTokens:       900,
 		ReasoningEffort: p.reasoningEffort,
 	}

@@ -650,6 +650,14 @@ body {
   gap: 16px;
 }
 
+.dlp-assistant-connection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
 .dlp-assistant-prompts {
   display: grid;
   gap: 8px;

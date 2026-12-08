@@ -3767,5 +3767,16 @@
  "Пропало подтверждение защиты": "Protection no longer confirmed",
  "Нет подтверждения с": "Unconfirmed since",
  "Последнее подтверждение защиты": "Protection last confirmed",
- "Открыть карточку устройства": "Open device details"
+ "Открыть карточку устройства": "Open device details",
+ "Подключение ИИ-модели": "AI model connection",
+ "Проверить подключение": "Test connection",
+ "Подключение ещё не проверено": "Connection has not been tested yet",
+ "Подключение работает": "Connection is working",
+ "Внешняя модель": "External model",
+ "Локальная модель": "Local model",
+ "Проверка отправляет тестовый запрос без данных DLP.": "The test sends a sample request without DLP data.",
+ "При анализе внешний провайдер получает вопрос и сводку DLP.": "For analysis, the external provider receives the question and a DLP summary.",
+ "Что видно по компьютерам, политикам и мониторингу?": "What do we know about computers, policies and monitoring?",
+ "Какие каналы видны в связанных событиях?": "Which channels appear in the linked events?",
+ "Отправьте запрос без тела.": "The request body must be empty."
 }

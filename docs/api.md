@@ -63,6 +63,11 @@
   (`ready`, `unconfigured`, `unavailable`), `coverage` с числом доступных инцидентов, компьютеров и политик
   (`incidents`, `endpoints`, `policies`) и `sources` с идентификаторами и номерами карточек (`id`, `number`).
   В режиме `local` сервер рассчитывает сводки по данным базы. Выбор недоступного инцидента даёт 404.
+  `GET /api/v1/assistant/status` (право `read`) возвращает `model_status` (`configured`, `unconfigured` или
+  `unavailable`) и для настроенной модели поля `model` и `provider` (`local` или `remote`). Запрос читает
+  конфигурацию без обращения к модели. `POST /api/v1/assistant/test` (право `read`, без тела) отправляет
+  фиксированный тестовый запрос без данных DLP и возвращает те же поля со статусом `ready`, `unconfigured`
+  или `unavailable`. Проверка и анализ используют общий лимит одновременно выполняемых запросов.
 - Документы PDF (`events.pdf`, `incidents.pdf`, `endpoints.pdf`, `operational.pdf` — право `export`; `audit.pdf` — право `audit`;
   `GET /api/v1/incident-documents/journal.pdf`) — официальные документы с регистрационным номером; каждый записывается
   в журнал выданных документов (`GET /api/v1/issued-documents`, право `read`) с контрольной суммой SHA-256, и файл

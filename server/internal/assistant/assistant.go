@@ -2,7 +2,6 @@
 package assistant
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"strconv"
@@ -38,8 +37,10 @@ type analysis struct {
 	Sources     []source `json:"sources"`
 }
 
-type generator interface {
-	Generate(context.Context, string, string, Snapshot) (string, error)
+type providerStatus struct {
+	ModelStatus string `json:"model_status"`
+	Model       string `json:"model,omitempty"`
+	Provider    string `json:"provider,omitempty"`
 }
 
 func init() {
@@ -59,25 +60,64 @@ func register(app *core.App) {
 	if value := strings.TrimSpace(os.Getenv("DLP_ASSISTANT_ALLOW_REMOTE_HTTPS")); err == nil && value != "" {
 		config.AllowRemoteHTTPS, err = strconv.ParseBool(value)
 	}
-	status := "unconfigured"
-	var model generator
+	status := providerStatus{ModelStatus: "unconfigured"}
+	var model *Provider
 	if err == nil {
-		var provider *Provider
-		provider, err = NewProvider(config)
-		if provider != nil && err == nil {
-			model, status = provider, "ready"
-		}
+		model, err = NewProvider(config)
 	}
 	if err != nil {
 		app.Log.Warn("assistant model configuration is invalid")
-		status = "unavailable"
+		status.ModelStatus = "unavailable"
 	}
-	app.Route("POST /api/v1/assistant/analyze", core.Permission("read"), analyze(model, status))
+	analysisStatus := status.ModelStatus
+	if model != nil {
+		analysisStatus = "ready"
+		status = providerStatus{ModelStatus: "configured", Model: model.model, Provider: "local"}
+		if config.AllowRemoteHTTPS {
+			status.Provider = "remote"
+		}
+	}
+	// Analysis and connection checks use the same inference capacity.
+	slots := make(chan struct{}, 2)
+	app.Route("GET /api/v1/assistant/status", core.Permission("read"), func(*core.Ctx) (any, error) {
+		return status, nil
+	})
+	app.Route("POST /api/v1/assistant/test", core.Permission("read"), testConnection(model, status, slots))
+	app.Route("POST /api/v1/assistant/analyze", core.Permission("read"), analyze(model, analysisStatus, slots))
 }
 
-func analyze(model generator, status string) core.Handler {
-	// Bound both database aggregation and inference work, including requests from different accounts.
-	slots := make(chan struct{}, 2)
+func testConnection(model *Provider, status providerStatus, slots chan struct{}) core.Handler {
+	return func(c *core.Ctx) (any, error) {
+		if len(c.Body) != 0 {
+			return nil, core.Fail(http.StatusBadRequest, "Отправьте запрос без тела.")
+		}
+		if model == nil {
+			return status, nil
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			return nil, core.Fail(http.StatusTooManyRequests, "Ассистент занят. Повторите запрос позже.")
+		}
+		if err := c.FinishTransaction(); err != nil {
+			return nil, err
+		}
+		result := status
+		if err := model.checkConnection(c.R.Context()); err == nil {
+			result.ModelStatus = "ready"
+			return result, nil
+		}
+		if c.R.Context().Err() != nil {
+			return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
+		}
+		c.App.Log.Warn("assistant model connection check failed", "id", c.ID)
+		result.ModelStatus = "unavailable"
+		return result, nil
+	}
+}
+
+func analyze(model *Provider, status string, slots chan struct{}) core.Handler {
 	return func(c *core.Ctx) (any, error) {
 		if len(c.Body) > 16<<10 {
 			return nil, core.Fail(http.StatusRequestEntityTooLarge, "Запрос превышает 16 KiB")
