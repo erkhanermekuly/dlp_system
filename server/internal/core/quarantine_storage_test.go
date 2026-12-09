@@ -64,3 +64,39 @@ func TestQuarantineStorageHeartbeatKeepsLatestCompleteWindowsSample(t *testing.T
 		t.Fatal(err)
 	}
 }
+
+func TestAssessQuarantineStorageUsesReachableFreshEvidenceAndBothLimits(t *testing.T) {
+	const mib, gib = 1 << 20, 1 << 30
+	clock := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	endpoint := Endpoint{Enabled: true, Registered: true, LastSeen: Stamp(clock)}
+	state, storage, err := AssessQuarantineStorage(&endpoint, nil, 180, clock)
+	if err != nil || state != QuarantineStorageUnknown || storage != nil {
+		t.Fatalf("missing sample = %q, %v, %v", state, storage, err)
+	}
+	for _, test := range []struct {
+		name           string
+		age, silence   time.Duration
+		used, diskFree int64
+		want           QuarantineStorageState
+		available      int64
+		limiting       string
+	}{
+		{name: "healthy", diskFree: 5 * gib, want: QuarantineStorageOK, available: 4 * gib, limiting: "quota"},
+		{name: "disk at warning threshold", diskFree: gib + 64*mib, want: QuarantineStorageLow, available: gib, limiting: "disk"},
+		{name: "quota at urgent threshold", used: 4*gib - 512*mib, diskFree: 5 * gib, want: QuarantineStorageHigh, available: 512 * mib, limiting: "quota"},
+		{name: "both limits are exhausted", used: 5 * gib, want: QuarantineStorageHigh, available: 0, limiting: "quota"},
+		{name: "report at freshness limit", diskFree: 5 * gib, age: 10 * time.Minute, want: QuarantineStorageOK, available: 4 * gib, limiting: "quota"},
+		{name: "report is stale", diskFree: 5 * gib, age: 10*time.Minute + time.Microsecond, want: QuarantineStorageStale, available: 4 * gib, limiting: "quota"},
+		{name: "agent is unreachable", diskFree: 5 * gib, silence: 4 * time.Minute, want: QuarantineStorageStale, available: 4 * gib, limiting: "quota"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			endpoint.LastSeen = Stamp(clock.Add(-test.silence))
+			sample := EndpointQuarantineStorage{UsedBytes: test.used, QuotaBytes: 4 * gib, DiskFreeBytes: test.diskFree,
+				DiskReserveBytes: 64 * mib, ReportedAt: Stamp(clock.Add(-test.age))}
+			state, storage, err := AssessQuarantineStorage(&endpoint, &sample, 180, clock)
+			if err != nil || state != test.want || storage["available_bytes"] != test.available || storage["limiting_resource"] != test.limiting {
+				t.Fatalf("assessment = %q, %v, %v, want %q, %d available by %s", state, storage, err, test.want, test.available, test.limiting)
+			}
+		})
+	}
+}

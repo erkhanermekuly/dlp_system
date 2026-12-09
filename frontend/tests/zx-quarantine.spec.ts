@@ -111,3 +111,74 @@ test('quarantine: a file taken off a medium is given back by a decision with a r
 
   expect(errors).toEqual([]);
 });
+
+test('quarantine storage overview shows available space and separates missing measurements', async ({ page }) => {
+  await signIn(page);
+  const suffix = randomUUID().slice(0, 8);
+  const department = 'Проверка места ' + suffix;
+  const version = '0.9.21';
+  const mib = 1024 * 1024;
+  const endpointIds: string[] = [];
+  const enroll = async (kind: string, measured: boolean, usedMib = 0) => {
+    const hostname = `QUARANTINE-${kind}-${suffix}`;
+    const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department } });
+    expect(token.ok()).toBe(true);
+    const enrollment = await page.request.post('/api/v1/agents/enroll', {
+      data: { token: (await token.json()).token, hostname, agent_version: version, os: 'Windows 11' },
+    });
+    expect(enrollment.ok()).toBe(true);
+    const identity = await enrollment.json();
+    endpointIds.push(identity.endpoint_id);
+    if (measured) {
+      const heartbeat = await page.request.post('/api/v1/agents/heartbeat', {
+        headers: { Authorization: 'Bearer ' + identity.agent_token },
+        data: {
+          agent_version: version,
+          quarantine_storage: { used_bytes: usedMib * mib, quota_bytes: 4096 * mib, disk_free_bytes: 8192 * mib, disk_reserve_bytes: 64 * mib },
+        },
+      });
+      expect(heartbeat.ok()).toBe(true);
+    }
+    return hostname;
+  };
+
+  try {
+    const healthy = await enroll('HEALTHY', true, 256);
+    const low = await enroll('LOW', true, 3424);
+    const unknown = await enroll('UNKNOWN', false);
+    const storagePath = '/api/v1/quarantine/storage';
+    let storageRequested = false;
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === storagePath) storageRequested = true;
+    });
+    await open(page, 'Съёмные носители');
+    await page.getByRole('tab', { name: 'Карантин', exact: true }).click();
+    await expect(page.getByRole('group', { name: 'Вид карантина', exact: true })).toBeVisible();
+    expect(storageRequested).toBe(false);
+    const sections = page.getByRole('group', { name: 'Раздел карантина', exact: true });
+    await sections.getByRole('button', { name: 'Место на компьютерах', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Поиск' }).fill(department);
+
+    const table = page.getByRole('table', { name: 'Место на компьютерах' });
+    const row = (name: string) => table.locator('tbody tr').filter({ hasText: name });
+    await expect(table.locator('tbody tr')).toHaveCount(3);
+    await expect(row(healthy)).toContainText('256.0 МиБ / 4096.0 МиБ');
+    await expect(row(low)).toContainText('672.0 МиБ');
+    await expect(row(unknown)).toContainText('Нет данных');
+    await expect(row(unknown)).not.toContainText('0 Б');
+
+    const statuses = page.getByRole('group', { name: 'Состояние места', exact: true });
+    await statuses.getByRole('button', { name: /Требуют внимания/ }).click();
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await expect(row(low)).toBeVisible();
+    await statuses.getByRole('button', { name: /Нет данных/ }).click();
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await row(unknown).click();
+    await expect(page.getByRole('dialog').getByRole('heading', { name: unknown, exact: true })).toBeVisible();
+  } finally {
+    for (const id of endpointIds) {
+      const removed = await page.request.post(`/api/v1/endpoints/${id}/unregister`, { data: { reason: 'Synthetic quarantine overview check completed' } });
+      expect(removed.ok()).toBe(true);
+    }
+  }
+});

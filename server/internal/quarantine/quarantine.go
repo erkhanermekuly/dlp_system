@@ -24,6 +24,7 @@ func init() {
 
 func register(app *core.App) {
 	app.Route("GET /api/v1/quarantine", core.Permission("read"), list)
+	app.Route("GET /api/v1/quarantine/storage", core.Permission("read"), listStorage)
 	app.Route("POST /api/v1/quarantine/{item_id}/release", core.Permission("devices"), release)
 	app.Route("POST /api/v1/quarantine/{item_id}/cancel", core.Permission("devices"), cancel)
 }

@@ -3873,5 +3873,16 @@
  "Резерв диска": "Disk reserve",
  "Свободно для карантина": "Available for quarantine",
  "Свободно на диске": "Free disk space",
- "Что ограничивает объём": "Limiting resource"
+ "Что ограничивает объём": "Limiting resource",
+ "Агент {0}": "Agent {0}",
+ "В этом виде компьютеров нет": "No computers in this view",
+ "Достаточно места": "Enough space",
+ "Компьютер или подразделение": "Computer or department",
+ "Критически мало места": "Very low space",
+ "Мало места": "Low space",
+ "Место на компьютерах": "Storage by computer",
+ "Отчёт от {0}": "Reported at {0}",
+ "Раздел карантина": "Quarantine view",
+ "Состояние места": "Storage status",
+ "Вид списка: all, attention или unknown": "List view must be all, attention or unknown"
 }

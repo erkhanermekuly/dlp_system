@@ -31,7 +31,7 @@ func StoreProtectionHeartbeat(t *Tx, endpointID, operatingSystem, version, stamp
 	if capabilities == nil {
 		return nil
 	}
-	windows := isWindowsOS(operatingSystem)
+	windows := IsWindowsOS(operatingSystem)
 	for _, check := range endpointProtectionChecks {
 		if windows && CompareVersions(version, check.minimumVersion) >= 0 && slices.Contains(capabilities, check.capability) {
 			if _, err := t.Exec(`INSERT INTO endpoint_protection_health (endpoint_id, kind, last_confirmed_at) VALUES (?, ?, ?)

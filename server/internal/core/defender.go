@@ -21,12 +21,7 @@ func defenderAgent(endpoint *Endpoint) bool {
 }
 
 func supportsWindowsEvidence(endpoint *Endpoint, minimum, capability string) bool {
-	return isWindowsOS(endpoint.OS) && CompareVersions(endpoint.AgentVersion, minimum) >= 0 && endpoint.HasCapability(capability)
-}
-
-func isWindowsOS(value string) bool {
-	os := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "microsoft ")
-	return os == "windows" || strings.HasPrefix(os, "windows ")
+	return IsWindowsOS(endpoint.OS) && CompareVersions(endpoint.AgentVersion, minimum) >= 0 && endpoint.HasCapability(capability)
 }
 
 func defenderText(value any, length int) string {

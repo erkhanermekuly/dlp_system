@@ -85,6 +85,12 @@ func FindEndpoint(t *Tx, where string, args ...any) (*Endpoint, error) {
 // EndpointByID returns a device, or nil.
 func EndpointByID(t *Tx, id string) (*Endpoint, error) { return FindEndpoint(t, "id=?", id) }
 
+// IsWindowsOS recognises Windows as named by the agents at registration.
+func IsWindowsOS(value string) bool {
+	os := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(value)), "microsoft ")
+	return os == "windows" || strings.HasPrefix(os, "windows ")
+}
+
 // stopEvents are the events after which the agent no longer runs: a stop or a removal the officer authorised, or the
 // service stopped, killed or removed against the rules of self-protection.
 var stopEvents = map[string]bool{"agent.stop_authorized": true, "agent.tamper.stopped": true, "agent.tamper.killed": true, "agent.tamper.uninstall_denied": true}

@@ -3,8 +3,9 @@ import { api, formValues, query, type Row } from '../services/api';
 import { useDebounced, useLoader } from '../services/hooks';
 import { channelLabel, cloudProviderName, formatBytes, formatDateTime, type Tone } from '../services/labels';
 import { useApp } from '../components/app-context';
-import { Actions, Button, Cell, DataTable, EmptyState, ErrorBar, Field, Filters, KeyValues, Modal, Mono, Note, Panel, QuickFilters, Search, Stack, Textarea, ToneBadge, type Column } from '../components/ui';
+import { Actions, Button, Cell, DataTable, EmptyState, ErrorBar, Field, Filters, KeyValues, Modal, Mono, Note, Panel, QuickFilters, Search, Segments, Stack, Textarea, ToneBadge, type Column } from '../components/ui';
 import { tr } from '../services/i18n';
+import { QuarantineStorage } from './quarantine-storage';
 
 const PAGE = 50;
 
@@ -37,11 +38,26 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 /** Where the file was taken from. */
 const takenFrom = (item: Row) => (item.download ? channelLabel.download : item.cloud_provider ? tr("папка {0}", cloudProviderName(item.cloud_provider)) : item.serial ? tr("носитель {0}", item.serial) : '');
 
+export function Quarantine() {
+  const [section, setSection] = useState('files');
+  return (
+    <Stack>
+      <Actions>
+        <Segments label={tr("Раздел карантина")} value={section} onChange={setSection} options={[
+          { value: 'files', label: tr("Файлы") },
+          { value: 'storage', label: tr("Место на компьютерах") },
+        ]} />
+      </Actions>
+      {section === 'storage' ? <QuarantineStorage /> : <QuarantineFiles />}
+    </Stack>
+  );
+}
+
 /**
  * The files the agents placed in quarantine. The security officer sees where the file is kept and can release files
  * for the channels that support returning them.
  */
-export function Quarantine() {
+function QuarantineFiles() {
   const { can, notify } = useApp();
   const [view, setView] = useState('kept');
   const [search, setSearch] = useState('');

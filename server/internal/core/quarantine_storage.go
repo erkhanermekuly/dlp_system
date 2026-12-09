@@ -1,6 +1,10 @@
 package core
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
 
 // EndpointQuarantineStorage is the most recent accepted sample from a Windows agent.
 type EndpointQuarantineStorage struct {
@@ -14,7 +18,7 @@ type EndpointQuarantineStorage struct {
 
 // StoreQuarantineStorageHeartbeat leaves the previous sample intact when optional telemetry is invalid or missing.
 func StoreQuarantineStorageHeartbeat(t *Tx, endpointID, operatingSystem, stamp string, raw json.RawMessage) error {
-	if len(raw) == 0 || !isWindowsOS(operatingSystem) {
+	if len(raw) == 0 || !IsWindowsOS(operatingSystem) {
 		return nil
 	}
 	var sample struct {
@@ -38,4 +42,50 @@ func StoreQuarantineStorageHeartbeat(t *Tx, endpointID, operatingSystem, stamp s
 		WHERE endpoint_quarantine_storage.reported_at<=excluded.reported_at`,
 		endpointID, *sample.UsedBytes, *sample.QuotaBytes, *sample.DiskFreeBytes, *sample.DiskReserveBytes, stamp)
 	return err
+}
+
+// QuarantineStorageState describes both the freshness of the evidence and the usable space it reports.
+type QuarantineStorageState string
+
+const (
+	QuarantineStorageOK      QuarantineStorageState = "ok"
+	QuarantineStorageLow     QuarantineStorageState = "low"
+	QuarantineStorageHigh    QuarantineStorageState = "high"
+	QuarantineStorageStale   QuarantineStorageState = "stale"
+	QuarantineStorageUnknown QuarantineStorageState = "unknown"
+
+	quarantineStorageFreshness = 10 * time.Minute
+	quarantineStorageWarning   = 1 << 30
+	quarantineStorageUrgent    = 512 << 20
+)
+
+// AssessQuarantineStorage uses the same limits and report age for operational alerts and the console.
+// A stale sample still describes the space the agent last saw. Without a sample there are no numbers to show.
+func AssessQuarantineStorage(endpoint *Endpoint, sample *EndpointQuarantineStorage, offlineSeconds int, clock time.Time) (QuarantineStorageState, M, error) {
+	if sample == nil {
+		return QuarantineStorageUnknown, nil, nil
+	}
+	reportedAt, err := ParseTime(sample.ReportedAt)
+	if err != nil {
+		return "", nil, fmt.Errorf("quarantine storage report %q is not a moment: %w", sample.ReportedAt, err)
+	}
+	quotaAvailable := max(sample.QuotaBytes-sample.UsedBytes, 0)
+	diskAvailable := max(sample.DiskFreeBytes-sample.DiskReserveBytes, 0)
+	available, limitingResource := quotaAvailable, "quota"
+	if diskAvailable < available {
+		available, limitingResource = diskAvailable, "disk"
+	}
+	storage := M{"used_bytes": sample.UsedBytes, "quota_bytes": sample.QuotaBytes,
+		"disk_free_bytes": sample.DiskFreeBytes, "disk_reserve_bytes": sample.DiskReserveBytes,
+		"available_bytes": available, "limiting_resource": limitingResource, "reported_at": sample.ReportedAt}
+	switch {
+	case !EndpointReachable(endpoint, offlineSeconds, clock) || clock.Sub(reportedAt) > quarantineStorageFreshness:
+		return QuarantineStorageStale, storage, nil
+	case available <= quarantineStorageUrgent:
+		return QuarantineStorageHigh, storage, nil
+	case available <= quarantineStorageWarning:
+		return QuarantineStorageLow, storage, nil
+	default:
+		return QuarantineStorageOK, storage, nil
+	}
 }
