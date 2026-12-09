@@ -3853,5 +3853,16 @@
  "Чтение документа": "Document reading",
  "Чтение сканов": "Scan reading",
  "Ожидания должны быть массивом объектов с логическими полями match и scan": "Expected results must be an array of objects with boolean match and scan fields",
- "Число ожиданий должно совпадать с числом документов": "Provide one expected result entry per document"
+ "Число ожиданий должно совпадать с числом документов": "Provide one expected result entry per document",
+ "OCR": "OCR",
+ "Время проверки": "Check time",
+ "Да": "Yes",
+ "Значение": "Value",
+ "Классификаторы": "Classifiers",
+ "Нет": "No",
+ "Показатель": "Metric",
+ "Раздел": "Section",
+ "Сводка": "Summary",
+ "Скачать CSV": "Download CSV",
+ "Совпадения": "Matches"
 }

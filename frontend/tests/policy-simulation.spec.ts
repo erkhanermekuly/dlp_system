@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { choose, open, signIn } from './helpers';
 
@@ -103,8 +104,11 @@ test('a labelled document set compares a draft with the active publication', asy
     await open(page, 'Политики');
     await page.getByText(rule.name, { exact: true }).click();
     const editor = page.getByRole('dialog');
+    const csvButton = editor.getByRole('button', { name: 'Скачать CSV', exact: true });
+    await expect(csvButton).toHaveCount(0);
+    const privateText = 'synthetic text only present in the uploaded document';
     const documents = [
-      { name: 'expected.txt', body: 'draft-marker' },
+      { name: '=1+1,документ.txt', body: `draft-marker ${privateText}` },
       { name: 'missed.txt', body: 'published-marker' },
       { name: 'false-alarm.txt', body: 'draft-marker' },
       { name: 'clean.txt', body: 'ordinary document' },
@@ -130,8 +134,28 @@ test('a labelled document set compares a draft with the active publication', asy
     await expect(editor.getByText(`Действующая версия ${version}`, { exact: true })).toBeVisible();
     await expect(editor.getByText('Чтение сканов', { exact: true })).toBeVisible();
 
+    const [download] = await Promise.all([page.waitForEvent('download'), csvButton.click()]);
+    expect(download.suggestedFilename()).toMatch(/^dlp-policy-corpus-.+\.csv$/);
+    const contents = readFileSync((await download.path())!);
+    expect(contents.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+    const csv = contents.subarray(3).toString('utf8');
+    const lines = csv.split('\r\n');
+    expect(lines[0]).toBe('Раздел,Показатель,Значение,Номер,Документ,Ожидаемый результат,Правило из формы,Действующее правило,Чтение документа,Причина,Скан,OCR,Классификаторы');
+    expect(lines.every((line) => !line.includes('\n'))).toBe(true);
+    expect(lines).toContainEqual(expect.stringContaining(`Сводка,Политика,${rule.name},`));
+    expect(lines).toContainEqual(expect.stringMatching(/^Сводка,Время проверки,\d{4}-\d{2}-\d{2}T[\d:.]+Z,/));
+    expect(lines).toContainEqual(expect.stringContaining('Качество правила,Верные совпадения,1,'));
+    expect(lines).toContainEqual(expect.stringContaining(`Действующая версия ${version},Исчезнувшие совпадения,1,`));
+    expect(lines).toContainEqual(expect.stringContaining('Чтение сканов,Отмечено сканов,1,'));
+    expect(lines).toContainEqual(expect.stringContaining(`,1,"'=1+1,документ.txt",Ожидается совпадение,Совпадение,Пропуск,Прочитан,`));
+    expect(lines).toContainEqual(expect.stringContaining(',3,false-alarm.txt,Ожидается отсутствие совпадения,Ложное срабатывание,Нет совпадения,Прочитан,'));
+    expect(csv).not.toContain(privateText);
+    expect(csv).not.toContain('draft-marker');
+    expect(csv).not.toContain('published-marker');
+
     await choose(expectations[0], 'Без разметки');
     await expect(editor.getByText('Качество правила', { exact: true })).toHaveCount(0);
+    await expect(csvButton).toHaveCount(0);
   } finally {
     expect((await page.request.post(status, { data: { status: 'archived' } })).ok()).toBe(true);
   }

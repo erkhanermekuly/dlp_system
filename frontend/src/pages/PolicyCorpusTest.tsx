@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useApp } from '../components/app-context';
-import { Button, Cell, Checkbox, DataTable, FileField, FormGrid, KeyValues, Muted, Note, SectionTitle, Select, Stack, useFormStyles, type Column } from '../components/ui';
-import { api, ApiError, withRequestDeadline, type Row } from '../services/api';
+import { Icon } from '../components/icons';
+import { Actions, Button, Cell, Checkbox, DataTable, FileField, FormGrid, KeyValues, Muted, Note, SectionTitle, Select, Stack, useFormStyles, type Column } from '../components/ui';
+import { api, ApiError, downloadBlob, withRequestDeadline, type Row } from '../services/api';
 import { locale, tr } from '../services/i18n';
 import { classifierLabel, unreadReasonLabel } from '../services/labels';
 
@@ -51,11 +52,13 @@ interface Report {
   comparison?: { version: number; matched: number; quality: Quality; gained_matches: number; lost_matches: number };
 }
 
+type Metric = [string, string | number];
+
 function percent(value: number | null) {
   return value === null ? tr("Нет данных") : percentage.format(value / 100);
 }
 
-function qualityRows(quality: Quality): [string, string | number][] {
+function qualityRows(quality: Quality): Metric[] {
   return [
     [tr("Размечено документов"), quality.labeled],
     [tr("Верные совпадения"), quality.true_positives],
@@ -66,6 +69,28 @@ function qualityRows(quality: Quality): [string, string | number][] {
     [tr("Полнота обнаружения"), percent(quality.recall_percent)],
     [tr("Доля ложных срабатываний"), percent(quality.false_positive_percent)],
   ];
+}
+
+function metricSections({ quality, scan_quality: scans, comparison }: Report) {
+  const sections: { title: string; items: Metric[] }[] = [];
+  if (quality) sections.push({ title: tr("Качество правила"), items: qualityRows(quality) });
+  if (comparison) {
+    sections.push({ title: tr("Действующая версия {0}", comparison.version), items: [
+      [tr("Совпадения действующей версии"), comparison.matched],
+      [tr("Появившиеся совпадения"), comparison.gained_matches],
+      [tr("Исчезнувшие совпадения"), comparison.lost_matches],
+      ...qualityRows(comparison.quality),
+    ] });
+  }
+  if (scans) {
+    sections.push({ title: tr("Чтение сканов"), items: [
+      [tr("Отмечено сканов"), scans.total],
+      [tr("Полностью прочитано с OCR"), scans.read],
+      [tr("Без полного чтения с OCR"), scans.unread],
+      [tr("Доля прочитанных сканов"), percent(scans.read_percent)],
+    ] });
+  }
+  return sections;
 }
 
 function expectation(expected?: boolean) {
@@ -80,24 +105,72 @@ function decision(matched: boolean | undefined, expected: boolean | undefined, i
   return expected === true ? tr("Пропуск") : tr("Нет совпадения");
 }
 
-function reading(item: ResultItem) {
+function publishedDecision(item: ResultItem) {
+  return decision(item.published_matched, item.expected_match, item.published_inconclusive ?? item.published_evaluation === 'timeout');
+}
+
+function readingValues(item: ResultItem) {
   const status = item.partial ? tr("Прочитан частично") : item.status === 'inspected' ? tr("Прочитан") : tr("Не прочитан");
-  const reason = item.reason && unreadReasonLabel[item.reason];
+  const reason = item.reason ? unreadReasonLabel[item.reason] ?? '' : '';
   const ocr = item.ocr ? tr("Текст распознан OCR") : item.scan ? tr("OCR не подтверждён") : '';
   const classifications = item.classifications.map(({ id, count }) => `${classifierLabel[id] ?? id}: ${count}`).join(', ');
+  return { status, reason, ocr, classifications };
+}
+
+function reading(item: ResultItem) {
+  const { status, reason, ocr, classifications } = readingValues(item);
   return <Cell primary={status} secondary={[reason, ocr, classifications].filter(Boolean).join(' · ')} plain />;
 }
 
-function CorpusReport({ report }: { report: Report }) {
-  const { quality, scan_quality: scans, comparison } = report;
+function csvCell(value: string | number) {
+  if (typeof value === 'number') return String(value);
+  // Spreadsheet applications may treat a filename or a policy name as a formula, even after whitespace.
+  const formulaLike = /^[\t\r\n]|^[\s\u0000-\u001f]*[=+@\-＝＋＠－]/u.test(value);
+  const text = formulaLike ? "'" + value : value;
+  return /^\s|[",;\t\r\n]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function downloadCorpus(report: Report, policyName: string, checkedAt: Date) {
+  const timestamp = checkedAt.toISOString();
+  const header = [
+    tr("Раздел"), tr("Показатель"), tr("Значение"), tr("Номер"), tr("Документ"), tr("Ожидаемый результат"),
+    tr("Правило из формы"), tr("Действующее правило"), tr("Чтение документа"), tr("Причина"), tr("Скан"), tr("OCR"), tr("Классификаторы"),
+  ];
+  const summary: Metric[] = [
+    [tr("Политика"), policyName],
+    [tr("Время проверки"), timestamp],
+    [tr("Документы"), report.documents],
+    [tr("Совпадения"), report.matched],
+    [tr("Не прочитано"), report.unread],
+    [tr("Неопределённые результаты"), report.inconclusive ?? 0],
+  ];
+  const metrics = [{ title: tr("Сводка"), items: summary }, ...metricSections(report)];
+  const emptyDocument = Array<string>(header.length - 3).fill('');
+  const rows: (string | number)[][] = [header];
+  for (const { title, items } of metrics) {
+    for (const [label, value] of items) rows.push([title, label, value, ...emptyDocument]);
+  }
+  for (const [index, item] of report.items.entries()) {
+    const { status, reason, ocr, classifications } = readingValues(item);
+    rows.push([
+      tr("Результаты по документам"), '', '', index + 1, item.filename, expectation(item.expected_match),
+      decision(item.matched, item.expected_match, item.inconclusive), report.comparison ? publishedDecision(item) : '',
+      status, reason, item.scan ? tr("Да") : tr("Нет"), ocr, classifications,
+    ]);
+  }
+  const csv = rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  downloadBlob(new Blob(['\uFEFF', csv, '\r\n'], { type: 'text/csv;charset=utf-8' }), `dlp-policy-corpus-${timestamp.replaceAll(':', '-')}.csv`);
+}
+
+function CorpusReport({ report, policyName, checkedAt }: { report: Report; policyName: string; checkedAt: Date }) {
   const rows = report.items.map((item, position) => ({ ...item, position }));
   const columns: Column<(typeof rows)[number]>[] = [
     { key: 'file', title: tr("Документ"), render: (item) => <Cell primary={item.filename} plain /> },
     { key: 'expected', title: tr("Ожидаемый результат"), render: (item) => expectation(item.expected_match) },
     { key: 'draft', title: tr("Правило из формы"), render: (item) => decision(item.matched, item.expected_match, item.inconclusive) },
   ];
-  if (comparison) {
-    columns.push({ key: 'published', title: tr("Действующее правило"), render: (item) => decision(item.published_matched, item.expected_match, item.published_inconclusive ?? item.published_evaluation === 'timeout') });
+  if (report.comparison) {
+    columns.push({ key: 'published', title: tr("Действующее правило"), render: publishedDecision });
   }
   columns.push({ key: 'reading', title: tr("Чтение документа"), render: reading });
 
@@ -109,36 +182,17 @@ function CorpusReport({ report }: { report: Report }) {
         {report.note && <div>{tr(report.note)}</div>}
       </Note>
       <FormGrid>
-        {quality && (
-          <Stack>
-            <SectionTitle>{tr("Качество правила")}</SectionTitle>
-            <KeyValues items={qualityRows(quality)} />
+        {metricSections(report).map(({ title, items }) => (
+          <Stack key={title}>
+            <SectionTitle>{title}</SectionTitle>
+            <KeyValues items={items} />
           </Stack>
-        )}
-        {comparison && (
-          <Stack>
-            <SectionTitle>{tr("Действующая версия {0}", comparison.version)}</SectionTitle>
-            <KeyValues items={[
-              [tr("Совпадения действующей версии"), comparison.matched],
-              [tr("Появившиеся совпадения"), comparison.gained_matches],
-              [tr("Исчезнувшие совпадения"), comparison.lost_matches],
-              ...qualityRows(comparison.quality),
-            ]} />
-          </Stack>
-        )}
-        {scans && (
-          <Stack>
-            <SectionTitle>{tr("Чтение сканов")}</SectionTitle>
-            <KeyValues items={[
-              [tr("Отмечено сканов"), scans.total],
-              [tr("Полностью прочитано с OCR"), scans.read],
-              [tr("Без полного чтения с OCR"), scans.unread],
-              [tr("Доля прочитанных сканов"), percent(scans.read_percent)],
-            ]} />
-          </Stack>
-        )}
+        ))}
       </FormGrid>
-      <SectionTitle>{tr("Результаты по документам")}</SectionTitle>
+      <Actions>
+        <SectionTitle>{tr("Результаты по документам")}</SectionTitle>
+        <Button icon={<Icon name="download" />} onClick={() => downloadCorpus(report, policyName, checkedAt)}>{tr("Скачать CSV")}</Button>
+      </Actions>
       <DataTable label={tr("Результаты по документам")} rows={rows} rowKey={(item) => String(item.position)} columns={columns} />
     </Stack>
   );
@@ -149,7 +203,7 @@ export function PolicyCorpusTest({ policy, policyId, disabled }: { policy: Row; 
   const form = useFormStyles();
   const [documents, setDocuments] = useState<Document[]>([]);
   const [tooMany, setTooMany] = useState(false);
-  const [report, setReport] = useState<Report | null>(null);
+  const [report, setReport] = useState<{ result: Report; checkedAt: Date } | null>(null);
   const [pending, setPending] = useState(false);
   const currentRequest = useRef<AbortController | null>(null);
 
@@ -187,7 +241,7 @@ export function PolicyCorpusTest({ policy, policyId, disabled }: { policy: Row; 
         requestMilliseconds,
         owner.signal,
       );
-      if (!owner.signal.aborted) setReport(answer);
+      if (!owner.signal.aborted) setReport({ result: answer, checkedAt: new Date() });
     } catch (problem) {
       if (!owner.signal.aborted) {
         const message = problem instanceof DOMException && problem.name === 'TimeoutError'
@@ -255,7 +309,7 @@ export function PolicyCorpusTest({ policy, policyId, disabled }: { policy: Row; 
           </Button>
         </div>
       </form>
-      {report && <CorpusReport report={report} />}
+      {report && <CorpusReport report={report.result} policyName={String(policy.name ?? '')} checkedAt={report.checkedAt} />}
     </>
   );
 }

@@ -164,7 +164,10 @@ async function saveReport(path: string, signal: AbortSignal): Promise<void> {
   const type = csv ? 'text/csv' : 'application/pdf';
   const file = await response.blob();
   if (!file.size || file.type.split(';')[0] !== type) throw new Error(tr("Сервер не вернул файл отчёта"));
-  const name = reportFilename(response.headers.get('Content-Disposition') ?? '', fallback);
+  downloadBlob(file, reportFilename(response.headers.get('Content-Disposition') ?? '', fallback));
+}
+
+export function downloadBlob(file: Blob, name: string): void {
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
