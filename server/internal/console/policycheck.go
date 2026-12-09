@@ -3,8 +3,10 @@ package console
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
+	"time"
 
 	"universitydlp/internal/core"
 	"universitydlp/internal/inspect"
@@ -58,11 +60,14 @@ const MaxCorpusFiles = 50
 // that its exceptions do not spare, so that only the content decides; "" for a rule of every site.
 func corpusSite(config *core.PolicyConfig) string {
 	domains := core.SiteDomains(config.Sites)
+	exceptions := make([]string, len(config.Exceptions))
+	for i, exception := range config.Exceptions {
+		exceptions[i] = strings.ToLower(exception)
+	}
 	for _, domain := range domains {
-		spared := false
-		for _, exception := range config.Exceptions {
-			exception = strings.ToLower(strings.TrimSpace(exception))
-			spared = spared || exception != "" && strings.Contains(domain, exception)
+		spared := core.OnDomains(domain, exceptions)
+		for _, exception := range exceptions {
+			spared = spared || exception != "" && !strings.HasPrefix(exception, "@") && strings.Contains(domain, exception)
 		}
 		if !spared {
 			return domain
@@ -74,10 +79,151 @@ func corpusSite(config *core.PolicyConfig) string {
 	return ""
 }
 
-// corpusTest is PL-06: a rule that is not published yet is tried on a set of control documents the officer uploads;
-// every document is read by the same parsers as on the agents, and the answer says how many match and which.
+type corpusExpectation struct {
+	match *bool
+	scan  bool
+}
+
+func corpusExpectations(values []string, count int) ([]corpusExpectation, error) {
+	expectations := make([]corpusExpectation, count)
+	if len(values) == 0 {
+		return expectations, nil
+	}
+	badFormat := core.Invalid("expectations", "Ожидания должны быть массивом объектов с логическими полями match и scan")
+	var entries []map[string]json.RawMessage
+	if len(values) != 1 || json.Unmarshal([]byte(values[0]), &entries) != nil || entries == nil {
+		return nil, badFormat
+	}
+	if len(entries) != count {
+		return nil, core.Invalid("expectations", "Число ожиданий должно совпадать с числом документов")
+	}
+	for i, entry := range entries {
+		if entry == nil {
+			return nil, badFormat
+		}
+		for field, value := range entry {
+			var label *bool
+			if err := json.Unmarshal(value, &label); err != nil || label == nil {
+				return nil, badFormat
+			}
+			switch field {
+			case "match":
+				expectations[i].match = label
+			case "scan":
+				expectations[i].scan = *label
+			default:
+				return nil, badFormat
+			}
+		}
+	}
+	return expectations, nil
+}
+
+type corpusQuality struct {
+	Labeled              int      `json:"labeled"`
+	TruePositives        int      `json:"true_positives"`
+	FalsePositives       int      `json:"false_positives"`
+	TrueNegatives        int      `json:"true_negatives"`
+	FalseNegatives       int      `json:"false_negatives"`
+	Inconclusive         int      `json:"inconclusive"`
+	RecallPercent        *float64 `json:"recall_percent"`
+	FalsePositivePercent *float64 `json:"false_positive_percent"`
+}
+
+func (q *corpusQuality) record(expected *bool, matched, timedOut bool) {
+	if expected == nil {
+		return
+	}
+	q.Labeled++
+	switch {
+	case timedOut:
+		q.Inconclusive++
+	case *expected && matched:
+		q.TruePositives++
+	case *expected:
+		q.FalseNegatives++
+	case matched:
+		q.FalsePositives++
+	default:
+		q.TrueNegatives++
+	}
+}
+
+func corpusPercent(numerator, denominator int) *float64 {
+	if denominator == 0 {
+		return nil
+	}
+	percent := 100 * float64(numerator) / float64(denominator)
+	return &percent
+}
+
+func (q *corpusQuality) percentages() {
+	q.RecallPercent = corpusPercent(q.TruePositives, q.TruePositives+q.FalseNegatives)
+	q.FalsePositivePercent = corpusPercent(q.FalsePositives, q.FalsePositives+q.TrueNegatives)
+}
+
+type corpusScanQuality struct {
+	Total       int      `json:"total"`
+	Read        int      `json:"read"`
+	Unread      int      `json:"unread"`
+	ReadPercent *float64 `json:"read_percent"`
+}
+
+type corpusComparison struct {
+	Version       int           `json:"version"`
+	Matched       int           `json:"matched"`
+	Quality       corpusQuality `json:"quality"`
+	GainedMatches int           `json:"gained_matches"`
+	LostMatches   int           `json:"lost_matches"`
+}
+
+func corpusPublication(t *core.Tx, id string) (*core.Publication, error) {
+	if id == "" {
+		return nil, nil
+	}
+	policy, err := core.Get[core.Policy](t, "SELECT * FROM policies WHERE id=?", id)
+	if err != nil {
+		return nil, err
+	}
+	if policy == nil {
+		return nil, core.NotFound()
+	}
+	return core.Get[core.Publication](t, "SELECT * FROM policy_publications WHERE policy_id=? AND enabled=?", id, true)
+}
+
+func evaluateCorpusPolicy(config *core.PolicyConfig, common core.M) (bool, string) {
+	details := maps.Clone(common)
+	if config.Location == "cloud" {
+		details["cloud_sync"] = true
+	}
+	kind := config.Channel + ".inspected"
+	switch config.Channel {
+	case "download":
+		kind = core.DownloadEvent
+	case "clipboard":
+		// Files stand in for pasted text, so paths and file containers are not evaluated.
+		kind = core.ClipboardCopyEvent
+		delete(details, "filename")
+		delete(details, "path")
+		delete(details, "key_containers")
+	case "web":
+		kind = "web.upload"
+		if site := corpusSite(config); site != "" {
+			details["domain"] = site
+		}
+	}
+	evaluated := core.Evaluate(config, kind, details, false)
+	status, _ := evaluated["evaluation_status"].(string)
+	return evaluated["matched"] == true, status
+}
+
+// corpusTest evaluates the draft and the effective publication against the same temporary documents (PL-06).
 func corpusTest(c *core.Ctx) (any, error) {
-	if err := c.R.ParseMultipartForm(32 << 20); err != nil {
+	err := c.R.ParseMultipartForm(32 << 20)
+	if c.R.MultipartForm != nil {
+		defer func() { _ = c.R.MultipartForm.RemoveAll() }()
+	}
+	if err != nil || c.R.MultipartForm == nil {
 		return nil, core.Invalid("files", "Загрузите документы формой multipart/form-data")
 	}
 	config, err := core.BindPolicy([]byte(c.R.FormValue("policy")))
@@ -91,12 +237,47 @@ func corpusTest(c *core.Ctx) (any, error) {
 	if len(files) > MaxCorpusFiles {
 		return nil, core.Invalid("files", "Не больше 50 документов за один тест")
 	}
-	type document struct {
-		name string
-		data []byte
+	expectations, err := corpusExpectations(c.R.MultipartForm.Value["expectations"], len(files))
+	if err != nil {
+		return nil, err
 	}
-	documents := []document{}
-	for _, header := range files {
+	publication, err := corpusPublication(c.Tx, c.R.FormValue("policy_id"))
+	if err != nil {
+		return nil, err
+	}
+	configs := []core.PolicyConfig{config}
+	var published core.PolicyConfig
+	var comparison *corpusComparison
+	if publication != nil {
+		published = core.ParsePolicy(publication.Config)
+		if core.InEffect(&published, time.Now()) {
+			configs = append(configs, published)
+			comparison = &corpusComparison{Version: publication.Version}
+		}
+	}
+	var sets []core.ActiveContentSet
+	var key []byte
+	if ids := core.ReferencedContentSets(configs); len(ids) > 0 {
+		if sets, err = core.LoadContentSets(c.Tx, ids); err != nil {
+			return nil, err
+		}
+		if key, err = core.EDMKey(c.Tx); err != nil {
+			return nil, err
+		}
+	}
+	// Archives, OCR and content-set matching may take time. No database connection is held during that work.
+	if err := c.FinishTransaction(); err != nil {
+		return nil, err
+	}
+	items := make([]core.M, 0, len(files))
+	matched, unread, inconclusive := 0, 0, 0
+	var quality corpusQuality
+	var scans corpusScanQuality
+	ctx := c.R.Context()
+	for i, header := range files {
+		if ctx.Err() != nil {
+			return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
+		}
 		file, err := header.Open()
 		if err != nil {
 			return nil, core.Fail(http.StatusBadRequest, "Не удалось прочитать файл")
@@ -106,94 +287,98 @@ func corpusTest(c *core.Ctx) (any, error) {
 		if err != nil {
 			return nil, core.Fail(http.StatusBadRequest, "Не удалось прочитать файл")
 		}
-		documents = append(documents, document{core.Truncate(header.Filename, 200), data})
-	}
-	// Reading may take long (archives, OCR): the database is not held meanwhile.
-	if err := c.Tx.Commit(); err != nil {
-		return nil, err
-	}
-	c.Tx = nil
-	results := make([]inspect.Result, len(documents))
-	for i, doc := range documents {
-		if len(doc.data) > inspect.MaxDocumentBytes {
-			results[i] = inspect.Result{Status: "not_inspected", Reason: "size_limit", KeyContainers: core.KeyContainers(doc.data)}
-		} else {
-			results[i] = inspect.Isolated(doc.name, doc.data)
+		if ctx.Err() != nil {
+			return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
 		}
+		name := core.Truncate(header.Filename, 200)
+		var result inspect.Result
+		if len(data) > inspect.MaxDocumentBytes {
+			result = inspect.Result{Status: "not_inspected", Reason: "size_limit", KeyContainers: core.KeyContainers(data)}
+		} else {
+			result = inspect.Isolated(name, data)
+		}
+		inspected := result.Status == "inspected"
+		found := append(make([]core.M, 0, len(result.Classifications)), result.Classifications...)
+		if inspected {
+			found = append(found, core.MatchContentSets(result.Text, key, sets)...)
+		} else {
+			unread++
+		}
+		classifications := make([]any, 0, len(found))
+		for _, value := range found {
+			classifications = append(classifications, value)
+		}
+		keys := make([]any, 0, len(result.KeyContainers))
+		for _, kind := range result.KeyContainers {
+			keys = append(keys, kind)
+		}
+		details := core.M{"filename": name, "path": name, "classifications": classifications, "key_containers": keys,
+			"inspection_status": result.Status, "reason": result.Reason, "removable": true, "trusted": false}
+		if inspected {
+			details["text"] = result.Text
+		}
+		expected := expectations[i]
+		if expected.scan {
+			scans.Total++
+			if inspected && result.OCR && !result.Partial {
+				scans.Read++
+			} else {
+				scans.Unread++
+			}
+		}
+		hit, status := evaluateCorpusPolicy(&config, details)
+		// A parser failure still produces a rule verdict, including for rules that match unread files.
+		timedOut := status == "timeout"
+		quality.record(expected.match, hit, timedOut)
+		if timedOut {
+			inconclusive++
+		}
+		if hit {
+			matched++
+		}
+		item := core.M{"filename": name, "matched": hit, "status": result.Status, "reason": strings.TrimSpace(result.Reason),
+			"format": result.Format, "classifications": found, "evaluation": status, "inconclusive": timedOut,
+			"scan": expected.scan, "ocr": result.OCR, "partial": result.Partial}
+		if expected.match != nil {
+			item["expected_match"] = *expected.match
+		}
+		if comparison != nil {
+			publishedHit, publishedStatus := evaluateCorpusPolicy(&published, details)
+			publishedTimedOut := publishedStatus == "timeout"
+			item["published_matched"], item["published_evaluation"] = publishedHit, publishedStatus
+			item["published_inconclusive"] = publishedTimedOut
+			comparison.Quality.record(expected.match, publishedHit, publishedTimedOut)
+			if publishedHit {
+				comparison.Matched++
+			}
+			if !timedOut && !publishedTimedOut {
+				switch {
+				case hit && !publishedHit:
+					comparison.GainedMatches++
+				case !hit && publishedHit:
+					comparison.LostMatches++
+				}
+			}
+		}
+		items = append(items, item)
+	}
+	if ctx.Err() != nil {
+		return nil, core.Fail(http.StatusRequestTimeout, "Запрос отменён")
 	}
 	if c.Tx, err = c.App.DB.Begin(); err != nil {
 		return nil, err
 	}
-	var sets []core.ActiveContentSet
-	var key []byte
-	if ids := core.ReferencedContentSets([]core.PolicyConfig{config}); len(ids) > 0 {
-		if sets, err = core.LoadContentSets(c.Tx, ids); err != nil {
-			return nil, err
-		}
-		if key, err = core.EDMKey(c.Tx); err != nil {
-			return nil, err
-		}
-	}
-	items := []core.M{}
-	matched, unread := 0, 0
-	for i, doc := range documents {
-		result := results[i]
-		classifications := []any{}
-		for _, item := range result.Classifications {
-			classifications = append(classifications, item)
-		}
-		if result.Status == "inspected" && len(sets) > 0 {
-			for _, item := range core.MatchContentSets(result.Text, key, sets) {
-				classifications = append(classifications, item)
-			}
-		}
-		keys := []any{}
-		for _, kind := range result.KeyContainers {
-			keys = append(keys, kind)
-		}
-		// The test is about the content: the place of the file (a medium, trusted or not, a site of the rule) is taken as
-		// matching.
-		details := core.M{"filename": doc.name, "path": doc.name, "classifications": classifications, "key_containers": keys,
-			"inspection_status": result.Status, "reason": result.Reason, "removable": true, "trusted": false}
-		if result.Status == "inspected" {
-			details["text"] = result.Text
-		} else {
-			unread++
-		}
-		kind := config.Channel + ".inspected"
-		switch config.Channel {
-		case "download":
-			kind = core.DownloadEvent
-		case "clipboard":
-			// Files stand in for text pasted into the test form, so paths and file containers are not evaluated.
-			kind = core.ClipboardCopyEvent
-			delete(details, "filename")
-			delete(details, "path")
-			delete(details, "key_containers")
-		case "web":
-			// A document sent through the browser is the event «web.upload» of the agent, to a site of the rule.
-			kind = "web.upload"
-			if site := corpusSite(&config); site != "" {
-				details["domain"] = site
-			}
-		}
-		evaluated := core.Evaluate(&config, kind, details, false)
-		hit := evaluated["matched"] == true
-		if hit {
-			matched++
-		}
-		found := []core.M{}
-		for _, item := range classifications {
-			if m, ok := item.(core.M); ok {
-				found = append(found, m)
-			}
-		}
-		items = append(items, core.M{"filename": doc.name, "matched": hit, "status": result.Status, "reason": strings.TrimSpace(result.Reason),
-			"format": result.Format, "classifications": found, "evaluation": evaluated["evaluation_status"]})
-	}
-	if err := c.Audit(c.User.Username, "policy.corpus_tested", config.Name, core.M{"documents": len(documents), "matched": matched}); err != nil {
+	if err := c.Audit(c.User.Username, "policy.corpus_tested", config.Name, core.M{"documents": len(files), "matched": matched}); err != nil {
 		return nil, err
 	}
-	return core.M{"documents": len(documents), "matched": matched, "not_matched": len(documents) - matched, "unread": unread, "items": items,
-		"note": "Документы не сохраняются. Расположение файла (носитель, доверенный или нет) в тесте считается подходящим: проверяется содержимое."}, nil
+	quality.percentages()
+	scans.ReadPercent = corpusPercent(scans.Read, scans.Total)
+	answer := core.M{"documents": len(files), "matched": matched, "not_matched": len(files) - matched, "unread": unread, "inconclusive": inconclusive, "items": items,
+		"quality": quality, "scan_quality": scans,
+		"note": "Документы не сохраняются. Расположение файла (носитель, доверенный или нет) в тесте считается подходящим: проверяется содержимое."}
+	if comparison != nil {
+		comparison.Quality.percentages()
+		answer["comparison"] = comparison
+	}
+	return answer, nil
 }

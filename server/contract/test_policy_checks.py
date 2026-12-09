@@ -2,10 +2,18 @@
 rules; PL-06 a test of a rule on a set of control documents with the number of matches."""
 
 import io
+import json
 import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from test_system import client, make_policy  # noqa: F401
+
+
+SAMPLES = Path(__file__).resolve().parent.parent / "internal" / "inspect" / "testdata"
 
 
 def iin():
@@ -60,8 +68,6 @@ def test_policy_on_a_set_of_documents(client):
         ("files", ("архив.zip", archive.getvalue(), "application/zip")),
     ]
     rule = {"name": "ИИН в файлах", "channel": "file", "condition": "classifier", "value": "kz_iin", "inspect_content": True, "mode": "alert"}
-    import json
-
     answer = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}, files=files)
     assert answer.status_code == 200, answer.text
     result = answer.json()
@@ -69,21 +75,102 @@ def test_policy_on_a_set_of_documents(client):
     by_name = {item["filename"]: item for item in result["items"]}
     assert by_name["ведомость.txt"]["matched"] and by_name["архив.zip"]["matched"] and not by_name["письмо.txt"]["matched"]
     assert any(c["id"] == "kz_iin" for c in by_name["ведомость.txt"]["classifications"])
+    assert result["quality"]["labeled"] == 0
+    assert result["quality"]["recall_percent"] is None and result["quality"]["false_positive_percent"] is None
+    assert result["scan_quality"] == {"total": 0, "read": 0, "unread": 0, "read_percent": None}
+    assert not result.get("comparison")
     # A rule that is not valid is refused before any document is read.
     bad = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule | {"condition": "regex", "value": "(["})}, files=files[:1])
     assert bad.status_code == 422
     assert client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}).status_code == 422
 
 
+def test_labeled_corpus_compares_with_effective_publication(client):
+    suffix = uuid4().hex[:8]
+    old_keyword, new_keyword = f"old-{suffix}", f"new-{suffix}"
+    private_text = f"synthetic-corpus-contents-{suffix}"
+    policy = make_policy(client, name=f"Corpus comparison {suffix}", channel="file", condition="keyword",
+                         value=old_keyword, inspect_content=True, department=f"Corpus {suffix}")
+    policy_url = f"/api/v1/policies/{policy['id']}"
+    status_url = policy_url + "/status"
+    published = client.post(status_url, json={"status": "active"})
+    assert published.status_code == 200, published.text
+    try:
+        draft = policy | {"value": new_keyword}
+        saved = client.put(policy_url, params={"expected_version": policy["version"]}, json=draft)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["version"] > policy["version"]
+
+        files = [
+            ("files", ("duplicate.txt", f"{new_keyword} {private_text}".encode(), "text/plain")),
+            ("files", ("duplicate.txt", old_keyword.encode(), "text/plain")),
+            ("files", ("false-alert.txt", new_keyword.encode(), "text/plain")),
+            ("files", ("unread-scan.zip", (SAMPLES / "encrypted-zipcrypto.zip").read_bytes(), "application/zip")),
+            ("files", ("unlabeled.txt", f"{old_keyword} {new_keyword}".encode(), "text/plain")),
+            ("files", ("text-only.txt", b"An example without OCR", "text/plain")),
+        ]
+        expectations = [{"match": True}, {"match": True}, {"match": False},
+                        {"match": False, "scan": True}, {}, {"scan": True}]
+        form = {"policy": json.dumps(draft), "policy_id": policy["id"], "expectations": json.dumps(expectations)}
+        answer = client.post("/api/v1/policies/corpus-test", data=form, files=files)
+        assert answer.status_code == 200, answer.text
+        result = answer.json()
+        assert (result["documents"], result["matched"], result["not_matched"], result["unread"]) == (6, 3, 3, 1)
+        assert result["quality"] == {"labeled": 4, "true_positives": 1, "false_positives": 1, "true_negatives": 1,
+                                     "false_negatives": 1, "inconclusive": 0, "recall_percent": 50, "false_positive_percent": 50}
+        assert result["scan_quality"] == {"total": 2, "read": 0, "unread": 2, "read_percent": 0}
+        comparison = result["comparison"]
+        assert (comparison["version"], comparison["matched"], comparison["gained_matches"], comparison["lost_matches"]) == (
+            policy["version"], 2, 2, 1)
+        assert comparison["quality"] == {"labeled": 4, "true_positives": 1, "false_positives": 0, "true_negatives": 2,
+                                         "false_negatives": 1, "inconclusive": 0, "recall_percent": 50, "false_positive_percent": 0}
+        items = result["items"]
+        assert [item["filename"] for item in items] == [file_info[0] for _, file_info in files]
+        assert [item.get("expected_match") for item in items] == [True, True, False, False, None, None]
+        assert [item["matched"] for item in items] == [True, False, True, False, True, False]
+        assert [item["published_matched"] for item in items] == [False, True, False, False, True, False]
+        assert [item["published_evaluation"] for item in items] == ["complete"] * len(items)
+        assert [item["scan"] for item in items] == [False, False, False, True, False, True]
+        assert items[3]["status"] == "not_inspected" and items[3]["reason"] == "encrypted"
+        assert items[5]["status"] == "inspected" and items[5]["ocr"] is False and items[5]["partial"] is False
+        assert private_text not in answer.text
+        audit = client.get("/api/v1/audit-log", params={"q": "policy.corpus_tested"}).json()
+        entry = next(row for row in audit if row["action"] == "policy.corpus_tested" and row["target"] == policy["name"])
+        assert private_text not in json.dumps(entry)
+        assert "duplicate.txt" not in json.dumps(entry)
+
+        start = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        scheduled = client.put(policy_url, params={"expected_version": saved.json()["version"]},
+                               json=draft | {"effective_from": start})
+        assert scheduled.status_code == 200, scheduled.text
+        published_future = client.post(status_url, json={"status": "active"})
+        assert published_future.status_code == 200, published_future.text
+        one_file_form = form | {"expectations": json.dumps(expectations[:1])}
+        answer = client.post("/api/v1/policies/corpus-test", data=one_file_form, files=files[:1])
+        assert answer.status_code == 200, answer.text
+        assert not answer.json().get("comparison")
+    finally:
+        paused = client.post(status_url, json={"status": "paused"})
+        assert paused.status_code == 200, paused.text
+
+    answer = client.post("/api/v1/policies/corpus-test", data=one_file_form, files=files[:1])
+    assert answer.status_code == 200, answer.text
+    assert not answer.json().get("comparison")
+
+
+@pytest.mark.parametrize("expectations", ["[", "{}", "[]", "[{}, {}]", '[{"match":"true"}]', '[{"scan":1}]'])
+def test_corpus_rejects_invalid_expectations(client, expectations):
+    policy = {"name": "Corpus validation", "channel": "file", "condition": "any", "mode": "alert"}
+    answer = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(policy), "expectations": expectations},
+                         files=[("files", ("example.txt", b"An example", "text/plain"))])
+    assert answer.status_code == 422, answer.text
+    assert "expectations" in answer.text
+
+
 def test_web_rules_on_a_set_of_documents(client):
     """PL-06 for the rules of the browser: the documents are taken as sent to a site of the rule, by the event the agent
     sends for them (web.upload). A rule limited to sites (the ready-made «Персональные данные в ИИ-сервисах») and a rule
     on «content not inspected» (an encrypted archive sent through the browser) matched no document at all."""
-    import json
-    from pathlib import Path
-
-    samples = Path(__file__).resolve().parent.parent / "internal" / "inspect" / "testdata"
-
     def tried(rule, files):
         answer = client.post("/api/v1/policies/corpus-test", data={"policy": json.dumps(rule)}, files=files)
         assert answer.status_code == 200, answer.text
@@ -96,15 +183,17 @@ def test_web_rules_on_a_set_of_documents(client):
     assert tried(ai, documents) == {"согласие.txt": True, "письмо.txt": False}
     # A site of the category the rule spares is not the one the test sends to: the content decides.
     assert tried(ai | {"exceptions": ["aistudio.google.com"]}, documents) == {"согласие.txt": True, "письмо.txt": False}
+    assert tried(ai | {"exceptions": ["@aistudio.google.com"]}, documents) == {"согласие.txt": True, "письмо.txt": False}
     assert tried(ai | {"sites": ["files.example.kz"]}, documents) == {"согласие.txt": True, "письмо.txt": False}
 
-    locked = [("files", ("архив.zip", (samples / "encrypted-zipcrypto.zip").read_bytes(), "application/zip")),
+    locked = [("files", ("архив.zip", (SAMPLES / "encrypted-zipcrypto.zip").read_bytes(), "application/zip")),
               ("files", ("письмо.txt", "Добрый день, совещание в среду.".encode("utf-8"), "text/plain"))]
     encrypted = {"name": "Зашифрованные архивы через браузер", "channel": "web", "condition": "uninspected", "value": "encrypted",
                  "inspect_content": True, "mode": "block", "location": "any"}
     assert tried(encrypted, locked) == {"архив.zip": True, "письмо.txt": False}
-    # The same rule for files on media, as before.
+    # A file rule is tried against the location named in the policy.
     assert tried(encrypted | {"channel": "file", "location": "removable"}, locked) == {"архив.zip": True, "письмо.txt": False}
+    assert tried(encrypted | {"channel": "file", "location": "cloud"}, locked) == {"архив.zip": True, "письмо.txt": False}
 
 
 def test_rule_limited_to_sites_and_categories(client):

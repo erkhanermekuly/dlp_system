@@ -88,3 +88,51 @@ test('a download policy is simulated with a browser download event', async ({ pa
   await simulate.click();
   await expect(editor.getByText('Совпадений нет', { exact: true })).toBeVisible();
 });
+
+test('a labelled document set compares a draft with the active publication', async ({ page }) => {
+  await signIn(page);
+  const rule = { name: 'Проверка качества на наборе', channel: 'file', condition: 'keyword', value: 'published-marker', mode: 'alert', severity: 'medium', inspect_content: true };
+  const created = await page.request.post('/api/v1/policies', { data: rule });
+  expect(created.ok()).toBe(true);
+  const { id, version } = await created.json();
+  const status = `/api/v1/policies/${id}/status`;
+  try {
+    expect((await page.request.post(status, { data: { status: 'active' } })).ok()).toBe(true);
+    expect((await page.request.put(`/api/v1/policies/${id}?expected_version=${version}`, { data: { ...rule, value: 'draft-marker' } })).ok()).toBe(true);
+
+    await open(page, 'Политики');
+    await page.getByText(rule.name, { exact: true }).click();
+    const editor = page.getByRole('dialog');
+    const documents = [
+      { name: 'expected.txt', body: 'draft-marker' },
+      { name: 'missed.txt', body: 'published-marker' },
+      { name: 'false-alarm.txt', body: 'draft-marker' },
+      { name: 'clean.txt', body: 'ordinary document' },
+    ];
+    await editor.locator('input[type=file][name=files]').setInputFiles(documents.map(({ name, body }) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(body) })));
+    const expectations = documents.map(({ name }, index) => editor.getByLabel(`Ожидаемый результат для файла ${index + 1}: ${name}`, { exact: true }));
+    for (const [index, field] of expectations.entries()) {
+      await choose(field, index < 2 ? 'Ожидается совпадение' : 'Ожидается отсутствие совпадения');
+    }
+    await editor.getByRole('checkbox', { name: /missed\.txt/ }).check();
+
+    const [answer] = await Promise.all([
+      page.waitForResponse('**/api/v1/policies/corpus-test'),
+      editor.getByRole('button', { name: 'Проверить на наборе', exact: true }).click(),
+    ]);
+    expect(answer.ok()).toBe(true);
+    expect(await answer.json()).toMatchObject({
+      quality: { true_positives: 1, false_negatives: 1, false_positives: 1, true_negatives: 1, recall_percent: 50, false_positive_percent: 50 },
+      scan_quality: { total: 1, unread: 1, read_percent: 0 },
+      comparison: { version, gained_matches: 2, lost_matches: 1 },
+    });
+    await expect(editor.getByText('Качество правила', { exact: true })).toBeVisible();
+    await expect(editor.getByText(`Действующая версия ${version}`, { exact: true })).toBeVisible();
+    await expect(editor.getByText('Чтение сканов', { exact: true })).toBeVisible();
+
+    await choose(expectations[0], 'Без разметки');
+    await expect(editor.getByText('Качество правила', { exact: true })).toHaveCount(0);
+  } finally {
+    expect((await page.request.post(status, { data: { status: 'archived' } })).ok()).toBe(true);
+  }
+});

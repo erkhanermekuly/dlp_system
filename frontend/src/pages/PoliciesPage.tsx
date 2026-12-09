@@ -60,6 +60,7 @@ import {
   Textarea,
 } from '../components/ui';
 import { tr } from '../services/i18n';
+import { PolicyCorpusTest } from './PolicyCorpusTest';
 
 const siteCategoryLabel: Record<string, string> = {
   cloud: tr("облачные хранилища"),
@@ -281,9 +282,6 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
       setBusy(false);
     }
   };
-  // PL-06: the rule as it is in the form, tried on a set of control documents.
-  const [corpus, setCorpus] = useState<Row | null>(null);
-
   return (
     <SideSheet title={selected ? tr("{0} · версия {1}", selected.name, selected.version) : tr("Новая политика")} size="large" onClose={onClose}>
       <Stack>
@@ -581,49 +579,7 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
                 <div>{result.note}</div>
               </Note>
             )}
-            <SectionTitle>{tr("Тест на контрольном наборе документов")}</SectionTitle>
-            <Muted>{tr("Загрузите до 50 документов: правило из формы проверит каждый теми же средствами, что и агент, и покажет, сколько совпало. Документы не сохраняются.")}</Muted>
-            <form
-              className={form}
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const data = new FormData(event.currentTarget);
-                data.set('policy', JSON.stringify(policy));
-                setBusy(true);
-                try {
-                  setCorpus(await api<Row>('/policies/corpus-test', 'POST', data));
-                } catch (problem) {
-                  notify((problem as Error).message, 'error');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <FileField label={tr("Документы")} name="files" multiple required />
-              <div>
-                <Button type="submit" disabled={busy}>
-                  {tr("Проверить на наборе")}
-                </Button>
-              </div>
-            </form>
-            {corpus && (
-              <Stack>
-                <Note intent={corpus.matched ? 'warning' : 'info'}>
-                  <Text weight="semibold">{tr("Совпало {0} из {1}", corpus.matched, corpus.documents)}</Text>
-                  {corpus.unread > 0 && <div>{tr("Не прочитано: {0}", corpus.unread)}</div>}
-                  <div>{corpus.note}</div>
-                </Note>
-                <PlainList
-                  items={corpus.items.map(
-                    (item: Row) =>
-                      (item.matched ? '\u2713 ' : '\u2014 ') +
-                      item.filename +
-                      (item.classifications.length ? ' · ' + item.classifications.map((c: Row) => c.id + ': ' + c.count).join(', ') : '') +
-                      (item.status !== 'inspected' ? tr(" · не прочитан") : ''),
-                  )}
-                />
-              </Stack>
-            )}
+            <PolicyCorpusTest policy={policy} policyId={selected?.id} disabled={busy} />
           </>
         )}
 
