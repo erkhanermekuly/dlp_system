@@ -14,7 +14,9 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+from sqlalchemy import text
 
+from app.database import Session
 from conftest import DEPARTMENT, TLS, harness, wait_for
 
 IIN = "900515300018"
@@ -44,6 +46,12 @@ def test_the_agent_registers_once_and_says_what_it_can_do(agent, console):
     for capability in ("file.audit", "file.classification", "removable.write.audit", "file.quarantine", "discovery.scan", "selfprotect",
                        "app.control", "intercept.standard"):
         assert capability in endpoint["capabilities"], (capability, endpoint["capabilities"])
+    # The first heartbeat measures the agent volume even before a quarantine folder exists.
+    with Session() as db:
+        capacity = db.execute(text("SELECT used_bytes, quota_bytes, disk_free_bytes, disk_reserve_bytes "
+                                   "FROM endpoint_quarantine_storage WHERE endpoint_id=:id"), {"id": agent.endpoint_id}).one()
+    assert (capacity.used_bytes, capacity.quota_bytes, capacity.disk_reserve_bytes) == (0, 4 * 1024**3, 64 * 1024**2)
+    assert capacity.disk_free_bytes >= 0
     # The registration is kept under the protection of the computer; the token it came with is of no use any more.
     assert (agent.data / "identity.bin").exists() and not (agent.data / "pending-enrollment.bin").exists()
     assert b"agent_token" not in (agent.data / "identity.bin").read_bytes()

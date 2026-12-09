@@ -339,12 +339,13 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 
 func heartbeat(c *core.Ctx) (any, error) {
 	body := struct {
-		Username        string            `json:"username"`
-		UserGroups      []string          `json:"user_groups"`
-		AgentVersion    string            `json:"agent_version"`
-		PolicyState     core.M            `json:"policy_state"`
-		Capabilities    []string          `json:"capabilities"`
-		WatchRecordings []json.RawMessage `json:"watch_recordings"`
+		Username          string            `json:"username"`
+		UserGroups        []string          `json:"user_groups"`
+		AgentVersion      string            `json:"agent_version"`
+		PolicyState       core.M            `json:"policy_state"`
+		Capabilities      []string          `json:"capabilities"`
+		WatchRecordings   []json.RawMessage `json:"watch_recordings"`
+		QuarantineStorage json.RawMessage   `json:"quarantine_storage"`
 	}{AgentVersion: "0.1.0"}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
@@ -385,6 +386,9 @@ func heartbeat(c *core.Ctx) (any, error) {
 	}
 	if updated != 0 {
 		if err := core.StoreWatchCaptureReports(c.Tx, c.Endpoint.ID, now, body.WatchRecordings); err != nil {
+			return nil, err
+		}
+		if err := core.StoreQuarantineStorageHeartbeat(c.Tx, c.Endpoint.ID, c.Endpoint.OS, now, body.QuarantineStorage); err != nil {
 			return nil, err
 		}
 		if body.Capabilities != nil {

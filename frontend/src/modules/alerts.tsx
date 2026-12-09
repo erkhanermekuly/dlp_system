@@ -43,11 +43,16 @@ import { tr } from '../services/i18n';
 
 const PAGE = 20;
 const PROTECTION_ALERT = 'endpoint_protection_degraded';
+const QUARANTINE_STORAGE_ALERT = 'quarantine_storage_low';
 const historyLabel: Record<string, string> = { opened: tr("Обнаружено"), reopened: tr("Появилось снова"), condition_cleared: tr("Условие исчезло"), acknowledged: tr("Принято в работу") };
 const protectionCheckLabel: Record<string, string> = {
   defender_realtime: tr("Защита Microsoft Defender в реальном времени"),
   defender_journal: tr("Журнал Microsoft Defender"),
   ransomware_watch: tr("Наблюдение за изменениями документов"),
+};
+const quarantineLimitLabel: Record<string, string> = {
+  quota: tr("Лимит карантина"),
+  disk: tr("Место на диске"),
 };
 
 function alertTitle(alert: Row): string {
@@ -55,7 +60,37 @@ function alertTitle(alert: Row): string {
     const check = protectionCheckLabel[alert.details?.protection_check];
     if (check && alert.details?.hostname) return `${check} · ${alert.details.hostname}`;
   }
+  if (alert.kind === QUARANTINE_STORAGE_ALERT && alert.details?.hostname) {
+    return `${alertKindLabel[QUARANTINE_STORAGE_ALERT]} · ${alert.details.hostname}`;
+  }
   return alert.title;
+}
+
+const storageBytes = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? formatBytes(value) : '—';
+
+function alertObservation(alert: Row): [string, string][] {
+  const details = alert.details;
+  if (alert.kind === PROTECTION_ALERT) {
+    return [
+      [tr("Компьютер"), details?.hostname || '—'],
+      [tr("Нет подтверждения с"), formatDateTime(details?.missing_since)],
+      [tr("Последнее подтверждение защиты"), formatDateTime(details?.last_confirmed_at)],
+    ];
+  }
+  const since: [string, string] = [tr("Наблюдается с"), formatDateTime(alert.first_seen)];
+  if (alert.kind === QUARANTINE_STORAGE_ALERT) {
+    return [
+      [tr("Компьютер"), details?.hostname || '—'],
+      [tr("Свободно для карантина"), storageBytes(details?.available_bytes)],
+      [tr("Занято / лимит карантина"), `${storageBytes(details?.used_bytes)} / ${storageBytes(details?.quota_bytes)}`],
+      [tr("Свободно на диске"), storageBytes(details?.disk_free_bytes)],
+      [tr("Резерв диска"), storageBytes(details?.disk_reserve_bytes)],
+      [tr("Что ограничивает объём"), quarantineLimitLabel[details?.limiting_resource] ?? '—'],
+      [tr("Последний отчёт агента"), formatDateTime(details?.reported_at)],
+      since,
+    ];
+  }
+  return [since];
 }
 
 function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => void; onChanged: () => void }) {
@@ -63,13 +98,7 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
   const { can, navigate, notify } = useApp();
   const [incident, setIncident] = useState('');
   const [busy, setBusy] = useState(false);
-  const protection = alert.kind === PROTECTION_ALERT;
-  const details = alert.details;
-  const observation: [string, string][] = protection ? [
-    [tr("Компьютер"), details?.hostname || '—'],
-    [tr("Нет подтверждения с"), formatDateTime(details?.missing_since)],
-    [tr("Последнее подтверждение защиты"), formatDateTime(details?.last_confirmed_at)],
-  ] : [[tr("Наблюдается с"), formatDateTime(alert.first_seen)]];
+  const hasDeviceDetails = alert.kind === PROTECTION_ALERT || alert.kind === QUARANTINE_STORAGE_ALERT;
   return (
     <SideSheet title={alertTitle(alert)} onClose={onClose}>
       <Stack>
@@ -80,12 +109,12 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
         <KeyValues
           items={[
             [tr("Причина"), alertKindLabel[alert.kind] ?? alert.kind],
-            ...observation,
+            ...alertObservation(alert),
             [tr("Последняя проверка"), formatDateTime(alert.last_seen)],
             [tr("Эпизодов"), alert.episodes],
           ]}
         />
-        {protection && alert.endpoint_id && can('read') && (
+        {hasDeviceDetails && alert.endpoint_id && can('read') && (
           <div>
             <Button onClick={() => navigate('endpoints?open=' + encodeURIComponent(alert.endpoint_id))}>{tr("Открыть карточку устройства")}</Button>
           </div>
@@ -133,7 +162,7 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
             body: step.comment && <Muted>{step.comment}</Muted>,
           }))}
         />
-        {!protection && (
+        {!hasDeviceDetails && (
           <>
             <SectionTitle>{tr("Основание")}</SectionTitle>
             <Json value={alert.details} />

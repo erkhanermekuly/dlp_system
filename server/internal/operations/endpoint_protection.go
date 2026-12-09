@@ -32,11 +32,7 @@ func protectionFindings(t *core.Tx, found *findings, endpoints map[string]*core.
 			return err
 		}
 		if !core.EndpointReachable(endpoint, offlineSeconds, clock) || clock.Before(since.Add(max(grace, time.Second))) {
-			// Waiting for fresh evidence does not open an alert or resolve a previously observed regression.
-			if found.awaitingEvidence == nil {
-				found.awaitingEvidence = map[string]bool{}
-			}
-			found.awaitingEvidence[key] = true
+			found.awaitEvidence(key)
 			continue
 		}
 		found.add(finding{key: key, kind: endpointProtectionDegraded, title: check.title + " · " + endpoint.Hostname,

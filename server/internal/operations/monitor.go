@@ -45,6 +45,14 @@ func (f *findings) add(item finding) {
 	f.items = append(f.items, item)
 }
 
+// awaitEvidence holds an existing alert without opening a new one or refreshing the last confirmed finding.
+func (f *findings) awaitEvidence(key string) {
+	if f.awaitingEvidence == nil {
+		f.awaitingEvidence = map[string]bool{}
+	}
+	f.awaitingEvidence[key] = true
+}
+
 // pythonISO renders a moment the way release 0.5.0 did: with its own UTC offset and no fraction when there is none.
 func pythonISO(moment time.Time) string {
 	if moment.Nanosecond()/1000 == 0 {
@@ -158,6 +166,9 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 	offline := float64(config["offline_seconds"])
 	grace := time.Duration(config["delivery_grace_seconds"]) * time.Second
 	if err := protectionFindings(t, found, known, clock, config["offline_seconds"], grace); err != nil {
+		return nil, err
+	}
+	if err := quarantineStorageFindings(t, found, known, clock, config["offline_seconds"]); err != nil {
 		return nil, err
 	}
 	var hostnames []string

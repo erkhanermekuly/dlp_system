@@ -211,3 +211,51 @@ test('protection alert explains the missing check and opens the affected device'
   await alert.getByRole('button', { name: 'Открыть карточку устройства' }).click();
   await expect(page.getByRole('dialog', { name: hostname })).toBeVisible();
 });
+
+test('a quarantine storage alert shows the effective capacity and opens the affected device', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'UI-QUARANTINE-' + Date.now();
+  const version = '0.9.21';
+  const token = await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Synthetic quarantine storage check' } });
+  expect(token.ok()).toBe(true);
+  const enrollment = await page.request.post('/api/v1/agents/enroll', {
+    data: { token: (await token.json()).token, hostname, agent_version: version, os: 'Windows 11' },
+  });
+  expect(enrollment.ok()).toBe(true);
+  const identity = await enrollment.json();
+  try {
+    const mib = 1024 * 1024;
+    const heartbeat = await page.request.post('/api/v1/agents/heartbeat', {
+      headers: { Authorization: 'Bearer ' + identity.agent_token },
+      data: {
+        agent_version: version,
+        quarantine_storage: { used_bytes: 3584 * mib, quota_bytes: 4096 * mib, disk_free_bytes: 2048 * mib, disk_reserve_bytes: 64 * mib },
+      },
+    });
+    expect(heartbeat.ok()).toBe(true);
+
+    await open(page, 'Оперативные тревоги');
+    const label = 'Мало места для карантина';
+    const title = `${label} · ${hostname}`;
+    await choose(page.getByLabel('Тип тревоги'), label);
+    await page.getByRole('button', { name: 'Проверить сейчас', exact: true }).click();
+    const alertRow = page.getByRole('row').filter({ hasText: title });
+    await expect(alertRow).toContainText('Высокий');
+    await alertRow.click();
+
+    const alert = page.getByRole('dialog', { name: title });
+    await expect(alert.getByText('Свободно для карантина', { exact: true })).toBeVisible();
+    await expect(alert.getByText('512.0 МиБ', { exact: true })).toBeVisible();
+    await expect(alert.getByText('3584.0 МиБ / 4096.0 МиБ', { exact: true })).toBeVisible();
+    await expect(alert.getByText('2048.0 МиБ', { exact: true })).toBeVisible();
+    await expect(alert.getByText('64.0 МиБ', { exact: true })).toBeVisible();
+    await expect(alert.getByText('Лимит карантина', { exact: true })).toBeVisible();
+    await expect(alert.getByText('Последний отчёт агента', { exact: true })).toBeVisible();
+    await expect(alert.getByText('Основание', { exact: true })).toHaveCount(0);
+    await alert.getByRole('button', { name: 'Открыть карточку устройства' }).click();
+    await expect(page.getByRole('dialog', { name: hostname })).toBeVisible();
+  } finally {
+    const removed = await page.request.post(`/api/v1/endpoints/${identity.endpoint_id}/unregister`, { data: { reason: 'Synthetic browser check completed' } });
+    expect(removed.ok()).toBe(true);
+  }
+});

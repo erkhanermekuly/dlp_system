@@ -663,6 +663,7 @@ export const alertKindLabel: Record<string, string> = {
   duplicate_hostname: tr("Повторная регистрация компьютера"),
   release_paused: tr("Раскатка обновления остановлена"),
   disk_low: tr("Мало места на диске"),
+  quarantine_storage_low: tr("Мало места для карантина"),
   event_delay: tr("Задержка событий"),
   recipient_failing: tr("Получатель не принимает данные"),
   parsers_unavailable: tr("Разбор документов недоступен"),

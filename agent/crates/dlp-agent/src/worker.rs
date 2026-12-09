@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dlp_core::content::ContentAnalysis;
 use dlp_core::http::Client;
@@ -24,6 +24,7 @@ use dlp_core::session::Who;
 use dlp_core::stop::StopToken;
 use dlp_core::{clock, fsx, json, logging, notice, session, texts, Emit};
 use dlp_identity::{update, AgentCertificate};
+use dlp_media::quarantine::{self, StorageStatus};
 use dlp_protect::TamperWatch;
 use serde_json::{json, Map, Value};
 
@@ -214,6 +215,14 @@ fn registration_lost(exchange: &mut Exchange, certificate: &AgentCertificate, ro
     true
 }
 
+fn sample_quarantine_storage(root: &Path, previous: &mut Option<Instant>, now: Instant) -> Option<StorageStatus> {
+    if previous.is_some_and(|previous| now.duration_since(previous) < Duration::from_secs(60)) {
+        return None;
+    }
+    *previous = Some(now);
+    quarantine::storage_status(root)
+}
+
 struct Agent {
     root: PathBuf,
     install_dir: PathBuf,
@@ -241,6 +250,7 @@ struct Agent {
     can_watch: bool,
     https: bool,
     last_purge: Option<time::OffsetDateTime>,
+    last_quarantine_sample: Option<Instant>,
     /// The decisions of the officer to give files back from quarantine that were carried out.
     releases: crate::releases::Releases,
     /// PL-04: the decisions of the officer on requests for approval the person was told about.
@@ -435,7 +445,8 @@ impl Agent {
         // heartbeat comes before the events: those rules judge the events by the groups it tells.
         let groups = if user.is_empty() { Vec::new() } else { session::interactive_groups() };
         let recordings = self.can_watch.then(|| self.watch_spool.recording_status(clock::now()).unwrap_or_default());
-        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, recordings.as_deref()).map(drop);
+        let quarantine_storage = sample_quarantine_storage(&self.root, &mut self.last_quarantine_sample, Instant::now());
+        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, recordings.as_deref(), quarantine_storage).map(drop);
         if heartbeat.is_ok() {
             // The new version has talked to its server: the update is confirmed and will not be rolled back.
             if let Ok(Some(version)) = update::confirm_update(&self.root) {
@@ -898,6 +909,7 @@ pub fn run(stop: StopToken) -> u32 {
         can_watch,
         https,
         last_purge: None,
+        last_quarantine_sample: None,
         extension_watch: Default::default(),
         reported_drops: queue.dropped(),
         update_settings: update::Settings::from_env(),
@@ -975,6 +987,17 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("dlp-agent-worker-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn quarantine_storage_is_sampled_initially_and_at_most_once_a_minute() {
+        let root = scratch("quarantine-sample");
+        let first = Instant::now();
+        let mut previous = None;
+        assert!(sample_quarantine_storage(&root, &mut previous, first).is_some());
+        assert!(sample_quarantine_storage(&root, &mut previous, first + Duration::from_secs(59)).is_none());
+        assert!(sample_quarantine_storage(&root, &mut previous, first + Duration::from_secs(60)).is_some());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// The event about a restriction that did not take says why: the error the mechanism met, else the state.
@@ -1071,7 +1094,7 @@ mod tests {
         let exchange = Exchange::new(client, &folder);
         let queue = DurableQueue::open(&folder.join("queue.db")).unwrap();
         queue.add("file.removable_write", json!({"path": r"E:\отчёт.docx"}), None);
-        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[], None).map(drop);
+        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[], None, None).map(drop);
         let outcome = deliver_after(heartbeat, || exchange.deliver(&queue).map(drop));
         assert!(matches!(outcome, Err(ExchangeError::Server(_))));
         assert!(queue.is_empty().unwrap());

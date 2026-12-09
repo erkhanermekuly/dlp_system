@@ -305,7 +305,7 @@ func TestEventAccountsOfEarlierEvents(t *testing.T) {
 		addComputer(t, tx, "pc-1", "BUH-01", "Бухгалтерия")
 		// The database as release 0.9 left it: events, no accounts of their names.
 		// The migrations after 0024 go too: the migrator applies what is above the newest version it has.
-		for _, table := range []string{"event_accounts", "mail_gateways", "mail_held", "mail_checks", "incident_documents", "issued_documents", "quarantine_items", "web_approvals", "incident_journal", "watch_capture_reports", "defender_detections", "ransomware_episodes", "endpoint_protection_health"} {
+		for _, table := range []string{"event_accounts", "mail_gateways", "mail_held", "mail_checks", "incident_documents", "issued_documents", "quarantine_items", "web_approvals", "incident_journal", "watch_capture_reports", "defender_detections", "ransomware_episodes", "endpoint_protection_health", "endpoint_quarantine_storage"} {
 			if _, err := tx.Exec("DROP TABLE " + table); err != nil {
 				return err
 			}

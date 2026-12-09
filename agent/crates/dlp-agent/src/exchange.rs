@@ -11,6 +11,7 @@ use dlp_core::http::{Client, HttpError, Reply};
 use dlp_core::identity::AgentIdentity;
 use dlp_core::queue::{DurableQueue, Telemetry};
 use dlp_core::{dpapi, fsx, json, AGENT_VERSION};
+use dlp_media::quarantine::StorageStatus;
 use dlp_watch::spool::RecordingStatus;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Map, Value};
@@ -246,6 +247,7 @@ impl Exchange {
     /// server takes.
     pub fn heartbeat(
         &self, username: &str, groups: &[String], policy_state: &Map<String, Value>, capabilities: &[String], recordings: Option<&[RecordingStatus]>,
+        quarantine_storage: Option<StorageStatus>,
     ) -> Result<Value, ExchangeError> {
         // A name longer than the server keeps is dropped there anyway: it takes the place of no name it keeps.
         let groups: Vec<&String> = groups.iter().filter(|group| group.len() <= MAX_GROUP_BYTES).take(MAX_GROUPS).collect();
@@ -253,6 +255,9 @@ impl Exchange {
         let mut body = json!({ "username": username, "user_groups": groups, "agent_version": AGENT_VERSION, "policy_state": receipts, "capabilities": capabilities });
         if let Some(recordings) = recordings {
             body["watch_recordings"] = json!(&recordings[..recordings.len().min(MAX_WATCH_RECORDINGS)]);
+        }
+        if let Some(storage) = quarantine_storage {
+            body["quarantine_storage"] = json!(storage);
         }
         let reply = self.client.post_json("api/v1/agents/heartbeat", &body)?;
         if !reply.ok() {
@@ -458,7 +463,7 @@ mod tests {
         let mut groups: Vec<String> = (0..520).map(|n| format!(r"KAZTBU\group-{n:03}")).collect();
         groups.insert(3, format!(r"KAZTBU\{}", "g".repeat(300)));
         let receipts: Map<String, Value> = (0..230).map(|n| (format!("policy-{n:03}"), json!({"version": 1, "status": "audit"}))).collect();
-        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()], Some(&[])).unwrap();
+        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()], Some(&[]), None).unwrap();
         assert_eq!(stub.to("/api/v1/agents/heartbeat")[0].method, "POST");
         let told = stub.to("/api/v1/agents/heartbeat")[0].json();
         assert_eq!(told["watch_recordings"], json!([]));
@@ -468,6 +473,23 @@ mod tests {
         assert_eq!(named[3], json!(r"KAZTBU\group-003"));
         assert_eq!(told["policy_state"].as_object().unwrap().len(), 200);
         assert!(told["policy_state"].get("policy-000").is_some() && told["policy_state"].get("policy-200").is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn an_authenticated_heartbeat_includes_quarantine_storage_only_when_sampled() {
+        let stub = Stub::start(|_: &Request| (200, json!({"server_time": "now"})));
+        let folder = scratch("quarantine-storage");
+        let exchange = Exchange::new(client(&stub), &folder);
+        let storage = StorageStatus { used_bytes: 31, quota_bytes: 4_294_967_296, disk_free_bytes: 99_999_999, disk_reserve_bytes: 67_108_864 };
+        exchange.heartbeat("", &[], &Map::new(), &[], None, Some(storage)).unwrap();
+        exchange.heartbeat("", &[], &Map::new(), &[], None, None).unwrap();
+        let requests = stub.to("/api/v1/agents/heartbeat");
+        assert_eq!(requests[0].authorization, "Bearer agent-token");
+        assert_eq!(requests[0].json()["quarantine_storage"], json!({
+            "used_bytes": 31, "quota_bytes": 4_294_967_296_u64, "disk_free_bytes": 99_999_999, "disk_reserve_bytes": 67_108_864,
+        }));
+        assert!(requests[1].json().get("quarantine_storage").is_none());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -482,7 +504,8 @@ mod tests {
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана", "agent": "disabled"}))), ExchangeError::Server(_)));
         // An older server says only why.
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана"}))), ExchangeError::Server(_)));
-        let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder).heartbeat("", &[], &Map::new(), &[], None).unwrap_err();
+        let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder)
+            .heartbeat("", &[], &Map::new(), &[], None, None).unwrap_err();
         assert!(matches!(heartbeat, ExchangeError::Unknown(_)));
         let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let away = Arc::new(Client::new(&format!("http://{nobody}"), Duration::from_secs(5), Arc::new(NoIdentity)).unwrap());

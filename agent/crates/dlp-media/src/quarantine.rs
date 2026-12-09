@@ -63,6 +63,37 @@ pub fn folder(data_root: &Path) -> PathBuf {
     data_root.join("quarantine")
 }
 
+/// Byte counts for the file quota and the disk space available to the agent.
+#[derive(serde::Serialize)]
+pub struct StorageStatus {
+    pub used_bytes: u64,
+    pub quota_bytes: u64,
+    pub disk_free_bytes: u64,
+    pub disk_reserve_bytes: u64,
+}
+
+/// Samples the same limits used for storing copies, without creating a quarantine folder.
+#[cfg(windows)]
+pub fn storage_status(data_root: &Path) -> Option<StorageStatus> {
+    let saved = folder(data_root);
+    let (used_bytes, volume_path) = match fs::symlink_metadata(&saved) {
+        Ok(metadata) if system::is_folder(&metadata) && !system::is_link(&metadata) => (used_bytes(&saved).ok()?, saved.as_path()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (0, data_root),
+        _ => return None,
+    };
+    Some(StorageStatus {
+        used_bytes,
+        quota_bytes: MAX_FOLDER_BYTES,
+        disk_free_bytes: system::free_space(volume_path).ok()?,
+        disk_reserve_bytes: FREE_SPACE_MARGIN,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn storage_status(_data_root: &Path) -> Option<StorageStatus> {
+    None
+}
+
 fn failed(reason: &str) -> Taken {
     Taken { status: "failed".into(), reason: reason.into(), ..Taken::default() }
 }
@@ -274,13 +305,17 @@ fn files_with_extension(folder: &Path, extension: &str) -> io::Result<Vec<(PathB
     Ok(found)
 }
 
+fn used_bytes(folder: &Path) -> io::Result<u64> {
+    Ok(files_with_extension(folder, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum())
+}
+
 fn save_copy(from: &mut File, file: &Path, folder: &Path, id: &str, size: u64, about: &Value, limits: &Limits) -> io::Result<Result<String, &'static str>> {
     let _mutation = MUTATION.lock().unwrap_or_else(|error| error.into_inner());
     if size > limits.file {
         return Ok(Err("too_large"));
     }
     fs::create_dir_all(folder)?;
-    let used: u64 = files_with_extension(folder, "bin")?.iter().map(|(_, metadata)| metadata.len()).sum();
+    let used = used_bytes(folder)?;
     let max_disk_size = size + crypto::maximum_overhead(size);
     if used + max_disk_size > limits.folder || system::free_space(folder)? < max_disk_size + FREE_SPACE_MARGIN {
         return Ok(Err("quarantine_full"));
@@ -699,6 +734,29 @@ mod tests {
 
     fn sha256(bytes: &[u8]) -> String {
         digest::digest(&digest::SHA256, bytes).as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quarantine_storage_counts_only_payloads_and_uses_the_data_volume_before_the_first_copy() {
+        let scratch = Scratch::new("storage");
+        let saved = folder(scratch.root());
+        let empty = storage_status(scratch.root()).unwrap();
+        assert_eq!(empty.used_bytes, 0);
+        assert!(!saved.exists());
+        assert_eq!(empty.quota_bytes, MAX_FOLDER_BYTES);
+        assert_eq!(empty.disk_reserve_bytes, FREE_SPACE_MARGIN);
+        assert!(empty.disk_free_bytes > 0);
+        assert!(storage_status(&scratch.root().join("missing")).is_none());
+
+        fs::create_dir_all(saved.join("directory.bin")).unwrap();
+        fs::write(saved.join("copy.bin"), b"encrypted payload").unwrap();
+        fs::write(saved.join("old.BIN"), b"old payload").unwrap();
+        fs::write(saved.join("copy.json"), b"metadata").unwrap();
+        fs::write(saved.join("copy.bin.part"), b"unfinished").unwrap();
+        let status = storage_status(scratch.root()).unwrap();
+        assert_eq!(status.used_bytes, 28);
+        assert!(status.disk_free_bytes > 0);
     }
 
     #[cfg(windows)]

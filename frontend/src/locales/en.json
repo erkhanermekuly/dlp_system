@@ -3864,5 +3864,14 @@
  "Раздел": "Section",
  "Сводка": "Summary",
  "Скачать CSV": "Download CSV",
- "Совпадения": "Matches"
+ "Совпадения": "Matches",
+ "Занято / лимит карантина": "Used / quarantine quota",
+ "Лимит карантина": "Quarantine quota",
+ "Мало места для карантина": "Low space for quarantine",
+ "Место на диске": "Disk space",
+ "Последний отчёт агента": "Last agent report",
+ "Резерв диска": "Disk reserve",
+ "Свободно для карантина": "Available for quarantine",
+ "Свободно на диске": "Free disk space",
+ "Что ограничивает объём": "Limiting resource"
 }
