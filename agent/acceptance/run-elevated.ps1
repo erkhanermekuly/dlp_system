@@ -605,13 +605,20 @@ try {
     }
     Check 'Команда из консоли удаляет агент (AG-08)' { Remove-AcceptanceAgent }
     Check 'Повторная установка сохраняет регистрацию компьютера' {
+        $reinstalledAt = Get-Date
         $code = Run-Msi "/i `"$Msi`" SERVERURL=$base" (Join-Path $out "msi-reinstall-$stamp.log")
         if ($code -ne 0) { throw "msiexec вернул $code" }
         Wait-Until { (Service-State 'UniversityDlpAgent') -eq 'Running' } 60 'служба запущена' | Out-Null
         $seen = (Api GET "/api/v1/endpoints/$script:endpointId").last_seen
         Wait-Until { (Api GET "/api/v1/endpoints/$script:endpointId").last_seen -ne $seen } 90 'обмен с сервером после переустановки' | Out-Null
         if (@(Api GET '/api/v1/endpoints' | Where-Object { $_.hostname -eq $env:COMPUTERNAME }).Count -ne 1) { throw 'компьютер зарегистрирован дважды' }
-        'то же устройство на связи'
+        # SP-03: эталон целостности прежней установки не остаётся. Иначе агент другой версии при каждом запуске
+        # сообщал бы об установленных файлах как об изменённых.
+        $baseline = Join-Path $env:ProgramData 'UniversityDlp\integrity-baseline.json'
+        Wait-Until {
+            (Test-Path -LiteralPath $baseline) -and (Get-Item -LiteralPath $baseline).LastWriteTime -ge $reinstalledAt
+        } 60 'новый эталон целостности после переустановки' | Out-Null
+        'то же устройство на связи; эталон целостности взят заново'
     }
     if ($IncludeScreenRecording) {
         Check 'Особый контроль: запись экрана ведётся из службы (7.18)' {

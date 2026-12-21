@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-agent"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-clip",
  "dlp-content",
@@ -172,7 +172,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-clip"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "dlp-gate",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-content"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "base64",
  "dlp-core",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-core"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "log",
  "ring",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-discovery"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "log",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-gate"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "dlp-media",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-identity"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "base64",
  "dlp-core",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-media"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "log",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "dlp-protect"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "log",
@@ -293,14 +293,14 @@ dependencies = [
 
 [[package]]
 name = "dlp-setup"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "dlp-watch"
-version = "0.9.21"
+version = "0.9.22"
 dependencies = [
  "dlp-core",
  "jpeg-encoder",
@@ -988,9 +988,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap",

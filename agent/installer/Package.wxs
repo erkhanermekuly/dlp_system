@@ -116,6 +116,11 @@
       <!-- One program, two services: the agent and its watchdog (SP-02). -->
       <Component Id="AgentProgram" Guid="E2DC9EE5-7641-4F9A-9B87-078356CB07A7">
         <File Id="AgentExe" Source="$(var.Dist)\dlp-agent.exe" KeyPath="yes" />
+        <!-- SP-03: the integrity baseline in the data folder describes the program files of the installation before.
+             Kept after a removal, it made the agent of another version report the files this package puts as
+             changed, at every start. It goes whenever the program is installed: the agent takes a new one from the
+             installed files at its first start. -->
+        <RemoveFile Id="EarlierIntegrityBaseline" Directory="DATAFOLDER" Name="integrity-baseline.json" On="install" />
 
         <ServiceInstall Id="AgentService" Name="UniversityDlpAgent" DisplayName="University DLP Agent"
                         Description="University DLP: applies the data protection policies of the university on this computer. Monitoring is visible. Removal is ordered from the DLP console."

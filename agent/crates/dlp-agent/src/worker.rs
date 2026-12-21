@@ -190,6 +190,22 @@ fn deliver_after(heartbeat: Result<(), ExchangeError>, deliver: impl FnOnce() ->
     heartbeat.and(delivered)
 }
 
+/// The new version has talked to its server: the update on probation is confirmed and will not be taken back; its
+/// version is returned. The program files it put in place are the agent from now on, so they become the baseline
+/// its integrity is compared with (`renew_baseline`). The watch takes them up by itself only while it sees the stop
+/// the update was allowed: an agent older than 0.9.16 left that mark where this one does not look, and a computer
+/// restarted in the middle of an update comes back after the mark ran out — the agent then reported its own update
+/// as changed files at every start. The stop that the update was allowed is no longer needed.
+fn settle_update(root: &Path, renew_baseline: impl FnOnce() -> std::io::Result<()>) -> Option<String> {
+    let version = update::confirm_update(root).ok().flatten()?;
+    log::info!("Update to {version} confirmed");
+    if let Err(error) = renew_baseline() {
+        log::warn!("The integrity baseline was not renewed after the update ({})", error.kind());
+    }
+    dlp_protect::authorize::revoke(root);
+    Some(version)
+}
+
 /// The server does not know the registration of this computer: revoked in the console, or never issued by this
 /// server. With an enrolment token configured on the computer the registration and its certificate are put aside —
 /// kept under another name, not deleted — and the next exchange registers the computer anew; true then. Without a
@@ -448,12 +464,7 @@ impl Agent {
         let quarantine_storage = sample_quarantine_storage(&self.root, &mut self.last_quarantine_sample, Instant::now());
         let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, recordings.as_deref(), quarantine_storage).map(drop);
         if heartbeat.is_ok() {
-            // The new version has talked to its server: the update is confirmed and will not be rolled back.
-            if let Ok(Some(version)) = update::confirm_update(&self.root) {
-                log::info!("Update to {version} confirmed");
-                // The stop that the update was allowed is no longer needed.
-                dlp_protect::authorize::revoke(&self.root);
-            }
+            settle_update(&self.root, || dlp_protect::integrity::rebaseline(&self.install_dir, &self.root));
             if let Err(error) = update::report_status(&self.client, &self.root) {
                 log::warn!("The state of the update was not reported ({error})");
             }
@@ -997,6 +1008,41 @@ mod tests {
         assert!(sample_quarantine_storage(&root, &mut previous, first).is_some());
         assert!(sample_quarantine_storage(&root, &mut previous, first + Duration::from_secs(59)).is_none());
         assert!(sample_quarantine_storage(&root, &mut previous, first + Duration::from_secs(60)).is_some());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A confirmed update renews the integrity baseline once; an update that is not this agent, or no update at
+    /// all, leaves the baseline alone.
+    #[test]
+    fn a_confirmed_update_makes_its_files_the_integrity_baseline() {
+        let root = scratch("settle-update");
+        let marker = root.join("update-pending.json");
+        let renewed = std::cell::Cell::new(0);
+        let renew = || {
+            renewed.set(renewed.get() + 1);
+            Ok(())
+        };
+
+        assert_eq!(settle_update(&root, renew), None);
+        // Another version on probation than the one running is not confirmed: it will be taken back.
+        std::fs::write(&marker, json!({"version": "0.0.1", "ready": true, "at": "2026-12-21T05:00:00.0000000Z"}).to_string()).unwrap();
+        assert_eq!(settle_update(&root, renew), None);
+        assert!(marker.exists());
+        assert_eq!(renewed.get(), 0);
+
+        std::fs::write(&marker, json!({"version": dlp_core::AGENT_VERSION, "ready": true, "at": "2026-12-21T05:00:00.0000000Z"}).to_string()).unwrap();
+        assert_eq!(settle_update(&root, renew).as_deref(), Some(dlp_core::AGENT_VERSION));
+        assert!(!marker.exists());
+        assert_eq!(renewed.get(), 1);
+        // The next exchange finds nothing on probation.
+        assert_eq!(settle_update(&root, renew), None);
+        assert_eq!(renewed.get(), 1);
+
+        // A baseline that could not be renewed does not hold the confirmation back.
+        std::fs::write(&marker, json!({"version": dlp_core::AGENT_VERSION, "ready": true, "at": "2026-12-21T05:00:00.0000000Z"}).to_string()).unwrap();
+        let refused = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(settle_update(&root, refused).as_deref(), Some(dlp_core::AGENT_VERSION));
+        assert!(!marker.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

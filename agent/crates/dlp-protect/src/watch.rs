@@ -494,6 +494,33 @@ mod tests {
         assert!(Baseline::load(&bench.root()).unwrap().is_some());
     }
 
+    /// An update whose permission to stop this watch never saw (left by an agent older than 0.9.16 in another
+    /// place, or run out while the computer was off): the files it put are told as changed when the agent starts,
+    /// and are the baseline once the main program has confirmed the update — not told again at every start.
+    #[test]
+    fn an_update_confirmed_after_the_start_is_not_reported_at_every_start() {
+        let mut bench = Bench::new("confirmed", true);
+        data_folder(&bench);
+        bench.watch.look(0);
+        fs::write(bench.program("dlp-agent.exe"), "agent 0.9.16").unwrap();
+        fs::write(bench.program("dlp-inspect.exe"), "content module 0.9.16").unwrap();
+        bench.restart();
+        bench.watch.look(0);
+        assert_eq!(bench.take(), vec![("agent.tamper.integrity".to_string(), json!({"files": ["dlp-agent.exe (изменён)", "dlp-inspect.exe (изменён)"]}))]);
+
+        integrity::rebaseline_with(&bench.scratch.path().join("program"), &bench.root(), bench.services.as_ref()).unwrap();
+        bench.watch.look(30_000);
+        assert!(bench.take().is_empty());
+        bench.restart();
+        bench.watch.look(0);
+        bench.watch.look(30_000);
+        assert!(bench.take().is_empty());
+        // What is changed afterwards is still a finding.
+        fs::write(bench.program("dlp-agent.exe"), "not the agent").unwrap();
+        bench.watch.look(60_000);
+        assert_eq!(bench.take()[0].1, json!({"files": ["dlp-agent.exe (изменён)"]}));
+    }
+
     #[test]
     fn a_changed_service_configuration_is_reported_and_what_can_be_is_put_back() {
         let bench = Bench::new("config", true);

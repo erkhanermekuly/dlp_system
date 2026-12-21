@@ -1234,10 +1234,12 @@ impl Channels {
             return;
         }
         if let FileEvent::Renamed { from, to } = &event {
-            if downloads::completed(from, to) && !network_share(&to.to_string_lossy()) && self.policies.get().iter().any(downloads::applies) {
-                if matches!(files::approved_path(to, &self.approved_roots), Ok(true)) {
-                    self.queue_inspection(downloads::EVENT, to);
-                }
+            if downloads::completed(from, to)
+                && !network_share(&to.to_string_lossy())
+                && self.policies.get().iter().any(downloads::applies)
+                && matches!(files::approved_path(to, &self.approved_roots), Ok(true))
+            {
+                self.queue_inspection(downloads::EVENT, to);
             }
         }
         // Without a rule on files only mass export may care, and only about the folders of cloud storage.
