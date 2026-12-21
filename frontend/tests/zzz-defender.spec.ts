@@ -108,6 +108,8 @@ test('Suspected ransomware and a Defender folder write block have distinct resul
   const events = page.getByRole('table', { name: 'События' });
   const row = events.getByRole('row').filter({ hasText: hostname });
   await channels.getByRole('button', { name: 'Подозрение на шифрование', exact: true }).click();
+  // Until the filtered list arrives, the table still shows both events of this computer.
+  await expect(row).toHaveCount(1);
   await expect(row.getByText('Возможный шифровальщик', { exact: true })).toBeVisible();
   await row.click();
   const sheet = page.getByRole('dialog');
@@ -118,6 +120,7 @@ test('Suspected ransomware and a Defender folder write block have distinct resul
 
   await channels.getByRole('button', { name: 'Microsoft Defender', exact: true }).click();
   await expect(row.getByText('Запись в папку заблокирована', { exact: true })).toBeVisible();
+  await expect(row).toHaveCount(1);
   await row.click();
   await expect(sheet.getByText('Код события Windows', { exact: true })).toBeVisible();
   await expect(sheet.getByText('1123', { exact: true })).toBeVisible();

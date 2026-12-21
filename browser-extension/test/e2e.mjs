@@ -635,12 +635,13 @@ try {
   const card = await api('GET', '/endpoints/' + endpoint.id);
   check(card.capabilities.includes('web.upload'), 'the device reports the extension');
   const receipts = Object.values(card.policy_state).map((r) => r.status);
-  // The stand keeps clipboard watching off, since it is the operator's clipboard. The rules for screenshots and
-  // copied text are intentionally unsupported here.
+  // The stand keeps clipboard watching off, since it is the operator's clipboard, and watches no folder
+  // (DLP_WATCH_DIRECTORIES is empty), so no downloads folder either. The rules for screenshots, copied text and
+  // downloaded files are intentionally unsupported here.
   const channels = new Map((await api('GET', '/policies')).map((p) => [p.id, p.channel]));
   const wanting = Object.entries(card.policy_state).filter(([, r]) => ['failed', 'unsupported', 'no_browser_extension'].includes(r.status));
   check(
-    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && ['screen', 'clipboard'].includes(channels.get(id))),
+    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && ['screen', 'clipboard', 'download'].includes(channels.get(id))),
     `browser policies are in force on the device (${[...new Set(receipts)].join(', ')}; not carried out: ${
       [...new Set(wanting.map(([id, r]) => `${channels.get(id)} ${r.status}`))].join(', ') || 'none'
     })`,
