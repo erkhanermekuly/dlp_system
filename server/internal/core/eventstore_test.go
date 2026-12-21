@@ -129,6 +129,8 @@ func TestSQLEventStore(t *testing.T) {
 		{"channel", EventQuery{Channel: "usb"}, "e3,e1"},
 		{"policy, both JSON forms", EventQuery{Policy: policy}, "e4,e1"},
 		{"file hash, any case", EventQuery{Hash: hash[:12]}, "e4,e1"},
+		{"same file, including legacy events", EventQuery{FileSHA256: strings.ToUpper(hash), Order: OldestFirst}, "e1,e4"},
+		{"partial hash cannot identify the same file", EventQuery{FileSHA256: hash[:12]}, ""},
 		{"severity", EventQuery{Severity: "high"}, "e4,e1"},
 		{"matched only", EventQuery{Matched: true}, "e4,e1"},
 		{"period", EventQuery{OccurredFrom: day(11, 0), OccurredBefore: day(13, 0)}, "e3,e2"},
@@ -322,7 +324,7 @@ func TestEventAccountsOfEarlierEvents(t *testing.T) {
 		if _, err := tx.Exec("DROP INDEX ix_endpoints_revoked_agent_contact"); err != nil {
 			return err
 		}
-		for _, column := range []string{"last_agent_contact_at", "last_agent_rejected_at", "revoked_agent_contact_key", "uninstall_claimed_at"} {
+		for _, column := range []string{"last_agent_contact_at", "last_agent_rejected_at", "revoked_agent_contact_key", "uninstall_claimed_at", "browser_extensions"} {
 			if _, err := tx.Exec("ALTER TABLE endpoints DROP COLUMN " + column); err != nil {
 				return err
 			}

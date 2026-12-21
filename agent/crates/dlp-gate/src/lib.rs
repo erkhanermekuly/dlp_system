@@ -27,6 +27,7 @@
 //! or a program of this computer sends can make the agent allocate or wait beyond the bounds named here.
 
 mod decide;
+mod presence;
 pub mod rules;
 mod server;
 pub mod text;
@@ -43,6 +44,7 @@ use dlp_core::policy::Policies;
 use dlp_core::Emit;
 
 pub use decide::{new_reference, Answer, ClipboardDecision, Desktop, Held, Letter, Screenshot, Upload, CLIPBOARD_MECHANISM, SCREEN_MECHANISM};
+pub use presence::ExtensionContact;
 
 /// The port the extension asks on the loopback address.
 pub const DEFAULT_PORT: u16 = 47600;
@@ -60,8 +62,6 @@ pub const MAX_LETTER_TEXT: usize = 100_000;
 const MAX_LETTER_BODY: u64 = 12 * 1024 * 1024;
 /// The largest body of a page visit.
 const MAX_VISIT_BODY: u64 = 16 * 1024;
-/// How long after its last request the extension counts as present.
-const PRESENCE: Duration = Duration::from_secs(5 * 60);
 /// How many files and letters are inspected at the same moment.
 const INSPECTIONS: usize = 3;
 /// The largest body of a request for approval: the number of the refusal and a few words of the person.
@@ -167,7 +167,7 @@ pub struct BrowserGate {
     root: PathBuf,
     decider: Decider,
     slots: server::Slots,
-    last_seen: Mutex<Option<Instant>>,
+    contacts: Mutex<Vec<ExtensionContact>>,
     /// PL-04: what rules held a moment ago, by the number of the refusal the person was shown: the request the person
     /// makes from that window names the number, and nothing but what the gate itself held can be asked for.
     held: Mutex<Vec<(String, Instant, Held)>>,
@@ -196,7 +196,7 @@ impl BrowserGate {
             // The approvals an earlier exchange with the server kept are in force at once, before the first answer.
             decider: Decider::new(policies, emit, content).with_approvals(Approvals::load(data_root)),
             slots: server::Slots::new(INSPECTIONS),
-            last_seen: Mutex::new(None),
+            contacts: Mutex::default(),
             held: Mutex::new(Vec::new()),
             extensions: parse_extensions(&std::env::var(EXTENSIONS_SWITCH).unwrap_or_default()),
             shadow: None,
@@ -270,11 +270,6 @@ impl BrowserGate {
             Some(2),
         );
         true
-    }
-
-    /// The extension of a browser on this computer talked to the gate within the last minutes.
-    pub fn extension_present(&self) -> bool {
-        self.last_seen.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|seen| seen.elapsed() < PRESENCE)
     }
 }
 

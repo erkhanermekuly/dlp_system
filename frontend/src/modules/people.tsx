@@ -123,6 +123,11 @@ function PersonSheet({ account, days, onClose, step }: { account: string; days: 
             <Button icon={<Icon name="bolt" />} onClick={() => navigate('events?username=' + encodeURIComponent(account))}>
               {tr("События сотрудника")}
             </Button>
+            {!data.restricted && (
+              <Button icon={<Icon name="pulse" />} onClick={() => navigate('behavior' + query({ q: account, open: account }))}>
+                {tr("Анализ поведения")}
+              </Button>
+            )}
           </Actions>
 
           <SectionTitle>{tr("Из чего сложился уровень")}</SectionTitle>

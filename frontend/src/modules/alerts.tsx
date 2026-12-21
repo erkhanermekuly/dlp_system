@@ -55,7 +55,12 @@ const quarantineLimitLabel: Record<string, string> = {
   disk: tr("Место на диске"),
 };
 
+function isBehavior(alert: Row): boolean {
+  return alert.kind === 'behavior_anomaly' || alert.kind === 'gradual_export';
+}
+
 function alertTitle(alert: Row): string {
+  if (isBehavior(alert)) return [alertKindLabel[alert.kind], alert.details?.username].filter(Boolean).join(' · ');
   if (alert.kind === PROTECTION_ALERT) {
     const check = protectionCheckLabel[alert.details?.protection_check];
     if (check && alert.details?.hostname) return `${check} · ${alert.details.hostname}`;
@@ -78,6 +83,16 @@ function alertObservation(alert: Row): [string, string][] {
     ];
   }
   const since: [string, string] = [tr("Наблюдается с"), formatDateTime(alert.first_seen)];
+  if (isBehavior(alert)) {
+    return [
+      [tr("Учётная запись"), details.username],
+      [tr("Операций за 7 дней"), String(details.attempts)],
+      [tr("Активных дней"), String(details.days)],
+      [tr("Заблокировано"), String(details.blocked)],
+      [tr("Задержано"), String(details.held)],
+      since,
+    ];
+  }
   if (alert.kind === QUARANTINE_STORAGE_ALERT) {
     return [
       [tr("Компьютер"), details?.hostname || '—'],
@@ -114,6 +129,12 @@ function AlertSheet({ alert, onClose, onChanged }: { alert: Row; onClose: () => 
             [tr("Эпизодов"), alert.episodes],
           ]}
         />
+        {isBehavior(alert) && (
+          <Actions>
+            <Button onClick={() => navigate('behavior' + query({ q: alert.details.username, open: alert.details.username }))}>{tr("Анализ поведения")}</Button>
+            <Button onClick={() => navigate('events' + query({ username: alert.details.username, since: alert.details.since, until: alert.details.until }))}>{tr("События за период")}</Button>
+          </Actions>
+        )}
         {hasDeviceDetails && alert.endpoint_id && can('read') && (
           <div>
             <Button onClick={() => navigate('endpoints?open=' + encodeURIComponent(alert.endpoint_id))}>{tr("Открыть карточку устройства")}</Button>

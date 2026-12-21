@@ -370,6 +370,11 @@ pub fn running() -> Vec<Process> {
     imp::Windows::default().list()
 }
 
+/// The selected programs with their start times, without reading file metadata for every running process.
+pub fn running_named(names: &[&str]) -> Option<Vec<Process>> {
+    imp::running_named(names)
+}
+
 /// One running program by its number: where its executable lies and what it says about itself. `None` when the
 /// process has ended or may not be opened. Asked by the watch over the clipboard for the program in front.
 pub fn describe(pid: u32) -> Option<Process> {
@@ -606,27 +611,46 @@ mod imp {
         Version { product: read("ProductName"), company: read("CompanyName"), original: read("OriginalFilename") }
     }
 
-    impl ProcessTable for Windows {
-        fn list(&self) -> Vec<Process> {
-            let mut found = Vec::new();
-            // SAFETY: the snapshot is closed when `snapshot` goes out of scope; the entry is valid for both calls.
-            unsafe {
-                let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
-                let snapshot = Owned(snapshot);
-                let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-                let mut more = Process32FirstW(snapshot.0, &mut entry).is_ok();
-                while more {
-                    let pid = entry.th32ProcessID;
-                    let mut session = 0u32;
-                    // Session 0 holds the services: its processes are not opened at all.
-                    if pid != 0 && ProcessIdToSessionId(pid, &mut session).is_ok() && session != 0 {
-                        let name = &entry.szExeFile;
-                        let name = String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(name.len())]);
-                        found.push(Process { pid, session, program: name, ..Process::default() });
-                    }
-                    more = Process32NextW(snapshot.0, &mut entry).is_ok();
+    fn snapshot() -> Option<Vec<Process>> {
+        let mut found = Vec::new();
+        // SAFETY: the snapshot is closed when `snapshot` goes out of scope; the entry is valid for both calls.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let snapshot = Owned(snapshot);
+            let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            Process32FirstW(snapshot.0, &mut entry).ok()?;
+            loop {
+                let pid = entry.th32ProcessID;
+                let mut session = 0u32;
+                // Session 0 holds the services: its processes are not opened at all.
+                if pid != 0 && ProcessIdToSessionId(pid, &mut session).is_ok() && session != 0 {
+                    let name = &entry.szExeFile;
+                    let name = String::from_utf16_lossy(&name[..name.iter().position(|unit| *unit == 0).unwrap_or(name.len())]);
+                    found.push(Process { pid, session, program: name, ..Process::default() });
+                }
+                if Process32NextW(snapshot.0, &mut entry).is_err() {
+                    break;
                 }
             }
+        }
+        Some(found)
+    }
+
+    pub fn running_named(names: &[&str]) -> Option<Vec<Process>> {
+        let mut found = snapshot()?;
+        found.retain(|process| names.iter().any(|name| process.program.eq_ignore_ascii_case(name)));
+        for process in &mut found {
+            // SAFETY: only the creation time is read and the handle is closed by Owned.
+            if let Ok(handle) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process.pid) } {
+                process.started = started(&Owned(handle));
+            }
+        }
+        Some(found)
+    }
+
+    impl ProcessTable for Windows {
+        fn list(&self) -> Vec<Process> {
+            let mut found = snapshot().unwrap_or_default();
             let mut versions = self.versions.lock().unwrap_or_else(|e| e.into_inner());
             for process in &mut found {
                 // SAFETY: the handle is closed when `opened` goes out of scope.
@@ -696,6 +720,10 @@ mod imp {
     pub struct Windows;
 
     pub fn describe(_pid: u32) -> Option<Process> {
+        None
+    }
+
+    pub fn running_named(_names: &[&str]) -> Option<Vec<Process>> {
         None
     }
 

@@ -15,7 +15,7 @@ func listAlerts(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	where, args := "WHERE 1=1", []any{}
+	where, args := "WHERE "+visibleBehaviorAlert, []any{}
 	if status := c.Query("status"); status == "active" {
 		where += " AND status<>'resolved'"
 	} else if status != "" {
@@ -81,7 +81,7 @@ func acknowledge(c *core.Ctx) (any, error) {
 			return nil, err
 		}
 	}
-	alert, err := core.Get[core.OperationalAlert](c.Tx, "SELECT * FROM operational_alerts WHERE id=?"+c.Tx.ForUpdate(), c.Param("alert_id"))
+	alert, err := core.Get[core.OperationalAlert](c.Tx, "SELECT * FROM operational_alerts WHERE id=? AND "+visibleBehaviorAlert+c.Tx.ForUpdate(), c.Param("alert_id"))
 	if err != nil {
 		return nil, err
 	}

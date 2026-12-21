@@ -42,7 +42,13 @@ function show(agent) {
 async function agent() {
   let state = null;
   try {
-    const response = await fetch(AGENT + '/v1/hello', { method: 'POST', signal: AbortSignal.timeout(HELLO_TIMEOUT), cache: 'no-store', redirect: 'error' });
+    const response = await fetch(AGENT + '/v1/hello', {
+      method: 'POST',
+      headers: { 'X-DLP-Extension-Version': chrome.runtime.getManifest().version },
+      signal: AbortSignal.timeout(HELLO_TIMEOUT),
+      cache: 'no-store',
+      redirect: 'error',
+    });
     state = response.ok ? await response.json() : null;
   } catch {
     // A failed handshake cannot establish that web inspection is disabled.

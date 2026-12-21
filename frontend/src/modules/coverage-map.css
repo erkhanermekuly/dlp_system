@@ -1,0 +1,23 @@
+/* Keep the computer visible when a smaller display needs horizontal scrolling.
+   On phones DataTable turns rows into cards. */
+@media (min-width: 701px) {
+  .coverage-table .dlp-table :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    box-shadow: 1px 0 var(--dlp-line);
+  }
+
+  .coverage-table .dlp-table th:first-child {
+    z-index: 2;
+  }
+
+  .coverage-table .dlp-table td:first-child {
+    background: var(--dlp-surface);
+  }
+
+  .coverage-matrix .dlp-table :is(th, td):not(:first-child, :last-child) {
+    padding-inline: 5px;
+    white-space: normal;
+    text-align: center;
+  }
+}

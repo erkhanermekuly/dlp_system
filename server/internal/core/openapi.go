@@ -58,6 +58,9 @@ var schemas = M{
 		}},
 	"EventList": M{"type": "object", "required": []string{"items", "total"}, "properties": M{
 		"items": M{"type": "array", "items": M{"$ref": "#/components/schemas/Event"}}, "total": M{"type": "integer"}}},
+	"FileHistory": M{"type": "object", "required": []string{"sha256", "items", "total", "devices", "accounts"}, "properties": M{
+		"sha256": M{"type": "string", "pattern": "^[0-9a-f]{64}$"}, "items": M{"type": "array", "items": M{"$ref": "#/components/schemas/Event"}},
+		"total": M{"type": "integer"}, "devices": M{"type": "integer"}, "accounts": M{"type": "integer"}}},
 	"Incident": M{"type": "object", "required": []string{"id", "number", "title", "endpoint_id", "policy_id", "severity", "status", "created_at"},
 		"properties": M{
 			"id": M{"type": "string"}, "number": M{"type": "string"}, "title": M{"type": "string"}, "endpoint_id": M{"type": "string"},
@@ -89,6 +92,7 @@ var bodies = map[string][2]string{
 	"POST /api/v1/endpoints/{endpoint_id}/allow-uninstall":            {"AgentUninstallRequest", "AgentUninstallState"},
 	"POST /api/v1/agents/uninstall/claim":                             {"AgentUninstallClaim", "AgentUninstallAuthorization"},
 	"GET /api/v1/events":                                              {"", "EventList"},
+	"GET /api/v1/file-history":                                        {"", "FileHistory"},
 	"GET /api/v1/incidents":                                           {"", "#array:Incident"},
 	"GET /api/v1/incidents/{incident_id}":                             {"", "Incident"},
 	"POST /api/v1/agents/events:batch":                                {"EventBatch", ""},
@@ -143,6 +147,28 @@ func (a *App) OpenAPI() M {
 		parameters := []M{}
 		for _, match := range pathParameter.FindAllStringSubmatch(route.path, -1) {
 			parameters = append(parameters, M{"name": match[1], "in": "path", "required": true, "schema": M{"type": "string"}})
+		}
+		if route.path == "/api/v1/file-history" {
+			parameters = append(parameters,
+				M{"name": "hash", "in": "query", "required": true, "schema": M{"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}},
+				M{"name": "offset", "in": "query", "schema": M{"type": "integer", "minimum": 0, "default": 0}},
+				M{"name": "limit", "in": "query", "schema": M{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}})
+		}
+		if route.path == "/api/v1/operations/behavior" || route.path == "/api/v1/operations/coverage-map" {
+			pageSize := 50
+			if route.path == "/api/v1/operations/behavior" {
+				parameters = append(parameters, M{"name": "view", "in": "query", "schema": M{"type": "string", "enum": []string{"all", "anomaly", "gradual", "learning"}, "default": "all"}})
+			} else {
+				pageSize = 25
+				operation["x-permissions-required"] = []string{"audit", "read"}
+				parameters = append(parameters,
+					M{"name": "channel", "in": "query", "schema": M{"type": "string", "enum": PolicyChannels()}},
+					M{"name": "state", "in": "query", "schema": M{"type": "string", "enum": []string{"confirmed", "partial", "missing", "external", "offline", "disabled", "idle", "unassigned"}}})
+			}
+			parameters = append(parameters,
+				M{"name": "q", "in": "query", "schema": M{"type": "string"}},
+				M{"name": "offset", "in": "query", "schema": M{"type": "integer", "minimum": 0, "default": 0}},
+				M{"name": "limit", "in": "query", "schema": M{"type": "integer", "minimum": 1, "maximum": 100, "default": pageSize}})
 		}
 		if len(parameters) > 0 {
 			operation["parameters"] = parameters

@@ -329,6 +329,9 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 					"action": "Проверьте события пользователя за сутки («События», поиск по имени): куда ушли файлы и было ли это нужно по работе"}})
 		}
 	}
+	if err := behaviorFindings(t, clock, found); err != nil {
+		return nil, err
+	}
 	// LC-05: the licence is about to end, has ended, or covers no more computers.
 	if license, err := core.InstalledLicense(t); err != nil {
 		return nil, err

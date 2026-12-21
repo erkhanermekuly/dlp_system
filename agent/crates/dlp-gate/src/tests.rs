@@ -347,6 +347,7 @@ fn the_gate_answers_extensions_only() {
         assert_eq!(refused, Some((403, json!({"error": "extension_only"}))), "{origin:?}");
     }
     assert_eq!(stand.post("/v1/hello", Some("https://evil.example"), &[], b"").map(|answer| answer.0), Some(403));
+    assert!(stand.gate.extension_contacts().is_empty());
     assert!(!stand.gate.extension_present(), "somebody who is not an extension counted as one");
     assert!(stand.events().is_empty());
     assert_eq!(stand.kept(), 0);
@@ -354,6 +355,7 @@ fn the_gate_answers_extensions_only() {
     let greeting = stand.post("/v1/hello", Some(EXTENSION), &[], b"").unwrap();
     assert_eq!(greeting, (200, json!({"agent": AGENT_VERSION, "inspect": true, "max_bytes": 25 * 1024 * 1024, "letters": true, "approvals": true})));
     assert!(stand.gate.extension_present());
+    assert!(stand.gate.extension_contacts()[0].version.is_none());
     // The extension of Firefox is an extension too.
     assert_eq!(stand.post("/v1/hello", Some("moz-extension://0a1b2c3d-0000-4000-8000-000000000000"), &[], b"").map(|answer| answer.0), Some(200));
 }
@@ -915,7 +917,8 @@ fn an_installation_that_names_the_extension_of_the_university_answers_it_alone()
     assert_eq!(stand.post("/v1/message", Some(other), &[], br#"{"text": "x"}"#), Some((403, json!({"error": "extension_only"}))));
     assert!(!stand.gate.extension_present(), "another extension counted as the extension of DLP");
     assert!(stand.events().is_empty());
-    assert_eq!(stand.post("/v1/hello", Some(EXTENSION), &[], b"").map(|answer| answer.0), Some(200));
+    assert_eq!(stand.post("/v1/hello", Some(EXTENSION), &[("X-DLP-Extension-Version", "0.5.8")], b"").map(|answer| answer.0), Some(200));
+    assert_eq!(stand.gate.extension_contacts()[0].version.as_deref(), Some("0.5.8"));
     assert_eq!(stand.upload("ведомость.txt", "web.whatsapp.com", file.as_bytes(), &[])["allowed"], json!(false));
     assert!(stand.gate.extension_present());
 }

@@ -27,6 +27,14 @@ const MAX_GROUP_BYTES: usize = 256;
 const MAX_RECEIPTS: usize = 200;
 const MAX_WATCH_RECORDINGS: usize = 64;
 
+/// Omitted samples and a successful check with an empty result have different meanings.
+#[derive(Default)]
+pub struct Reports<'a> {
+    pub recordings: Option<&'a [RecordingStatus]>,
+    pub quarantine_storage: Option<StorageStatus>,
+    pub browser_extensions: Option<&'a [Value]>,
+}
+
 #[derive(Debug)]
 pub enum ExchangeError {
     /// Nothing can be done until the installation is put right (no enrolment token, a refused registration).
@@ -246,18 +254,20 @@ impl Exchange {
     /// version of each policy it applies and with what result, and what it is able to do — as much of it as the
     /// server takes.
     pub fn heartbeat(
-        &self, username: &str, groups: &[String], policy_state: &Map<String, Value>, capabilities: &[String], recordings: Option<&[RecordingStatus]>,
-        quarantine_storage: Option<StorageStatus>,
+        &self, username: &str, groups: &[String], policy_state: &Map<String, Value>, capabilities: &[String], reports: Reports<'_>,
     ) -> Result<Value, ExchangeError> {
         // A name longer than the server keeps is dropped there anyway: it takes the place of no name it keeps.
         let groups: Vec<&String> = groups.iter().filter(|group| group.len() <= MAX_GROUP_BYTES).take(MAX_GROUPS).collect();
         let receipts: Map<String, Value> = policy_state.iter().take(MAX_RECEIPTS).map(|(policy, receipt)| (policy.clone(), receipt.clone())).collect();
         let mut body = json!({ "username": username, "user_groups": groups, "agent_version": AGENT_VERSION, "policy_state": receipts, "capabilities": capabilities });
-        if let Some(recordings) = recordings {
+        if let Some(recordings) = reports.recordings {
             body["watch_recordings"] = json!(&recordings[..recordings.len().min(MAX_WATCH_RECORDINGS)]);
         }
-        if let Some(storage) = quarantine_storage {
+        if let Some(storage) = reports.quarantine_storage {
             body["quarantine_storage"] = json!(storage);
+        }
+        if let Some(browsers) = reports.browser_extensions {
+            body["browser_extensions"] = json!(browsers);
         }
         let reply = self.client.post_json("api/v1/agents/heartbeat", &body)?;
         if !reply.ok() {
@@ -463,10 +473,12 @@ mod tests {
         let mut groups: Vec<String> = (0..520).map(|n| format!(r"KAZTBU\group-{n:03}")).collect();
         groups.insert(3, format!(r"KAZTBU\{}", "g".repeat(300)));
         let receipts: Map<String, Value> = (0..230).map(|n| (format!("policy-{n:03}"), json!({"version": 1, "status": "audit"}))).collect();
-        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()], Some(&[]), None).unwrap();
+        let reports = Reports { recordings: Some(&[]), browser_extensions: Some(&[]), ..Default::default() };
+        exchange.heartbeat(r"KAZTBU\it.admin", &groups, &receipts, &["usb.audit".to_string()], reports).unwrap();
         assert_eq!(stub.to("/api/v1/agents/heartbeat")[0].method, "POST");
         let told = stub.to("/api/v1/agents/heartbeat")[0].json();
         assert_eq!(told["watch_recordings"], json!([]));
+        assert_eq!(told["browser_extensions"], json!([]));
         let named = told["user_groups"].as_array().unwrap();
         assert_eq!(named.len(), 500);
         assert!(named.iter().all(|group| group.as_str().unwrap().len() <= 256));
@@ -482,14 +494,18 @@ mod tests {
         let folder = scratch("quarantine-storage");
         let exchange = Exchange::new(client(&stub), &folder);
         let storage = StorageStatus { used_bytes: 31, quota_bytes: 4_294_967_296, disk_free_bytes: 99_999_999, disk_reserve_bytes: 67_108_864 };
-        exchange.heartbeat("", &[], &Map::new(), &[], None, Some(storage)).unwrap();
-        exchange.heartbeat("", &[], &Map::new(), &[], None, None).unwrap();
+        let browsers = [json!({"browser":"brave.exe","status":"waiting"}), json!({"browser":"opera.exe","status":"missing"})];
+        let reports = Reports { quarantine_storage: Some(storage), browser_extensions: Some(&browsers), ..Default::default() };
+        exchange.heartbeat("", &[], &Map::new(), &[], reports).unwrap();
+        exchange.heartbeat("", &[], &Map::new(), &[], Reports::default()).unwrap();
         let requests = stub.to("/api/v1/agents/heartbeat");
         assert_eq!(requests[0].authorization, "Bearer agent-token");
         assert_eq!(requests[0].json()["quarantine_storage"], json!({
             "used_bytes": 31, "quota_bytes": 4_294_967_296_u64, "disk_free_bytes": 99_999_999, "disk_reserve_bytes": 67_108_864,
         }));
         assert!(requests[1].json().get("quarantine_storage").is_none());
+        assert_eq!(requests[0].json()["browser_extensions"], json!(browsers));
+        assert!(requests[1].json().get("browser_extensions").is_none());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -505,7 +521,7 @@ mod tests {
         // An older server says only why.
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана"}))), ExchangeError::Server(_)));
         let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder)
-            .heartbeat("", &[], &Map::new(), &[], None, None).unwrap_err();
+            .heartbeat("", &[], &Map::new(), &[], Reports::default()).unwrap_err();
         assert!(matches!(heartbeat, ExchangeError::Unknown(_)));
         let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let away = Arc::new(Client::new(&format!("http://{nobody}"), Duration::from_secs(5), Arc::new(NoIdentity)).unwrap());

@@ -346,6 +346,7 @@ func heartbeat(c *core.Ctx) (any, error) {
 		Capabilities      []string          `json:"capabilities"`
 		WatchRecordings   []json.RawMessage `json:"watch_recordings"`
 		QuarantineStorage json.RawMessage   `json:"quarantine_storage"`
+		BrowserExtensions json.RawMessage   `json:"browser_extensions"`
 	}{AgentVersion: "0.1.0"}
 	if err := c.Bind(&body); err != nil {
 		return nil, err
@@ -376,10 +377,11 @@ func heartbeat(c *core.Ctx) (any, error) {
 		}
 	}
 	now := core.Now()
-	updated, err := c.Tx.Exec(`UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=?,
+	browsers := core.BrowserSnapshot(c.Endpoint.OS, body.BrowserExtensions)
+	updated, err := c.Tx.Exec(`UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=?, browser_extensions=?,
 		last_agent_contact_at=CASE WHEN last_agent_contact_at<? THEN ? ELSE last_agent_contact_at END
 		WHERE id=? AND enabled=? AND registered=? AND token_hash=? AND last_seen<=?`,
-		now, body.Username, core.ToJSON(groups), body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), now, now,
+		now, body.Username, core.ToJSON(groups), body.AgentVersion, core.ToJSON(body.PolicyState), core.ToJSON(capabilities), c.ClientIP(), browsers, now, now,
 		c.Endpoint.ID, true, true, c.Endpoint.TokenHash, now)
 	if err != nil {
 		return nil, err

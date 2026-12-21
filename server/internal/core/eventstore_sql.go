@@ -113,10 +113,20 @@ func accountIn(accounts []string) (string, []any) {
 // reason.
 func startBound(moment string) string { return strings.Replace(moment, ".000000+", "+", 1) }
 
+// PostgreSQL json can contain an escaped NUL even though ->> cannot read such a
+// document. Reparse only those rows. Keep in sync with the index in migration 0041.
+func safeEventDetails(t *Tx) string {
+	if !t.Postgres() {
+		return "details"
+	}
+	return `(CASE WHEN strpos(CAST(details AS TEXT), '\u0000') > 0
+		THEN CAST(replace(CAST(details AS TEXT), '\u0000', '\ufffd') AS JSON) ELSE details END)`
+}
+
 // where builds the condition of a query. No list of the query is as long as the events it selects: the events of an
 // incident and the visible ones of a restricted account are read through the links of incidents, so a statement never
 // binds more values than the database takes (32 766 on SQLite).
-func (SQLEvents) where(q EventQuery) (string, []any) {
+func (SQLEvents) where(t *Tx, q EventQuery) (string, []any) {
 	var conditions []string
 	var args []any
 	add := func(condition string, values ...any) {
@@ -179,6 +189,15 @@ func (SQLEvents) where(q EventQuery) (string, []any) {
 	if q.Hash != "" {
 		add("lower(CAST(details AS TEXT)) LIKE ? ESCAPE '!'", "%"+likeEscape(strings.ToLower(q.Hash))+"%")
 	}
+	if q.FileSHA256 != "" {
+		// Keep the expression and length predicate in sync with the partial index. A message or
+		// approval of text can also carry a SHA-256, but does not describe a file.
+		details := safeEventDetails(t)
+		digest := details + " ->> 'sha256'"
+		add("length("+digest+")=64 AND lower("+digest+")=?", strings.ToLower(q.FileSHA256))
+		add("(event_type LIKE 'file.%' OR event_type LIKE 'usb.file%' OR event_type IN ('web.upload','app.file_transfer','email.attachment','screen.capture','print.document')" +
+			" OR (event_type='web.approval_requested' AND " + details + " ->> 'kind'='file'))")
+	}
 	if q.Matched {
 		add("CAST(matches AS TEXT) <> '[]'")
 	}
@@ -214,7 +233,7 @@ func (s SQLEvents) Find(t *Tx, q EventQuery) ([]Event, error) {
 		sourceArgs = []any{q.Incident}
 		q.Incident = ""
 	}
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	order := " ORDER BY occurred_at DESC, id DESC"
 	switch q.Order {
 	case OldestFirst:
@@ -235,7 +254,7 @@ func (s SQLEvents) Find(t *Tx, q EventQuery) ([]Event, error) {
 }
 
 func (s SQLEvents) Count(t *Tx, q EventQuery) (int64, error) {
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	return Scalar[int64](t, "SELECT count(*) FROM "+eventTable+where, args...)
 }
 
@@ -243,7 +262,7 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 	out := map[string]int{}
 	if key == ByPolicy {
 		q.Matched = true
-		where, args := s.where(q)
+		where, args := s.where(t, q)
 		lists, err := Column[JSON](t, "SELECT matches FROM "+eventTable+where, args...)
 		if err != nil {
 			return nil, err
@@ -270,7 +289,7 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 			column = fmt.Sprintf("COALESCE(date(substr(occurred_at, 1, 19), '%+d hours'), %s)", q.DayUTCOffset, column)
 		}
 	}
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	rows, err := t.Query("SELECT "+column+", count(*) FROM "+eventTable+where+" GROUP BY "+column, args...)
 	if err != nil {
 		return nil, err
@@ -294,8 +313,38 @@ func (s SQLEvents) CountBy(t *Tx, q EventQuery, key EventKey) (map[string]int, e
 	return out, rows.Err()
 }
 
+// Only the original operation counts. A later inspection, bulk summary or quarantine
+// report describes the same file. A desktop application reading the clipboard isn't an upload.
+func (s SQLEvents) TransferHours(t *Tx, q EventQuery, visit func(TransferHour)) error {
+	q.Types = []string{"file.removable_write", "file.cloud_write", "web.upload", "email.attachment"}
+	where, args := s.where(t, q)
+	details := safeEventDetails(t)
+	rows, err := t.Query(`SELECT username, substr(occurred_at,1,13) AS hour_utc, event_type,
+		count(*) AS attempts,
+		sum(CASE WHEN outcome='blocked' THEN 1 ELSE 0 END) AS blocked,
+		sum(CASE WHEN outcome='held' THEN 1 ELSE 0 END) AS pending,
+		sum(CASE WHEN CAST(matches AS TEXT)<>'[]' THEN 1 ELSE 0 END) AS matched
+		FROM `+eventTable+where+` AND username<>'' AND
+		(event_type<>'web.upload' OR (COALESCE(`+details+` ->> 'enforcement_mechanism','')<>?
+		AND COALESCE(`+details+` ->> 'application','')=''))
+		GROUP BY username, substr(occurred_at,1,13), event_type`, append(args, ClipboardMechanism)...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	// The number of hourly buckets can greatly exceed the number of profiles.
+	for rows.Next() {
+		var row TransferHour
+		if err := rows.Scan(&row.Username, &row.Hour, &row.Type, &row.Attempts, &row.Blocked, &row.Held, &row.Matched); err != nil {
+			return err
+		}
+		visit(row)
+	}
+	return rows.Err()
+}
+
 func (s SQLEvents) People(t *Tx, q EventQuery) ([]PersonActivity, error) {
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	if where == "" {
 		where = " WHERE username<>''"
 	} else {
@@ -366,12 +415,12 @@ func laterMoment(a, b string) bool {
 }
 
 func (s SQLEvents) Newest(t *Tx, q EventQuery) (string, error) {
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	return Scalar[string](t, "SELECT max(received_at) FROM "+eventTable+where, args...)
 }
 
 func (s SQLEvents) Moments(t *Tx, q EventQuery) ([]EventMoments, error) {
-	where, args := s.where(q)
+	where, args := s.where(t, q)
 	tail := ""
 	if q.Limit > 0 {
 		tail = " LIMIT " + strconv.Itoa(q.Limit)

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "University DLP",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Проверяет файлы, письма и текст перед отправкой на сайты (веб-мессенджеры, почта, ИИ-сервисы, облачные диски) по политикам University DLP. Работает вместе с агентом на этом компьютере.",
   "minimum_chrome_version": "111",
   "permissions": [

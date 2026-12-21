@@ -6,6 +6,7 @@ import { useReportPeriod } from '../services/report-period';
 import { channelLabel, eventFacts, eventSubject, eventTypeName, formatDateTime, inspectionSummary, isSecurityEvidenceEvent, severityLabel } from '../services/labels';
 import { useApp } from '../components/app-context';
 import {
+  Button,
   Cell,
   DataTable,
   EmptyState,
@@ -57,7 +58,19 @@ const columns: Column<Row>[] = [
   { key: 'outcome', title: tr("Результат"), render: (e) => <EventOutcomeBadge event={e} />, width: '230px' },
 ];
 
-function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void; step?: SheetStepper }) {
+// A text approval has a digest too. Only file observations belong in file history.
+function historyHash(event: Row): string {
+  const hash = event.details?.sha256;
+  if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/i.test(hash)) return '';
+  const type = event.event_type;
+  const file = type.startsWith('file.') || type.startsWith('usb.file') ||
+    ['web.upload', 'app.file_transfer', 'email.attachment', 'screen.capture', 'print.document'].includes(type) ||
+    (type === 'web.approval_requested' && event.details.kind === 'file');
+  return file ? hash.toLowerCase() : '';
+}
+
+export function EventSheet({ event, onClose, step, fromHistory }: { event: Row; onClose: () => void; step?: SheetStepper; fromHistory?: boolean }) {
+  const hash = !fromHistory && historyHash(event);
   const facts = eventFacts(event.event_type, event.details);
   const securityEvidence = isSecurityEvidenceEvent(event.event_type);
   const suspiciousChanges = event.event_type === 'ransomware.suspected';
@@ -72,8 +85,9 @@ function EventSheet({ event, onClose, step }: { event: Row; onClose: () => void;
   return (
     <SideSheet title={eventTypeName(event.event_type)} onClose={onClose} step={step}>
       <Stack>
-        <div>
+        <div className="dlp-actions">
           <EventOutcomeBadge event={event} />
+          {hash && <Button as="a" href={'#/file-history?hash=' + hash}>{tr("Открыть историю файла")}</Button>}
         </div>
         <KeyValues
           items={[

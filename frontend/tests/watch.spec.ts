@@ -85,6 +85,7 @@ test('special control: the administrator places and decides, recordings open onl
 
   // The device card says that the computer is under special control
   await open(page, 'Устройства');
+  await page.getByPlaceholder('Имя компьютера').fill('DEMO-PC-003');
   await page.locator('tbody tr').filter({ hasText: 'DEMO-PC-003' }).click();
   await expect(page.getByRole('dialog').getByRole('link', { name: /Особый контроль до/ })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();

@@ -634,6 +634,15 @@ try {
   check(blocked.some((e) => e.details.key_containers.includes('pkcs12')), 'the key container is named by its kind');
   const card = await api('GET', '/endpoints/' + endpoint.id);
   check(card.capabilities.includes('web.upload'), 'the device reports the extension');
+  const browsers = card.browser_extensions ?? [];
+  const chrome = browsers.find((item) => item.browser === 'chrome.exe');
+  const version = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8')).version;
+  check(
+    chrome?.status === 'active' && chrome.version === version && Number.isFinite(Date.parse(chrome.last_seen_at)),
+    'the agent attributes the handshake, extension version and contact time to Chromium',
+  );
+  // Other browsers on the test workstation do not use the stand's port. A working Chromium must not confirm them.
+  const webStatus = browsers.every((item) => item.status === 'active') ? 'browser' : 'no_browser_extension';
   const receipts = Object.values(card.policy_state).map((r) => r.status);
   // The stand keeps clipboard watching off, since it is the operator's clipboard, and watches no folder
   // (DLP_WATCH_DIRECTORIES is empty), so no downloads folder either. The rules for screenshots, copied text and
@@ -641,8 +650,10 @@ try {
   const channels = new Map((await api('GET', '/policies')).map((p) => [p.id, p.channel]));
   const wanting = Object.entries(card.policy_state).filter(([, r]) => ['failed', 'unsupported', 'no_browser_extension'].includes(r.status));
   check(
-    receipts.includes('browser') && wanting.every(([id, r]) => r.status === 'unsupported' && ['screen', 'clipboard', 'download'].includes(channels.get(id))),
-    `browser policies are in force on the device (${[...new Set(receipts)].join(', ')}; not carried out: ${
+    receipts.includes(webStatus) && wanting.every(([id, r]) => channels.get(id) === 'web'
+      ? r.status === webStatus
+      : r.status === 'unsupported' && ['screen', 'clipboard', 'download'].includes(channels.get(id))),
+    `browser receipts reflect all running browsers (${[...new Set(receipts)].join(', ')}; not carried out: ${
       [...new Set(wanting.map(([id, r]) => `${channels.get(id)} ${r.status}`))].join(', ') || 'none'
     })`,
   );

@@ -1,14 +1,14 @@
 {
     "bomFormat":  "CycloneDX",
     "specVersion":  "1.6",
-    "serialNumber":  "urn:uuid:bdbdb9f5-dd4b-40a8-b20a-4b3794fa7d4e",
+    "serialNumber":  "urn:uuid:c14aa1b6-88dc-4e5c-818a-8a176250be3b",
     "version":  1,
     "metadata":  {
-                     "timestamp":  "2026-12-21T06:18:15Z",
+                     "timestamp":  "2026-12-21T07:31:53Z",
                      "component":  {
                                        "type":  "application",
                                        "name":  "dlp-agent",
-                                       "version":  "0.9.22",
+                                       "version":  "0.9.23",
                                        "description":  "University DLP agent for Windows (Rust)"
                                    }
                  },

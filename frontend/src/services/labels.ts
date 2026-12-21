@@ -121,7 +121,7 @@ export const outcomeLabel: Record<string, string> = {
   clipboard: tr("Действует: буфер обмена проверяется"),
   mail: tr("Действует: почтовый сервер"),
   held: tr("Задержано до решения"),
-  no_browser_extension: tr("Не действует: в браузере нет расширения"),
+  no_browser_extension: tr("Работа расширения подтверждена не во всех браузерах"),
 };
 export const outcomeTone: Record<string, Tone> = {
   audit: 'informative',
@@ -352,7 +352,7 @@ export const eventTypeLabel: Record<string, string> = {
   'screen.capture': tr("Снимок экрана"),
   'clipboard.copy': tr("Копирование текста в буфер обмена"),
   'app.launched': tr("Запуск программы"),
-  'app.file_transfer': tr("Передача файла в мессенджере"),
+  'app.file_transfer': tr("Приложение открыло файл"),
   'print.document': tr("Печать документа"),
   'command.executed': tr("Команда привилегированной учётной записи"),
   'device.connected': tr("Подключено устройство: телефон, Bluetooth или привод дисков"),
@@ -668,6 +668,8 @@ export const alertKindLabel: Record<string, string> = {
   recipient_failing: tr("Получатель не принимает данные"),
   parsers_unavailable: tr("Разбор документов недоступен"),
   volume_anomaly: tr("Необычный объём у пользователя"),
+  behavior_anomaly: tr("Отклонение от привычной активности"),
+  gradual_export: tr("Возможная постепенная выгрузка"),
   license: tr("Лицензия"),
 };
 
@@ -831,7 +833,7 @@ export function eventFacts(type: string, details: Record<string, unknown>): [str
   add(tr("Программа"), programName(details));
   add(tr("Файл программы"), details?.program);
   if (type === 'app.file_transfer') {
-    add(tr("Отправленный файл"), details?.path);
+    add(tr("Файл"), details?.path);
     if (typeof details?.size === 'number') add(tr("Размер"), formatBytes(details.size));
     add('SHA-256', details?.sha256);
     const found = Array.isArray(details?.classifications) ? (details.classifications as Record<string, unknown>[]) : [];

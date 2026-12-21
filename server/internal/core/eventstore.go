@@ -35,6 +35,8 @@ type EventStore interface {
 	// People groups the events that match q by the account of their user (AccountName) and tells of every account
 	// what PersonActivity holds, ordered by account. Events without a user are left out.
 	People(t *Tx, q EventQuery) ([]PersonActivity, error)
+	// TransferHours groups file transfer observations without returning document metadata.
+	TransferHours(t *Tx, q EventQuery, visit func(TransferHour)) error
 	// Newest is the latest receiving time among the events that match q, "" when there are none.
 	Newest(t *Tx, q EventQuery) (string, error)
 	// Moments gives the moment and the receiving time of the events that match q, latest received first, at most
@@ -63,6 +65,7 @@ type EventQuery struct {
 	Channel       string   // a policy channel as returned by EventChannel
 	Policy        string   // events that matched this policy
 	Hash          string   // events about a file with this SHA-256 (hex, or its first 8+ characters)
+	FileSHA256    string   // file observations with exactly this top-level details.sha256, never a text approval or a substring
 	Matched       bool     // only events that matched at least one rule
 	// Hidden accounts (restriction of processing, DT-05, in the form of AccountName) leave the result, except the events
 	// of their incidents that are still open: the investigation needs them.
@@ -99,6 +102,12 @@ type PersonActivity struct {
 	Last string
 	// Computers counts the events by the computer they came from (endpoint identifier).
 	Computers map[string]int
+}
+
+// TransferHour holds counts for one account spelling, channel and hour (UTC).
+type TransferHour struct {
+	Username, Hour, Type             string
+	Attempts, Blocked, Held, Matched int
 }
 
 // EventMoments is when an event happened on a computer and when the server received it.

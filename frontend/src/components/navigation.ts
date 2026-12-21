@@ -41,6 +41,8 @@ export const navigation: NavGroup[] = [
       { id: 'incidents', label: tr("Инциденты"), icon: 'warning', permission: 'read', description: tr("Срабатывания правил, требующие проверки, и ход расследований.") },
       { id: 'assistant', label: tr("ИИ-ассистент"), icon: 'find_in_page', permission: 'read', description: tr("Сводка по DLP, приоритеты расследования и разбор инцидентов.") },
       { id: 'events', label: tr("События"), icon: 'bolt', permission: 'read', description: tr("Наблюдаемые действия и результаты проверки политик.") },
+      { id: 'file-history', label: tr("История файла"), icon: 'history', permission: 'read', description: tr("Где встречался файл, кто с ним работал и куда его пытались передать.") },
+      { id: 'behavior', label: tr("Анализ поведения"), icon: 'pulse', permission: 'read', description: tr("Отклонения от привычной активности и возможная постепенная выгрузка по нескольким каналам.") },
       {
         id: 'people',
         label: tr("Сотрудники"),

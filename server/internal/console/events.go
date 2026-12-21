@@ -124,6 +124,50 @@ func listEvents(c *core.Ctx) (any, error) {
 	return core.M{"items": items, "total": total}, nil
 }
 
+// fileHistory relates observations of the same bytes, in event time (offline agents may
+// report late). Reuse the event list's scope and restrictions before counting anything.
+func fileHistory(c *core.Ctx) (any, error) {
+	hash := strings.ToLower(strings.TrimSpace(c.Query("hash")))
+	if len(hash) != 64 || !core.IsFileHash(hash) {
+		return nil, core.Invalid("hash", "Укажите полный SHA-256 файла из 64 шестнадцатеричных знаков")
+	}
+	q, err := eventFilter(c)
+	if err != nil {
+		return nil, err
+	}
+	q.Hash, q.FileSHA256, q.Order = "", hash, core.OldestFirst
+	offset, err := c.QueryInt("offset", 0)
+	if err != nil {
+		return nil, err
+	}
+	limit, err := c.QueryInt("limit", 50)
+	if err != nil {
+		return nil, err
+	}
+	computers, err := core.Events().CountBy(c.Tx, q, core.ByComputer)
+	if err != nil {
+		return nil, err
+	}
+	total := 0
+	for _, n := range computers {
+		total += n
+	}
+	accounts, err := core.Events().CountBy(c.Tx, q, core.ByUser)
+	if err != nil {
+		return nil, err
+	}
+	q.Limit, q.Offset = min(max(limit, 1), 200), max(0, offset)
+	events, err := core.Events().Find(c.Tx, q)
+	if err != nil {
+		return nil, err
+	}
+	items, err := eventItems(c.Tx, events)
+	if err != nil {
+		return nil, err
+	}
+	return core.M{"sha256": hash, "items": items, "total": total, "devices": len(computers), "accounts": len(accounts)}, nil
+}
+
 type incidentRow struct {
 	core.Incident
 	Hostname   string `db:"hostname"`

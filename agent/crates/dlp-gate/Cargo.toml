@@ -13,5 +13,8 @@ log.workspace = true
 uuid.workspace = true
 time = { workspace = true, features = ["local-offset"] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_NetworkManagement_IpHelper"] }
+
 [dev-dependencies]
 ureq.workspace = true

@@ -29,7 +29,7 @@ use dlp_protect::TamperWatch;
 use serde_json::{json, Map, Value};
 
 use crate::channels::{Channels, Hooks};
-use crate::exchange::{Exchange, ExchangeError};
+use crate::exchange::{Exchange, ExchangeError, Reports};
 use crate::settings;
 
 /// The codes the service ends with when it cannot do its work at all (see `service::Body`); the watchdog starts it
@@ -420,20 +420,22 @@ impl Agent {
         // PV-07: whose commands are registered (an empty list stops the reading of the journals).
         *self.command_accounts.write().unwrap_or_else(|e| e.into_inner()) = crate::commands::parse_accounts(&answer);
 
-        let extension = self.gate.as_ref().is_some_and(|gate| gate.extension_present());
-        if self.gate.is_some() {
-            let watched = policies.iter().any(|policy| json::text(policy, "channel") == "web");
-            let programs: Vec<String> = if watched { dlp_protect::programs::running().into_iter().map(|process| process.program).collect() } else { Vec::new() };
-            let browser = crate::extension_watch::running_browser(&programs);
-            match self.extension_watch.look(std::time::Instant::now(), browser.as_deref(), extension, watched) {
-                Some(crate::extension_watch::Change::Missing(details)) => (self.emit)("agent.tamper.browser_extension", details, None),
-                Some(crate::extension_watch::Change::Back(details)) => (self.emit)("web.extension_restored", details, None),
-                None => {}
+        let browsers = self.gate.as_ref().and_then(|gate| {
+            let programs = dlp_protect::programs::running_named(crate::extension_watch::BROWSERS)?;
+            let watched = self.policies.observes("web") || dlp_core::bulk::current().watches("web");
+            let mut sample = self.extension_watch.look(Instant::now(), &programs, &gate.extension_contacts(), watched);
+            for change in sample.changes.drain(..) {
+                match change {
+                    crate::extension_watch::Change::Missing(details) => (self.emit)("agent.tamper.browser_extension", details, None),
+                    crate::extension_watch::Change::Back(details) => (self.emit)("web.extension_restored", details, None),
+                }
             }
-        }
+            Some(sample)
+        });
+        let covered = browsers.as_ref().is_some_and(|sample| sample.all_active());
         let mut state = Map::new();
         for policy in &policies {
-            let Some(status) = receipt(policy, &storage_state, extension, self.channels.watches_downloads()) else { continue };
+            let Some(status) = receipt(policy, &storage_state, covered, self.channels.watches_downloads()) else { continue };
             state.insert(
                 json::text(policy, "id").to_string(),
                 json!({
@@ -443,7 +445,7 @@ impl Agent {
                 }),
             );
         }
-        let mut capabilities = self.capabilities(extension);
+        let mut capabilities = self.capabilities(self.gate.as_ref().is_some_and(|gate| gate.extension_present()));
         if self.uninstaller.available(&removal_target) {
             capabilities.push(crate::uninstall::CAPABILITY.into());
         }
@@ -462,7 +464,12 @@ impl Agent {
         let groups = if user.is_empty() { Vec::new() } else { session::interactive_groups() };
         let recordings = self.can_watch.then(|| self.watch_spool.recording_status(clock::now()).unwrap_or_default());
         let quarantine_storage = sample_quarantine_storage(&self.root, &mut self.last_quarantine_sample, Instant::now());
-        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, recordings.as_deref(), quarantine_storage).map(drop);
+        let reports = Reports {
+            recordings: recordings.as_deref(),
+            quarantine_storage,
+            browser_extensions: browsers.as_ref().map(|sample| sample.browsers.as_slice()),
+        };
+        let heartbeat = self.exchange.heartbeat(&user, &groups, &state, &capabilities, reports).map(drop);
         if heartbeat.is_ok() {
             settle_update(&self.root, || dlp_protect::integrity::rebaseline(&self.install_dir, &self.root));
             if let Err(error) = update::report_status(&self.client, &self.root) {
@@ -1140,7 +1147,7 @@ mod tests {
         let exchange = Exchange::new(client, &folder);
         let queue = DurableQueue::open(&folder.join("queue.db")).unwrap();
         queue.add("file.removable_write", json!({"path": r"E:\отчёт.docx"}), None);
-        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[], None, None).map(drop);
+        let heartbeat = exchange.heartbeat("", &[], &Map::new(), &[], Reports::default()).map(drop);
         let outcome = deliver_after(heartbeat, || exchange.deliver(&queue).map(drop));
         assert!(matches!(outcome, Err(ExchangeError::Server(_))));
         assert!(queue.is_empty().unwrap());

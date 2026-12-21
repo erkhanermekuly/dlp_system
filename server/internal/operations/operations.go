@@ -17,6 +17,7 @@ func init() {
 func register(app *core.App) {
 	app.Route("PUT /api/v1/users/{user_id}/access", core.Permission("users"), editAccess)
 	app.Route("GET /api/v1/operations/alerts", core.Permission("read"), listAlerts)
+	app.Route("GET /api/v1/operations/behavior", core.Permission("read"), behaviorView)
 	app.Route("POST /api/v1/operations/check", core.Permission("settings"), check)
 	app.Route("POST /api/v1/operations/alerts/{alert_id}/acknowledge", core.Permission("investigate"), acknowledge)
 	app.Route("GET /api/v1/operations/monitor-config", core.Permission("settings"), monitorConfig)
@@ -24,6 +25,7 @@ func register(app *core.App) {
 	app.Route("GET /api/v1/operations/backups", core.Permission("settings"), listBackups)
 	app.Route("POST /api/v1/operations/backups/report", core.Public, backupReport)
 	app.Route("GET /api/v1/operations/readiness", core.Permission("audit"), readinessView)
+	app.Route("GET /api/v1/operations/coverage-map", core.Permission("audit"), coverageMap)
 	app.Route("GET /api/v1/operations/readiness/download", core.Permission("export"), readinessDownload)
 	app.Route("POST /api/v1/operations/readiness/verify", core.Permission("audit"), readinessVerify)
 

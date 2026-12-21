@@ -158,6 +158,7 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 		"enrolled_at": endpoint.EnrolledAt, "last_seen": endpoint.LastSeen, "enabled": endpoint.Enabled, "registered": endpoint.Registered,
 		"policy_state": endpoint.PolicyState.Map(), "capabilities": endpoint.Capabilities.List(), "user_groups": endpoint.UserGroups.Strings(), "update_state": endpoint.UpdateState,
 		"status": EndpointStatus(endpoint, offlineSeconds), "groups": endpoint.GroupNames(),
+		"browser_extensions":      BrowserExtensions(endpoint),
 		"agent_reachable":         EndpointReachable(endpoint, offlineSeconds, clock),
 		"agent_contact_state":     contactState,
 		"agent_last_contact_at":   lastContact,

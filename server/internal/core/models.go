@@ -77,6 +77,7 @@ type Endpoint struct {
 	Enabled      bool   `db:"enabled"`
 	TokenHash    string `db:"token_hash"`
 	PolicyState  JSON   `db:"policy_state"`
+	BrowserState JSON   `db:"browser_extensions"`
 	Capabilities JSON   `db:"capabilities"`
 	UserGroups   JSON   `db:"user_groups"` // the groups of the directory of the person at the computer (PL-02)
 	Registered   bool   `db:"registered"`

@@ -6,6 +6,7 @@ import { channelLabel, formatDateTime } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { Busy, DataTable, ErrorBar, FileField, KeyValues, Note, Page, Panel, PlainList, SeverityBadge, StatCard, useFormStyles, RefreshButton, Button } from '../components/ui';
 import { tr } from '../services/i18n';
+import { CoverageMap } from './coverage-map';
 
 const stateLabel: Record<string, string> = {
   unknown: tr("Устройств пока нет: состояние защиты не установлено"),
@@ -19,6 +20,7 @@ export function CoveragePage() {
   const { can, notify } = useApp();
   const snapshot = useLoader<Row>(() => api('/operations/readiness'), [], 60);
   const [verified, setVerified] = useState<boolean | null>(null);
+  const [revision, setRevision] = useState(0);
   const data = snapshot.data;
   return (
     <Page
@@ -32,7 +34,10 @@ export function CoveragePage() {
               {tr("Скачать проверяемый отчёт")}
             </Button>
           )}
-          <RefreshButton onClick={snapshot.reload} />
+          <RefreshButton onClick={() => {
+            setRevision((current) => current + 1);
+            return snapshot.reload();
+          }} />
         </>
       }
     >
@@ -49,6 +54,7 @@ export function CoveragePage() {
             <StatCard title={tr("Без связи")} value={data.fleet.offline} />
             <StatCard title={tr("Условий для проверки")} value={data.operational_findings_total} />
           </div>
+          {can('read') && <CoverageMap revision={revision} />}
           <Panel flush title={tr("Каналы контроля")} description={tr("Снимок от {0} · сервер {1}", formatDateTime(data.generated_at), data.server_version)}>
             <DataTable
               label={tr("Покрытие по каналам")}

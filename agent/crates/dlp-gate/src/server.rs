@@ -313,12 +313,14 @@ impl BrowserGate {
         if !self.extensions.is_empty() && !self.extensions.contains(&extension) {
             return connection.reply(403, &json!({"error": "extension_only"}));
         }
-        *self.last_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         match (head.method.as_str(), head.path.as_str()) {
-            ("POST", "/v1/hello") => connection.reply(
-                200,
-                &json!({"agent": AGENT_VERSION, "inspect": self.decider.watching(), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true, "approvals": true}),
-            ),
+            ("POST", "/v1/hello") => {
+                self.greeted(&connection.stream, head.header("x-dlp-extension-version"));
+                connection.reply(
+                    200,
+                    &json!({"agent": AGENT_VERSION, "inspect": self.decider.watching(), "max_bytes": MAX_BODY - 1024 * 1024, "letters": true, "approvals": true}),
+                )
+            }
             ("POST", "/v1/message") => self.serve_letter(connection, &head),
             ("POST", "/v1/visit") => self.serve_visit(connection, &head),
             ("POST", "/v1/inspect") => self.serve_file(connection, &head, kept),

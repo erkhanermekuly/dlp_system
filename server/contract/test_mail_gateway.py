@@ -269,13 +269,15 @@ def test_the_gateway_is_its_own_and_no_computer(client, gateway):
     assert all(e["id"] != gateway["endpoint_id"] for e in client.get("/api/v1/endpoints").json())
     # An agent that names the mechanism of the mail server is not believed.
     mail_policy(client, gateway)
-    _, headers, _ = make_agent(client)
+    identity, headers, _ = make_agent(client)
     event_id = str(uuid4())
     forged = {"event_id": event_id, "event_type": "email.message", "occurred_at": "2026-11-24T08:00:00+00:00",
               "details": {"text": f"ИИН {IIN}", "enforcement_status": "blocked", "enforcement_mechanism": "mail.gateway"}}
     r = client.post("/api/v1/agents/events:batch", json={"events": [forged]}, headers=headers)
     assert r.status_code == 200, r.text
-    stored = next(e for e in client.get("/api/v1/events?limit=200").json()["items"] if e["id"] == event_id)
+    # Events on other computers can push this fixed historical date off the first page.
+    events = client.get("/api/v1/events", params={"endpoint_id": identity["endpoint_id"]}).json()["items"]
+    stored = next(e for e in events if e["id"] == event_id)
     assert stored["outcome"] == "unverified"
     client.patch("/api/v1/mail-gateways/" + gateway["id"], json={"enabled": False})
     assert check(gateway, letter()).status_code == 401
