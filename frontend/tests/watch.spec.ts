@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { capture, choose, chooseNth, expectNoHorizontalScroll, open, showSection, signIn, watchErrors } from './helpers';
+import { capture, choose, chooseNth, expectNoHorizontalScroll, open, signIn, watchErrors } from './helpers';
 
 // The demo fixture has two administrators besides admin (the administrator's password), an order in force with a
 // drawn recording (OK-DEMO0001), an order placed before orders took effect at once and still waiting for a decision
@@ -9,7 +9,6 @@ import { capture, choose, chooseNth, expectNoHorizontalScroll, open, showSection
 test('special control: the administrator places and decides, recordings open only with a reason', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page, 'ib.aigerim');
-  await showSection(page, 'Особый контроль');
   const navigation = page.getByRole('navigation', { name: 'Разделы консоли' });
   // An order waits for a decision: the navigation says so.
   await expect(navigation.getByRole('button', { name: 'Особый контроль', exact: true })).toContainText('1');
@@ -99,7 +98,6 @@ test('special control: the administrator places and decides, recordings open onl
 
 test('one role: the bootstrap administrator also works with special control and sees its audit', async ({ page }) => {
   await signIn(page);
-  await showSection(page, 'Особый контроль');
   await expect(page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Особый контроль', exact: true })).toBeVisible();
   await page.goto('/#/watch');
   await expect(page.getByRole('heading', { level: 1, name: 'Особый контроль' })).toBeVisible();

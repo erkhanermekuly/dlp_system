@@ -5,14 +5,14 @@ export type IconName = SymbolName;
 
 export interface IconProps extends HTMLAttributes<HTMLSpanElement> {
   name: IconName;
-  /** The filled picture, where the symbol has one: the open section, the sign of a state. */
+  /** The filled picture, where the symbol has one: the sign of a state. */
   filled?: boolean;
   /** Turns for as long as something is going on. */
   spin?: boolean;
 }
 
 /**
- * A Fluent System Icon (Microsoft's Fluent 2), drawn by the console itself: it takes the colour of the text around it
+ * A Fluent System Icon (Microsoft), drawn by the console itself: it takes the colour of the text around it
  * and its size from the styles (app.css, «Icons»). Without a name of its own it is decoration and is hidden from a
  * screen reader: the caption or the label of the button names the control.
  */

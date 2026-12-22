@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { capture, choose, expectContentFits, expectNoHorizontalScroll, expectPageNotCovered, open, showSection, signIn, watchErrors } from './helpers';
+import { capture, choose, expectContentFits, expectNoHorizontalScroll, expectPageNotCovered, menu, open, signIn, watchErrors } from './helpers';
 
 test('console: overview, devices, policy lifecycle, incident action and narrow layout', async ({ page }) => {
   const errors = watchErrors(page);
@@ -8,7 +8,7 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   // Overview; console and server are the same release, so there is no "server not updated" warning
   await expect(page.getByRole('heading', { level: 1, name: 'Обзор', exact: true })).toBeVisible();
   await expect(page.getByText('Сервер не обновлён.', { exact: true })).toHaveCount(0);
-  // The overview after the owner's picture (26.11.2026): headline numbers, attention, severity, days and channels
+  // The overview after the owner's picture (26.11.2026): headline numbers, channels, severity, attention and days
   await expect(page.getByRole('heading', { name: 'Динамика событий' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Требует внимания' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Критичность', exact: true })).toBeVisible();
@@ -24,15 +24,21 @@ test('console: overview, devices, policy lifecycle, incident action and narrow l
   await expect(page.locator('.dlp-days-col')).toHaveCount(await days(7));
   // The badge of the incidents is the number of open incidents the server counts, not that of one page of the list
   const openIncidents = Number((await (await page.request.get('/api/v1/incidents?view=open&limit=1')).json()).total);
-  // The rail counts them on the icon of their group, as Teams counts what is new.
-  const railCount = page.getByRole('navigation', { name: 'Группы разделов' }).getByRole('button', { name: 'Расследование', exact: true }).locator('.dlp-rail-count');
-  if (openIncidents > 0) await expect(railCount).toHaveText(openIncidents > 99 ? '99+' : String(openIncidents));
-  else await expect(railCount).toHaveCount(0);
-  await capture(page, 'overview');
-  await showSection(page, 'Инциденты');
-  const badge = page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: 'Инциденты', exact: true }).locator('.dlp-nav-count');
+  const badge = menu(page).getByRole('button', { name: 'Инциденты', exact: true }).locator('.dlp-nav-count');
   if (openIncidents > 0) await expect(badge).toHaveText(String(openIncidents));
   else await expect(badge).toHaveCount(0);
+  // The plan: the door of a channel says how many events it had, and leads to them
+  const summary = await (await page.request.get('/api/v1/reports/summary?days=7')).json();
+  const door = page.locator('button.dlp-door').filter({ hasText: 'Файловые операции' });
+  await expect(door.locator('b')).toHaveText(String(summary.channels.file));
+  await expect(page.locator('button.dlp-door')).toHaveCount(Object.keys(summary.channels).length);
+  const found = Object.values((summary.channel_incidents.file ?? {}) as Record<string, number>).reduce((sum, count) => sum + count, 0);
+  expect(found).toBeGreaterThan(0);
+  await expect(door).toContainText('Инцидентов: ' + found);
+  await capture(page, 'overview');
+  await door.click();
+  await expect(page.getByRole('heading', { level: 1, name: 'События', exact: true })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Канал' }).getByRole('button', { name: /^Файлы|^Файловые/ })).toHaveAttribute('aria-pressed', 'true');
   await open(page, 'Обзор');
 
   // A tooltip appears over the page and leaves the page visible

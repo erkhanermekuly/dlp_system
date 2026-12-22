@@ -234,7 +234,7 @@ function Journal({ onSetup }: { onSetup: () => void }) {
           rows={rows}
           rowKey={(act) => act.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<Icon name="task" />} title={tr("Актов пока нет")} hint={tr("Акт появляется сам при каждом новом инциденте.")} />}
+          empty={<EmptyState title={tr("Актов пока нет")} hint={tr("Акт появляется сам при каждом новом инциденте.")} />}
         />
       </Panel>
       {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}
@@ -283,7 +283,7 @@ function Issued() {
           rows={rows}
           rowKey={(d) => d.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<Icon name="task" />} title={tr("Документов пока нет")} hint={tr("Документ появляется здесь, когда его выгружают в PDF: отчёт, журнал событий, инцидентов, аудита или актов, перечень компьютеров.")} />}
+          empty={<EmptyState title={tr("Документов пока нет")} hint={tr("Документ появляется здесь, когда его выгружают в PDF: отчёт, журнал событий, инцидентов, аудита или актов, перечень компьютеров.")} />}
         />}
       </Panel>
       {verifying && <VerifyDialog onClose={() => setVerifying(false)} />}

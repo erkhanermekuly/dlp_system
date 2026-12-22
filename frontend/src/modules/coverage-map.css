@@ -4,7 +4,7 @@
   .coverage-table .dlp-table :is(th, td):first-child {
     position: sticky;
     left: 0;
-    box-shadow: 1px 0 var(--dlp-line);
+    box-shadow: 2px 0 var(--dlp-line);
   }
 
   .coverage-table .dlp-table th:first-child {
@@ -12,7 +12,7 @@
   }
 
   .coverage-table .dlp-table td:first-child {
-    background: var(--dlp-surface);
+    background: var(--dlp-bg);
   }
 
   .coverage-matrix .dlp-table :is(th, td):not(:first-child, :last-child) {

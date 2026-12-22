@@ -80,65 +80,26 @@ export async function clickAndWaitForPost(page: Page, button: Locator, path: str
   else expect(response.status(), description).toBe(status);
 }
 
+/** The navigation: one column with every group and its sections. `name` is its name in the language of the console. */
+export const menu = (page: Page, name = 'Разделы консоли'): Locator => page.getByRole('navigation', { name });
+
 export async function signIn(page: Page, username = 'admin', password = adminPassword): Promise<void> {
   await page.goto('/');
   await page.locator('input[name=username]').fill(username);
   await page.locator('input[name=password]').fill(password);
   await clickAndWaitForPost(page, page.getByRole('button', { name: 'Войти', exact: true }), '/auth/login');
   // The navigation exists only after the session is established.
-  await expect(page.getByRole('navigation', { name: 'Группы разделов' })).toBeVisible();
+  await expect(menu(page)).toBeVisible();
 }
 
-/** The names of the two strips of the navigation, in the language the console speaks. */
-export interface NavNames {
-  rail: string;
-  pane: string;
-}
-
-const russian: NavNames = { rail: 'Группы разделов', pane: 'Разделы консоли' };
-
-/**
- * Brings to the pane the group that holds a section (as Teams has it, the rail holds the groups and the pane beside it
- * the sections of one of them). A click on a group opens a section of it; a group of one section (the overview) has
- * no pane, its button on the rail opens it. Returns false when that button opened the section itself.
- */
-export async function showSection(page: Page, section: string, names: NavNames = russian): Promise<boolean> {
-  const rail = page.getByRole('navigation', { name: names.rail });
-  const button = page.getByRole('navigation', { name: names.pane }).getByRole('button', { name: section, exact: true });
-  if (await button.count()) return true;
-  // Every group on the rail names its sections (data-sections); a locked section adds « — закрыто» to its name.
-  const wanted = section.replace(/ — закрыто$/, '');
-  const groups = await rail.locator('.dlp-rail-item').evaluateAll((items) => items.map((item) => ({ label: item.getAttribute('aria-label') ?? '', sections: (item.getAttribute('data-sections') ?? '').split('\n') })));
-  const group = groups.find((candidate) => candidate.sections.includes(wanted));
-  if (!group) throw new Error(`no group of the navigation holds «${section}»`);
-  await rail.getByRole('button', { name: group.label, exact: true }).click();
-  if (group.sections.length < 2) return false;
-  await button.waitFor();
-  return true;
-}
-
-/** The names of every section the navigation offers, group by group. */
+/** The names of every section the navigation offers, in its order. */
 export async function sectionNames(page: Page): Promise<string[]> {
-  const rail = page.getByRole('navigation', { name: russian.rail });
-  const pane = page.getByRole('navigation', { name: russian.pane });
-  const groups = await rail.locator('.dlp-rail-item').evaluateAll((items) => items.map((item) => ({ label: item.getAttribute('aria-label') ?? '', count: (item.getAttribute('data-sections') ?? '').split('\n').length })));
-  const names: string[] = [];
-  for (const group of groups) {
-    if (group.count < 2) {
-      names.push(group.label);
-      continue;
-    }
-    // What the pane shows, not only what the rail says it holds.
-    await rail.getByRole('button', { name: group.label, exact: true }).click();
-    await expect(pane.locator('.dlp-nav-item')).toHaveCount(group.count);
-    names.push(...(await pane.locator('.dlp-nav-item').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? ''))));
-  }
-  return names;
+  return menu(page).locator('.dlp-nav-item').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? ''));
 }
 
-/** Opens a section through the navigation: its group on the rail, then the section in the pane. */
+/** Opens a section through the navigation. */
 export async function open(page: Page, section: string, heading = section): Promise<void> {
-  if (await showSection(page, section)) await page.getByRole('navigation', { name: 'Разделы консоли' }).getByRole('button', { name: section, exact: true }).click();
+  await menu(page).getByRole('button', { name: section, exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: heading, exact: true })).toBeVisible();
 }
 

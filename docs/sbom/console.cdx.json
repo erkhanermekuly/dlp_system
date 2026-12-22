@@ -3,15 +3,15 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
   "version": 1,
-  "serialNumber": "urn:uuid:faedc564-fd31-4be4-9927-27373c390291",
+  "serialNumber": "urn:uuid:64005554-1acf-4442-8839-37079f5d0862",
   "metadata": {
-    "timestamp": "2026-12-21T06:18:14.984Z",
+    "timestamp": "2026-12-22T12:37:04.474Z",
     "tools": {
       "components": [
         {
           "type": "application",
           "name": "npm",
-          "version": "11.16.0"
+          "version": "10.9.9"
         },
         {
           "type": "application",
@@ -114,6 +114,98 @@
     }
   },
   "components": [
+    {
+      "type": "library",
+      "name": "advent-pro",
+      "group": "@fontsource-variable",
+      "version": "5.3.1",
+      "bom-ref": "university-dlp-console@0.9.0|@fontsource-variable/advent-pro@5.3.1",
+      "author": "Google Inc.",
+      "description": "Self-host the Advent Pro font in a neatly bundled NPM package.",
+      "licenses": [
+        {
+          "license": {
+            "id": "OFL-1.1",
+            "acknowledgement": "declared"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40fontsource-variable/advent-pro@5.3.1",
+      "externalReferences": [
+        {
+          "url": "git+https://github.com/fontsource/font-files.git#fonts/variable/advent-pro",
+          "type": "vcs",
+          "comment": "as detected from PackageJson property \"repository.url\" and \"repository.directory\""
+        },
+        {
+          "url": "https://fontsource.org/fonts/advent-pro",
+          "type": "website",
+          "comment": "as detected from PackageJson property \"homepage\""
+        },
+        {
+          "url": "https://github.com/fontsource/font-files/issues",
+          "type": "issue-tracker",
+          "comment": "as detected from PackageJson property \"bugs.url\""
+        },
+        {
+          "url": "https://registry.npmjs.org/@fontsource-variable/advent-pro/-/advent-pro-5.3.1.tgz",
+          "type": "distribution",
+          "comment": "as detected from npm-ls property \"resolved\""
+        }
+      ],
+      "properties": [
+        {
+          "name": "cdx:npm:package:path",
+          "value": "node_modules/@fontsource-variable/advent-pro"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "onest",
+      "group": "@fontsource-variable",
+      "version": "5.3.2",
+      "bom-ref": "university-dlp-console@0.9.0|@fontsource-variable/onest@5.3.2",
+      "author": "Google Inc.",
+      "description": "Self-host the Onest font in a neatly bundled NPM package.",
+      "licenses": [
+        {
+          "license": {
+            "id": "OFL-1.1",
+            "acknowledgement": "declared"
+          }
+        }
+      ],
+      "purl": "pkg:npm/%40fontsource-variable/onest@5.3.2",
+      "externalReferences": [
+        {
+          "url": "git+https://github.com/fontsource/font-files.git#fonts/variable/onest",
+          "type": "vcs",
+          "comment": "as detected from PackageJson property \"repository.url\" and \"repository.directory\""
+        },
+        {
+          "url": "https://fontsource.org/fonts/onest",
+          "type": "website",
+          "comment": "as detected from PackageJson property \"homepage\""
+        },
+        {
+          "url": "https://github.com/fontsource/font-files/issues",
+          "type": "issue-tracker",
+          "comment": "as detected from PackageJson property \"bugs.url\""
+        },
+        {
+          "url": "https://registry.npmjs.org/@fontsource-variable/onest/-/onest-5.3.2.tgz",
+          "type": "distribution",
+          "comment": "as detected from npm-ls property \"resolved\""
+        }
+      ],
+      "properties": [
+        {
+          "name": "cdx:npm:package:path",
+          "value": "node_modules/@fontsource-variable/onest"
+        }
+      ]
+    },
     {
       "type": "library",
       "name": "xterm",
@@ -5280,6 +5372,8 @@
     {
       "ref": "university-dlp-console@0.9.0",
       "dependsOn": [
+        "university-dlp-console@0.9.0|@fontsource-variable/advent-pro@5.3.1",
+        "university-dlp-console@0.9.0|@fontsource-variable/onest@5.3.2",
         "university-dlp-console@0.9.0|@xterm/xterm@5.5.0",
         "university-dlp-console@0.9.0|antd@6.7.0",
         "university-dlp-console@0.9.0|qrcode-generator@2.0.4",
@@ -5287,6 +5381,12 @@
         "university-dlp-console@0.9.0|react@19.3.1",
         "university-dlp-console@0.9.0|recharts@3.10.1"
       ]
+    },
+    {
+      "ref": "university-dlp-console@0.9.0|@fontsource-variable/advent-pro@5.3.1"
+    },
+    {
+      "ref": "university-dlp-console@0.9.0|@fontsource-variable/onest@5.3.2"
     },
     {
       "ref": "university-dlp-console@0.9.0|@xterm/xterm@5.5.0"

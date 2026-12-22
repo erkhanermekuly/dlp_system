@@ -97,7 +97,9 @@
   отчёта 30 и 365 соответственно. Явный период до 365 календарных дней можно передать обоим отчётам
   и `GET /api/v1/reports/operational.pdf`. `department` ограничен правами пользователя. Массивы `offline`, `outdated` и
   `policy_errors` содержат до 500 строк, `investigations.results` — до 100. Поля `offline_total`, `outdated_total`,
-  `policy_errors_total` и `investigations.results_total` содержат полное число строк.
+  `policy_errors_total` и `investigations.results_total` содержат полное число строк. Поле `channel_incidents` обзорной
+  сводки содержит число новых инцидентов периода по каналу политики и критичности, например `{"usb": {"high": 3}}`.
+  Каналов и уровней без инцидентов в нём нет; инцидент удалённой политики в это поле не входит.
 - Журнал аудита и `GET /api/v1/reports/audit.pdf` принимают `since` и `until` по времени записи аудита. Журнал актов
   (`GET /api/v1/incident-documents/journal.pdf`, право `export`) применяет эти границы по времени выдачи акта. Границы
   включаются. PDF аудита и актов содержит до 2000 самых новых подходящих записей.

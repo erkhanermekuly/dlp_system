@@ -2,15 +2,18 @@ import { useId, useMemo, useState, type CSSProperties, type ReactNode } from 're
 import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
 import { useLoader } from '../services/hooks';
-import { channelLabel, formatNumber, policyChannels, severityLabel } from '../services/labels';
+import { channelLabel, formatMoment, formatNumber, incidentStatusLabel, incidentStatusTone, policyChannels, severityLabel, severityOrder } from '../services/labels';
 import { useApp } from '../components/app-context';
 import { chartColors } from '../theme';
-import { Busy, ErrorBar, Muted, Page, RefreshButton, Segments, StatCard } from '../components/ui';
+import { Busy, Button, Cell, DataTable, EmptyState, ErrorBar, Mono, Muted, Page, Panel, RefreshButton, Segments, SeverityBadge, SeverityMark, StatCard, StatusBadge } from '../components/ui';
 import { locale, tr } from '../services/i18n';
+import { ChannelPlan, PLAN_WIDTH, useWidth } from './ChannelPlan';
 import './dashboard.css';
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
 const severities = ['critical', 'high', 'medium', 'low'];
+/** The newest open incidents on the overview; the section «Инциденты» holds the rest. */
+const NEWEST = 6;
 
 interface Task {
   key: string;
@@ -22,16 +25,14 @@ interface Task {
   route: string;
 }
 
-function Card({ kind, title, subtitle, figures, children }: { kind: 'attention' | 'severity' | 'trend' | 'channels'; title: string; subtitle?: string; figures?: ReactNode; children: ReactNode }) {
+/** A section of the overview: a heading, a note beside it, and what it holds, on the ground of the page. */
+function Section({ title, note, children, className }: { title: string; note?: ReactNode; children: ReactNode; className?: string }) {
   const heading = useId();
   return (
-    <section className={`dlp-ov-card is-${kind}`} aria-labelledby={heading}>
+    <section className={cx('dlp-ov', className)} aria-labelledby={heading}>
       <header className="dlp-ov-head">
-        <div>
-          <h2 id={heading}>{title}</h2>
-          {subtitle && <small>{subtitle}</small>}
-        </div>
-        {figures}
+        <h2 id={heading}>{title}</h2>
+        {note && <p>{note}</p>}
       </header>
       {children}
     </section>
@@ -42,9 +43,6 @@ function Attention({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =
   if (!tasks.length) {
     return (
       <div className="dlp-calm">
-        <span>
-          <Icon name="check" />
-        </span>
         <b>{tr("Сейчас нет задач, требующих действия")}</b>
         <Muted>{tr("Это не подтверждает полную защиту: проверьте раздел «Покрытие защиты».")}</Muted>
       </div>
@@ -55,11 +53,11 @@ function Attention({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =
       {tasks.map((task) => (
         <li key={task.key}>
           <button type="button" className="dlp-task" onClick={() => onOpen(task.route)}>
+            <b className={`dlp-task-count is-${task.level}`}>{formatNumber(task.count)}</b>
             <span className="dlp-task-copy">
               <b>{task.title}</b>
               <span className="dlp-task-hint">{task.hint}</span>
             </span>
-            <b className={`dlp-task-count is-${task.level}`}>{formatNumber(task.count)}</b>
             <Icon name="chevron_right" aria-hidden />
           </button>
         </li>
@@ -68,125 +66,102 @@ function Attention({ tasks, onOpen }: { tasks: Task[]; onOpen: (route: string) =
   );
 }
 
-function Severity({ severity, total, onOpen }: { severity: Record<string, number>; total: number; onOpen?: (key: string) => void }) {
-  const rows = severities.map((key) => ({ key, count: severity[key] ?? 0, color: chartColors.severity[key] }));
-  const segments: string[] = [];
-  let offset = 0;
-  for (const { count, color } of rows) {
-    if (count <= 0 || total <= 0) continue;
-    const end = Math.min(100, offset + (count / total) * 100);
-    segments.push(`${color} ${offset}% ${end}%`);
-    offset = end;
-  }
-  if (offset < 100) segments.push(`var(--dlp-surface-3) ${offset}% 100%`);
+/** The new incidents of the period by severity: the key to the marks of the plan and the way to each list. */
+function Severity({ severity, onOpen }: { severity: Record<string, number>; onOpen?: (key: string) => void }) {
   return (
     <div className="dlp-sev">
-      <div className="dlp-sev-ring" style={{ '--dlp-sev-fill': `conic-gradient(${segments.join(', ')})` } as CSSProperties}
-        role="img" aria-label={rows.map(({ key, count }) => `${severityLabel[key]}: ${formatNumber(count)}`).join(', ')}>
-        <span className="dlp-sev-center">
-          <b>{formatNumber(total)}</b>
-          <small>{tr("всего")}</small>
-        </span>
-      </div>
-      <div className="dlp-sev-legend">
-        {rows.map(({ key, count, color }) => {
-          const content = (
-            <>
-              <i aria-hidden />
-              <span>{severityLabel[key]}</span>
-              <b>{formatNumber(count)}</b>
-            </>
-          );
-          const look = { className: 'dlp-sev-entry', style: { '--tone': color } as CSSProperties };
-          return onOpen ? (
-            <button key={key} type="button" {...look} onClick={() => onOpen(key)}>
-              {content}
-            </button>
-          ) : (
-            <div key={key} {...look}>
-              {content}
-            </div>
-          );
-        })}
-      </div>
+      {severities.map((key) => {
+        const count = severity[key] ?? 0;
+        const content = (
+          <>
+            <SeverityMark value={key} />
+            <b>{formatNumber(count)}</b>
+            <span>{severityLabel[key]}</span>
+          </>
+        );
+        const look = { className: cx('dlp-sev-entry', count === 0 && 'is-none'), style: { '--tone': chartColors.severity[key] } as CSSProperties };
+        return onOpen ? (
+          <button key={key} type="button" {...look} onClick={() => onOpen(key)}>
+            {content}
+          </button>
+        ) : (
+          <div key={key} {...look}>
+            {content}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 const dayFormat = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const dayOf = (date: string) => new Date(date.slice(0, 10) + 'T00:00:00Z');
-/** «24 нояб»: format a report's calendar date without changing its time zone or adding a period. */
-const dayLabel = (date: string) => dayFormat.format(dayOf(date)).replace(/\.$/, '');
-/** The same date in its parts, so that a phone can show the day alone. */
-const dayParts = (date: string) => {
-  const parts = dayFormat.formatToParts(dayOf(date));
-  return { day: parts.find((part) => part.type === 'day')?.value ?? '', month: (parts.find((part) => part.type === 'month')?.value ?? '').replace(/\.$/, '') };
+/** Chromium has no Kazakh names of the months and writes «M12» in their place. */
+const kazakhMonths = ['қаң', 'ақп', 'нау', 'сәу', 'мам', 'мау', 'шіл', 'там', 'қыр', 'қаз', 'қар', 'жел'];
+/** A report's calendar date in its parts, without changing its time zone or adding a period: a phone shows the day alone. */
+const dayParts = (value: string) => {
+  const date = new Date(value.slice(0, 10) + 'T00:00:00Z');
+  const parts = dayFormat.formatToParts(date);
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  return {
+    day: parts.find((part) => part.type === 'day')?.value ?? '',
+    month: locale === 'kk-KZ' ? kazakhMonths[date.getUTCMonth()] : month.replace(/\.$/, ''),
+  };
+};
+/** «24 нояб». */
+const dayLabel = (value: string) => {
+  const { day, month } = dayParts(value);
+  return `${day} ${month}`;
 };
 
-/** A scale of round numbers over the tallest bar, with room left above it for its number. */
-function scale(peak: number): number[] {
-  const wanted = Math.max(peak * 1.12, 4) / 5;
-  const power = 10 ** Math.floor(Math.log10(wanted));
-  const steps = power >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10];
-  const step = Math.max(1, (steps.find((m) => m * power >= wanted) ?? 10) * power);
-  const top = Math.ceil(Math.max(peak * 1.12, 4) / step) * step;
-  return Array.from({ length: Math.round(top / step) + 1 }, (_, index) => index * step);
-}
-
-/** Events per calendar day as bars; the busiest day is the strong one, its number over it. */
+/** Events per calendar day as bars, the busiest day lit, and the new incidents of the same days under them. */
 function DayBars({ trend }: { trend: Row[] }) {
   const values = trend.map((day) => Number(day.events ?? 0));
-  const peak = Math.max(0, ...values);
+  const peak = Math.max(1, ...values);
   const peakIndex = values.lastIndexOf(peak);
-  const ticks = scale(peak);
-  const top = ticks[ticks.length - 1];
   // With a week every bar carries its number; with a month only the busiest one, or they would run together.
   const numbered = trend.length <= 10;
   const every = Math.max(1, Math.ceil(trend.length / 8));
   return (
-    <div className="dlp-days">
-      <div className="dlp-days-plot">
-        {ticks.map((tick) => (
-          <div key={tick} className="dlp-days-line" style={{ bottom: `${(tick / top) * 100}%` }}>
-            <span>{formatNumber(tick)}</span>
-          </div>
-        ))}
-        <div className="dlp-days-bars">
-          {trend.map((day, index) => {
-            const value = values[index];
-            const name = tr("{0}: событий {1}, новых инцидентов {2}", dayLabel(day.date), formatNumber(value), formatNumber(day.incidents ?? 0));
-            return (
-              <div key={day.date} className="dlp-days-col" title={name} aria-label={name} role="img">
-                {value > 0 ? (
-                  <span className={cx('dlp-days-bar', index === peakIndex && 'is-peak')} style={{ height: `${(value / top) * 100}%` }}>
-                    {(numbered || index === peakIndex) && <em>{formatNumber(value)}</em>}
-                  </span>
-                ) : (
-                  <span className="dlp-days-stub" />
+    <>
+      <div className={cx('dlp-days', !numbered && 'is-dense')}>
+        {trend.map((day, index) => {
+          const value = values[index];
+          const best = index === peakIndex;
+          const name = tr("{0}: событий {1}, новых инцидентов {2}", dayLabel(day.date), formatNumber(value), formatNumber(day.incidents ?? 0));
+          const { day: number, month } = dayParts(day.date);
+          return (
+            <div key={day.date} className={cx('dlp-days-col', best && 'is-peak', index === trend.length - 1 && 'is-today')} title={name} aria-label={name} role="img">
+              <span className="dlp-days-plot">
+                <i style={{ height: `${(value / peak) * 100}%` }}>{(numbered || best) && <em>{formatNumber(value)}</em>}</i>
+              </span>
+              <small>
+                {(trend.length - 1 - index) % every === 0 && (
+                  <>
+                    {number}
+                    <span>&nbsp;{month}</span>
+                  </>
                 )}
-              </div>
-            );
-          })}
+              </small>
+            </div>
+          );
+        })}
+      </div>
+      <div className={cx('dlp-days-found', !numbered && 'is-dense')}>
+        <small>{tr("Новые инциденты по дням")}</small>
+        <div aria-hidden>
+          {trend.map((day) => (
+            <span key={day.date} className={day.incidents > 0 ? 'is-some' : undefined}>
+              {numbered || day.incidents > 0 ? formatNumber(day.incidents ?? 0) : '·'}
+            </span>
+          ))}
         </div>
       </div>
-      <div className="dlp-days-dates" aria-hidden>
-        {trend.map((day, index) => (
-          <small key={day.date} className={cx(index === trend.length - 1 && 'is-today')}>
-            {(trend.length - 1 - index) % every === 0 && (
-              <>
-                {dayParts(day.date).day}
-                <span>&nbsp;{dayParts(day.date).month}</span>
-              </>
-            )}
-          </small>
-        ))}
-      </div>
-    </div>
+    </>
   );
 }
 
-/** The share of every channel in the events of the period: the four largest, and the rest together. */
-function Channels({ channels, onOpen }: { channels: Record<string, number>; onOpen?: (channel: string) => void }) {
+/** The channels as a list, where the page is too narrow for the plan: the four largest, and the rest together. */
+function ChannelList({ channels, onOpen }: { channels: Record<string, number>; onOpen?: (channel: string) => void }) {
   const sorted = [...policyChannels].map((key) => ({ key, count: channels[key] ?? 0 })).sort((a, b) => b.count - a.count);
   const total = sorted.reduce((sum, item) => sum + item.count, 0);
   if (!total) return <Muted>{tr("Событий за период нет.")}</Muted>;
@@ -225,6 +200,71 @@ function Channels({ channels, onOpen }: { channels: Record<string, number>; onOp
   );
 }
 
+/** Where the events of the period came from: the plan, or the list on a narrow page, and the incidents by severity. */
+function Channels({ summary: s, onChannel, onSeverity }: { summary: Row; onChannel?: (channel: string) => void; onSeverity?: (severity: string) => void }) {
+  const [stage, width] = useWidth<HTMLDivElement>();
+  const plan = width >= PLAN_WIDTH;
+  const silent = (s.departments as Row[]).filter((item) => !item.events && item.name).map((item) => String(item.name));
+  return (
+    <Section
+      title={tr("Каналы контроля")}
+      note={
+        plan ? (
+          <>
+            {tr("Ширина двери показывает число событий канала, площадь комнаты показывает события подразделения.")}
+            {silent.length > 0 && <> {silent.length > 3 ? tr("Подразделений без событий: {0}.", silent.length) : tr("Без событий: {0}.", silent.join(', '))}</>}
+          </>
+        ) : undefined
+      }
+    >
+      <div ref={stage}>
+        {width > 0 &&
+          (plan ? (
+            <ChannelPlan width={width} channels={s.channels} incidents={s.channel_incidents ?? {}} departments={s.departments} events={s.events} onOpen={onChannel} />
+          ) : (
+            <ChannelList channels={s.channels} onOpen={onChannel} />
+          ))}
+      </div>
+      <div className="dlp-ov-key">
+        <h2>{tr("Критичность")}</h2>
+        <Severity severity={s.severity} onOpen={onSeverity} />
+        <small>{tr("Новых инцидентов за период: {0}", formatNumber(s.incidents))}</small>
+      </div>
+    </Section>
+  );
+}
+
+/** The newest open incidents: the card of one is a click away. */
+function OpenIncidents({ rows, onOpen, onAll }: { rows: Row[]; onOpen: (id: string) => void; onAll: () => void }) {
+  return (
+    <Panel flush title={tr("Открытые инциденты")} actions={<Button onClick={onAll}>{tr("Все инциденты")}</Button>}>
+      <DataTable
+        label={tr("Открытые инциденты")}
+        columns={[
+          { key: 'title', title: tr("Инцидент"), render: (i: Row) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i: Row) => i.title },
+          { key: 'device', title: tr("Устройство"), render: (i: Row) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i: Row) => i.hostname, width: '22%' },
+          { key: 'severity', title: tr("Критичность"), render: (i: Row) => <SeverityBadge value={i.severity} />, sort: (i: Row) => severityOrder[i.severity] ?? 9, width: '170px' },
+          { key: 'status', title: tr("Статус"), render: (i: Row) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />, sort: (i: Row) => i.status, width: '190px' },
+          {
+            key: 'created',
+            title: tr("Обнаружен"),
+            render: (i: Row) => {
+              const moment = formatMoment(i.created_at);
+              return <Cell plain primary={moment.time} secondary={moment.day} />;
+            },
+            sort: (i: Row) => i.created_at,
+            width: '130px',
+          },
+        ]}
+        rows={rows}
+        rowKey={(row) => row.id}
+        onOpen={(row) => onOpen(row.id)}
+        empty={<EmptyState title={tr("Открытых инцидентов нет")} />}
+      />
+    </Panel>
+  );
+}
+
 export function DashboardPage() {
   const { can, navigate } = useApp();
   const [days, setDays] = useState(7);
@@ -242,10 +282,11 @@ export function DashboardPage() {
     [],
     60,
   );
+  const newest = useLoader<Row>(() => (investigator ? api('/incidents' + query({ view: 'open', limit: NEWEST })) : Promise.resolve({ items: [] })), [], 60);
   const alerts = useLoader<Row>(() => (investigator ? api('/operations/alerts' + query({ status: 'active', limit: 1 })) : Promise.resolve({ total: 0 })), [], 60);
   const s = summary.data?.days === days ? summary.data : undefined;
   const period = { since: s?.since, until: s?.until };
-  const reload = () => Promise.all([summary.reload(), incidents.reload(), alerts.reload()]);
+  const reload = () => Promise.all([summary.reload(), incidents.reload(), newest.reload(), alerts.reload()]);
 
   const tasks = useMemo<Task[]>(() => {
     if (!s) return [];
@@ -330,80 +371,49 @@ export function DashboardPage() {
       {!s && !summary.error && <Busy />}
       {s && (
         <>
-          <div className={cx('dlp-overview-summary', s.open_incidents > 0 && 'has-open-incidents')}>
+          <div className="dlp-stats">
             <StatCard
               title={tr("Открытые инциденты")}
               value={formatNumber(s.open_incidents)}
               hint={tr("Требуют анализа, за всё время")}
-              icon={<Icon name="warning" />}
-              tone={s.open_incidents > 0 ? 'severe' : 'neutral'}
+              lit={s.open_incidents > 0}
               onClick={investigator ? () => navigate('incidents?view=open') : undefined}
             />
             <StatCard
               title={tr("Новые инциденты")}
               value={formatNumber(s.incidents)}
               hint={tr("Зарегистрированы за период")}
-              icon={<Icon name="add" />}
-              tone="brand"
               onClick={investigator ? () => navigate('incidents' + query({ view: 'all', ...period })) : undefined}
             />
             <StatCard
               title={tr("Устройства")}
               value={formatNumber(s.endpoints)}
-              hint={
-                <>
-                  <span>
-                    <i className="dlp-dot is-success" />
-                    {tr("{0} активны", formatNumber(s.active))}
-                  </span>
-                  {offline > 0 && (
-                    <span>
-                      <i className="dlp-dot" />
-                      {tr("{0} не в сети", formatNumber(offline))}
-                    </span>
-                  )}
-                </>
-              }
-              icon={<Icon name="desktop_windows" />}
+              hint={[tr("{0} активны", formatNumber(s.active)), offline > 0 && tr("{0} не в сети", formatNumber(offline))].filter(Boolean).join(', ')}
               onClick={investigator ? () => navigate('endpoints') : undefined}
             />
             <StatCard
               title={tr("События")}
               value={formatNumber(s.events)}
               hint={tr("Все каналы контроля за период")}
-              icon={<Icon name="bolt" />}
               onClick={investigator ? () => navigate('events' + query(period)) : undefined}
             />
           </div>
-          <div className="dlp-overview-grid">
-            <div className="dlp-overview-column">
-              {investigator && (
-                <Card kind="attention" title={tr("Требует внимания")}>
-                  <Attention tasks={tasks} onOpen={navigate} />
-                </Card>
-              )}
-              <Card kind="severity" title={tr("Критичность")} subtitle={tr("Инциденты за период")}>
-                <Severity severity={s.severity} total={s.incidents} onOpen={investigator ? (key) => navigate('incidents' + query({ view: 'all', severity: key, ...period })) : undefined} />
-              </Card>
-            </div>
-            <div className="dlp-overview-column">
-              <Card
-                kind="trend"
-                title={tr("Динамика событий")}
-                figures={
-                  <div className="dlp-ov-figures">
-                    <small>{tr("Пик за день")}</small>
-                    <b>{formatNumber(peak)}</b>
-                  </div>
-                }
-              >
-                <DayBars trend={s.trend} />
-              </Card>
-              <Card kind="channels" title={tr("Каналы контроля")} subtitle={tr("Доля событий")}>
-                <Channels channels={s.channels} onOpen={investigator ? (channel) => navigate('events' + query({ channel, ...period })) : undefined} />
-              </Card>
-            </div>
+          <Channels
+            summary={s}
+            onChannel={investigator ? (channel) => navigate('events' + query({ channel, ...period })) : undefined}
+            onSeverity={investigator ? (severity) => navigate('incidents' + query({ view: 'all', severity, ...period })) : undefined}
+          />
+          <div className={cx(investigator && 'dlp-grid-halves')}>
+            {investigator && (
+              <Section title={tr("Требует внимания")}>
+                <Attention tasks={tasks} onOpen={navigate} />
+              </Section>
+            )}
+            <Section title={tr("Динамика событий")} note={tr("Пик за день: {0}", formatNumber(peak))}>
+              <DayBars trend={s.trend} />
+            </Section>
           </div>
+          {investigator && newest.data && <OpenIncidents rows={newest.data.items ?? []} onOpen={(id) => navigate('incidents?open=' + id)} onAll={() => navigate('incidents')} />}
         </>
       )}
     </Page>

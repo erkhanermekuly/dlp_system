@@ -636,7 +636,7 @@ function Gateways({ onChanged }: { onChanged: () => void }) {
           rows={list.data ?? []}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState icon={<Icon name="dns" />} title={tr("Почтовый сервер не подключён")} hint={tr("Подключите его: консоль выдаст токен для модуля почтового сервера.")} />}
+          empty={<EmptyState title={tr("Почтовый сервер не подключён")} hint={tr("Подключите его: консоль выдаст токен для модуля почтового сервера.")} />}
         />
       </Panel>
       {adding && !issued && (

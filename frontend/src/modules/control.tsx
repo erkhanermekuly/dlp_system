@@ -370,7 +370,6 @@ function LiveScreen({
             <img src={image} alt={tr("Экран компьютера {0}", watching.hostname)} />
           ) : liveStateExplained[state] ? (
             <EmptyState
-              icon={<Icon name="desktop_windows" />}
               title={state === 'agent_outdated' && frame?.agent_version ? tr("Агент {0} не умеет показывать экран", frame.agent_version) : (liveStateLabel[state] ?? state)}
               hint={liveStateExplained[state]}
             />
@@ -577,7 +576,6 @@ function RecordingPlayer({ recording, onClose }: { recording: Row; onClose: () =
         {!data.data && !data.error && <Busy />}
         {data.data && !frame && (
           <EmptyState
-            icon={<Icon name="videocam" />}
             title={tr("В записи нет кадров")}
             hint={tr("Пока шла запись, компьютер не прислал ни одного кадра: агент был не на связи или канал показа экрана не подключился.")}
           />
@@ -593,7 +591,7 @@ function RecordingPlayer({ recording, onClose }: { recording: Row; onClose: () =
                   onError={failed}
                 />
               ) : (
-                <EmptyState icon={<Icon name="desktop_windows" />} title={recordedStateLabel[frame.state] ?? liveStateLabel[frame.state] ?? frame.state} />
+                <EmptyState title={recordedStateLabel[frame.state] ?? liveStateLabel[frame.state] ?? frame.state} />
               )}
             </div>
             {missing === seq && <Note intent="warning">{tr("Кадр недоступен: файл записи отсутствует или повреждён.")}</Note>}
@@ -739,7 +737,6 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
               empty={
                 search.trim() ? (
                   <EmptyState
-                    icon={<Icon name="videocam" />}
                     title={tr("Ничего не найдено по «{0}»", search.trim())}
                     hint={tr("Поиск идёт по имени компьютера, пользователю, тому, кто записал, и основанию.")}
                     action={
@@ -750,7 +747,7 @@ function Recordings({ version, opened, onOpen }: { version: number; opened?: str
                     }
                   />
                 ) : (
-                  <EmptyState icon={<Icon name="videocam" />} title={tr("Записей пока нет")} hint={tr("Запись включается кнопкой «Записать видео» во время трансляции экрана.")} />
+                  <EmptyState title={tr("Записей пока нет")} hint={tr("Запись включается кнопкой «Записать видео» во время трансляции экрана.")} />
                 )
               }
             />
@@ -1029,7 +1026,6 @@ export function ControlPage() {
                 empty={
                   search.trim() ? (
                     <EmptyState
-                      icon={<Icon name="desktop_windows" />}
                       title={tr("Ничего не найдено по «{0}»", search.trim())}
                       hint={tr("Поиск идёт по имени компьютера, пользователю, подразделению и адресу.")}
                       action={
@@ -1041,7 +1037,6 @@ export function ControlPage() {
                     />
                   ) : (
                     <EmptyState
-                      icon={<Icon name="desktop_windows" />}
                       title={tr("Компьютеров нет")}
                       hint={tr("Здесь появятся компьютеры, на которых агент зарегистрирован токеном из «Устройств».")}
                       action={can('devices') && (

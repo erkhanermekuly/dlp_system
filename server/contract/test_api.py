@@ -140,6 +140,21 @@ def test_a_token_belongs_to_no_department(client):
     assert len(exported.text.splitlines()) == len(client.get("/api/v1/reports/incidents.csv").text.splitlines())
 
 
+def test_the_summary_counts_new_incidents_by_channel(client):
+    """The plan of the overview marks the doors with the incidents of their channels: the severity of each new incident
+    is counted under the channel of the policy that opened it, and only for the department that is asked about."""
+    department = "Channels " + uuid4().hex[:6]
+    asked = {"department": department}
+    empty = client.get("/api/v1/reports/summary", params=asked)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["channel_incidents"] == {}
+    found = incident_in(client, department)
+    policy = next(p for p in client.get("/api/v1/policies").json() if p["id"] == found["policy_id"])
+    summary = client.get("/api/v1/reports/summary", params=asked).json()
+    assert summary["incidents"] == 1
+    assert summary["channel_incidents"] == {policy["channel"]: {found["severity"]: 1}}
+
+
 def test_a_token_is_no_person(client):
     """A token reaches the writes its rights allow, but it is no account: what is kept for each person (a notification
     read) is refused plainly, and where its name is kept as a login it fits the width of a login."""

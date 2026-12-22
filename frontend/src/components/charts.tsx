@@ -1,10 +1,10 @@
 /** Charts and layout grids shared by the overview and the reports. */
-import { useId } from 'react';
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell as PieCell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import type { CSSProperties } from 'react';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { Row } from '../services/api';
 import { formatNumber, severityLabel } from '../services/labels';
 import { chartColors } from '../theme';
-import { EmptyState, FilterSelect, Muted, ProgressBar } from './ui';
+import { EmptyState, FilterSelect, Muted, ProgressBar, SeverityMark } from './ui';
 import { tr } from '../services/i18n';
 
 /** Class names of the page grids (see app.css). */
@@ -13,7 +13,7 @@ export const useChartStyles = () => grid;
 
 const isoDay = /^\d{4}-\d{2}-\d{2}/;
 const shortDay = (value: string) => value.slice(8, 10) + '.' + value.slice(5, 7);
-const axis = { axisLine: false, tickLine: false, fontSize: 11, tick: { fill: 'var(--dlp-text-3)' } } as const;
+const axis = { axisLine: false, tickLine: false, fontSize: 12.5, tick: { fill: 'var(--dlp-text-3)' } } as const;
 
 /** Hint over a chart, drawn with the theme colours. */
 function ChartHint({ active, payload, label }: { active?: boolean; payload?: ReadonlyArray<{ name?: unknown; value?: unknown }>; label?: unknown }) {
@@ -35,7 +35,6 @@ function ChartHint({ active, payload, label }: { active?: boolean; payload?: Rea
  * there are dozens of events for every incident, and on a shared axis the incidents lie flat along zero.
  */
 export function TrendChart({ trend }: { trend: Row[] }) {
-  const gradient = useId();
   const total = (key: string) => trend.reduce((sum, day) => sum + (day[key] ?? 0), 0);
   return (
     <div className="dlp-trend">
@@ -46,17 +45,11 @@ export function TrendChart({ trend }: { trend: Row[] }) {
       <div className="dlp-chart" style={{ height: 170 }}>
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={trend} syncId="daily-trend" margin={{ top: 6, right: 4, left: 0, bottom: 6 }}>
-            <defs>
-              <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={chartColors.line} stopOpacity={0.35} />
-                <stop offset="100%" stopColor={chartColors.line} stopOpacity={0} />
-              </linearGradient>
-            </defs>
             <CartesianGrid vertical={false} stroke={chartColors.grid} />
             <XAxis dataKey="date" hide />
             <YAxis width={36} allowDecimals={false} {...axis} />
             <Tooltip content={<ChartHint />} cursor={{ stroke: 'var(--dlp-border)' }} />
-            <Area isAnimationActive={false} type="monotone" name={tr("События")} dataKey="events" stroke={chartColors.line} strokeWidth={2} fill={`url(#${gradient})`} dot={trend.length <= 31 ? { r: 2.5, fill: chartColors.line, strokeWidth: 0 } : false} activeDot={{ r: 4 }} />
+            <Area isAnimationActive={false} type="linear" name={tr("События")} dataKey="events" stroke={chartColors.line} strokeWidth={3} fill={chartColors.bars} fillOpacity={0.3} dot={false} activeDot={{ r: 4, fill: chartColors.line, strokeWidth: 0 }} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -71,7 +64,7 @@ export function TrendChart({ trend }: { trend: Row[] }) {
             <XAxis dataKey="date" tickFormatter={shortDay} minTickGap={16} {...axis} />
             <YAxis width={36} allowDecimals={false} {...axis} />
             <Tooltip content={<ChartHint />} cursor={{ fill: 'var(--dlp-surface-2)' }} />
-            <Bar isAnimationActive={false} name={tr("Новые инциденты")} dataKey="incidents" fill={chartColors.severity.high} radius={[3, 3, 0, 0]} maxBarSize={28} />
+            <Bar isAnimationActive={false} name={tr("Новые инциденты")} dataKey="incidents" fill={chartColors.line} maxBarSize={28} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -79,37 +72,19 @@ export function TrendChart({ trend }: { trend: Row[] }) {
   );
 }
 
-/** Incidents opened in the period, by severity. */
+/** Incidents opened in the period, by severity: their shares in one bar, and what every part is. */
 export function SeverityChart({ severity, total }: { severity: Record<string, number>; total: number }) {
-  const data = Object.keys(severityLabel).map((key) => ({ key, name: severityLabel[key], value: severity[key] ?? 0 }));
+  if (!total) return <EmptyState title={tr("Инцидентов за период нет")} />;
+  const data = Object.keys(severityLabel).map((key) => ({ key, name: severityLabel[key], value: severity[key] ?? 0, look: { '--tone': chartColors.severity[key] } as CSSProperties }));
   return (
     <>
-      <div className="dlp-donut">
-        {total ? (
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie data={data} dataKey="value" nameKey="name" innerRadius={56} outerRadius={78} paddingAngle={3} cornerRadius={3} isAnimationActive={false} stroke="none">
-                {data.map((entry) => (
-                  <PieCell key={entry.key} fill={chartColors.severity[entry.key]} />
-                ))}
-              </Pie>
-              <Tooltip content={<ChartHint />} />
-            </PieChart>
-          </ResponsiveContainer>
-        ) : (
-          <EmptyState title={tr("Инцидентов за период нет")} />
-        )}
-        {total > 0 && (
-          <div className="dlp-donut-center">
-            <b>{formatNumber(total)}</b>
-            <Muted>{tr("всего")}</Muted>
-          </div>
-        )}
+      <div className="dlp-severity-bar" aria-hidden>
+        {data.map((entry) => entry.value > 0 && <i key={entry.key} className={entry.key === 'critical' || entry.key === 'high' ? undefined : 'is-hollow'} style={{ ...entry.look, flexGrow: entry.value }} />)}
       </div>
-      <div className="dlp-rows" style={{ gap: 6 }}>
+      <div>
         {data.map((entry) => (
-          <div key={entry.key} className="dlp-legend">
-            <i style={{ background: chartColors.severity[entry.key] }} />
+          <div key={entry.key} className="dlp-legend" style={entry.look}>
+            <SeverityMark value={entry.key} />
             <span>{entry.name}</span>
             <b>{formatNumber(entry.value)}</b>
           </div>

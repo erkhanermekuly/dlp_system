@@ -2,8 +2,7 @@
 //
 //   node scripts/symbols.mjs
 //
-// The pictures are Microsoft's Fluent System Icons — the icons of the Fluent 2 design system (20 px, regular and
-// filled), taken from the npm package @fluentui/svg-icons of the version named below; they are under the MIT License
+// The pictures are Microsoft's Fluent System Icons (20 px, regular and filled), taken from the npm package @fluentui/svg-icons of the version named below; they are under the MIT License
 // (public/brand/FluentSystemIcons-LICENSE.txt). Only the outlines of each picture are kept, so the console draws them
 // itself and asks no other site for anything.
 //
@@ -17,43 +16,38 @@ const version = '1.1.347';
 const source = `https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@${version}/icons`;
 
 /**
- * The console's name → the Fluent icon, and whether the filled picture is kept too: the open section of the navigation
- * is drawn filled, as in Fluent's own navigation, and so are the signs of a state.
+ * The console's name → the Fluent icon, and whether the filled picture is kept too: the signs of a state are drawn
+ * filled.
  */
 const table = {
-  // the groups of the rail
-  home: ['home', true],
-  investigation: ['search_shield', true],
-  protection: ['shield_keyhole', true],
-  pulse: ['pulse', true],
-  settings: ['settings', true],
-  // the sections of the navigation
-  dashboard: ['board', true],
+  // the sections, in the palette of commands
+  pulse: ['pulse', false],
+  dashboard: ['board', false],
   warning: ['warning', true],
-  bolt: ['flash', true],
-  person: ['person', true],
+  bolt: ['flash', false],
+  person: ['person', false],
   check_circle: ['checkmark_circle', true],
-  notifications: ['alert', true],
-  task: ['document_checkmark', true],
-  visibility: ['eye', true],
-  videocam: ['video', true],
-  dns: ['server', true],
-  shield: ['shield', true],
-  file_copy: ['document_copy', true],
-  desktop_windows: ['desktop', true],
-  usb: ['usb_stick', true],
-  bulk_export: ['document_arrow_up', true],
-  mail: ['mail', true],
-  folder: ['folder', true],
-  e911_emergency: ['alert_urgent', true],
-  radar: ['target_arrow', true],
-  monitoring: ['data_bar_vertical', true],
-  group: ['people', true],
-  alternate_email: ['mention', true],
-  database: ['database', true],
-  history: ['history', true],
-  fingerprint: ['fingerprint', true],
-  policy: ['shield_task', true],
+  notifications: ['alert', false],
+  task: ['document_checkmark', false],
+  visibility: ['eye', false],
+  videocam: ['video', false],
+  dns: ['server', false],
+  shield: ['shield', false],
+  file_copy: ['document_copy', false],
+  desktop_windows: ['desktop', false],
+  usb: ['usb_stick', false],
+  bulk_export: ['document_arrow_up', false],
+  mail: ['mail', false],
+  folder: ['folder', false],
+  e911_emergency: ['alert_urgent', false],
+  radar: ['target_arrow', false],
+  monitoring: ['data_bar_vertical', false],
+  group: ['people', false],
+  alternate_email: ['mention', false],
+  database: ['database', false],
+  history: ['history', false],
+  fingerprint: ['fingerprint', false],
+  policy: ['shield_task', false],
   // the signs of a state
   info: ['info', true],
   error: ['error_circle', true],
@@ -76,13 +70,8 @@ const table = {
   assignment_ind: ['person_arrow_left', false],
   verified_user: ['shield_checkmark', true],
   find_in_page: ['document_search', false],
-  language: ['globe', false],
   light_mode: ['weather_sunny', false],
   dark_mode: ['weather_moon', false],
-  // the sign-in page: the mark in the middle and the channels around it
-  shield_lock: ['shield_lock', true],
-  print: ['print', false],
-  cloud: ['cloud', false],
   // the player
   play_arrow: ['play', false],
   pause: ['pause', false],
@@ -97,7 +86,6 @@ const table = {
   chevron_left: ['chevron_left', false],
   chevron_right: ['chevron_right', false],
   expand_more: ['chevron_down', false],
-  expand_less: ['chevron_up', false],
   keyboard_arrow_up: ['chevron_up', false],
   keyboard_arrow_down: ['chevron_down', false],
   arrow_upward: ['arrow_up', false],
