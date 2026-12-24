@@ -171,6 +171,9 @@ func buildTallyVectors(t *testing.T, withLongTexts bool) tallyVectors {
 	// An ИИН is told by its shape: a wrong control digit, groups, a line of its own on a picture.
 	add("an IIN in groups split by spaces and by dashes", "ИИН 060613 555221; ещё 0606-1355-5222; номер заказа 1234 5678 9012 3456")
 	add("an IIN as a picture gives it", "УДОСТОВЕРЕНИЕ ЛИЧНОСТИ\nИИН\n0602 0355 0486\n")
+	add("digits inside a UUID and a hash are no IIN", "smoke-70520026-721d-48e5-a2a0-462cce379a4a.example.test; abbf4160-6cfb-4637-a6cc-d70118450183; "+
+		"зшоке-7ес421с1-аае5-4010-9441-414Ұ573е0934; commit a3f9c2d1b060613555222e4, a3f9c2d1b"+iin+"e4; snoke-6afld2e9-cétia-udlld-92bF-830604512680")
+	add("an IIN with a label and beside a code", "ИИН060613555222г, ИС21-060613555223-v2, ИС-0606-1355-5224-v2, a3f9c2d1-"+iin+".pdf, a3f9c2d1_060613555225.pdf")
 	add("twelve digits that are no date of birth", "Номер заказа 123456789012, счёт 901332300018, 900500300018, 111111111111")
 	add("an IIN inside a longer number and beside a card", "99005153000181; 900515300018 4400 4301 2345 6789; 9005-1530-0018-1")
 	add("an IIN that lost its leading zero in a spreadsheet", "60203550486; 6020 3550 487; тел. 87011234567, 77011234567, 8 727 250 10 20; заказ 12345678901; полностью 060203550486")

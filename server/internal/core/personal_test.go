@@ -28,6 +28,16 @@ func TestAnIINByItsShape(t *testing.T) {
 		"Тел. 87011234567, 77011234567, 8 727 250 10 20":    0,
 		"Номер заказа 12345678901":                          0,
 		"060613555221 и снова 060613555221, и 060613555222": 2,
+		// Digits inside a code — a UUID as it is, as a reader of pictures gives it, a hash — are no ИИН.
+		"smoke-70520026-721d-48e5-a2a0-462cce379a4a.example.test": 0,
+		"smoke-abbf4160-6cfb-4637-a6cc-d70118450183":              0,
+		"зшоке-7ес421с1-аае5-4010-9441-414Ұ573е0934":              0,
+		"commit a3f9c2d1b060613555222e4, a3f9c2d1b060613555221e4": 0,
+		"snoke-6afld2e9-cétia-udlld-92bF-830604512680":            0,
+		// A label beside the number is no code, and digits written together with a right control digit count anywhere.
+		"ИИН060613555222г, ИС21-060613555223-v2":               2,
+		"ИС-0606-1355-5222-v2":                                 1,
+		"a3f9c2d1-060613555221.pdf, a3f9c2d1_060613555222.pdf": 2,
 	} {
 		if got := len(IINsByShape(text)); got != want {
 			t.Errorf("%q: %d, want %d (%v)", text, got, want, IINsByShape(text))

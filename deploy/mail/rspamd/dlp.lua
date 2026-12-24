@@ -128,17 +128,58 @@ end
 
 local function is_digit(c) return c and c >= 48 and c <= 57 end
 
--- One 12-digit candidate: a valid ИИН or БИН, or a number with the shape of an ИИН (counted as an ИИН).
-local function classify12(cand, counts, seen)
+-- Whether the digits text[first..last] are a piece of a code in which letters and digits alternate (a UUID, a hash)
+-- and not a number of their own: within 64 bytes on either side, without a break, letters and digits meet three times
+-- or more; and whether they are glued to a letter. A label beside a number («ИИН060613555221», «ИС21-060613555221-v2») gives one or two. The server and the
+-- agent decide the same way (insideCode in server/internal/core/rules.go, inside_code in the agent).
+local function inside_code(text, first, last)
+  local function kind(c)
+    if not c then return nil end
+    if c >= 48 and c <= 57 then return "digit" end
+    if (c >= 97 and c <= 122) or (c >= 65 and c <= 90) then return "letter" end
+    if c == 45 then return "dash" end
+    return nil
+  end
+  -- The two bytes of a Latin letter with a mark (U+00C0–U+027F) or of a Cyrillic one (U+0400–U+04FF).
+  local function letter_of_two(a, b)
+    return a and b and ((a >= 0xC3 and a <= 0xC9) or (a >= 0xD0 and a <= 0xD3)) and b >= 0x80 and b <= 0xBF
+  end
+  local function sign_before(at)
+    if at > 2 and letter_of_two(text:byte(at - 2), text:byte(at - 1)) then return "letter", 2 end
+    if at > 1 then return kind(text:byte(at - 1)), 1 end
+  end
+  local function sign_after(at)
+    if letter_of_two(text:byte(at), text:byte(at + 1)) then return "letter", 2 end
+    return kind(text:byte(at)), 1
+  end
+  local function meet(a, b) return ((a == "digit" and b == "letter") or (a == "letter" and b == "digit")) and 1 or 0 end
+  local changes, at, before = 0, first, "digit"
+  while at > 1 and first - at < 64 and changes < 3 do
+    local sign, width = sign_before(at)
+    if not sign then break end
+    changes, before, at = changes + meet(before, sign), sign, at - width
+  end
+  at, before = last + 1, "digit"
+  while at <= #text and at - last - 1 < 64 and changes < 3 do
+    local sign, width = sign_after(at)
+    if not sign then break end
+    changes, before, at = changes + meet(before, sign), sign, at + width
+  end
+  return changes >= 3, sign_before(first) == "letter" or sign_after(last + 1) == "letter"
+end
+
+-- One 12-digit candidate at text[first..last]: a valid ИИН or БИН, or a number with the shape of an ИИН (counted as an
+-- ИИН). Inside a code only digits written together, with no letter glued to them and a right control digit, are one.
+local function classify12(cand, counts, seen, text, first, last, together)
   if seen[cand] then return end
-  seen[cand] = true
-  if valid_iin(cand) then
+  if iin_shaped(cand) then
+    local inside, glued = inside_code(text, first, last)
+    if inside and (glued or not together or not valid_iin(cand)) then return end
     counts.kz_iin = (counts.kz_iin or 0) + 1
   elseif valid_bin(cand) then
     counts.kz_bin = (counts.kz_bin or 0) + 1
-  elseif iin_shaped(cand) then
-    counts.kz_iin = (counts.kz_iin or 0) + 1
   end
+  seen[cand] = true
 end
 
 -- Twelve digits standing apart from other digits → ИИН or БИН, each distinct value once: written together
@@ -163,11 +204,13 @@ local function scan_iin_bin(text, counts)
         end
       end
       if #current > 0 then groups[#groups + 1] = table.concat(current) end
+      local first = i
       for _, group in ipairs(groups) do
-        if #group == 12 then classify12(group, counts, seen) end
+        if #group == 12 then classify12(group, counts, seen, text, first, first + 11, true) end
+        first = first + #group + 1
       end
       local whole = table.concat(groups)
-      if #groups > 1 and #whole == 12 then classify12(whole, counts, seen) end
+      if #groups > 1 and #whole == 12 then classify12(whole, counts, seen, text, i, j - 1, false) end
       i = (j > i) and j or (i + 1)
     else
       i = i + 1
@@ -296,6 +339,12 @@ function M.selftest()
     { "ИИН 060613 555221 через пробел", "kz_iin" },
     { "ИИН 0606-1355-5221 через дефисы", "kz_iin" },
     { "ИИН 060613555221 2 экз.", "kz_iin" }, -- a number right after it does not hide it
+    { "smoke-ab7ec421-aae5-4010-9441-4146573e0934", nil }, -- digits inside a UUID
+    { "зшоке-7ес421с1-аае5-4010-9441-4146Ұ573е0934", nil }, -- the same as a reader of pictures gives it
+    { "commit a3f9c2d1b060613555222e4, a3f9c2d1b060613555221e4", nil }, -- digits inside a hash
+    { "snoke-6afld2e9-cétia-udlld-92bF-830604512680", nil }, -- a letter with a mark does not end the code
+    { "ИИН060613555222г, ИС21-060613555223-v2", "kz_iin" }, -- a label beside the number is no code
+    { "a3f9c2d1-060613555221.pdf", "kz_iin" }, -- written together, the control digit is right
     { "Номер заказа 123456789012", nil }, -- month 34: not a date of birth
     { "Индексы 010000 050000", nil }, -- month 00
   }

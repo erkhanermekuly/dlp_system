@@ -42,6 +42,10 @@ pub type Counts = BTreeMap<String, i64>;
 /// A number of eleven digits is looked at with a zero before it: the ИИН of everybody born in 2000–2009 begins with
 /// a zero, and a spreadsheet that takes the ИИН for a number drops it («60203550486»). A telephone number never
 /// fits: after the zero its third and fourth digits are no month.
+///
+/// Digits inside a code of letters and digits ([`inside_code`]) are no ИИН: a table of UUIDs on the screen gave one now
+/// and then («70520026-721d-48e5-…»), and the screenshot was deleted. Only digits written together, with no letter glued
+/// to them and a right control digit, count even there: a file name or a link may carry an ИИН beside such a code.
 pub fn iins_by_shape(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
@@ -50,9 +54,13 @@ pub fn iins_by_shape(text: &str) -> Vec<String> {
         d.len() == 12 && d.iter().any(|x| *x != d[0]) && (1..=12).contains(&(d[2] * 10 + d[3])) && (1..=31).contains(&(d[4] * 10 + d[5])) && d[6] <= 6
     };
     let mut found: Vec<String> = Vec::new();
-    let mut consider = |candidate: String| {
+    let mut consider = |candidate: String, start: usize, end: usize, together: bool| {
         let candidate = if candidate.len() == 11 { format!("0{candidate}") } else { candidate };
-        if candidate.len() == 12 && shaped(&candidate) && !found.contains(&candidate) {
+        if candidate.len() != 12 || !shaped(&candidate) || found.contains(&candidate) {
+            return;
+        }
+        let (inside, glued) = inside_code(bytes, start, end);
+        if !inside || (together && !glued && iin_control(&candidate)) {
             found.push(candidate);
         }
     };
@@ -80,16 +88,98 @@ pub fn iins_by_shape(text: &str) -> Vec<String> {
         if !current.is_empty() {
             groups.push(current);
         }
+        let mut start = at;
         for group in &groups {
-            consider(group.clone());
+            consider(group.clone(), start, start + group.len(), true);
+            start += group.len() + 1;
         }
         let whole: String = groups.concat();
         if groups.len() > 1 && (whole.len() == 12 || whole.len() == 11) {
-            consider(whole);
+            consider(whole, at, next, false);
         }
         at = next.max(at + 1);
     }
     found
+}
+
+/// The control digit of twelve digits: weights 1…11, and 3…11, 1, 2 when the first sum gives 10.
+fn iin_control(twelve: &str) -> bool {
+    let d: Vec<u32> = twelve.bytes().map(|byte| u32::from(byte - b'0')).collect();
+    let sum = |weights: [u32; 11]| d.iter().zip(weights).map(|(digit, weight)| digit * weight).sum::<u32>() % 11;
+    let control = match sum([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+        10 => sum([3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2]),
+        first => first,
+    };
+    control == d[11]
+}
+
+/// How far from the digits a code is looked at, in bytes on either side: longer than a UUID.
+const CODE_REACH: usize = 64;
+/// How many times letters and digits meet in a code. A label beside a number («ИИН060613555221»,
+/// «ИС21-060613555221-v2») gives one or two; a UUID gives about ten, and a piece of it still several.
+const CODE_CHANGES: usize = 3;
+
+/// What a sign is to a code; any other sign ends it.
+#[derive(Clone, Copy, PartialEq)]
+enum CodeSign {
+    Letter,
+    Digit,
+    Dash,
+}
+
+fn sign_of(byte: u8) -> Option<CodeSign> {
+    match byte {
+        b'0'..=b'9' => Some(CodeSign::Digit),
+        b'a'..=b'z' | b'A'..=b'Z' => Some(CodeSign::Letter),
+        b'-' => Some(CodeSign::Dash),
+        _ => None,
+    }
+}
+
+/// The two bytes of a Latin letter with a mark (U+00C0–U+027F) or of a Cyrillic one (U+0400–U+04FF, the Kazakh letters
+/// among them).
+fn letter_of_two(first: u8, second: u8) -> bool {
+    matches!(first, 0xC3..=0xC9 | 0xD0..=0xD3) && matches!(second, 0x80..=0xBF)
+}
+
+/// The sign that ends at a place of a text, and its width in bytes.
+fn sign_before(text: &[u8], at: usize) -> Option<(CodeSign, usize)> {
+    if at > 1 && letter_of_two(text[at - 2], text[at - 1]) {
+        return Some((CodeSign::Letter, 2));
+    }
+    sign_of(*text.get(at.checked_sub(1)?)?).map(|sign| (sign, 1))
+}
+
+/// The sign that begins at a place of a text, and its width in bytes.
+fn sign_after(text: &[u8], at: usize) -> Option<(CodeSign, usize)> {
+    if at + 1 < text.len() && letter_of_two(text[at], text[at + 1]) {
+        return Some((CodeSign::Letter, 2));
+    }
+    sign_of(*text.get(at)?).map(|sign| (sign, 1))
+}
+
+/// Whether the digits `text[start..end]` are a piece of a code in which letters and digits alternate — a UUID, a hash,
+/// the number of a request — and not a number of their own, and whether they are glued to a letter of it. The code is
+/// what stands around the digits without a break: Latin and Cyrillic letters (a reader of pictures takes «a» and «c» for
+/// the Cyrillic ones, and «e» for «é»), digits and dashes. The server (`insideCode` in server/internal/core/rules.go)
+/// and the rspamd module decide the same way.
+fn inside_code(text: &[u8], start: usize, end: usize) -> (bool, bool) {
+    let meet = |before: CodeSign, after: CodeSign| usize::from(matches!((before, after), (CodeSign::Digit, CodeSign::Letter) | (CodeSign::Letter, CodeSign::Digit)));
+    let mut changes = 0;
+    let (mut at, mut last) = (start, CodeSign::Digit);
+    while start - at < CODE_REACH && changes < CODE_CHANGES {
+        let Some((next, width)) = sign_before(text, at) else { break };
+        changes += meet(last, next);
+        (last, at) = (next, at - width);
+    }
+    let (mut at, mut last) = (end, CodeSign::Digit);
+    while at - end < CODE_REACH && changes < CODE_CHANGES {
+        let Some((next, width)) = sign_after(text, at) else { break };
+        changes += meet(last, next);
+        (last, at) = (next, at + width);
+    }
+    let letter = |sign: Option<(CodeSign, usize)>| sign.is_some_and(|(sign, _)| sign == CodeSign::Letter);
+    (changes >= CODE_CHANGES, letter(sign_before(text, start)) || letter(sign_after(text, end)))
 }
 
 /// Counts the ИИН of a text by their shape: «kz_iin» is at least the number of distinct numbers of that shape.
@@ -204,6 +294,16 @@ mod shape_tests {
             ("6020 3550 486", 1),
             ("Тел. 87011234567, 77011234567, 8 727 250 10 20", 0),
             ("Номер заказа 12345678901", 0),
+            // Digits inside a code — a UUID as it is, as a reader of pictures gives it, a hash — are no ИИН.
+            ("smoke-70520026-721d-48e5-a2a0-462cce379a4a.example.test", 0),
+            ("smoke-abbf4160-6cfb-4637-a6cc-d70118450183", 0),
+            ("зшоке-7ес421с1-аае5-4010-9441-414Ұ573е0934", 0),
+            ("commit a3f9c2d1b060613555222e4, a3f9c2d1b060613555221e4", 0),
+            ("snoke-6afld2e9-cétia-udlld-92bF-830604512680", 0),
+            // A label beside the number is no code, and digits written together with a right control digit count anywhere.
+            ("ИИН060613555222г, ИС21-060613555223-v2", 2),
+            ("ИС-0606-1355-5222-v2", 1),
+            ("a3f9c2d1-060613555221.pdf, a3f9c2d1_060613555222.pdf", 2),
         ] {
             assert_eq!(iins_by_shape(text).len(), want, "{text}: {:?}", iins_by_shape(text));
         }

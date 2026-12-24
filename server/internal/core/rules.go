@@ -724,20 +724,25 @@ func IINShaped(candidate string) bool {
 // A number of eleven digits is looked at with a zero before it: the ИИН of everybody born in 2000–2009 begins with a
 // zero, and a spreadsheet that takes the ИИН for a number drops it («60203550486»). A telephone number never fits:
 // after the zero its third and fourth digits are no month.
+//
+// Digits inside a code of letters and digits (insideCode) are no ИИН: a table of UUIDs on the screen gave one now and
+// then («70520026-721d-48e5-…»), and the screenshot was deleted. Only digits written together, with no letter glued to
+// them and a right control digit, count even there: a file name or a link may carry an ИИН beside such a code.
 func IINsByShape(text string) []string {
 	seen := map[string]bool{}
 	var out []string
-	consider := func(candidate string) {
+	consider := func(candidate string, start, end int, together bool) {
 		if len(candidate) == 11 {
 			candidate = "0" + candidate
 		}
-		if len(candidate) != 12 || seen[candidate] {
+		if len(candidate) != 12 || seen[candidate] || !IINShaped(candidate) {
+			return
+		}
+		if inside, glued := insideCode(text, start, end); inside && (glued || !together || !ValidIIN(candidate)) {
 			return
 		}
 		seen[candidate] = true
-		if IINShaped(candidate) {
-			out = append(out, candidate)
-		}
+		out = append(out, candidate)
 	}
 	digit := func(c byte) bool { return c >= '0' && c <= '9' }
 	for i, n := 0, len(text); i < n; {
@@ -764,15 +769,101 @@ func IINsByShape(text string) []string {
 		if current.Len() > 0 {
 			groups = append(groups, current.String())
 		}
+		at := i
 		for _, group := range groups {
-			consider(group)
+			consider(group, at, at+len(group), true)
+			at += len(group) + 1
 		}
 		if whole := strings.Join(groups, ""); len(groups) > 1 && (len(whole) == 12 || len(whole) == 11) {
-			consider(whole)
+			consider(whole, i, j, false)
 		}
 		i = max(j, i+1)
 	}
 	return out
+}
+
+const (
+	// codeReach is how far from the digits a code is looked at, in bytes on either side: longer than a UUID.
+	codeReach = 64
+	// codeChanges is how many times letters and digits meet in a code. A label beside a number («ИИН060613555221»,
+	// «ИС21-060613555221-v2») gives one or two; a UUID gives about ten, and a piece of it still several.
+	codeChanges = 3
+)
+
+// codeSign is what a sign is to a code: a letter, a digit, a dash, or a sign the code ends at.
+type codeSign int
+
+const (
+	codeEnd codeSign = iota
+	codeLetter
+	codeDigit
+	codeDash
+)
+
+func signOf(c byte) codeSign {
+	switch {
+	case c >= '0' && c <= '9':
+		return codeDigit
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		return codeLetter
+	case c == '-':
+		return codeDash
+	}
+	return codeEnd
+}
+
+// letterOfTwo tells the two bytes of a Latin letter with a mark (U+00C0–U+027F) or of a Cyrillic one (U+0400–U+04FF, the
+// Kazakh letters among them).
+func letterOfTwo(first, second byte) bool {
+	return (first >= 0xC3 && first <= 0xC9 || first >= 0xD0 && first <= 0xD3) && second >= 0x80 && second <= 0xBF
+}
+
+// signBefore and signAfter give the sign that ends or begins at a place of a text, and its width in bytes.
+func signBefore(text string, at int) (codeSign, int) {
+	if at < 1 {
+		return codeEnd, 0
+	}
+	if at > 1 && letterOfTwo(text[at-2], text[at-1]) {
+		return codeLetter, 2
+	}
+	return signOf(text[at-1]), 1
+}
+
+func signAfter(text string, at int) (codeSign, int) {
+	if at >= len(text) {
+		return codeEnd, 0
+	}
+	if at+1 < len(text) && letterOfTwo(text[at], text[at+1]) {
+		return codeLetter, 2
+	}
+	return signOf(text[at]), 1
+}
+
+// insideCode tells whether the digits text[start:end] are a piece of a code in which letters and digits alternate — a
+// UUID, a hash, the number of a request — and not a number of their own, and whether they are glued to a letter of it.
+// The code is what stands around the digits without a break: Latin and Cyrillic letters (a reader of pictures takes «a»
+// and «c» for the Cyrillic ones, and «e» for «é»), digits and dashes. The agent (agent/crates/dlp-core/src/content.rs)
+// and the rspamd module decide the same way.
+func insideCode(text string, start, end int) (inside, glued bool) {
+	changes := 0
+	walk := func(at, step int, look func(string, int) (codeSign, int)) {
+		last := codeDigit
+		for from := at; (at-from)*step < codeReach && changes < codeChanges; {
+			next, width := look(text, at)
+			if next == codeEnd {
+				return
+			}
+			if last == codeDigit && next == codeLetter || last == codeLetter && next == codeDigit {
+				changes++
+			}
+			last, at = next, at+step*width
+		}
+	}
+	walk(start, -1, signBefore)
+	walk(end, 1, signAfter)
+	before, _ := signBefore(text, start)
+	after, _ := signAfter(text, end)
+	return changes >= codeChanges, before == codeLetter || after == codeLetter
 }
 
 // kzControl checks the twelfth digit of an IIN or a BIN: weights 1…11, and 3…11,1,2 when the first sum gives 10.

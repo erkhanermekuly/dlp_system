@@ -61,6 +61,18 @@
    }
   },
   {
+   "name": "digits inside a UUID and a hash are no IIN",
+   "text": "smoke-70520026-721d-48e5-a2a0-462cce379a4a.example.test; abbf4160-6cfb-4637-a6cc-d70118450183; зшоке-7ес421с1-аае5-4010-9441-414Ұ573е0934; commit a3f9c2d1b060613555222e4, a3f9c2d1b900515300018e4; snoke-6afld2e9-cétia-udlld-92bF-830604512680",
+   "counts": {}
+  },
+  {
+   "name": "an IIN with a label and beside a code",
+   "text": "ИИН060613555222г, ИС21-060613555223-v2, ИС-0606-1355-5224-v2, a3f9c2d1-900515300018.pdf, a3f9c2d1_060613555225.pdf",
+   "counts": {
+    "kz_iin": 5
+   }
+  },
+  {
    "name": "twelve digits that are no date of birth",
    "text": "Номер заказа 123456789012, счёт 901332300018, 900500300018, 111111111111",
    "counts": {}
