@@ -3,9 +3,9 @@
  *
  *   DLP_AGENT_EXE=…\UniversityDlp.Agent.exe DLP_SERVER_BINARY=…\dlp-server.exe node browser-extension/test/e2e.mjs
  *
- * A throwaway server starts with the ready-made policies, a real agent enrols at it and opens its browser gate
- * (port 47600 must be free: stop the agent of this computer first, or set DLP_E2E_GATE_PORT to another port — the
- * test then loads a copy of the extension that asks that port), Chromium starts with the extension, and a test
+ * A throwaway server starts with the ready-made policies, a real agent enrols at it and opens its browser gate on a
+ * free port (or on DLP_E2E_GATE_PORT), Chromium starts with a copy of the extension that asks that port — port 47600
+ * may belong to the agent installed here, and the files of the test would become incidents of its server — and a test
  * page receives files the five ways sites do: an input in the document, an input that is never put into the
  * document (listener and onchange property), a drop, a paste. A file with personal data, a card number or a key of
  * an electronic signature must never reach the page; an ordinary file must.
@@ -246,8 +246,8 @@ try {
   };
   delete agentEnv.DLP_SERVER_CA_FILE;
   delete agentEnv.DLP_BROWSER_PORT;
-  const gatePort = process.env.DLP_E2E_GATE_PORT;
-  if (gatePort) agentEnv.DLP_BROWSER_PORT = gatePort;
+  const gatePort = process.env.DLP_E2E_GATE_PORT || String(await freePort());
+  agentEnv.DLP_BROWSER_PORT = gatePort;
   mkdirSync(join(work, 'agent'));
   const testAgent = spawn(agentExe, [], { env: agentEnv, stdio: 'ignore' });
   children.push(testAgent);
@@ -280,15 +280,13 @@ try {
   });
   await new Promise((done) => site.listen(0, '127.0.0.1', done));
   const pageUrl = `http://localhost:${site.address().port}/`;
-  let extension = resolve(here, '..');
-  if (gatePort) {
-    // The agent of this computer keeps 47600: a copy of the extension asks the test agent on its own port.
-    const copy = join(work, 'extension');
-    cpSync(extension, copy, { recursive: true, filter: (source) => !source.includes(join('browser-extension', 'test')) });
-    const worker = join(copy, 'background.js');
-    writeFileSync(worker, readFileSync(worker, 'utf8').replace('http://127.0.0.1:47600', `http://127.0.0.1:${gatePort}`));
-    extension = copy;
-  }
+  // A copy of the extension asks the test agent on its own port, never the agent of this computer on 47600.
+  const extension = join(work, 'extension');
+  cpSync(resolve(here, '..'), extension, { recursive: true, filter: (source) => !source.includes(join('browser-extension', 'test')) });
+  const background = join(extension, 'background.js');
+  const shipped = readFileSync(background, 'utf8');
+  if (!shipped.includes("'http://127.0.0.1:47600'")) throw new Error('background.js names the agent in another way: the port cannot be replaced');
+  writeFileSync(background, shipped.replace('http://127.0.0.1:47600', `http://127.0.0.1:${gatePort}`));
   context = await chromium.launchPersistentContext(join(work, 'profile'), {
     channel: 'chromium',
     headless: true,
