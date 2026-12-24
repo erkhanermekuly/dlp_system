@@ -38,6 +38,11 @@ pub fn stop_for_removal(root: &Path) -> i32 {
         return 2;
     }
     report(root, "agent.stop_authorized", json!({"purpose": "uninstall", "by": "console_permission"}), 2);
+    stop_approved(root)
+}
+
+/// Stops the services under an approval already in force; it is not made longer.
+pub fn stop_approved(root: &Path) -> i32 {
     let services = service::system();
     if let Err(reason) = stop_services(services.as_ref(), Duration::from_secs(25), Duration::from_millis(250)) {
         authorize::revoke(root);

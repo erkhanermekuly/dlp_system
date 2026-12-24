@@ -42,6 +42,14 @@ pub struct Grant {
     target: Option<RemovalTarget>,
 }
 
+impl Grant {
+    /// A grant for the checks of other crates; it is written nowhere.
+    #[doc(hidden)]
+    pub fn for_check(purpose: &str) -> Grant {
+        Grant { until: clock::now(), purpose: purpose.to_string(), by: "check".to_string(), target: None }
+    }
+}
+
 /// Records that the running service received a removal order. The installer must still claim it from the server.
 pub fn stage_removal(root: &Path, target: RemovalTarget) -> io::Result<()> {
     grant_at(root, 5, PENDING, "agent", Some(target), clock::now())

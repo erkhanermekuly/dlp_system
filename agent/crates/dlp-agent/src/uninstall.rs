@@ -18,16 +18,34 @@ pub const CAPABILITY: &str = "selfprotect.console_uninstall";
 /// The running agent must have started the operation and the server must still
 /// issue its one-time authorization for this device.
 pub fn authorize_installer(root: &Path) -> i32 {
-    if !session::is_system() || installed_product().is_none() {
-        return cli::deny(root, true, "no_console_removal_order");
+    match removal_step(session::is_system(), authorize::current(root), authorize::removal_target(root)) {
+        RemovalStep::Refuse => cli::deny(root, true, "no_console_removal_order"),
+        RemovalStep::Approved => cli::stop_approved(root),
+        RemovalStep::Claim(target) if claim(root, &target) => cli::stop_for_removal(root),
+        RemovalStep::Claim(_) => cli::deny(root, true, "console_approval_unavailable"),
     }
-    let Some(target) = authorize::removal_target(root) else {
-        return cli::deny(root, true, "no_console_removal_order");
-    };
-    if !claim(root, &target) {
-        return cli::deny(root, true, "console_approval_unavailable");
+}
+
+#[derive(Debug, PartialEq)]
+enum RemovalStep {
+    Refuse,
+    /// The server gave its one-time authorization minutes ago: Windows Installer asks again (a repeated removal).
+    Approved,
+    Claim(RemovalTarget),
+}
+
+/// What the installer's action does. The installed product is not looked up here: Windows Installer takes it off its
+/// lists (UpgradeCodeUnpublish) before it runs this action, and the lookup refused every removal ordered from the
+/// console (agents 0.9.16–0.9.24). The running agent looks it up before it stages the order, and the marks lie in a
+/// folder only LocalSystem reads and writes.
+fn removal_step(system: bool, grant: Option<authorize::Grant>, target: Option<RemovalTarget>) -> RemovalStep {
+    if !system {
+        return RemovalStep::Refuse;
     }
-    cli::stop_for_removal(root)
+    if grant.is_some_and(|grant| grant.purpose == authorize::REMOVE) {
+        return RemovalStep::Approved;
+    }
+    target.map_or(RemovalStep::Refuse, RemovalStep::Claim)
 }
 
 fn claim(root: &Path, target: &RemovalTarget) -> bool {
@@ -223,4 +241,23 @@ fn start_installer(root: &Path, product: &str) -> std::io::Result<Child> {
 #[cfg(not(windows))]
 fn start_installer(_root: &Path, _product: &str) -> std::io::Result<Child> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Windows Installer is unavailable"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_installer_is_let_through_by_the_order_and_not_by_its_own_lists() {
+        let target = || RemovalTarget { server: "https://dlp.example".into(), ca_file: None, endpoint_id: "device-1".into() };
+        let grant = |purpose: &str| authorize::Grant::for_check(purpose);
+        // An order the running agent staged is claimed from the server, whatever Windows Installer lists by then.
+        assert_eq!(removal_step(true, None, Some(target())), RemovalStep::Claim(target()));
+        // The approval already claimed stands for its minutes.
+        assert_eq!(removal_step(true, Some(grant(authorize::REMOVE)), None), RemovalStep::Approved);
+        // No order, an update under way, another account: refused.
+        assert_eq!(removal_step(true, None, None), RemovalStep::Refuse);
+        assert_eq!(removal_step(true, Some(grant(authorize::UPDATE)), None), RemovalStep::Refuse);
+        assert_eq!(removal_step(false, Some(grant(authorize::REMOVE)), Some(target())), RemovalStep::Refuse);
+    }
 }
