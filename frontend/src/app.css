@@ -1,4 +1,5 @@
-/* The console layout and custom components share the palette published by theme.ts. */
+/* «Контур»: the layout of the console and its own components. Colours come from theme.ts through the variables.
+   What is chosen is lit (--dlp-lit); everything else stands on the bare ground between walls and lines. */
 html,
 body,
 #root {
@@ -23,14 +24,15 @@ body {
 }
 
 ::selection {
-  background: var(--dlp-primary-soft-hover);
+  background: var(--dlp-lit);
+  color: var(--dlp-on-lit);
 }
 
-/* Scroll bars: a thin round thumb and no arrows. Where the browser knows only the standard properties, they are used. */
+/* Scroll bars: a thin thumb and no arrows. Where the browser knows only the standard properties, they are used. */
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
-    scrollbar-color: var(--dlp-border-soft) transparent;
+    scrollbar-color: var(--dlp-border) transparent;
   }
 }
 
@@ -46,8 +48,8 @@ body {
 
 ::-webkit-scrollbar-thumb {
   border: 3px solid transparent;
-  border-radius: 6px;
-  background-color: var(--dlp-border-soft);
+  border-radius: 0;
+  background-color: var(--dlp-border);
   background-clip: content-box;
 }
 
@@ -55,305 +57,131 @@ body {
   background-color: var(--dlp-text-3);
 }
 
+/* A lit piece turns the words and the marks inside it to the colours that read on the light. */
+.dlp-nav-item.is-current,
+.dlp-stat.is-lit,
+.dlp-view.is-on,
+.dlp-chip.is-on,
+.dlp-service.is-on,
+.dlp-segmented button.is-on,
+.dlp-palette-option.is-active,
+.dlp-table tbody tr.is-active {
+  --dlp-text: var(--dlp-on-lit);
+  --dlp-text-2: var(--dlp-on-lit-2);
+  --dlp-text-3: var(--dlp-on-lit-2);
+  --dlp-danger: var(--dlp-lit-danger);
+  --dlp-severe: var(--dlp-lit-severe);
+  --dlp-warning: var(--dlp-lit-warning);
+  --dlp-success: var(--dlp-lit-success);
+  --dlp-info: var(--dlp-lit-info);
+  --dlp-line: transparent;
+  background: var(--dlp-lit);
+  color: var(--dlp-on-lit);
+}
+
 /* ---------- frame ---------- */
 .dlp-frame {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  grid-template-rows: 56px minmax(0, 1fr);
-  grid-template-areas:
-    'top top top'
-    'rail pane main';
+  grid-template-columns: 252px minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   background: var(--dlp-bg);
 }
 
-.dlp-frame > .dlp-top {
-  grid-area: top;
-}
-
-.dlp-frame > .dlp-rail {
-  grid-area: rail;
-}
-
-.dlp-frame > .dlp-pane {
-  grid-area: pane;
-}
-
-.dlp-frame > .dlp-main {
-  grid-area: main;
-}
-
-/* ---------- the rail of the groups ---------- */
-.dlp-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 78px;
-  min-height: 0;
-  padding: 12px 5px 8px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-  background: var(--dlp-rail);
-  color: var(--dlp-rail-text);
-}
-
-.dlp-rail-item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  min-height: 58px;
-  padding: 9px 2px 7px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--dlp-rail-text);
-  font: 500 10px/13px var(--dlp-font);
-  text-align: center;
-  cursor: pointer;
-  transition: background 0.1s, color 0.1s;
-}
-
-.dlp-rail-item:hover {
-  background: var(--dlp-rail-hover);
-  color: var(--dlp-rail-strong);
-}
-
-.dlp-rail-item.is-current {
-  background: var(--dlp-rail-current);
-  color: var(--dlp-rail-strong);
-  font-weight: 600;
-}
-
-.dlp-rail-item.is-current::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--dlp-rail-accent);
-}
-
-.dlp-rail-item:focus-visible {
-  outline: 2px solid var(--dlp-rail-strong);
-  outline-offset: -2px;
-}
-
-.dlp-rail-icon {
-  position: relative;
-  display: flex;
-  font-size: 22px;
-}
-
-.dlp-rail-item.is-current .dlp-rail-icon {
-  color: var(--dlp-rail-accent);
-}
-
-/* A long name of a group goes to a second line, broken by syllables where the browser knows them. */
-.dlp-rail-label {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  hyphens: auto;
-}
-
-/* What waits in a group: the open incidents as a red count on the icon, anything else as a dot. */
-.dlp-rail-count {
-  position: absolute;
-  top: -6px;
-  left: 14px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 2px solid var(--dlp-rail);
-  border-radius: 9px;
-  background: var(--dlp-rail-badge);
-  color: #ffffff;
-  font: 600 10px/14px var(--dlp-font);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.dlp-rail-dot {
-  position: absolute;
-  top: -1px;
-  right: -3px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--dlp-rail);
-  border-radius: 50%;
-  background: var(--dlp-rail-badge);
-}
-
-.dlp-rail-foot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-top: auto;
-  padding: 12px 0 4px;
-  border-top: 1px solid var(--dlp-rail-current);
-  color: var(--dlp-rail-text);
-  font: 400 10px/13px var(--dlp-font);
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-}
-
-.dlp-rail-foot .dlp-live {
-  margin: 0;
-  background: #6fce9a;
-}
-
-/* ---------- the pane of the sections ---------- */
+/* ---------- the menu ---------- */
+/* One column with every group open, so that a section is one click away and no name is cut. */
 .dlp-side {
-  --dlp-text: var(--dlp-nav-strong);
-  --dlp-text-2: var(--dlp-nav-quiet);
-  --dlp-text-3: var(--dlp-nav-quiet);
-  --dlp-hover: var(--dlp-nav-hover);
-  --dlp-selected: var(--dlp-nav-current);
-  --dlp-on-selected: var(--dlp-on-nav-selected);
-  --dlp-line: var(--dlp-nav-line);
-  --dlp-success: var(--dlp-nav-ok);
   display: flex;
   flex-direction: column;
-  width: 224px;
+  min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--dlp-line);
-  background: var(--dlp-sidebar);
-  color: var(--dlp-sidebar-text);
-}
-
-.dlp-pane-title {
-  flex-shrink: 0;
-  margin: 0;
-  padding: 22px 16px 14px 22px;
-  color: var(--dlp-text);
-  font: 650 14px/20px var(--dlp-font);
+  border-right: 4px solid var(--dlp-wall);
 }
 
 .dlp-side.is-drawer {
-  width: 100%;
   height: 100%;
   border: 0;
-}
-
-.dlp-side-head {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  height: 56px;
-  margin-bottom: 10px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--dlp-line);
 }
 
 .dlp-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   color: var(--dlp-text);
-  font: 650 15px/22px var(--dlp-font);
+  font: 600 17px/24px var(--dlp-font);
   white-space: nowrap;
-  overflow: hidden;
 }
 
-.dlp-brand > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.dlp-side > .dlp-brand {
+  flex-shrink: 0;
+  padding: 24px 24px 18px;
 }
 
 .dlp-brand-mark {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
-  border-radius: 6px;
-  background: var(--dlp-nav-mark);
-  color: var(--dlp-on-nav-mark);
+  border-radius: 7px;
+  background: var(--dlp-sign);
+  color: var(--dlp-on-sign);
 }
 
 .dlp-brand-mark .dlp-icon {
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .dlp-nav {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 15px;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  padding: 0 6px 16px 10px;
+  padding: 2px 10px 16px 14px;
 }
 
-.dlp-nav:hover {
-  scrollbar-color: var(--dlp-border-soft) transparent;
+.dlp-nav:not(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background-color: transparent;
 }
 
 .dlp-nav-group {
   display: flex;
   flex-direction: column;
-  gap: 3px;
 }
 
 .dlp-nav-title {
-  margin: 13px 0 0;
-  padding: 4px 8px 5px 11px;
-  color: var(--dlp-text-2);
-  font: 600 12px/16px var(--dlp-font);
+  margin: 0;
+  padding: 0 12px 4px;
+  color: var(--dlp-text-3);
+  font: 400 12.5px/18px var(--dlp-font);
 }
 
 .dlp-nav-item {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 37px;
-  padding: 0 8px 0 11px;
+  min-height: 30px;
+  padding: 4px 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--dlp-radius-sm);
   background: none;
-  color: var(--dlp-sidebar-text);
-  font: 450 13.5px/19px var(--dlp-font);
+  color: var(--dlp-text);
+  font: 400 14px/20px var(--dlp-font);
   text-align: left;
   cursor: pointer;
-  transition: background 0.1s, color 0.1s;
 }
 
-.dlp-nav-item:hover {
+.dlp-nav-item:hover:not(.is-current) {
   background: var(--dlp-hover);
-  color: var(--dlp-text);
 }
 
 .dlp-nav-item.is-current {
-  background: var(--dlp-selected);
-  color: var(--dlp-on-selected);
   font-weight: 600;
-}
-
-.dlp-nav-item.is-current::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 1px;
-  width: 2px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--dlp-nav-accent);
-  transform: translateY(-50%);
-}
-
-.dlp-nav-item.is-current .dlp-nav-icon {
-  color: var(--dlp-nav-accent);
 }
 
 .dlp-nav-item.is-closed {
@@ -363,166 +191,124 @@ body {
 .dlp-nav-item:focus-visible,
 .dlp-chip:focus-visible,
 .dlp-stat.is-link:focus-visible,
-.dlp-search-button:focus-visible,
+.dlp-view:focus-visible,
+.dlp-segmented button:focus-visible,
 .dlp-row-link:focus-visible {
   outline: 2px solid var(--dlp-focus);
   outline-offset: -2px;
 }
 
-.dlp-nav-icon {
-  display: flex;
-  flex-shrink: 0;
-  color: var(--dlp-text-2);
-  font-size: 18px;
+/* On the light the ring is drawn in ink. */
+.dlp-nav-item.is-current:focus-visible,
+.dlp-chip.is-on:focus-visible,
+.dlp-stat.is-lit:focus-visible,
+.dlp-view.is-on:focus-visible,
+.dlp-segmented button.is-on:focus-visible {
+  outline-color: var(--dlp-on-lit);
+  outline-offset: -5px;
 }
 
 .dlp-nav-label {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .dlp-nav-count {
-  min-width: 20px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: var(--dlp-hover);
   color: var(--dlp-text-2);
-  font: 600 11px/18px var(--dlp-font);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  font: 600 17px/20px var(--dlp-display);
 }
 
-.dlp-nav-count.is-strong,
+.dlp-nav-count.is-strong {
+  color: var(--dlp-danger);
+}
+
 .dlp-nav-item.is-current .dlp-nav-count {
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-on-primary-soft);
+  color: var(--dlp-on-lit);
 }
 
 .dlp-side-foot {
-  padding: 10px 16px 12px;
-  border-top: 1px solid var(--dlp-line);
-  color: var(--dlp-text-2);
-  font-size: 12px;
-  line-height: 16px;
+  flex-shrink: 0;
+  padding: 10px 26px 16px;
+  color: var(--dlp-text-3);
+  font-size: 12.5px;
+  line-height: 18px;
 }
 
-.dlp-side-foot > div:first-child {
-  color: var(--dlp-text);
-  font-weight: 600;
+/* A window of a laptop: the rows stand closer, so that most of the menu is seen without scrolling. */
+@media (min-width: 901px) and (max-height: 1000px) {
+  .dlp-side > .dlp-brand {
+    padding-block: 18px 12px;
+  }
+
+  .dlp-nav {
+    gap: 10px;
+  }
+
+  .dlp-nav-item {
+    min-height: 27px;
+    padding-block: 3px;
+  }
 }
 
-.dlp-live {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: var(--dlp-success);
-  vertical-align: 0;
+@media (min-width: 901px) and (max-height: 920px) {
+  .dlp-side > .dlp-brand {
+    padding-block: 14px 8px;
+  }
+
+  .dlp-nav {
+    gap: 7px;
+    padding-bottom: 8px;
+  }
+
+  .dlp-nav-title {
+    padding-bottom: 1px;
+  }
+
+  .dlp-nav-item {
+    min-height: 25px;
+    padding-block: 2px;
+  }
+
+  .dlp-side-foot {
+    padding-block: 6px 10px;
+  }
+
+  .dlp-side-foot > div + div {
+    display: none;
+  }
 }
 
+/* ---------- the tools of the console ---------- */
+/* They stand at the right of the title of the page: the head of the page flows beside them. */
 .dlp-top {
-  display: grid;
-  grid-template-columns: 288px minmax(0, 424px) minmax(max-content, 1fr);
+  display: flex;
+  float: right;
   align-items: center;
-  gap: 16px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--dlp-line);
-  background: var(--dlp-header);
+  gap: 2px;
+  height: 56px;
+  margin-left: 20px;
 }
 
 .dlp-top-side {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 2px;
 }
 
-.dlp-top-side.is-end {
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.dlp-crumb {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: -2px 0 10px;
-  overflow: hidden;
-  color: var(--dlp-text-2);
-  font-size: 12px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.dlp-crumb .dlp-icon {
-  font-size: 13px;
-}
-
-.dlp-crumb span:last-child {
-  color: var(--dlp-text);
-  font-weight: 600;
-}
-
-.dlp-search-button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  height: 34px;
-  padding: 0 7px 0 10px;
-  border: 1px solid var(--dlp-line);
-  border-radius: 6px;
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-2);
-  font: 450 13px var(--dlp-font);
-  cursor: pointer;
-  transition: background 0.1s, border-color 0.1s;
-}
-
-.dlp-search-button:hover {
-  border-color: var(--dlp-border-soft);
-  background: var(--dlp-surface);
-  color: var(--dlp-text);
-}
-
-.dlp-search-button > .dlp-icon {
-  font-size: 17px;
-}
-
-.dlp-search-button > span:not(.dlp-icon) {
-  flex: 1;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dlp-kbd {
-  padding: 0 6px;
-  border: 1px solid var(--dlp-border-soft);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
-  color: var(--dlp-text-2);
-  font: 400 10px/18px var(--dlp-mono);
-  white-space: nowrap;
+.dlp-top .ant-btn.ant-btn-text:not(.dlp-profile) {
+  min-width: 40px;
+  height: 40px;
+  padding-inline: 8px;
 }
 
 .dlp-top .ant-btn.dlp-profile {
-  margin-left: 4px;
-  padding: 0;
-}
-
-.ant-avatar.dlp-avatar {
-  border: 1px solid var(--dlp-line);
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-on-primary-soft);
+  width: 40px;
+  height: 40px;
+  margin-left: 6px;
+  border: 2px solid var(--dlp-border);
   font-weight: 600;
 }
 
-/* The page is the canvas itself: its cards and panels lie on it. */
 .dlp-main {
   min-width: 0;
   min-height: 0;
@@ -531,22 +317,29 @@ body {
 }
 
 .dlp-content {
-  max-width: 1640px;
-  margin: 0 auto;
-  padding: 22px clamp(22px, 2.2vw, 36px) 32px;
+  max-width: 1720px;
+  padding: 24px clamp(20px, 2.5vw, 40px) 48px;
 }
 
-.dlp-only-narrow,
-.dlp-only-phone {
+.dlp-only-narrow {
   display: none !important;
 }
 
 /* ---------- page and panels ---------- */
 .dlp-page {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
   min-width: 0;
+}
+
+.dlp-page > * + * {
+  margin-top: 24px;
+}
+
+.dlp-page > * + .dlp-panel:has(.dlp-panel-title) {
+  margin-top: 36px;
+}
+
+.dlp-page > :not(.dlp-page-head) {
+  clear: right;
 }
 
 .dlp-page-head {
@@ -554,23 +347,27 @@ body {
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 16px;
+  gap: 4px 20px;
 }
 
 .dlp-page-head > :first-child {
-  flex: 1 1 240px;
+  flex: 1 1 260px;
   min-width: 0;
+}
+
+.dlp-page-head > .dlp-actions {
+  min-height: 56px;
 }
 
 .dlp-page-head h1 {
   margin: 0;
-  font: 650 clamp(25px, 2.1vw, 32px)/1.2 var(--dlp-font);
-  letter-spacing: -0.025em;
+  font: 400 clamp(36px, 3.6vw, 52px)/56px var(--dlp-display);
 }
 
 .dlp-page-head p {
-  margin: 5px 0 0;
-  color: var(--dlp-text-2);
+  max-width: 760px;
+  margin: 2px 0 0;
+  color: var(--dlp-text-3);
   font-size: 14px;
   line-height: 21px;
 }
@@ -582,12 +379,9 @@ body {
   gap: 8px;
 }
 
+/* A section of a page: a title, a line, and what it holds, straight on the ground. */
 .dlp-panel {
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-surface);
 }
 
 .dlp-panel-head {
@@ -595,46 +389,52 @@ body {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 54px;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--dlp-line);
+  gap: 10px 20px;
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--dlp-line);
 }
 
 .dlp-panel-title {
   display: flex;
+  flex: 1 1 280px;
   flex-direction: column;
+  gap: 3px;
   min-width: 0;
 }
 
 .dlp-panel-title h2 {
   margin: 0;
-  font: 650 16px/22px var(--dlp-font);
+  font: 500 28px/34px var(--dlp-display);
 }
 
 .dlp-panel-title small {
-  color: var(--dlp-text-2);
-  font-size: 12px;
-  line-height: 16px;
+  color: var(--dlp-text-3);
+  font-size: 13.5px;
+  line-height: 20px;
 }
 
 .dlp-count {
-  margin-left: 8px;
-  padding: 1px 7px;
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface-3);
-  color: var(--dlp-text-2);
-  font: 600 12px/18px var(--dlp-font);
-  font-variant-numeric: tabular-nums;
+  margin-left: 12px;
+  color: var(--dlp-text-3);
+  font-weight: 400;
 }
 
 .dlp-panel-body {
   min-width: 0;
-  padding: 14px 18px;
+  padding: 16px 0 0;
 }
 
 .dlp-panel-body.is-flush {
   padding: 0;
+}
+
+/* Without a head the body has nothing to stand off from. */
+.dlp-panel > .dlp-panel-body:first-child {
+  padding-top: 0;
+}
+
+.dlp-panel-body.is-flush > .dlp-filters:first-child {
+  padding-top: 14px;
 }
 
 .dlp-assistant {
@@ -683,9 +483,7 @@ body {
 
 .dlp-assistant-question {
   padding: 10px 14px;
-  border-inline-start: 3px solid var(--dlp-primary);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface-2);
+  border-inline-start: 4px solid var(--dlp-lit);
   font-weight: 600;
 }
 
@@ -703,8 +501,7 @@ body {
 
 .dlp-assistant-coverage > div {
   padding: 8px 12px;
-  border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius);
+  border: 2px solid var(--dlp-line);
 }
 
 .dlp-assistant-coverage dt {
@@ -714,8 +511,7 @@ body {
 
 .dlp-assistant-coverage dd {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font: 400 30px/34px var(--dlp-display);
   font-variant-numeric: tabular-nums;
 }
 
@@ -749,8 +545,8 @@ body {
 
 .dlp-muted {
   color: var(--dlp-text-3);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 19px;
 }
 
 .dlp-mono {
@@ -765,37 +561,28 @@ body {
   min-width: 0;
 }
 
+/* A titled section keeps its distance from what stands over it. */
+.dlp-stack > * + .dlp-panel:has(.dlp-panel-title) {
+  margin-top: 20px;
+}
+
 .dlp-section-title {
-  margin: 8px 0 0;
-  font: 600 16px/22px var(--dlp-font);
+  margin: 14px 0 0;
+  font: 500 24px/30px var(--dlp-display);
 }
 
 .dlp-empty {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
-  padding: 28px 16px;
+  padding: 28px 12px;
   color: var(--dlp-text-3);
-  text-align: center;
-}
-
-.dlp-empty-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 6px;
-  border-radius: var(--dlp-radius-lg);
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-2);
-  font-size: 22px;
 }
 
 .dlp-empty b {
   color: var(--dlp-text);
-  font-weight: 600;
+  font: 400 26px/32px var(--dlp-display);
 }
 
 /* ---------- table ---------- */
@@ -817,19 +604,14 @@ body {
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 40px;
+  height: 42px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--dlp-line);
-  background: color-mix(in srgb, var(--dlp-surface-2) 60%, var(--dlp-surface));
-  color: var(--dlp-text-2);
-  font: 600 12px/18px var(--dlp-font);
+  border-bottom: 2px solid var(--dlp-line);
+  background: var(--dlp-bg);
+  color: var(--dlp-text-3);
+  font: 400 13px/18px var(--dlp-font);
   text-align: left;
   white-space: nowrap;
-}
-
-.dlp-table th:first-child,
-.dlp-table td:first-child {
-  padding-left: 16px;
 }
 
 .dlp-table th button {
@@ -852,34 +634,22 @@ body {
 }
 
 .dlp-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--dlp-line);
+  padding: 11px 12px;
+  border-bottom: 2px solid var(--dlp-line);
   vertical-align: middle;
-  overflow-wrap: anywhere;
-}
-
-.dlp-table tbody tr:last-child td {
-  border-bottom-color: transparent;
+  overflow-wrap: break-word;
 }
 
 .dlp-table tbody tr.is-clickable {
   cursor: pointer;
 }
 
-.dlp-table tbody tr.is-clickable:hover td {
+.dlp-table tbody tr.is-clickable:hover:not(.is-active) td {
   background: var(--dlp-hover);
 }
 
-.dlp-table tbody tr.is-active td {
-  background: var(--dlp-primary-soft);
-}
-
-.dlp-table tbody tr.is-active td:first-child {
-  box-shadow: inset 3px 0 0 var(--dlp-primary-text);
-}
-
 .dlp-table tbody tr.is-picked td {
-  background: color-mix(in srgb, var(--dlp-primary) 6%, var(--dlp-surface));
+  background: var(--dlp-pressed);
 }
 
 .dlp-table .dlp-box-cell {
@@ -908,13 +678,11 @@ body {
 .dlp-pager {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
-  min-height: 46px;
-  padding: 6px 12px 6px 16px;
-  border-top: 1px solid var(--dlp-line);
-  color: var(--dlp-text-2);
-  font-size: 13px;
+  min-height: 48px;
+  padding: 8px 12px 0;
+  color: var(--dlp-text-3);
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -939,8 +707,8 @@ body {
 .dlp-cell small {
   display: block;
   color: var(--dlp-text-3);
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .dlp-cell small.is-truncated {
@@ -950,46 +718,30 @@ body {
 }
 
 /* ---------- small marks ---------- */
+/* A state: a mark of its colour and its name in plain words. */
 .dlp-tone {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 22px;
-  padding: 0 8px 0 7px;
-  border: 1px solid color-mix(in srgb, var(--tone) 32%, var(--dlp-surface));
-  border-radius: var(--dlp-radius);
-  background: color-mix(in srgb, var(--tone) 8%, var(--dlp-surface));
-  color: color-mix(in srgb, var(--tone) 62%, var(--dlp-text));
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  white-space: nowrap;
+  gap: 9px;
+  color: var(--dlp-text);
+  font-size: 14px;
+  line-height: 20px;
 }
 
+/* The mark of a state is a piece of a wall, so it is not taken for the square of a severity. */
 .dlp-tone-dot {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 16px;
   flex-shrink: 0;
-  border-radius: 50%;
-  background: currentColor;
+  background: var(--tone);
 }
 
-.dlp-bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 12px;
+/* The form of the mark tells the severity as well as its colour: a diamond, a square, a hollow square, a ring. */
+.dlp-severity-mark {
   flex-shrink: 0;
-}
-
-.dlp-bars i {
-  width: 3px;
-  border-radius: 1px;
-  background: color-mix(in srgb, currentColor 25%, transparent);
-}
-
-.dlp-bars i.is-on {
-  background: currentColor;
+  width: 18px;
+  height: 18px;
+  color: var(--tone);
 }
 
 .dlp-chips {
@@ -1003,35 +755,31 @@ body {
 .dlp-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--dlp-border-soft);
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 2px solid var(--dlp-border);
   border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
+  background: none;
   color: var(--dlp-text);
   font: 400 14px var(--dlp-font);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.dlp-chip:hover {
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text);
+.dlp-chip:hover:not(.is-on) {
+  border-color: var(--dlp-lit);
+  background: var(--dlp-hover);
 }
 
 .dlp-chip.is-on {
-  border-color: var(--dlp-primary-text);
-  background: var(--dlp-selected);
-  color: var(--dlp-on-selected);
+  border-color: var(--dlp-lit);
   font-weight: 600;
 }
 
 .dlp-chip i {
   color: var(--dlp-text-3);
-  font-size: 12px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
+  font: 500 18px/20px var(--dlp-display);
 }
 
 .dlp-chip.is-on i {
@@ -1057,64 +805,58 @@ body {
   max-height: none;
 }
 
-.dlp-views {
+/* The views of a list, and the headline numbers: rooms of one frame, the chosen one lit. */
+.dlp-views,
+.dlp-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  border: 4px solid var(--dlp-wall);
 }
 
 .dlp-view {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: end;
+  column-gap: 18px;
   min-width: 0;
-  padding: 12px 16px 13px;
-  border: 1px solid transparent;
-  border-radius: var(--dlp-radius-lg);
-  box-shadow: var(--dlp-shadow-card);
-  background: var(--dlp-surface);
+  padding: 14px 20px 15px;
+  border: 0;
+  background: none;
   color: var(--dlp-text);
   text-align: left;
   cursor: pointer;
-  transition: background 0.1s, border-color 0.1s, box-shadow 0.1s;
 }
 
-.dlp-view:hover {
-  box-shadow: var(--dlp-shadow-raised);
-}
-
-.dlp-view.is-on {
-  border-color: var(--dlp-primary-text);
-  box-shadow: inset 0 0 0 1px var(--dlp-primary-text), var(--dlp-shadow-card);
+.dlp-view:hover:not(.is-on) {
+  background: var(--dlp-hover);
 }
 
 .dlp-view b {
-  font: 600 28px/36px var(--dlp-font);
-  font-variant-numeric: tabular-nums;
+  grid-row: 1 / 3;
+  align-self: center;
+  min-width: 30px;
+  font: 300 54px/54px var(--dlp-display);
 }
 
 .dlp-view span {
-  font: 600 14px/20px var(--dlp-font);
+  font: 600 15px/20px var(--dlp-font);
+}
+
+.dlp-view span:last-child {
+  grid-row: 1 / 3;
+  align-self: center;
 }
 
 .dlp-view small {
-  color: var(--dlp-text-2);
+  align-self: start;
+  color: var(--dlp-text-3);
   font-size: 13px;
   line-height: 18px;
 }
 
-.dlp-view.is-on span {
-  color: var(--dlp-primary-text);
-}
-
-.dlp-view:focus-visible {
-  outline: 2px solid var(--dlp-focus);
-  outline-offset: 2px;
-}
-
 /* ---------- mail services ---------- */
-/* A service to connect is a card: what it is, where its server is, and the way in. The connected one is filled, as the
+/* A service to connect is a room: what it is, where its server is, and the way in. The connected one is lit, as the
    chosen view of a list is. The tile carries letters or a picture of the console, never the logo of another company. */
 .dlp-services {
   display: grid;
@@ -1127,20 +869,19 @@ body {
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: 14px 16px;
-  border: 1px solid transparent;
-  border-radius: var(--dlp-radius-lg);
-  box-shadow: var(--dlp-shadow-card);
-  background: var(--dlp-surface);
+  padding: 16px 18px;
+  border: 2px solid var(--dlp-border);
+  border-radius: var(--dlp-radius);
+  background: none;
   color: var(--dlp-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.dlp-service:hover {
-  box-shadow: var(--dlp-shadow-raised);
+.dlp-service:hover:not(.is-on) {
+  border-color: var(--dlp-lit);
+  background: var(--dlp-hover);
 }
 
 .dlp-service:focus-visible {
@@ -1149,8 +890,7 @@ body {
 }
 
 .dlp-service.is-on {
-  border-color: var(--dlp-primary-text);
-  box-shadow: inset 0 0 0 1px var(--dlp-primary-text), var(--dlp-shadow-card);
+  border-color: var(--dlp-lit);
 }
 
 .dlp-service-head,
@@ -1173,20 +913,13 @@ body {
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: var(--dlp-radius-md);
-  background: var(--dlp-surface-3);
-  color: var(--dlp-text-2);
+  border: 2px solid currentColor;
+  border-radius: var(--dlp-radius-sm);
   font: 600 14px/1 var(--dlp-font);
 }
 
 .dlp-service-mark .dlp-icon {
   font-size: 20px;
-}
-
-.dlp-service.is-on .dlp-service-mark,
-.dlp-service-now .dlp-service-mark {
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary-text);
 }
 
 .dlp-service small {
@@ -1219,7 +952,7 @@ body {
   flex-shrink: 0;
   align-items: center;
   gap: 4px;
-  color: var(--dlp-primary-text);
+  color: var(--dlp-text);
   font-weight: 600;
   font-size: 14px;
 }
@@ -1269,17 +1002,9 @@ body {
 .dlp-steps li::before {
   content: counter(dlp-step);
   position: absolute;
-  top: -1px;
+  top: 0;
   left: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: var(--dlp-primary-soft);
-  color: var(--dlp-primary-text);
-  font: 600 13px/1 var(--dlp-font);
+  font: 400 28px/24px var(--dlp-display);
 }
 
 /* Several rows picked: what can be done with all of them stands where the filters were. */
@@ -1298,39 +1023,36 @@ body {
 /* A date among the filters is a chip of its own size, not a field across the whole list. */
 .dlp-filters > .ant-input[type='date'] {
   width: auto;
-  height: 32px;
-  padding-inline: 10px;
-  border-color: var(--dlp-border-soft);
-  border-radius: var(--dlp-radius-md);
 }
 
-/* In a narrow column the mark of a state wraps between its words rather than reach into the next column. */
+/* In a narrow column the name of a state wraps between its words rather than reach into the next column. */
 .dlp-table td .dlp-tone {
   max-width: 100%;
-  height: auto;
-  min-height: 24px;
-  padding-block: 3px;
-  line-height: 18px;
   overflow-wrap: normal;
-  white-space: normal;
 }
 
-/* «Взять себе» in a row: a text button of the primary colour. */
+/* «Взять себе» in a row reads as a link. */
 .dlp-take .ant-btn {
-  margin-left: -8px;
-  color: var(--dlp-primary-text);
-  font-weight: 600;
+  margin-left: -10px;
+  color: var(--dlp-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ---------- key/value, timeline, code ---------- */
 .dlp-kv {
   display: grid;
   grid-template-columns: fit-content(45%) minmax(0, 1fr);
-  gap: 8px 24px;
   margin: 0;
 }
 
+.dlp-kv > div > * {
+  padding: 8px 0;
+  border-bottom: 2px solid var(--dlp-line);
+}
+
 .dlp-kv dt {
+  padding-right: 24px;
   color: var(--dlp-text-3);
 }
 
@@ -1349,23 +1071,11 @@ body {
 }
 
 .dlp-timeline li {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-left: 18px;
-  border-left: 1px solid var(--dlp-border);
-}
-
-.dlp-timeline li::before {
-  content: '';
-  position: absolute;
-  top: 6px;
-  left: -4px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dlp-primary);
+  padding-left: 16px;
+  border-left: 4px solid var(--dlp-lit);
 }
 
 .dlp-timeline b {
@@ -1376,9 +1086,8 @@ body {
 .dlp-secret {
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--dlp-border-soft);
+  border: 2px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
-  background: var(--dlp-surface-2);
   font: 12px/18px var(--dlp-mono);
   overflow-wrap: anywhere;
 }
@@ -1401,117 +1110,48 @@ body {
   padding-left: 18px;
 }
 
-/* ---------- stat cards ---------- */
-/* An outlined card: its title with an icon on a tinted tile (or the bars of the last days), the number, a line. */
+/* ---------- headline numbers ---------- */
+/* A number with its name over it and a line under it; a chevron tells that it opens its records. */
 .dlp-stat {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 14px 16px 15px;
-  border: 1px solid transparent;
-  border-radius: var(--dlp-radius-lg);
-  box-shadow: var(--dlp-shadow-card);
-  background: var(--dlp-surface);
+  padding: 16px 20px 17px;
+  border: 0;
+  background: none;
   color: var(--dlp-text);
   font: inherit;
   text-align: left;
-  overflow: hidden;
 }
 
 .dlp-stat.is-link {
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.dlp-stat.is-link:hover {
-  box-shadow: var(--dlp-shadow-raised);
+.dlp-stat.is-link:hover:not(.is-lit) {
+  background: var(--dlp-hover);
 }
 
-/* As tall as two lines of a title, so the numbers of a row stand level when one title wraps. */
-.dlp-stat-top {
+.dlp-stat-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 32px;
-}
-
-.dlp-stat-title {
-  color: var(--dlp-text-2);
-  font: 600 13px/18px var(--dlp-font);
-}
-
-.dlp-stat-icon {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--dlp-radius-md);
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-2);
-}
-
-.dlp-stat-icon .dlp-icon {
-  font-size: 18px;
-}
-
-.dlp-stat-icon.is-danger {
-  background: color-mix(in srgb, var(--dlp-mark-danger) 10%, var(--dlp-surface));
-  color: var(--dlp-danger);
-}
-
-.dlp-stat-icon.is-severe {
-  background: color-mix(in srgb, var(--dlp-mark-severe) 12%, var(--dlp-surface));
-  color: var(--dlp-severe);
-}
-
-.dlp-stat-icon.is-brand {
-  background: var(--dlp-surface-2);
-  color: var(--dlp-text-2);
+  font: 600 15px/21px var(--dlp-font);
 }
 
 .dlp-stat-value {
-  font: 600 28px/36px var(--dlp-font);
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
+  font: 300 clamp(54px, 5.3vw, 76px)/1 var(--dlp-display);
 }
 
 .dlp-stat-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px 14px;
-  color: var(--dlp-text-2);
-  font-size: 13px;
-  line-height: 18px;
+  color: var(--dlp-text-3);
+  font-size: 13.5px;
+  line-height: 19px;
 }
 
-/* A point with its words stays one piece when the line wraps. */
-.dlp-stat-hint > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-/* The point before a number of a line: green for what works, grey for what is silent. */
-.dlp-dot {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--dlp-text-3);
-}
-
-.dlp-dot.is-success {
-  background: var(--dlp-mark-success);
-}
-
-/* The last days of a stat card as small bars; a day without any is a dash. */
+/* The last days as small bars; a day without any is a dash. */
 .dlp-minibars {
   display: flex;
   align-items: flex-end;
@@ -1520,77 +1160,65 @@ body {
 }
 
 .dlp-minibars i {
-  width: 5px;
-  border-radius: 1px;
-  background: var(--dlp-primary);
+  width: 6px;
+  background: var(--dlp-bar);
 }
 
 .dlp-minibars i.is-empty {
   height: 2px;
-  background: var(--dlp-border-soft);
+  background: var(--dlp-line);
 }
 
 /* ---------- a few choices side by side (the period of the overview) ---------- */
 .dlp-segmented {
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-md);
-  background: var(--dlp-surface-3);
+  overflow: hidden;
+  border: 2px solid var(--dlp-border);
+  border-radius: var(--dlp-radius);
 }
 
 .dlp-segmented button {
-  height: 28px;
-  padding: 0 12px;
+  min-height: 38px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 5px;
   background: none;
-  color: var(--dlp-text-2);
-  font: 600 13px var(--dlp-font);
+  color: var(--dlp-text);
+  font: 400 14px var(--dlp-font);
   white-space: nowrap;
   cursor: pointer;
 }
 
-.dlp-segmented button:hover {
-  color: var(--dlp-text);
+.dlp-segmented button:hover:not(.is-on) {
+  background: var(--dlp-hover);
 }
 
 .dlp-segmented button.is-on {
-  background: var(--dlp-surface);
-  color: var(--dlp-text);
-  box-shadow: 0 1px 2px rgb(16 24 40 / 14%);
-}
-
-.dlp-segmented button:focus-visible {
-  outline: 2px solid var(--dlp-focus);
-  outline-offset: -2px;
+  font-weight: 600;
 }
 
 /* ---------- forms ---------- */
 .dlp-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .dlp-form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   align-items: start;
-  gap: 12px 16px;
+  gap: 16px 18px;
 }
 
 .dlp-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .dlp-field > label {
-  color: var(--dlp-text-2);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 18px;
 }
@@ -1603,8 +1231,8 @@ body {
 
 .dlp-field > small {
   color: var(--dlp-text-3);
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .dlp-field > small.is-error {
@@ -1645,19 +1273,16 @@ body {
 
 .dlp-sheet-title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 
 .dlp-sheet-title h2 {
   margin: 0;
-  overflow: hidden;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 24px;
-  text-overflow: ellipsis;
+  font: 500 32px/38px var(--dlp-display);
+  overflow-wrap: anywhere;
 }
 
 .dlp-sheet-actions {
@@ -1666,7 +1291,7 @@ body {
   flex-shrink: 0;
   gap: 2px;
   color: var(--dlp-text-3);
-  font-size: 12px;
+  font: 400 13.5px/20px var(--dlp-font);
   white-space: nowrap;
 }
 
@@ -1682,7 +1307,7 @@ body {
   align-items: center;
   gap: 10px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--dlp-line);
+  border-bottom: 2px solid var(--dlp-line);
   color: var(--dlp-text-3);
   font-size: 15px;
 }
@@ -1704,10 +1329,9 @@ body {
 }
 
 .dlp-palette-group {
-  padding: 8px 10px 2px;
+  padding: 10px 10px 3px;
   color: var(--dlp-text-3);
-  font: 600 11px/16px var(--dlp-font);
-  letter-spacing: 0.5px;
+  font: 400 12.5px/18px var(--dlp-font);
 }
 
 .dlp-palette-option {
@@ -1718,10 +1342,6 @@ body {
   padding: 4px 10px;
   border-radius: var(--dlp-radius);
   cursor: pointer;
-}
-
-.dlp-palette-option.is-active {
-  background: var(--dlp-surface-3);
 }
 
 .dlp-palette-option > .dlp-icon {
@@ -1751,7 +1371,7 @@ body {
   display: flex;
   gap: 16px;
   padding: 8px 16px;
-  border-top: 1px solid var(--dlp-line);
+  border-top: 2px solid var(--dlp-line);
   color: var(--dlp-text-3);
   font-size: 12px;
 }
@@ -1763,14 +1383,13 @@ body {
 
 .dlp-bell-count {
   position: absolute;
-  top: -1px;
-  right: -3px;
-  min-width: 16px;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
   padding: 0 4px;
-  border-radius: 8px;
   background: var(--dlp-danger);
   color: var(--dlp-on-danger);
-  font: 600 10px/16px var(--dlp-font);
+  font: 600 11px/17px var(--dlp-font);
   text-align: center;
   pointer-events: none;
 }
@@ -1792,8 +1411,8 @@ body {
   max-height: 380px;
   margin: 0 -12px;
   overflow-y: auto;
-  border-top: 1px solid var(--dlp-line);
-  border-bottom: 1px solid var(--dlp-line);
+  border-top: 2px solid var(--dlp-line);
+  border-bottom: 2px solid var(--dlp-line);
 }
 
 .dlp-flyout-row {
@@ -1801,7 +1420,7 @@ body {
   align-items: center;
   gap: 8px;
   padding: 8px 8px 8px 16px;
-  border-bottom: 1px solid var(--dlp-line);
+  border-bottom: 2px solid var(--dlp-line);
 }
 
 .dlp-flyout-row:last-child {
@@ -1836,10 +1455,6 @@ body {
 
 .dlp-table .dlp-row-link {
   width: 100%;
-}
-
-.dlp-table .dlp-row-link b {
-  color: var(--dlp-primary-text);
 }
 
 .dlp-table .dlp-row-link:hover b {
@@ -1880,22 +1495,16 @@ body {
 }
 
 /* ---------- grids, charts, overview ---------- */
-.dlp-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 12px;
-}
-
 .dlp-grid-two {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 32px 48px;
 }
 
 .dlp-grid-halves {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 32px 48px;
 }
 
 .dlp-rows {
@@ -1929,7 +1538,7 @@ body {
 }
 
 .dlp-share:hover span {
-  color: var(--dlp-primary-text);
+  text-decoration: underline;
 }
 
 .dlp-trend {
@@ -1942,10 +1551,9 @@ body {
   display: flex;
   flex-direction: column;
   padding: 6px 10px;
-  border: 1px solid var(--dlp-line);
+  border: 2px solid var(--dlp-border);
   border-radius: var(--dlp-radius);
   background: var(--dlp-elevated);
-  box-shadow: var(--dlp-shadow);
 }
 
 .dlp-chart-hint small {
@@ -1956,39 +1564,12 @@ body {
   font-weight: 600;
 }
 
-.dlp-donut {
-  position: relative;
-  height: 180px;
-}
-
-.dlp-donut-center {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-
-.dlp-donut-center b {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 34px;
-  font-variant-numeric: tabular-nums;
-}
-
 .dlp-legend {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-.dlp-legend i {
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border-radius: 2px;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 2px solid var(--dlp-line);
 }
 
 .dlp-legend span {
@@ -1996,8 +1577,25 @@ body {
 }
 
 .dlp-legend b {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  font: 400 26px/30px var(--dlp-display);
+}
+
+/* The incidents of a period in one bar, a part for every severity. */
+.dlp-severity-bar {
+  display: flex;
+  gap: 4px;
+  height: 30px;
+  margin-bottom: 12px;
+}
+
+.dlp-severity-bar i {
+  min-width: 6px;
+  background: var(--tone);
+}
+
+.dlp-severity-bar i.is-hollow {
+  border: 3px solid var(--tone);
+  background: none;
 }
 
 /* ---------- cards of records, account ---------- */
@@ -2013,16 +1611,14 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   align-items: start;
-  gap: 28px;
+  gap: 28px 40px;
 }
 
 .dlp-sticky-note {
   position: sticky;
   top: 0;
   z-index: 2;
-  border-radius: var(--dlp-radius-md);
-  background: var(--dlp-surface);
-  box-shadow: var(--dlp-shadow);
+  background: var(--dlp-bg);
 }
 
 .dlp-setup {
@@ -2047,151 +1643,101 @@ body {
 }
 
 /* ---------- sign-in ---------- */
-/* A panel of the darkest blue with the mark of the system, the channels it watches and what it is for; beside it,
-   on the canvas, the card of the sign-in with the switch of the language above. */
+/* The plan of one room with the shield of the system in it. Every door is a channel the system watches; the door on the
+   right is open, and its light is the half of the page with the form. The same in both schemes. */
 .dlp-login {
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   min-height: 100vh;
-  padding: 16px;
-  background: var(--dlp-bg);
-  /* The page keeps the layout of the owner's picture of 25.11.2026; its shapes and type are Fluent's. */
+  background: var(--dlp-gate);
 }
 
 .dlp-login-hero {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  justify-content: space-between;
+  gap: 20px;
   min-height: 0;
-  padding: 40px 56px 36px;
-  overflow: hidden;
-  border-radius: var(--dlp-radius-xl);
-  background: var(--dlp-hero);
-  color: var(--dlp-on-hero);
+  padding: 36px 0 30px;
+  color: var(--dlp-on-gate);
+}
+
+.dlp-login-hero > :not(.dlp-login-plan) {
+  padding-inline: clamp(24px, 3.4vw, 48px);
 }
 
 .dlp-login-mark {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
 }
 
 .dlp-login-mark > span {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
-  border-radius: var(--dlp-radius-md);
-  background: var(--dlp-hero-mark);
-  color: var(--dlp-on-hero);
+  border-radius: 8px;
+  background: var(--dlp-sign);
+  color: var(--dlp-on-sign);
 }
 
 .dlp-login-mark .dlp-icon {
-  font-size: 24px;
+  font-size: 25px;
 }
 
 .dlp-login-mark b {
-  font: 600 18px/24px var(--dlp-font);
+  font: 600 19px/24px var(--dlp-font);
   white-space: nowrap;
 }
 
-/* The picture takes the height that is left and stays a square. */
-.dlp-login-art {
-  display: flex;
+/* The plan touches the right edge: there its light meets the form. */
+.dlp-login-plan {
+  display: block;
   flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  min-height: 220px;
-}
-
-.dlp-login-orbit {
-  position: relative;
-  height: min(100%, 340px);
-  aspect-ratio: 1;
-}
-
-.dlp-login-orbit > svg {
-  position: absolute;
-  inset: 0;
   width: 100%;
-  height: 100%;
-  overflow: visible;
+  min-height: 240px;
+  font: 600 17px var(--dlp-font);
 }
 
-.dlp-login-ring {
-  fill: none;
-  stroke: var(--dlp-hero-line);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
+.dlp-login-plan text {
+  fill: var(--dlp-on-gate);
 }
 
-.dlp-login-dot {
-  fill: var(--dlp-on-hero-2);
-}
-
-.dlp-login-seal {
-  fill: var(--dlp-hero-seal);
-}
-
-.dlp-login-shield {
-  fill: var(--dlp-on-hero);
-}
-
-.dlp-login-chip {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 14px 0 10px;
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-hero-chip);
-  color: var(--dlp-on-hero-chip);
-  font: 600 14px/20px var(--dlp-font);
-  letter-spacing: 0.1px;
-  white-space: nowrap;
-  transform: translate(-50%, -50%);
-}
-
-.dlp-login-chip.is-second {
-  background: var(--dlp-hero-chip-2);
-}
-
-.dlp-login-chip .dlp-icon {
-  font-size: 18px;
-}
-
-.dlp-login-pitch > span {
-  color: var(--dlp-on-hero-2);
-  font: 600 14px/20px var(--dlp-font);
+.dlp-login-pitch {
+  display: grid;
+  gap: 12px;
 }
 
 .dlp-login-pitch h2 {
-  max-width: 460px;
-  margin: 12px 0 0;
-  font: 600 32px/40px var(--dlp-font);
+  max-width: 640px;
+  margin: 0;
+  font: 400 clamp(32px, 3.1vw, 44px)/1.1 var(--dlp-display);
 }
 
 .dlp-login-pitch p {
-  max-width: 540px;
-  margin: 16px 0 0;
-  color: color-mix(in srgb, var(--dlp-on-hero) 82%, transparent);
-  font-size: 16px;
-  line-height: 24px;
+  max-width: 560px;
+  margin: 0;
+  color: var(--dlp-on-gate-2);
+  font-size: 15px;
+  line-height: 23px;
 }
 
-.dlp-login-hero > small {
-  color: var(--dlp-on-hero-2);
-  font: 400 12px/16px var(--dlp-font);
+.dlp-login-pitch small {
+  color: var(--dlp-on-gate-2);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .dlp-login-side {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 12px 20px 12px 36px;
+  padding: 32px 40px;
+  background: var(--dlp-gate-light);
+  color: var(--dlp-on-gate-light);
 }
 
 .dlp-login-top {
@@ -2201,7 +1747,7 @@ body {
   gap: 16px;
 }
 
-/* On the wide page the mark stands on the panel; beside the switch it appears where the panel is hidden. */
+/* On the wide page the mark stands over the plan; beside the switch it appears where the plan is hidden. */
 .dlp-login-top .dlp-login-mark {
   display: none;
 }
@@ -2210,26 +1756,41 @@ body {
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 448px;
+  max-width: 420px;
   margin: auto;
-  padding: 40px;
-  border-radius: var(--dlp-radius-xl);
-  background: var(--dlp-surface);
-  box-shadow: var(--dlp-shadow);
+  padding: 24px 0;
 }
 
 .dlp-login-card h1 {
   margin: 0;
-  font: 600 28px/36px var(--dlp-font);
+  font: 400 clamp(42px, 3.7vw, 52px)/1.08 var(--dlp-display);
 }
 
 .dlp-login-card > p {
-  margin: 8px 0 24px;
-  color: var(--dlp-text-2);
+  margin: 10px 0 22px;
+  color: var(--dlp-on-gate-light-2);
+  font-size: 15px;
+  line-height: 22px;
 }
 
 .dlp-login-card > .ant-alert {
-  margin-bottom: 24px;
+  margin-bottom: 22px;
+}
+
+/* The form stands on the light in both schemes, and so does what it says about a refusal. */
+.dlp-login-card > .ant-alert-error {
+  border-color: var(--dlp-gate-danger);
+  background: none;
+  color: var(--dlp-on-gate-light);
+}
+
+.dlp-login-card > .ant-alert-error .ant-alert-title,
+.dlp-login-card > .ant-alert-error .ant-alert-message {
+  color: inherit;
+}
+
+.dlp-login-card > .ant-alert.ant-alert-error .ant-alert-icon.dlp-icon {
+  color: var(--dlp-gate-danger);
 }
 
 .dlp-login-card form {
@@ -2240,99 +1801,94 @@ body {
 
 .dlp-login-card .ant-btn.ant-btn-lg {
   width: 100%;
-  height: 40px;
-  border-radius: var(--dlp-radius);
-  font-size: 14px;
+  height: 52px;
+  border-color: var(--dlp-on-gate-light);
+  color: var(--dlp-on-gate-light);
+  font-size: 16px;
+}
+
+.dlp-login-card .ant-btn.ant-btn-lg.ant-btn-primary {
+  background: var(--dlp-on-gate-light);
+  color: var(--dlp-gate-light);
+}
+
+.dlp-login-card .ant-btn.ant-btn-lg.ant-btn-primary:hover {
+  background: var(--dlp-on-gate-light-2);
 }
 
 .dlp-login-row {
   display: flex;
   justify-content: flex-end;
-  margin-top: -8px;
 }
 
 .dlp-login-link {
   padding: 4px 0;
   border: 0;
-  border-radius: var(--dlp-radius-xs);
   background: none;
-  color: var(--dlp-primary-text);
+  color: inherit;
   font: 600 14px/20px var(--dlp-font);
-  letter-spacing: 0.1px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
   cursor: pointer;
 }
 
 .dlp-login-link:hover {
-  text-decoration: underline;
+  text-decoration-thickness: 2px;
 }
 
 .dlp-login-or {
   display: flex;
   align-items: center;
   gap: 16px;
-  margin: 20px 0;
-  color: var(--dlp-text-2);
-  font-size: 12px;
+  margin: 18px 0;
+  color: var(--dlp-on-gate-light-2);
+  font-size: 13px;
 }
 
 .dlp-login-or::before,
 .dlp-login-or::after {
   content: '';
   flex: 1;
-  border-top: 1px solid var(--dlp-line);
+  border-top: 2px solid var(--dlp-gate-glow-1);
 }
 
 .dlp-login-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin-top: 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--dlp-line);
-  color: var(--dlp-text-2);
-  font-size: 12px;
-  line-height: 16px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 2px solid var(--dlp-gate-glow-1);
+  color: var(--dlp-on-gate-light-2);
+  font-size: 13px;
+  line-height: 19px;
 }
 
-.dlp-login-note .dlp-icon {
-  font-size: 20px;
-}
-
-/* A text field of Fluent: the label above it, a darker lower edge that turns into a line of the brand with the focus. */
+/* A field of the sign-in: its name above it. */
 .dlp-entry {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 7px;
+}
+
+.dlp-entry label {
+  font: 600 14px/20px var(--dlp-font);
 }
 
 .dlp-entry-box {
-  position: relative;
   display: flex;
   align-items: center;
-  height: 40px;
-  margin-top: 26px;
-  padding: 0 4px 0 12px;
-  border: 1px solid var(--dlp-border);
-  border-bottom-color: var(--dlp-field-bottom);
+  height: 48px;
+  padding: 0 2px 0 14px;
+  border: 2px solid var(--dlp-on-gate-light-2);
   border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
 }
 
-.dlp-entry-box:hover {
-  border-bottom-color: var(--dlp-text);
+.dlp-entry-box:hover,
+.dlp-entry-box:focus-within {
+  border-color: var(--dlp-on-gate-light);
 }
 
 .dlp-entry-box:focus-within {
-  border-bottom-color: var(--dlp-primary-text);
-  box-shadow: inset 0 -1px 0 var(--dlp-primary-text);
-}
-
-.dlp-entry-box label {
-  position: absolute;
-  top: -27px;
-  left: 0;
-  color: var(--dlp-text);
-  font: 600 14px/20px var(--dlp-font);
+  outline: 2px solid var(--dlp-on-gate-light);
+  outline-offset: 0;
 }
 
 .dlp-entry-box input {
@@ -2343,118 +1899,81 @@ body {
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--dlp-text);
-  font: 400 14px/20px var(--dlp-font);
+  color: var(--dlp-on-gate-light);
+  font: 400 15px/20px var(--dlp-font);
 }
 
 /* What the browser fills in by itself keeps the colours of the field. */
 .dlp-entry-box input:-webkit-autofill {
-  box-shadow: inset 0 0 0 100px var(--dlp-surface);
-  -webkit-text-fill-color: var(--dlp-text);
-  caret-color: var(--dlp-text);
-}
-
-.dlp-entry-box > .dlp-icon {
-  margin: 0 8px 0 0;
-  color: var(--dlp-text-2);
-  font-size: 20px;
+  box-shadow: inset 0 0 0 100px var(--dlp-gate-light);
+  -webkit-text-fill-color: var(--dlp-on-gate-light);
+  caret-color: var(--dlp-on-gate-light);
 }
 
 .dlp-entry-box > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 42px;
+  height: 42px;
   flex-shrink: 0;
   border: 0;
-  border-radius: var(--dlp-radius);
   background: none;
-  color: var(--dlp-text-2);
+  color: var(--dlp-on-gate-light);
   cursor: pointer;
 }
 
-.dlp-entry-box > button:hover {
-  background: var(--dlp-hover);
-  color: var(--dlp-text);
-}
-
-.dlp-entry-box > button .dlp-icon {
-  font-size: 20px;
-}
-
 .dlp-entry small {
-  color: var(--dlp-text-2);
-  font: 400 12px/16px var(--dlp-font);
+  color: var(--dlp-on-gate-light-2);
+  font: 400 13px/18px var(--dlp-font);
 }
 
-/* The switch of the language: a group of Fluent's toggle buttons, the chosen one marked. */
+/* The switch of the language, the chosen one filled. */
 .dlp-segments {
   display: inline-flex;
-  height: 32px;
   overflow: hidden;
-  border: 1px solid var(--dlp-border);
+  border: 2px solid var(--dlp-on-gate-light-2);
   border-radius: var(--dlp-radius);
 }
 
 .dlp-segments button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 68px;
-  padding: 0 16px;
+  min-width: 58px;
+  height: 40px;
+  padding: 0 14px;
   border: 0;
-  border-left: 1px solid var(--dlp-border);
   background: none;
-  color: var(--dlp-text);
-  font: 400 14px/20px var(--dlp-font);
+  color: var(--dlp-on-gate-light);
+  font: 600 14px/20px var(--dlp-font);
   cursor: pointer;
 }
 
-.dlp-segments button:first-child {
-  border-left: 0;
-}
-
-.dlp-segments button:hover {
-  background: var(--dlp-hover);
+.dlp-segments button:hover:not(.is-on) {
+  background: var(--dlp-gate-glow-1);
 }
 
 .dlp-segments button.is-on {
-  background: var(--dlp-selected);
-  color: var(--dlp-on-selected);
-  font-weight: 600;
+  background: var(--dlp-on-gate-light);
+  color: var(--dlp-gate-light);
   cursor: default;
 }
 
-.dlp-segments .dlp-icon {
-  font-size: 18px;
-}
-
 .dlp-login-link:focus-visible,
+.dlp-login-card .ant-btn.ant-btn-lg:focus-visible,
 .dlp-entry-box > button:focus-visible,
 .dlp-segments button:focus-visible {
-  outline: 2px solid var(--dlp-focus);
+  outline: 2px solid var(--dlp-sign);
   outline-offset: -2px;
 }
 
 /* A low window: the words come first, the picture gives way. */
-@media (max-height: 800px) {
+@media (max-height: 760px) {
   .dlp-login-hero {
-    gap: 16px;
-    padding: 32px 48px 28px;
+    gap: 12px;
+    padding-block: 24px 20px;
   }
 
-  .dlp-login-art {
-    min-height: 180px;
-  }
-
-  .dlp-login-pitch h2 {
-    font: 600 28px/36px var(--dlp-font);
-  }
-
-  .dlp-login-card {
-    padding: 32px 36px;
+  .dlp-login-plan {
+    min-height: 200px;
   }
 }
 
@@ -2496,7 +2015,7 @@ body {
   gap: 6px;
   min-height: 220px;
   padding: 6px;
-  border: 1px solid var(--dlp-line);
+  border: 2px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   background: #05070b;
 }
@@ -2612,7 +2131,7 @@ body {
   width: 100%;
   margin: 0;
   cursor: pointer;
-  accent-color: var(--dlp-primary-text);
+  accent-color: var(--dlp-lit);
 }
 
 .dlp-viewer-ends {
@@ -2634,7 +2153,7 @@ body {
   margin: 0;
   padding: 0;
   overflow: auto;
-  border: 1px solid var(--dlp-line);
+  border: 2px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   list-style: none;
 }
@@ -2645,7 +2164,7 @@ body {
   width: 100%;
   padding: 6px 10px;
   border: 0;
-  border-bottom: 1px solid var(--dlp-line);
+  border-bottom: 2px solid var(--dlp-line);
   background: none;
   color: inherit;
   font: inherit;
@@ -2673,6 +2192,14 @@ body {
   }
 }
 
+/* Four rooms stand in one row or two by two, never three and one. */
+@media (max-width: 1190px) {
+  .dlp-stats,
+  .dlp-views {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1100px) {
   .dlp-grid-two,
   .dlp-grid-halves {
@@ -2689,7 +2216,6 @@ body {
 @media (max-width: 900px) {
   .dlp-login {
     grid-template-columns: minmax(0, 1fr);
-    padding: 8px;
   }
 
   .dlp-login-hero {
@@ -2697,7 +2223,7 @@ body {
   }
 
   .dlp-login-side {
-    padding: 8px;
+    padding: 20px;
   }
 
   .dlp-login-top {
@@ -2713,128 +2239,98 @@ body {
   .dlp-login-top .dlp-login-mark {
     display: flex;
   }
-
-  .dlp-login-card {
-    padding: 28px 24px;
-  }
 }
 
 /* ---------- narrow screens ---------- */
 @media (max-width: 900px) {
   .dlp-frame {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'top'
-      'main';
   }
 
-  .dlp-frame > .dlp-rail,
-  .dlp-frame > .dlp-pane {
+  .dlp-frame > .dlp-side {
     display: none;
   }
 
+  .dlp-content {
+    padding-top: 0;
+  }
+
+  /* The tools are a bar of their own over the page, with the menu and the name of the system. */
   .dlp-top {
-    grid-template-columns: minmax(175px, 224px) minmax(0, 384px) minmax(max-content, 1fr);
-    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    float: none;
+    justify-content: space-between;
+    margin: 0 calc(-1 * clamp(20px, 2.5vw, 40px)) 14px;
     padding: 0 12px;
+    border-bottom: 4px solid var(--dlp-wall);
+    background: var(--dlp-bg);
   }
 
   .dlp-only-narrow {
     display: inline-flex !important;
   }
-
-  .dlp-only-wide {
-    display: none !important;
-  }
 }
 
 @media (max-width: 700px) {
-  .dlp-top {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px;
-    padding: 0 8px;
-  }
-
-  .dlp-top > .dlp-search-button {
-    display: none;
-  }
-
-  .dlp-top-side.is-end {
-    gap: 2px;
-  }
-
-  .dlp-top .dlp-brand {
-    gap: 7px;
-    font-size: 13px;
-  }
-
-  .dlp-only-phone {
-    display: inline-flex !important;
-  }
-
-  .dlp-hide-phone {
-    display: none;
-  }
-
   .dlp-content {
-    padding: 16px 12px 32px;
+    padding: 0 16px 32px;
+  }
+
+  .dlp-top {
+    margin-inline: -16px;
+    padding: 0 6px;
+  }
+
+  .dlp-top .dlp-brand > span:last-child {
+    display: none;
+  }
+
+  .dlp-page-head h1 {
+    font-size: 36px;
+    line-height: 42px;
+  }
+
+  .dlp-page-head > .dlp-actions {
+    min-height: 0;
+    margin-top: 8px;
   }
 
   .dlp-filters {
     width: 100%;
   }
 
-  .dlp-filters > * {
+  .dlp-filters > :not(.ant-btn-icon-only) {
     width: 100% !important;
   }
 
-  /* The headline numbers two by two; the bars of the days carry the day alone. */
-  .dlp-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  .dlp-nav-item {
+    min-height: 38px;
   }
 
-  .dlp-stat {
-    padding: 12px 12px 13px;
-  }
-
-  .dlp-minibars {
-    gap: 2px;
-    height: 26px;
-  }
-
-  .dlp-minibars i {
-    width: 4px;
+  .dlp-stat,
+  .dlp-view {
+    padding: 12px;
   }
 
   .dlp-stat-value {
-    font-size: 24px;
-    line-height: 32px;
-  }
-
-  .dlp-stat-hint {
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  /* The cards of the views two by two, so that the list is still on the first screen. */
-  .dlp-views {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    font-size: 46px;
   }
 
   .dlp-view {
-    padding: 10px 12px 11px;
+    column-gap: 10px;
   }
 
   .dlp-view b {
-    font-size: 22px;
-    line-height: 30px;
+    min-width: 0;
+    font-size: 40px;
+    line-height: 44px;
   }
 
-  .dlp-view small {
-    font-size: 12px;
-    line-height: 16px;
+  .dlp-view span {
+    font-size: 14px;
+    line-height: 18px;
   }
 
   /* Every row becomes a small card: the first column is its heading, the others are "name: value" lines. */
@@ -2857,8 +2353,8 @@ body {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--dlp-line);
+    padding: 12px;
+    border-bottom: 2px solid var(--dlp-line);
   }
 
   .dlp-table td {
@@ -2876,7 +2372,7 @@ body {
     content: attr(data-label);
     flex-shrink: 0;
     color: var(--dlp-text-3);
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .dlp-table td:first-child {
@@ -2888,8 +2384,12 @@ body {
     display: none;
   }
 
-  .dlp-table td:first-child {
-    padding-left: 0;
+  .dlp-cell {
+    min-width: 0;
+  }
+
+  .dlp-cell small.is-truncated {
+    white-space: normal;
   }
 
   /* The box of a row stands before its heading; the arrow is not needed where the whole card is the button. */
@@ -2901,10 +2401,6 @@ body {
   .dlp-table td.dlp-box-cell + td::before,
   .dlp-table td.dlp-go-cell {
     display: none;
-  }
-
-  .dlp-table tbody tr.is-active td:first-child {
-    box-shadow: none;
   }
 }
 
@@ -2934,43 +2430,77 @@ body {
   max-width: 100%;
   overflow: auto;
   padding: 8px;
-  border: 1px solid var(--dlp-line);
+  border: 2px solid var(--dlp-line);
   border-radius: var(--dlp-radius);
   background: #05070b;
 }
 
-/* ---------- Fluent's look on what Ant Design draws ---------- */
-/* The line under the open tab is Fluent's: three points high, round at the ends. */
+/* ---------- what Ant Design draws ---------- */
+/* Tabs stand on a wall; the open one is lit. */
+.ant-tabs-top > .ant-tabs-nav::before {
+  border-bottom: 4px solid var(--dlp-wall);
+}
+
 .ant-tabs .ant-tabs-ink-bar {
-  height: 3px;
-  border-radius: 2px;
+  display: none;
 }
 
 .ant-tabs .ant-tabs-tab {
-  font-weight: 400;
+  border-radius: var(--dlp-radius-sm) var(--dlp-radius-sm) 0 0;
+}
+
+.ant-tabs .ant-tabs-tab:hover:not(.ant-tabs-tab-active) {
+  background: var(--dlp-hover);
 }
 
 .ant-tabs .ant-tabs-tab.ant-tabs-tab-active {
+  background: var(--dlp-lit);
   font-weight: 600;
 }
 
-.ant-modal-title,
-.dlp-sheet-title h2 {
-  font-weight: 600;
+/* A card beside a list and a dialog are rooms with a lit wall. */
+.ant-drawer-right .ant-drawer-section {
+  border-left: 4px solid var(--dlp-lit);
 }
 
-.dlp-top .ant-btn.ant-btn-icon-only {
-  width: 34px;
-  height: 34px;
+.ant-modal .ant-modal-container {
+  border: 4px solid var(--dlp-lit);
 }
 
-.dlp-top .ant-btn.ant-btn-icon-only .dlp-icon {
-  font-size: 18px;
+.ant-modal .ant-modal-title {
+  padding-inline-end: 32px;
+  font-family: var(--dlp-display);
+}
+
+/* What floats over the page is held by an edge, not by a shadow. */
+.ant-dropdown .ant-dropdown-menu,
+.ant-select-dropdown,
+.ant-popover .ant-popover-container,
+.ant-tooltip .ant-tooltip-container,
+.ant-notification .ant-notification-notice-wrapper {
+  border: 2px solid var(--dlp-border);
+}
+
+/* A link in the text is told by its line. */
+.dlp-main a:not(.ant-btn),
+.ant-drawer a:not(.ant-btn),
+.ant-modal a:not(.ant-btn) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ant-select .ant-select-suffix {
+  color: var(--dlp-text-3);
+}
+
+/* The chosen line of a list is lit, and so are the words in it. */
+.ant-select-dropdown .ant-select-item-option-selected .dlp-icon {
+  color: var(--dlp-on-lit);
 }
 
 /* ---------- Icons ---------- */
-/* An icon takes the colour of the text around it. Its size is Fluent's: 20 beside a label and in a control of the
-   medium size, 16 in a small one, 24 where it stands alone. */
+/* An icon takes the colour of the text around it. It is 20 beside a label and in a control of the medium
+   size, 16 in a small one, 24 where it stands alone. */
 .dlp-icon {
   display: inline-flex;
   flex: none;
@@ -3011,11 +2541,11 @@ body {
 }
 
 .dlp-icon.is-info {
-  color: var(--dlp-blue);
+  color: var(--dlp-text);
 }
 
 .dlp-icon.is-warning {
-  color: var(--dlp-warning);
+  color: var(--dlp-severe);
 }
 
 .dlp-icon.is-error {
@@ -3043,10 +2573,6 @@ body {
   font-size: 16px;
 }
 
-.dlp-empty-icon .dlp-icon {
-  font-size: 24px;
-}
-
 .dlp-table th .dlp-icon {
   font-size: 16px;
 }
@@ -3064,59 +2590,14 @@ body {
 }
 
 /* ---------- the fields of a list ---------- */
-/* The search of a list and its filters sort what is shown: white fields with a grey edge, of one height. */
-.ant-input-affix-wrapper.dlp-search {
-  height: 32px;
-  padding-inline: 10px;
-  border-color: var(--dlp-border-soft);
-  border-bottom-color: var(--dlp-field-bottom);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
-  box-shadow: none;
-}
-
-.ant-select.dlp-filter {
-  height: 32px;
-  padding-inline: 10px 6px;
-  border-color: var(--dlp-border-soft);
-  border-bottom-color: var(--dlp-field-bottom);
-  border-radius: var(--dlp-radius);
-  background: var(--dlp-surface);
-  box-shadow: none;
-  color: var(--dlp-text);
-  font-weight: 400;
-}
-
-.ant-select.dlp-filter .ant-select-suffix {
-  color: var(--dlp-text);
-}
-
-.ant-input-affix-wrapper.dlp-search:hover,
-.ant-select.dlp-filter:hover {
-  border-color: var(--dlp-border);
-}
-
-.ant-input-affix-wrapper.dlp-search:focus-within,
-.ant-select.dlp-filter.ant-select-focused,
-.ant-select.dlp-filter.ant-select-open {
-  border-color: var(--dlp-border-soft);
-  border-bottom-color: var(--dlp-primary-text);
-  background: var(--dlp-surface);
-  box-shadow: inset 0 -1px 0 var(--dlp-primary-text);
-}
-
-.ant-input-affix-wrapper.dlp-search .ant-input {
-  background: transparent;
-}
-
 .ant-select.dlp-filter.is-on {
-  border-color: var(--dlp-primary-text);
-  background: var(--dlp-selected);
-  color: var(--dlp-on-selected);
+  border-color: var(--dlp-lit);
+  background: var(--dlp-pressed);
+  font-weight: 600;
 }
 
 /* ---------- the actions of a row ---------- */
-/* They stand at the end of the row. A small button keeps the air a round button needs. In a table a button carries
+/* They stand at the end of the row. In a table a button carries
    no outline: a column of outlined buttons is louder than the records it stands beside. */
 .dlp-table td .ant-btn-default.ant-btn-sm:not(.ant-btn-dangerous) {
   border-color: transparent;
@@ -3127,12 +2608,12 @@ body {
   border-color: transparent;
 }
 
-.dlp-table td .dlp-actions {
-  gap: 2px;
+.dlp-table td .ant-btn-sm:not(.ant-btn-icon-only) {
+  padding-inline: 7px;
 }
 
-.ant-btn.ant-btn-sm:not(.ant-btn-icon-only) {
-  padding-inline: 10px;
+.dlp-table td .dlp-actions {
+  gap: 2px;
 }
 
 .dlp-table td:last-child:has(.ant-btn) {
@@ -3144,22 +2625,3 @@ body {
   justify-content: flex-end;
 }
 
-/* ---------- Fluent's fields ---------- */
-/* A field one types into or chooses from has a darker lower edge; with the focus the edge becomes a line of the brand,
-   two points thick. A field with an error keeps its red. */
-.ant-input-outlined:not(.ant-input-status-error),
-.ant-input-number-outlined:not(.ant-input-number-status-error),
-.ant-picker-outlined:not(.ant-picker-status-error),
-.ant-select-outlined:not(.ant-select-status-error) {
-  border-bottom-color: var(--dlp-field-bottom);
-}
-
-.ant-input-outlined:not(.ant-input-status-error):focus,
-.ant-input-outlined:not(.ant-input-status-error):focus-within,
-.ant-input-number-outlined:not(.ant-input-number-status-error):focus-within,
-.ant-picker-outlined.ant-picker-focused:not(.ant-picker-status-error),
-.ant-select-outlined.ant-select-focused:not(.ant-select-status-error) {
-  border-color: var(--dlp-border-soft);
-  border-bottom-color: var(--dlp-primary-text);
-  box-shadow: inset 0 -1px 0 var(--dlp-primary-text);
-}

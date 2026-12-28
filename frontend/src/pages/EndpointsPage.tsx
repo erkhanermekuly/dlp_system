@@ -722,7 +722,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
       />
     ),
     sort: registrationState,
-    width: '180px',
+    width: '164px',
   },
   {
     key: 'agent',
@@ -735,7 +735,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
       />
     ),
     sort: (e) => agentContacts[agentContactState(e)].order,
-    width: '212px',
+    width: '176px',
   },
   {
     key: 'seen',
@@ -745,7 +745,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
       return value ? <time dateTime={value} title={formatDateTime(value)}>{relativeTime(value)}</time> : '—';
     },
     sort: (e) => lastAgentContact(e) ?? '',
-    width: '160px',
+    width: '208px',
   },
 ];
 
@@ -788,7 +788,7 @@ export function EndpointsPage() {
     {
       key: 'recording',
       title: tr("Запись экрана"),
-      width: '180px',
+      width: '150px',
       render: (endpoint: Row) => endpoint.screen_recording
         ? <ScreenRecordingStatus recording={endpoint.screen_recording} unavailable={Boolean(list.error)} />
         : <Muted>—</Muted>,

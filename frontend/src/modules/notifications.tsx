@@ -99,7 +99,7 @@ export function NotificationsPage() {
           </div>
         )}
         {!loading && !ordered.length && (list.data || !list.error) && (
-          <EmptyState title={onlyUnread ? tr('Непрочитанных уведомлений нет') : tr('Уведомлений нет')} icon={<Icon name="notifications" />} />
+          <EmptyState title={onlyUnread ? tr('Непрочитанных уведомлений нет') : tr('Уведомлений нет')} />
         )}
         {visible.length > 0 && (
           <ul className="dlp-inbox-list" role="list">

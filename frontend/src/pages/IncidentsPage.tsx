@@ -115,15 +115,15 @@ function incidentColumns(onChanged?: () => void): Column<Row>[] {
   return [
     { key: 'title', title: tr("Инцидент"), render: (i) => <Cell primary={i.title} secondary={<Mono>{i.number}</Mono>} />, sort: (i) => i.title },
     { key: 'device', title: tr("Устройство"), render: (i) => <Cell primary={i.hostname} secondary={i.department} />, sort: (i) => i.hostname, width: '17%' },
-    { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '168px' },
+    { key: 'severity', title: tr("Критичность"), render: (i) => <SeverityBadge value={i.severity} />, sort: (i) => severityOrder[i.severity] ?? 9, width: '148px' },
     {
       key: 'status',
       title: tr("Статус"),
       render: (i) => <StatusBadge value={i.status} labels={incidentStatusLabel} tones={incidentStatusTone} />,
       sort: (i) => statuses.indexOf(i.status),
-      width: '196px',
+      width: '176px',
     },
-    { key: 'assignee', title: tr("Ответственный"), render: (i) => <Assignee incident={i} onChanged={onChanged} />, sort: (i) => i.assignee || '', width: '15%' },
+    { key: 'assignee', title: tr("Ответственный"), render: (i) => <Assignee incident={i} onChanged={onChanged} />, sort: (i) => i.assignee || '', width: '14%' },
     {
       key: 'created',
       title: tr("Обнаружен"),
@@ -132,7 +132,7 @@ function incidentColumns(onChanged?: () => void): Column<Row>[] {
         return <Cell plain primary={moment.time} secondary={moment.day} />;
       },
       sort: (i) => i.created_at,
-      width: '130px',
+      width: '116px',
     },
   ];
 }

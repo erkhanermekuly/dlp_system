@@ -376,7 +376,7 @@ export function ContentSetsPage() {
           rows={of('fingerprint')}
           rowKey={(s) => s.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<Icon name="fingerprint" />} title={tr("Эталонных документов нет")} hint={tr("Например: положение о персональных данных, приказ с грифом.")} />}
+          empty={<EmptyState title={tr("Эталонных документов нет")} hint={tr("Например: положение о персональных данных, приказ с грифом.")} />}
         />
       </Panel>
       <Panel title={tr("Выгрузки для точного сравнения (EDM)")} count={of('edm').length} flush>
@@ -386,7 +386,7 @@ export function ContentSetsPage() {
           rows={of('edm')}
           rowKey={(s) => s.id}
           loading={list.loading && !list.data}
-          empty={<EmptyState icon={<Icon name="database" />} title={tr("Выгрузок нет")} hint={tr("Список студентов или сотрудников с ИИН, ФИО, телефонами — в CSV.")} />}
+          empty={<EmptyState title={tr("Выгрузок нет")} hint={tr("Список студентов или сотрудников с ИИН, ФИО, телефонами — в CSV.")} />}
         />
       </Panel>
       {adding === 'fingerprint' && <ReferenceDialog onClose={() => setAdding('')} onDone={() => done(tr("Эталонный документ добавлен"))} />}

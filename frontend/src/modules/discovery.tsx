@@ -319,7 +319,7 @@ export function DiscoveryPage() {
           rowKey={(t) => t.id}
           onOpen={setOpened}
           loading={tasks.loading && !tasks.data}
-          empty={<EmptyState icon={<Icon name="folder" />} title={tr("Заданий нет")} hint={tr("Создайте задание: например, раз в неделю обходить все локальные диски.")} />}
+          empty={<EmptyState title={tr("Заданий нет")} hint={tr("Создайте задание: например, раз в неделю обходить все локальные диски.")} />}
         />
       </Panel>
       <Panel
@@ -373,7 +373,7 @@ export function DiscoveryPage() {
           onOffset={setOffset}
           pageSize={50}
           loading={findings.loading && !findings.data}
-          empty={<EmptyState icon={<Icon name="search" />} title={tr("Ничего не найдено")} hint={tr("Файлы появятся здесь после прохода задания.")} />}
+          empty={<EmptyState title={tr("Ничего не найдено")} hint={tr("Файлы появятся здесь после прохода задания.")} />}
         />
       </Panel>
       <Note>

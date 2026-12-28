@@ -377,7 +377,7 @@ export function Tooltip({ content, relationship, children }: { content: string; 
 
 /** Share of a whole, 0..1. */
 export function ProgressBar({ value, 'aria-label': label, thickness }: { value: number; 'aria-label'?: string; thickness?: 'medium' | 'large' }) {
-  return <Progress aria-label={label} percent={Math.round(Math.max(0, Math.min(1, value)) * 100)} showInfo={false} size={{ height: thickness === 'large' ? 8 : 4 }} strokeColor="var(--dlp-primary)" railColor="var(--dlp-surface-3)" />;
+  return <Progress aria-label={label} percent={Math.round(Math.max(0, Math.min(1, value)) * 100)} showInfo={false} size={{ height: thickness === 'large' ? 10 : 6 }} strokeColor="var(--dlp-lit)" railColor="var(--dlp-line)" strokeLinecap="butt" />;
 }
 
 /** Button that opens a short list of actions. */
@@ -449,7 +449,7 @@ export function Page({ title, description, actions, children }: { title: string;
   );
 }
 
-/** Card with a heading. `flush` lets a table reach the card edges; `lead` replaces the heading (quick filters of a list). */
+/** A section of the page with a heading. `flush` lets a table start right under it; `lead` replaces the heading (quick filters of a list). */
 export function Panel({
   title,
   description,
@@ -492,14 +492,14 @@ export function Panel({
 
 /** Colour of a state. Always next to its name, so the words alone still carry the meaning. */
 const toneColor: Record<Tone, string> = {
-  success: 'var(--dlp-mark-success)',
-  warning: 'var(--dlp-mark-warning)',
-  danger: 'var(--dlp-mark-danger)',
-  severe: 'var(--dlp-mark-severe)',
+  success: 'var(--dlp-success)',
+  warning: 'var(--dlp-warning)',
+  danger: 'var(--dlp-danger)',
+  severe: 'var(--dlp-severe)',
   important: 'var(--dlp-text)',
   informative: 'var(--dlp-info)',
-  // A state that is new or going on: the blue of the brand, as Fluent's brand badge.
-  brand: 'var(--dlp-blue)',
+  // A state that is new or going on: the colour of the words, since nothing is wrong with it.
+  brand: 'var(--dlp-text)',
   subtle: 'var(--dlp-text-3)',
 };
 
@@ -512,18 +512,28 @@ export function ToneBadge({ tone, children }: { tone: Tone; children: ReactNode 
   );
 }
 
-const severityLevel: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+/** The mark of a severity: a diamond, a square, a hollow square, a ring. The form tells it to those who do not see the hue. */
+export function SeverityMark({ value }: { value: string }) {
+  return (
+    <svg className="dlp-severity-mark" viewBox="0 0 18 18" aria-hidden focusable="false">
+      {value === 'critical' ? (
+        <path d="M9 0l9 9-9 9-9-9z" fill="currentColor" />
+      ) : value === 'high' ? (
+        <path d="M2 2h14v14H2z" fill="currentColor" />
+      ) : value === 'medium' ? (
+        <path d="M3.500 3.500h11v11h-11z" fill="none" stroke="currentColor" strokeWidth="3" />
+      ) : (
+        <circle cx="9" cy="9" r="5" fill="none" stroke="currentColor" strokeWidth="2" />
+      )}
+    </svg>
+  );
+}
 
-/** Severity as a four-step signal next to its name: the level reads at a glance down a column. */
+/** Severity as its mark and its name: the level reads at a glance down a column. */
 export function SeverityBadge({ value }: { value: string }) {
-  const level = severityLevel[value] ?? 0;
   return (
     <span className="dlp-tone" style={{ '--tone': toneColor[severityTone[value] ?? 'subtle'] } as CSSProperties}>
-      <span className="dlp-bars" aria-hidden>
-        {[1, 2, 3, 4].map((step) => (
-          <i key={step} className={step <= level ? 'is-on' : undefined} style={{ height: 3 * step }} />
-        ))}
-      </span>
+      <SeverityMark value={value} />
       {severityLabel[value] ?? value}
     </span>
   );
@@ -552,10 +562,9 @@ export function EventOutcomeBadge({ event }: { event: Row }) {
   return <StatusBadge value={event.outcome} labels={outcomeLabel} tones={outcomeTone} />;
 }
 
-export function EmptyState({ title, hint, icon, action }: { title: string; hint?: string; icon?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="dlp-empty">
-      <span className="dlp-empty-icon">{icon ?? <Icon name="find_in_page" />}</span>
       <b>{title}</b>
       {hint && <span>{hint}</span>}
       {action}
@@ -1072,50 +1081,29 @@ export function MiniBars({ values }: { values: number[] }) {
   );
 }
 
-/** Colour of the tile behind the icon of a headline number. */
-export type StatTone = 'danger' | 'severe' | 'brand' | 'neutral';
-
-/** Headline number. With `onClick` it is a link to the records behind the number. */
-export function StatCard({
-  title,
-  value,
-  hint,
-  icon,
-  tone = 'neutral',
-  onClick,
-  danger = false,
-  trend,
-}: {
-  title: string;
-  value: ReactNode;
-  hint?: ReactNode;
-  icon?: ReactNode;
-  tone?: StatTone;
-  onClick?: () => void;
-  danger?: boolean;
-  /** Numbers of the last days, drawn as small bars where the icon would stand. */
-  trend?: number[];
-}) {
+/** Headline number. With `onClick` it is a link to the records behind the number; `lit` marks the one to start with. */
+export function StatCard({ title, value, hint, onClick, lit = false }: { title: string; value: ReactNode; hint?: ReactNode; onClick?: () => void; lit?: boolean }) {
   const content = (
     <>
-      <span className="dlp-stat-top">
-        <span className="dlp-stat-title">{title}</span>
-        {trend ? <MiniBars values={trend} /> : icon && <span className={cx('dlp-stat-icon', 'is-' + (danger ? 'danger' : tone))}>{icon}</span>}
+      <span className="dlp-stat-title">
+        <span>{title}</span>
+        {onClick && <Icon name="chevron_right" aria-hidden />}
       </span>
       <span className="dlp-stat-value">{value}</span>
       {hint && <span className="dlp-stat-hint">{hint}</span>}
     </>
   );
+  const look = cx('dlp-stat', onClick && 'is-link', lit && 'is-lit');
   return onClick ? (
-    <button type="button" className="dlp-stat is-link" onClick={onClick}>
+    <button type="button" className={look} onClick={onClick}>
       {content}
     </button>
   ) : (
-    <div className="dlp-stat">{content}</div>
+    <div className={look}>{content}</div>
   );
 }
 
-/** A few choices side by side, the chosen one raised (the period of the overview). */
+/** A few choices side by side, the chosen one lit (the period of the overview). */
 export function Segments({ label, options, value, onChange }: { label: string; options: Array<{ value: string; label: string }>; value: string; onChange: (value: string) => void }) {
   return (
     <div className="dlp-segmented" role="group" aria-label={label}>
@@ -1295,11 +1283,11 @@ export interface QuickFilter {
   value: string;
   label: string;
   count?: number;
-  /** One line under the label of a card: what the view holds. */
+  /** One line under the label: what the view holds. */
   hint?: string;
 }
 
-/** The views of a list as cards: the number in each, the chosen one filled. */
+/** The views of a list as rooms of one frame: the number in each, the chosen one lit. */
 export function ViewCards({ label, options, value, onChange }: { label: string; options: QuickFilter[]; value: string; onChange: (value: string) => void }) {
   return (
     <div className="dlp-views" role="group" aria-label={label}>

@@ -256,7 +256,7 @@ function HeldLetters() {
           loading={list.loading}
           onOpen={setSelected}
           activeKey={selected?.id}
-          empty={<EmptyState icon={<Icon name="mail" />} title={status === 'held' ? tr("Писем, ждущих решения, нет") : tr("Писем нет")} />}
+          empty={<EmptyState title={status === 'held' ? tr("Писем, ждущих решения, нет") : tr("Писем нет")} />}
         />
       </Panel>
       {selected && (
@@ -367,7 +367,7 @@ function CheckedLetters() {
           rows={letters}
           rowKey={(row) => row.id}
           loading={list.loading}
-          empty={<EmptyState icon={<Icon name="mail" />} title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер: он подключается в разделе «Почтовые сервисы».")} />}
+          empty={<EmptyState title={tr("Писем пока не было")} hint={tr("Письма появятся, когда почтовый сервер начнёт спрашивать DLP-сервер: он подключается в разделе «Почтовые сервисы».")} />}
         />
       </Panel>
     </Stack>

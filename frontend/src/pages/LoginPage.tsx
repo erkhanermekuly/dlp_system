@@ -1,6 +1,5 @@
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Icon, type IconName } from '../components/icons';
-import { symbols } from '../components/symbols';
+import { Icon } from '../components/icons';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Modal, Stack } from '../components/ui';
 import { language, languages, setLanguage, tr, type Language } from '../services/i18n';
@@ -27,7 +26,7 @@ function takeSSOError(): string {
   return ssoErrors[code] ?? tr("Вход через единую систему не выполнен.");
 }
 
-/** The mark of the system: a shield on a tile of the primary colour, and its name. */
+/** The mark of the system: a white shield on a red tile, and its name. */
 function Mark() {
   return (
     <div className="dlp-login-mark">
@@ -39,46 +38,52 @@ function Mark() {
   );
 }
 
-/**
- * The channels the system watches, around its mark. A place is given in halves of the picture from its middle:
- * the chips stand on the two orbits. Decoration: a screen reader passes it by.
- */
-const channels: { icon: IconName; label: string; x: number; y: number; second?: boolean }[] = [
-  { icon: 'mail', label: tr("Почта"), x: -0.79, y: -0.53, second: true },
-  { icon: 'language', label: tr("Веб"), x: 0.93, y: -0.7 },
-  { icon: 'usb', label: tr("USB-носители"), x: 0.84, y: 0.28, second: true },
-  { icon: 'print', label: tr("Печать"), x: -0.69, y: 0.88 },
-  { icon: 'cloud', label: tr("Облако"), x: 0.49, y: 0.99, second: true },
-];
+/** The light of a small door in its three steps; the shapes are drawn one over another, the strongest at the door. */
+const spill = ['var(--dlp-gate-glow-3)', 'var(--dlp-gate-glow-2)', 'var(--dlp-gate-glow-1)'];
 
-function Channels() {
+/**
+ * The room the system guards: its shield stands inside, and every door is a channel it watches. The door on the right is
+ * wide open; its light widens up to the edge and becomes the page with the form. Decoration: a screen reader passes it by.
+ */
+function Plan() {
+  const [left, top, right, bottom, wall] = [230, 110, 500, 380, 9];
+  const [first, second, side, exit] = [[264, 312], [408, 456], [218, 272], [200, 290]];
+  const light = (door: number[], place: 'top' | 'bottom' | 'left') =>
+    [1, 0.66, 0.34].map((part, step) => {
+      const far = wall + 70 * part;
+      const wide = 17 * part;
+      const [from, to] = door;
+      const shape =
+        place === 'left'
+          ? `${left},${from} ${left - far},${from - wide} ${left - far},${to + wide} ${left},${to}`
+          : place === 'top'
+            ? `${from},${top} ${from - wide},${top - far} ${to + wide},${top - far} ${to},${top}`
+            : `${from},${bottom} ${from - wide},${bottom + far} ${to + wide},${bottom + far} ${to},${bottom}`;
+      return <polygon key={place + from + step} points={shape} fill={spill[step]} />;
+    });
+  const half = wall / 2;
+  const flat = [top - half, bottom + half].map((y) => `M${left - wall} ${y}H${first[0]}M${first[1]} ${y}H${second[0]}M${second[1]} ${y}H${right + wall}`).join('');
+  const upright = `M${left - half} ${top}V${side[0]}M${left - half} ${side[1]}V${bottom}M${right + half} ${top}V${exit[0]}M${right + half} ${exit[1]}V${bottom}`;
   return (
-    <div className="dlp-login-art" aria-hidden>
-      <div className="dlp-login-orbit">
-        <svg viewBox="-100 -100 200 200" focusable="false">
-          <circle className="dlp-login-ring" r="99.5" />
-          <circle className="dlp-login-ring" r="73" />
-          <circle className="dlp-login-dot" cx="0" cy="-99.5" r="2.2" />
-          <circle className="dlp-login-dot" cx="68.6" cy="-25" r="1.8" />
-          <circle className="dlp-login-dot" cx="-73.5" cy="67" r="1.6" />
-          {/* The seal: a round of the brand blue with the filled Fluent shield and lock in white. */}
-          <circle className="dlp-login-seal" r="50" />
-          <svg x="-30" y="-30" width="60" height="60" viewBox="0 0 20 20">
-            <path className="dlp-login-shield" d={symbols.shield_lock[1] ?? symbols.shield_lock[0]} />
-          </svg>
-        </svg>
-        {channels.map((channel) => (
-          <span
-            key={channel.icon}
-            className={channel.second ? 'dlp-login-chip is-second' : 'dlp-login-chip'}
-            style={{ left: `${50 + channel.x * 50}%`, top: `${50 + channel.y * 50}%` }}
-          >
-            <Icon name={channel.icon} />
-            {channel.label}
-          </span>
-        ))}
-      </div>
-    </div>
+    <svg className="dlp-login-plan" viewBox="-40 0 800 470" preserveAspectRatio="xMaxYMid meet" aria-hidden focusable="false">
+      {light(first, 'top')}
+      {light(second, 'top')}
+      {light(side, 'left')}
+      {light(first, 'bottom')}
+      {light(second, 'bottom')}
+      <polygon points={`${right - 4},${exit[0]} ${right},${exit[0]} 762,56 762,434 ${right},${exit[1]} ${right - 4},${exit[1]}`} fill="var(--dlp-gate-light)" />
+      <rect x={left} y={top} width={right - left} height={bottom - top} fill="var(--dlp-gate-light)" />
+      <path d={flat + upright} stroke="var(--dlp-gate-wall)" strokeWidth={wall} fill="none" />
+      <g transform="translate(281 161) scale(7)">
+        <path d="M12 2.200 20 5v6.400c0 5-3.300 8.700-8 10.400-4.700-1.700-8-5.400-8-10.400V5z" fill="var(--dlp-sign)" />
+        <path d="m8.400 11.900 2.500 2.500 4.800-5" fill="none" stroke="var(--dlp-on-sign)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+      <text x={first[0] - 26} y="62" textAnchor="end">{tr("Почта")}</text>
+      <text x={second[1] + 26} y="62">{tr("Веб")}</text>
+      <text x={left - 94} y="251" textAnchor="end">{tr("USB-носители")}</text>
+      <text x={first[0] - 26} y="440" textAnchor="end">{tr("Печать")}</text>
+      <text x={second[1] + 26} y="440">{tr("Облако")}</text>
+    </svg>
   );
 }
 
@@ -93,7 +98,6 @@ function LanguageSwitch() {
         const on = code === language;
         return (
           <button key={code} type="button" lang={code} title={item.label} aria-pressed={on} className={on ? 'is-on' : undefined} onClick={() => !on && setLanguage(code)}>
-            {on && <Icon name="check" />}
             {item.short}
           </button>
         );
@@ -102,13 +106,13 @@ function LanguageSwitch() {
   );
 }
 
-/** A text field of Material with its label on the outline; `trailing` stands at the end of the field. */
+/** A field of the sign-in with its name above it; `trailing` stands at the end of the field. */
 function EntryField({ label, hint, trailing, ...input }: { label: string; hint?: string; trailing?: ReactNode } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
   return (
     <div className="dlp-entry">
+      <label htmlFor={id}>{label}</label>
       <div className="dlp-entry-box">
-        <label htmlFor={id}>{label}</label>
         <input id={id} aria-describedby={hint ? id + '-hint' : undefined} {...input} />
         {trailing}
       </div>
@@ -137,15 +141,14 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
     <div className="dlp-login">
       <section className="dlp-login-hero" aria-label={tr("О системе")}>
         <Mark />
-        <Channels />
+        <Plan />
         <div className="dlp-login-pitch">
-          <span lang="en">Data Loss Prevention</span>
           <h2>{tr("Защита конфиденциальных данных университета")}</h2>
           <p>{tr("Политики контроля, расследование инцидентов и аудит передачи информации по всем каналам в одной консоли.")}</p>
+          <small>
+            {tr("Версия {0}", __CONSOLE_VERSION__)} · © {new Date().getFullYear()} {tr("Департамент цифрового развития и информационных технологий")}
+          </small>
         </div>
-        <small>
-          {tr("Версия {0}", __CONSOLE_VERSION__)} · © {new Date().getFullYear()} {tr("Департамент цифрового развития и информационных технологий")}
-        </small>
       </section>
       <div className="dlp-login-side">
         <div className="dlp-login-top">
@@ -180,7 +183,6 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               spellCheck={false}
               required
               autoFocus
-              trailing={<Icon name="person" />}
             />
             <EntryField
               label={tr("Пароль")}
@@ -224,10 +226,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               </Button>
             </>
           )}
-          <div className="dlp-login-note">
-            <Icon name="lock" />
-            <span>{tr("Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.")}</span>
-          </div>
+          <div className="dlp-login-note">{tr("Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.")}</div>
         </main>
       </div>
       {forgot && (

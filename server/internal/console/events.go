@@ -584,8 +584,9 @@ func summary(c *core.Ctx) (any, error) {
 		Severity   string `db:"severity"`
 		CreatedAt  string `db:"created_at"`
 		Department string `db:"department"`
+		PolicyID   string `db:"policy_id"`
 	}
-	recent, err := core.Select[recentIncident](t, "SELECT i.severity AS severity, i.created_at AS created_at, x.department AS department FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id WHERE 1=1"+timeFilter+scope,
+	recent, err := core.Select[recentIncident](t, "SELECT i.severity AS severity, i.created_at AS created_at, x.department AS department, COALESCE(i.policy_id, '') AS policy_id FROM incidents i JOIN endpoints x ON i.endpoint_id = x.id WHERE 1=1"+timeFilter+scope,
 		append(timeArgs, scopeArgs...)...)
 	if err != nil {
 		return nil, err
@@ -594,7 +595,17 @@ func summary(c *core.Ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	stored, err := core.Select[core.Policy](t, "SELECT * FROM policies")
+	if err != nil {
+		return nil, err
+	}
+	channelOf := map[string]string{}
+	for _, policy := range stored {
+		channelOf[policy.ID], _ = policy.Config.Map()["channel"].(string)
+	}
 	severity := core.M{"critical": 0, "high": 0, "medium": 0, "low": 0}
+	// The new incidents of a channel by severity. An incident without a policy, or of a policy that is gone, has no channel.
+	incidentsByChannel := map[string]map[string]int{}
 	incidentsByDay, incidentsByDepartment := map[string]int{}, map[string]int{}
 	for _, incident := range recent {
 		if count, known := severity[incident.Severity].(int); known {
@@ -606,6 +617,12 @@ func summary(c *core.Ctx) (any, error) {
 		}
 		incidentsByDay[date]++
 		incidentsByDepartment[incident.Department]++
+		if channel := channelOf[incident.PolicyID]; channel != "" {
+			if incidentsByChannel[channel] == nil {
+				incidentsByChannel[channel] = map[string]int{}
+			}
+			incidentsByChannel[channel][incident.Severity]++
+		}
 	}
 	trend := []core.M{}
 	totalEvents := 0
@@ -622,11 +639,7 @@ func summary(c *core.Ctx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		all, err := core.Select[core.Policy](t, "SELECT * FROM policies")
-		if err != nil {
-			return nil, err
-		}
-		for _, policy := range all {
+		for _, policy := range stored {
 			policies = append(policies, core.M{"id": policy.ID, "name": policy.Name, "matches": hits[policy.ID]})
 		}
 		sort.SliceStable(policies, func(i, j int) bool { return policies[i]["matches"].(int) > policies[j]["matches"].(int) })
@@ -661,7 +674,7 @@ func summary(c *core.Ctx) (any, error) {
 		"active": states["active"], "offline": states["offline"], "agent_stopped": states["agent_stopped"], "attention": states["attention"], "disabled": states["disabled"], "unregistered": states["unregistered"],
 		"outdated": outdated, "agent_target_version": target,
 		"events": totalEvents, "incidents": len(recent), "open_incidents": openIncidents,
-		"severity": severity, "trend": trend, "channels": channels, "departments": departmentRows,
+		"severity": severity, "trend": trend, "channels": channels, "channel_incidents": incidentsByChannel, "departments": departmentRows,
 		"policies": policies, "admin_actions": adminActions,
 		"limitations": []string{
 			"USB Block: требует локального включения и протокола физического испытания",

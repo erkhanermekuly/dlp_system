@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { capture, choose, expectChosen, expectContentFits, open, signIn, watchErrors } from './helpers';
 
-test('navigation: search, links that carry filters, moving between records, navigation rail', async ({ page }) => {
+test('navigation: search, links that carry filters, moving between records, one menu', async ({ page }) => {
   const errors = watchErrors(page);
   await signIn(page);
 
@@ -62,7 +62,7 @@ test('navigation: search, links that carry filters, moving between records, navi
   await expect(sections.getByRole('button', { name: 'Инциденты', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Свернуть|Развернуть) навигацию$/ })).toHaveCount(0);
   await expectContentFits(page);
-  await page.getByRole('navigation', { name: 'Группы разделов' }).getByRole('button', { name: 'Защита', exact: true }).click();
+  // Every group is open: a section of another group is one click away.
   await expect(sections.getByRole('button', { name: 'Устройства', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
