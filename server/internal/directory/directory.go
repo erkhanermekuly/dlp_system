@@ -518,13 +518,14 @@ func background(ctx context.Context, app *core.App) {
 
 // silentWhileWorking: the agent has not called for more than a day and the directory saw its computer log on to the
 // domain after that, plus a day (lastLogonTimestamp is replicated with a delay of up to two weeks, so this finds
-// agents that were removed or stopped some time ago, not the same day) (ТЗ 2.1, SP-05).
+// agents that were removed or stopped some time ago, not the same day) (ТЗ 2.1, SP-05). An agent removed at the order
+// of the officer is not among them.
 func silentWhileWorking(endpoint *core.Endpoint, lastLogon time.Time) bool {
 	if endpoint == nil || !endpoint.Enabled || lastLogon.IsZero() || endpoint.LastSeen == "" {
 		return false
 	}
 	seen, err := core.ParseTime(endpoint.LastSeen)
-	if err != nil {
+	if err != nil || core.AgentRemoved(endpoint, time.Now()) {
 		return false
 	}
 	return time.Since(seen) > 24*time.Hour && lastLogon.After(seen.Add(24*time.Hour))

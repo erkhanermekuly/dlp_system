@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,6 +105,8 @@ func conditions(t *core.Tx, clock time.Time, format func(time.Time) string) (*fi
 	if err != nil {
 		return nil, err
 	}
+	// An agent removed at the order of the officer is silent as it should be.
+	endpoints = slices.DeleteFunc(endpoints, func(endpoint core.Endpoint) bool { return core.AgentRemoved(&endpoint, clock) })
 	known := map[string]*core.Endpoint{}
 	for i := range endpoints {
 		known[endpoints[i].ID] = &endpoints[i]

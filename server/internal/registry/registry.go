@@ -197,6 +197,7 @@ func setEndpointGroups(c *core.Ctx) (any, error) {
 }
 
 // unregister revokes the registration itself: the stored agent credential is destroyed and the computer must enroll again.
+// The agent keeps running there; an order to remove it stays in force and still reaches it (core.CurrentAgent).
 func unregister(c *core.Ctx) (any, error) {
 	var body struct {
 		Reason string `json:"reason"`
@@ -219,7 +220,7 @@ func unregister(c *core.Ctx) (any, error) {
 	if !endpoint.Registered {
 		return nil, core.Fail(http.StatusConflict, "Регистрация уже отозвана")
 	}
-	updated, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=?, revoked_agent_contact_key=?, uninstall_allowed_until='' WHERE id=? AND registered=?",
+	updated, err := c.Tx.Exec("UPDATE endpoints SET registered=?, token_hash=?, revoked_agent_contact_key=? WHERE id=? AND registered=?",
 		false, core.Digest(core.Token(48)), core.RevokedAgentContactKey(endpoint.TokenHash), endpoint.ID, true)
 	if err != nil {
 		return nil, err

@@ -76,10 +76,12 @@ var schemas = M{
 		"events": M{"type": "array", "minItems": 1, "maxItems": 100, "items": M{"type": "object", "required": []string{"event_id", "event_type", "occurred_at"},
 			"properties": M{"event_id": M{"type": "string", "format": "uuid"}, "event_type": M{"type": "string"}, "occurred_at": M{"type": "string"},
 				"username": M{"type": "string"}, "details": M{"type": "object"}}}}}},
-	"AgentUninstallRequest": M{"type": "object", "required": []string{"minutes", "reason"}, "properties": M{
-		"minutes": M{"type": "integer", "minimum": 0, "maximum": 60, "description": "0 отменяет ожидающую команду"},
-		"reason":  M{"type": "string", "minLength": 3, "maxLength": 500}}},
-	"AgentUninstallState": M{"type": "object", "required": []string{"uninstall_allowed_until", "uninstall_claimed_at"}, "properties": M{
+	"AgentUninstallRequest": M{"type": "object", "properties": M{
+		"minutes": M{"type": "integer", "minimum": 0, "maximum": 43200, "default": 43200, "description": "Сколько минут команда ждёт компьютер; 0 отменяет ожидающую команду"},
+		"reason":  M{"type": "string", "maxLength": 500, "description": "Основание для журнала аудита"}}},
+	"AgentUninstallState": M{"type": "object", "required": []string{"uninstall_allowed_until", "uninstall_claimed_at", "removal_state"}, "properties": M{
+		"removal_state": M{"type": "string", "enum": []string{RemovalNone, RemovalWaiting, RemovalNeedsUpdate, RemovalUnsupported, RemovalRunning, RemovalDone, RemovalFailed},
+			"description": "Ход удаления: ждёт компьютер, сначала нужно обновление, агент не поддерживает удаление, выполняется, агент удалён, агент остался на связи"},
 		"uninstall_allowed_until": M{"type": "string", "description": "Срок действия ожидающей команды или пустая строка"},
 		"uninstall_claimed_at":    M{"type": "string", "description": "Время приёма команды агентом или пустая строка"}}},
 	"AgentUninstallClaim": M{"type": "object", "maxProperties": 0},

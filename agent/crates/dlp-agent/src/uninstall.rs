@@ -129,7 +129,8 @@ impl Uninstaller {
 
     /// Returns true while uninstall work is underway. Defer software updates
     /// while the operations would compete for the same services and files.
-    pub fn apply(&mut self, pending: bool, root: &Path, target: &RemovalTarget) -> bool {
+    /// `before` runs once ahead of each start of the installer: it takes back what must not outlive the agent.
+    pub fn apply(&mut self, pending: bool, root: &Path, target: &RemovalTarget, before: impl FnOnce()) -> bool {
         if let Some(process) = &mut self.process {
             match process.try_wait() {
                 Ok(None) => return true,
@@ -150,6 +151,7 @@ impl Uninstaller {
             return false;
         }
         let Some(product) = installed_product() else { return false };
+        before();
         match authorize::stage_removal(root, target.clone()).and_then(|_| start_installer(root, &product)) {
             Ok(process) => {
                 self.process = Some(process);

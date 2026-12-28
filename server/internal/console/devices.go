@@ -285,11 +285,9 @@ func enableEndpoint(c *core.Ctx) (any, error) {
 	if endpoint == nil {
 		return nil, core.NotFound()
 	}
+	// A waiting order to remove the agent stays: switched off, the agent still runs and still has to go.
 	endpoint.Enabled = *body.Enabled
-	if !endpoint.Enabled {
-		endpoint.UninstallAllowedUntil = ""
-	}
-	if _, err := c.Tx.Exec("UPDATE endpoints SET enabled=?, uninstall_allowed_until=CASE WHEN ? THEN uninstall_allowed_until ELSE '' END WHERE id=?", endpoint.Enabled, endpoint.Enabled, endpoint.ID); err != nil {
+	if _, err := c.Tx.Exec("UPDATE endpoints SET enabled=? WHERE id=?", endpoint.Enabled, endpoint.ID); err != nil {
 		return nil, err
 	}
 	action := "agent.enabled"
@@ -318,7 +316,7 @@ var knownCapabilities = map[string]bool{"usb.audit": true, "file.audit": true, "
 	// search for data at rest (DS-01); the key of the client certificate in the TPM or in software (AG-02, AG-03)
 	"discovery.scan": true, "mtls.tpm": true, "mtls.software": true,
 	// self-protection of the agent, its hardened service descriptor and the service that watches over it (SP-01 … SP-04, AG-08)
-	"selfprotect": true, "selfprotect.service": true, "selfprotect.guard": true, consoleUninstallCapability: true,
+	"selfprotect": true, "selfprotect.service": true, "selfprotect.guard": true, core.ConsoleUninstallCapability: true,
 	// forbidden programs are closed (MS-03); the operations are intercepted with the standard mechanisms of the
 	// system, without a driver (AR-03)
 	"app.control": true, "intercept.standard": true,
@@ -377,6 +375,16 @@ func heartbeat(c *core.Ctx) (any, error) {
 		}
 	}
 	now := core.Now()
+	if c.Endpoint.RemovalOnly {
+		// Of an agent that is only to be removed the server takes what the removal needs: that it is there, its version
+		// after an update, and whether it can carry the order out. Nothing about the person or the computer.
+		if _, err := c.Tx.Exec(`UPDATE endpoints SET agent_version=?, capabilities=?,
+			last_agent_contact_at=CASE WHEN last_agent_contact_at<? THEN ? ELSE last_agent_contact_at END WHERE id=? AND token_hash=?`,
+			body.AgentVersion, core.ToJSON(capabilities), now, now, c.Endpoint.ID, c.Endpoint.TokenHash); err != nil {
+			return nil, err
+		}
+		return core.M{"server_time": core.Now(), "poll_seconds": 60}, nil
+	}
 	browsers := core.BrowserSnapshot(c.Endpoint.OS, body.BrowserExtensions)
 	updated, err := c.Tx.Exec(`UPDATE endpoints SET last_seen=?, username=?, user_groups=?, agent_version=?, policy_state=?, capabilities=?, ip=?, browser_extensions=?,
 		last_agent_contact_at=CASE WHEN last_agent_contact_at<? THEN ? ELSE last_agent_contact_at END
@@ -406,6 +414,12 @@ func heartbeat(c *core.Ctx) (any, error) {
 }
 
 func agentPolicy(c *core.Ctx) (any, error) {
+	if c.Endpoint.RemovalOnly {
+		// The officer took this computer out of the system and ordered the agent away: no rule applies there any more,
+		// also while the agent still waits for the update it needs to remove itself.
+		return core.M{"policies": []core.M{}, "watch": []core.M{}, "content_sets": "", "bulk_export": core.M{"enabled": false},
+			"protection": protectionForAgent(c.Endpoint), "server_time": core.Now()}, nil
+	}
 	assigned, err := core.AssignedPolicies(c.Tx, c.Endpoint)
 	if err != nil {
 		return nil, err

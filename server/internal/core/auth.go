@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"slices"
@@ -23,14 +24,27 @@ const AdminRole = "admin"
 
 const AgentUninstallPermission = "agent_uninstall"
 
+// agentUninstallOfficers are the local accounts the operator of the deployment limited the removal of agents to
+// (DLP_AGENT_UNINSTALL_OFFICER_IDS); none when the installation keeps no such list.
+func agentUninstallOfficers() []string {
+	return strings.FieldsFunc(os.Getenv("DLP_AGENT_UNINSTALL_OFFICER_IDS"), func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+}
+
 // AgentUninstallOfficer checks the deployment operator's assignment to an immutable local account ID.
 func AgentUninstallOfficer(user *User) bool {
 	if user == nil || user.ID == "" || user.SourceName() != "local" {
 		return false
 	}
-	return slices.ContainsFunc(strings.Split(os.Getenv("DLP_AGENT_UNINSTALL_OFFICER_IDS"), ","), func(id string) bool {
-		return strings.TrimSpace(id) == user.ID
-	})
+	return slices.Contains(agentUninstallOfficers(), user.ID)
+}
+
+// mayUninstallAgents tells who orders the removal of an agent: whoever manages the devices, or only the listed officers
+// where the operator of the deployment keeps a list.
+func mayUninstallAgents(user *User, permissions map[string]bool) bool {
+	if len(agentUninstallOfficers()) > 0 {
+		return AgentUninstallOfficer(user)
+	}
+	return permissions["devices"]
 }
 
 // RoleOrder lists the role identifiers in the order they are offered.
@@ -169,7 +183,7 @@ func Effective(t *Tx, user *User) (roles map[string]bool, permissions map[string
 	for _, permission := range granted {
 		permissions[permission] = true
 	}
-	if AgentUninstallOfficer(user) {
+	if mayUninstallAgents(user, permissions) {
 		permissions[AgentUninstallPermission] = true
 	} else {
 		delete(permissions, AgentUninstallPermission)
@@ -313,10 +327,29 @@ func CurrentAgent(c *Ctx) (*Endpoint, error) {
 		if endpoint.Enabled {
 			return endpoint, nil
 		}
+		if admitted := removalAccess(c, endpoint); admitted != nil {
+			return admitted, nil
+		}
 		if contact {
 			rememberRejectedAgentContact(c, endpoint)
 		}
 		return nil, &Error{Status: http.StatusUnauthorized, Detail: "Агент отключён администратором", Extra: M{"agent": "disabled"}}
+	}
+	// An order to remove the agent reaches it also after its registration was revoked: the program is still there.
+	revoked, err := revokedAgent(c, tokenHash)
+	if err != nil {
+		var refusal *Error
+		if !errors.As(err, &refusal) {
+			return nil, err
+		}
+		revoked = nil // another certificate than the pinned one: an agent the server does not know
+	}
+	if admitted := removalAccess(c, revoked); admitted != nil {
+		return admitted, nil
+	}
+	if revoked != nil && revoked.RemovalPending(time.Now()) {
+		// «disabled» is waited out; at «unknown» the agent would register anew with a token left on the computer.
+		return nil, &Error{Status: http.StatusUnauthorized, Detail: "Регистрация агента отозвана", Extra: M{"agent": "disabled"}}
 	}
 	if contact {
 		revoked, err := revokedAgentContact(c, tokenHash)
@@ -349,12 +382,12 @@ func AccessVersion(t *Tx, user *User) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	roles, _, err := Effective(t, user)
+	roles, permissions, err := Effective(t, user)
 	if err != nil {
 		return "", err
 	}
 	sum := cryptomod.Sum(Canonical(M{"id": user.ID, "name": user.Name, "role": user.Role, "department": user.Department,
-		"enabled": user.Enabled, "revision": revision, "roles": Keys(roles), "agent_uninstall": AgentUninstallOfficer(user)}))
+		"enabled": user.Enabled, "revision": revision, "roles": Keys(roles), "agent_uninstall": permissions[AgentUninstallPermission]}))
 	return hex.EncodeToString(sum[:]), nil
 }
 

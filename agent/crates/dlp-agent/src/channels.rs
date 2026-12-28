@@ -54,6 +54,16 @@ const OVERFLOW_TOLD_EVERY: Duration = Duration::from_secs(300);
 /// looked for again.
 const FOLDER_RETRY: Duration = Duration::from_secs(30);
 
+/// How the server met the last exchange, for what the person is told about a request to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Server {
+    Answers,
+    /// No answer: what is queued goes out once it is back.
+    Silent,
+    /// The registration was revoked or the agent switched off in the console: no request is taken from this computer.
+    Refuses,
+}
+
 /// How a medium was taken away, for what the person is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
@@ -69,6 +79,9 @@ const INSTALL_POLICY_EVERY: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 pub(crate) fn apply_install_policy(plan: &dlp_media::install_policy::Plan, root: &Path, emit: &Emit) -> &'static str {
     use dlp_media::install_policy as install;
+    // The watch of the restrictions and the removal of the agent may both be at it: one after the other.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (state, reason) = match install::apply(plan, root) {
         Ok(state) => (state, state.to_string()),
         Err(error) => ("failed", error.kind().to_string()),
@@ -220,6 +233,8 @@ pub struct Channels {
     busy: Mutex<BTreeSet<String>>,
     /// A laboratory folder cannot be ejected: taken away, it is simply not watched until it is allowed again.
     taken_lab: Mutex<BTreeMap<String, Map<String, Value>>>,
+    /// How the server met the last exchange.
+    server: Mutex<Server>,
     /// Tests: ask for access without a dialog.
     ask_nobody: bool,
     /// The watches of folders of the installation running now.
@@ -279,6 +294,7 @@ impl Channels {
             requested: Mutex::new(BTreeSet::new()),
             busy: Mutex::new(BTreeSet::new()),
             taken_lab: Mutex::new(BTreeMap::new()),
+            server: Mutex::new(Server::Answers),
             ask_nobody: std::env::var("DLP_MEDIA_REQUEST").is_ok_and(|value| value == "auto"),
             folders_watched: AtomicUsize::new(0),
             download_folders_watched: AtomicUsize::new(0),
@@ -368,6 +384,11 @@ impl Channels {
     #[cfg(test)]
     fn has_taken_lab(&self) -> bool {
         !self.taken_lab.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
+    /// Tells how the server met the last exchange.
+    pub fn server_is(&self, server: Server) {
+        *self.server.lock().unwrap_or_else(|e| e.into_inner()) = server;
     }
 
     /// While a person waits for the officer's answer about a medium, the server is asked more often.
@@ -513,6 +534,21 @@ impl Channels {
             }
             return;
         }
+        let server = *self.server.lock().unwrap_or_else(|e| e.into_inner());
+        if server == Server::Refuses {
+            // A request would reach nobody: no answer is promised.
+            if !self.ask_nobody {
+                notice::tell(
+                    NOTICE_TITLE,
+                    &texts::say(
+                        "Съёмный носитель {0} заблокирован политикой защиты данных. Запросить доступ отсюда нельзя: сервер DLP больше не принимает этот компьютер. Обратитесь в службу информационной безопасности.",
+                        &[&what],
+                    ),
+                    60,
+                );
+            }
+            return;
+        }
         let wants = if self.ask_nobody {
             Some(true)
         } else {
@@ -529,14 +565,12 @@ impl Channels {
         (self.emit)("usb.access_requested", Value::Object(request), Some(2));
         self.requested.lock().unwrap_or_else(|e| e.into_inner()).insert(serial);
         if !self.ask_nobody {
-            notice::tell(
-                NOTICE_TITLE,
-                &texts::say(
-                    "Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.",
-                    &[],
-                ),
-                60,
-            );
+            let sent = if server == Server::Silent {
+                "Запрос сохранён: сейчас нет связи с сервером DLP, он уйдёт в службу информационной безопасности, когда связь появится. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново."
+            } else {
+                "Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново."
+            };
+            notice::tell(NOTICE_TITLE, &texts::say(sent, &[]), 60);
         }
     }
 
@@ -2291,6 +2325,20 @@ mod tests {
         assert_eq!(blocked[0]["enforcement_mechanism"], "agent.removable.eject");
         assert_eq!(stand.of("usb.access_requested").len(), 1);
         assert!(stand.channels.waits_for_access() && stand.channels.has_taken_lab() && !stand.channels.has_volumes());
+    }
+
+    /// Revoked or switched off in the console, the computer keeps its last rules, and a request for access would reach
+    /// nobody: the medium is taken away as before, and none is sent.
+    #[test]
+    fn access_is_not_asked_for_on_a_computer_the_server_no_longer_takes() {
+        let stand = Stand::new();
+        stand.channels.server_is(Server::Refuses);
+        stand.policies.set(vec![json!({"id": "p3", "version": 1, "name": "Носители закрыты", "channel": "usb", "mode": "block", "condition": "untrusted",
+            "usb_action": "observe", "media_default": "deny", "trusted_media": []})]);
+        stand.channels.enforce_media();
+        assert!(soon(|| stand.of("usb.media_blocked").len() == 1));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(stand.of("usb.access_requested").is_empty() && !stand.channels.waits_for_access());
     }
 }
 

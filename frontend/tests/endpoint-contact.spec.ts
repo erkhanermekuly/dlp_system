@@ -135,67 +135,99 @@ test('a Windows device card distinguishes recent contact from a stale report and
   expect(errors).toEqual([]);
 });
 
-test('the device card queues and cancels removal for an information security operator', async ({ page }) => {
+test('one click removes the agent of any computer, also of a revoked one', async ({ page }) => {
   await signIn(page);
-  const response = await page.request.get('/api/v1/endpoints');
-  expect(response.ok()).toBe(true);
-  const devices: Array<{ id: string; hostname: string }> = await response.json();
-  const device = devices.find(({ hostname }) => hostname === 'DEMO-PC-001')!;
-  expect(device).toBeDefined();
+  const errors = watchErrors(page);
+  // A computer of its own: the order is real and the server delivers it to the agent.
+  const hostname = 'REMOVE-' + Date.now().toString(36).toUpperCase();
+  const token = await (await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Удаление агента', group: 'Общая' } })).json();
+  const identity = await (await page.request.post('/api/v1/agents/enroll', { data: { token: token.token, hostname, os: 'Microsoft Windows NT 10.0.26100.0', agent_version: '0.9.16' } })).json();
+  const headers = { Authorization: 'Bearer ' + identity.agent_token };
+  const beat = async (agent_version: string) => {
+    const response = await page.request.post('/api/v1/agents/heartbeat', { headers, data: { username: 'STAND\\user', agent_version, capabilities: ['selfprotect.console_uninstall'] } });
+    expect(response.ok()).toBe(true);
+  };
+  const told = async () => (await (await page.request.get('/api/v1/agents/policy', { headers })).json()).protection.remove_pending as boolean;
+  await beat('0.9.25');
 
-  let operator = false;
-  let until = '';
-  const requests: unknown[] = [];
+  await open(page, 'Устройства');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  const rows = page.getByRole('table', { name: 'Устройства' }).locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await rows.first().click();
+  const card = page.getByRole('dialog', { name: hostname });
+  const remove = card.getByRole('button', { name: 'Удалить агент', exact: true });
+
+  // One click and no form; until the agent takes the order it can be called off.
+  await remove.click();
+  await expect(card.getByText('Команда на удаление отправлена', { exact: true })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(rows.first().getByText('Ждёт удаления', { exact: true })).toBeVisible();
+  expect(await told()).toBe(true);
+  await card.getByRole('button', { name: 'Отменить удаление', exact: true }).click();
+  await expect(remove).toBeVisible();
+  expect(await told()).toBe(false);
+
+  // Revoked without the removal, the console says that the agent is still there — in the list as well.
+  await card.getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  const revoke = page.getByRole('dialog').filter({ hasText: 'Сервер перестанет принимать агента' });
+  await expect(revoke.getByRole('checkbox', { name: 'Удалить агент с компьютера' })).toBeChecked();
+  await revoke.getByRole('checkbox', { name: 'Удалить агент с компьютера' }).uncheck();
+  await expect(revoke).toContainText('Отзыв регистрации не выключает агент');
+  await revoke.getByLabel('Основание').fill('Сценарий удаления агента');
+  await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  await expect(card.getByText('Регистрация отозвана, но агент на компьютере не выключен', { exact: true })).toBeVisible();
+  await expect(rows.first().getByText('агент не удалён', { exact: true })).toBeVisible();
+  expect((await page.request.get('/api/v1/agents/policy', { headers })).status()).toBe(401);
+
+  // The same click still works, and the agent takes the order.
+  await remove.click();
+  await expect(card.getByText('Команда на удаление отправлена', { exact: true })).toBeVisible();
+  expect(await told()).toBe(true);
+  expect((await page.request.post('/api/v1/agents/uninstall/claim', { headers, data: {} })).ok()).toBe(true);
+  await card.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await expect(rows.first().getByText('Удаляется', { exact: true })).toBeVisible();
+  await rows.first().click();
+  await expect(card.getByText('Агент удаляется', { exact: true })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('revoking a computer takes its agent along, and an old agent is told to be updated first', async ({ page }) => {
+  await signIn(page);
+  const hostname = 'REVOKE-' + Date.now().toString(36).toUpperCase();
+  const token = await (await page.request.post('/api/v1/enrollment-tokens', { data: { department: 'Удаление агента', group: 'Общая' } })).json();
+  const identity = await (await page.request.post('/api/v1/agents/enroll', { data: { token: token.token, hostname, os: 'Microsoft Windows NT 10.0.26100.0', agent_version: '0.9.16' } })).json();
+  await open(page, 'Устройства');
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill(hostname);
+  const rows = page.getByRole('table', { name: 'Устройства' }).locator('tbody tr');
+  await expect(rows).toHaveCount(1);
+  await rows.first().click();
+  const card = page.getByRole('dialog', { name: hostname });
+  await card.getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  const revoke = page.getByRole('dialog').filter({ hasText: 'Сервер перестанет принимать агента' });
+  await revoke.getByLabel('Основание').fill('Компьютер списан');
+  await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
+  await expect(card.getByText('Сначала агент обновится, затем удалится', { exact: true })).toBeVisible();
+  await expect(rows.first().getByText('Удаление после обновления', { exact: true })).toBeVisible();
+  const device = await (await page.request.get('/api/v1/endpoints/' + identity.endpoint_id)).json();
+  expect(device.registered).toBe(false);
+  expect(device.removal_state).toBe('needs_update');
+});
+
+test('an account without the right to remove agents sees no button for it', async ({ page }) => {
+  await signIn(page);
   await page.route('**/api/v1/auth/me', async (route) => {
     const result = await route.fetch();
     const profile = await result.json();
     const permissions = (profile.permissions as string[]).filter((permission) => permission !== 'agent_uninstall');
-    if (operator) permissions.push('agent_uninstall');
     await route.fulfill({ response: result, json: { ...profile, permissions } });
   });
-  await page.route(`**/api/v1/endpoints/${device.id}`, async (route) => {
-    const result = await route.fetch();
-    await route.fulfill({
-      response: result,
-      json: {
-        ...await result.json(),
-        registered: true,
-        enabled: true,
-        capabilities: ['selfprotect.console_uninstall'],
-        uninstall_allowed_until: until,
-      },
-    });
-  });
-  await page.route(`**/api/v1/endpoints/${device.id}/allow-uninstall`, async (route) => {
-    const command = route.request().postDataJSON();
-    requests.push(command);
-    until = command.minutes ? new Date(Date.now() + 3_600_000).toISOString() : '';
-    await route.fulfill({ json: { uninstall_allowed_until: until } });
-  });
-
   await page.reload();
   await open(page, 'Устройства');
-  const row = page.getByRole('table', { name: 'Устройства' }).getByRole('row').filter({ hasText: device.hostname });
-  await row.click();
-  const card = page.getByRole('dialog', { name: device.hostname });
-  const remove = card.getByRole('button', { name: 'Удалить агент…', exact: true });
+  await page.getByRole('table', { name: 'Устройства' }).getByRole('row').filter({ hasText: 'DEMO-PC-001' }).click();
+  const card = page.getByRole('dialog', { name: 'DEMO-PC-001' });
   await expect(card.getByRole('button', { name: 'Отозвать регистрацию' })).toBeVisible();
-  await expect(remove).toHaveCount(0);
-
-  operator = true;
-  await page.reload();
-  await row.click();
-  await expect(remove).toBeVisible();
-  await remove.click();
-  const request = page.getByRole('dialog', { name: 'Удаление агента на ' + device.hostname });
-  await request.getByLabel('Основание').fill('   Плановое списание   ');
-  await request.getByRole('button', { name: 'Отправить команду удаления' }).click();
-  await expect(card.getByText(/ожидает связи с агентом до/)).toBeVisible();
-
-  await card.getByRole('button', { name: 'Отменить удаление агента' }).click();
-  const cancel = page.getByRole('dialog', { name: 'Отменить удаление агента на ' + device.hostname });
-  await cancel.getByLabel('Основание').fill('Списание отложено');
-  await cancel.getByRole('button', { name: 'Подтвердить отмену' }).click();
-  await expect(card.getByText('запросов нет', { exact: true })).toBeVisible();
-  expect(requests).toEqual([{ minutes: 60, reason: 'Плановое списание' }, { minutes: 0, reason: 'Списание отложено' }]);
+  await expect(card.getByRole('button', { name: 'Удалить агент', exact: true })).toHaveCount(0);
 });

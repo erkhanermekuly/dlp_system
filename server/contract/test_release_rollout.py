@@ -112,6 +112,35 @@ def test_a_release_goes_to_the_groups_chosen_and_widens_by_stages(client, monkey
     assert change(client, str(uuid4()), enabled=True).status_code == 404
 
 
+def test_an_agent_ordered_away_gets_the_update_it_needs_whatever_the_stage(client, monkeypatch):
+    """An agent that is too old to remove itself is updated first — also one whose registration was revoked, and also
+    outside the groups of the current stage. Without an order nothing changes for either."""
+    key = signer(monkeypatch)
+    department, pilot, rest = "Удаление " + uuid4().hex[:6], "Пилот " + uuid4().hex[:6], "Остальные " + uuid4().hex[:6]
+    computer(client, department, pilot)
+    device, headers = computer(client, department, rest)
+    release, version = upload(client, key)
+    assert change(client, release, groups=[pilot], enabled=True).status_code == 200
+    package = "/api/v1/agents/update/" + release + "/package"
+    endpoint = "/api/v1/endpoints/" + device
+    assert offered(client, headers) is None and client.get(package, headers=headers).status_code == 404
+    assert client.post("/api/v1/agents/heartbeat", headers=headers, json={"agent_version": "0.9.16"}).status_code == 200
+    assert client.post(endpoint + "/unregister", json={"reason": "Компьютер списан"}).status_code == 200
+    assert client.get("/api/v1/agents/update", headers=headers).status_code == 401
+
+    ordered = client.post(endpoint + "/allow-uninstall", json={})
+    assert ordered.status_code == 200 and ordered.json()["removal_state"] == "needs_update", ordered.text
+    assert client.get("/api/v1/agents/policy", headers=headers).json()["protection"]["remove_pending"] is False
+    assert offered(client, headers) == release and client.get(package, headers=headers).status_code == 200
+    assert report(client, headers, version, "installed").status_code == 200
+    beat = {"agent_version": version, "capabilities": ["selfprotect.console_uninstall"]}
+    assert client.post("/api/v1/agents/heartbeat", headers=headers, json=beat).status_code == 200
+    assert client.get(endpoint).json()["removal_state"] == "waiting"
+    assert client.get("/api/v1/agents/policy", headers=headers).json()["protection"]["remove_pending"] is True
+    assert client.post("/api/v1/agents/uninstall/claim", headers=headers, json={}).status_code == 200
+    assert change(client, release, enabled=False).status_code == 200
+
+
 def test_a_failing_rollout_stops_by_itself_and_the_officer_resumes_it(client, monkeypatch):
     key = signer(monkeypatch)
     department, group = "Сбой обновления " + uuid4().hex[:6], "Стенд " + uuid4().hex[:6]

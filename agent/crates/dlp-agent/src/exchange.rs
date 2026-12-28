@@ -45,6 +45,8 @@ pub enum ExchangeError {
     Server(String),
     /// The server does not know the registration of this agent: revoked, or never issued by it.
     Unknown(String),
+    /// The agent was switched off in the console: the refusal is waited out.
+    Disabled(String),
     /// The server refuses the certificate the agent presents and wants another one.
     Certificate(String),
     Disk(io::Error),
@@ -57,6 +59,7 @@ impl std::fmt::Display for ExchangeError {
             | ExchangeError::Unreachable(text)
             | ExchangeError::Server(text)
             | ExchangeError::Unknown(text)
+            | ExchangeError::Disabled(text)
             | ExchangeError::Certificate(text) => f.write_str(text),
             ExchangeError::Disk(error) => write!(f, "local storage: {}", error.kind()),
         }
@@ -113,8 +116,10 @@ fn refused(what: &str, reply: &Reply) -> ExchangeError {
     let text = refusal(what, reply);
     if reply.status == 401 {
         let answer = reply.json().unwrap_or(Value::Null);
-        if json::text(&answer, "agent") == "unknown" {
-            return ExchangeError::Unknown(text);
+        match json::text(&answer, "agent") {
+            "unknown" => return ExchangeError::Unknown(text),
+            "disabled" => return ExchangeError::Disabled(text),
+            _ => {}
         }
         if json::text(&answer, "certificate") == "renew" {
             return ExchangeError::Certificate(text);
@@ -517,7 +522,7 @@ mod tests {
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана", "agent": "unknown"}))), ExchangeError::Unknown(_)));
         assert!(matches!(ask(&answer(json!({"detail": "Сертификат принадлежит другому агенту", "certificate": "renew"}))), ExchangeError::Certificate(_)));
         // Switched off in the console: waited out, the registration is kept.
-        assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана", "agent": "disabled"}))), ExchangeError::Server(_)));
+        assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана", "agent": "disabled"}))), ExchangeError::Disabled(_)));
         // An older server says only why.
         assert!(matches!(ask(&answer(json!({"detail": "Регистрация агента отозвана"}))), ExchangeError::Server(_)));
         let heartbeat = Exchange::new(client(&answer(json!({"detail": "x", "agent": "unknown"}))), &folder)

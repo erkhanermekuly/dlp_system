@@ -358,6 +358,39 @@ def test_without_the_server_the_agent_goes_on_blocking_and_delivers_everything_o
     console.retire(policy)
 
 
+def test_a_revoked_agent_keeps_blocking_until_its_removal_is_ordered(agent, console):
+    policy = console.policy(name="ИИН на носителях после отзыва " + os.urandom(2).hex(), mode="block", location="removable", severity="high")
+    delivered(agent, policy)
+    # The token of the registration is not kept on a computer: without it a revoked agent cannot register anew.
+    agent.stop()
+    agent.start()
+    revoked = console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/unregister", json={"reason": "Сквозная проверка удаления"})
+    assert revoked.status_code == 200, revoked.text
+    wait_for(lambda: console.endpoint(agent.endpoint_id)["agent_contact_state"] == "rejected", what="the server to refuse the revoked agent")
+    held = agent.stick / "после отзыва.txt"
+    held.write_text(f"ИИН {IIN}", encoding="utf-8")
+    wait_for(lambda: not held.exists(), 40, what="the last rules to apply after the revocation")
+
+    # One order for a computer that is out of the register: the agent learns of it and drops its rules at once.
+    confirmed = console.http.post("/api/v1/auth/confirm", json={"password": os.environ["DLP_ADMIN_PASSWORD"]})
+    assert confirmed.status_code == 200, confirmed.text
+    ordered = console.http.post(f"/api/v1/endpoints/{agent.endpoint_id}/allow-uninstall", json={})
+    assert ordered.status_code == 200, ordered.text
+    contact = lambda: console.endpoint(agent.endpoint_id)["agent_last_contact_at"] or ""
+    before = contact()
+    first = wait_for(lambda: contact() > before and contact(), 90, what="the revoked agent to be admitted for its removal")
+    wait_for(lambda: contact() > first, 30, what="one more exchange")
+    free = agent.stick / "после команды.txt"
+    free.write_text(f"ИИН {IIN}", encoding="utf-8")
+    time.sleep(12)
+    assert free.exists(), agent.output()
+    # Not installed from the MSI, this agent cannot remove itself, and the console says so.
+    endpoint = console.endpoint(agent.endpoint_id)
+    assert (endpoint["registered"], endpoint["removal_state"]) == (False, "unsupported"), endpoint
+    assert agent.alive(), agent.output()
+    console.retire(policy)
+
+
 def test_a_program_forbidden_by_a_policy_is_closed(agent, console):
     probe = agent.base / "dlp-e2e-probe.exe"
     shutil.copyfile(Path(os.environ["WINDIR"]) / "System32" / "PING.EXE", probe)

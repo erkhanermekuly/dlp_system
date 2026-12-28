@@ -5,12 +5,13 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
-from app.database import Session
+from app.database import OperationalAlert, Session
 from app.main import app, rate_windows
 from harness import TestClient
 from test_asvs import age_confirmation
+from test_operations import run_monitor
 from test_system import audited, make_agent
 
 
@@ -31,11 +32,6 @@ def client():
         yield c
 
 
-def offer_capability(client, headers):
-    response = client.post("/api/v1/agents/heartbeat", headers=headers, json={"capabilities": [CAPABILITY]})
-    assert response.status_code == 200, response.text
-
-
 def removal_path(endpoint):
     return f"/api/v1/endpoints/{endpoint}/allow-uninstall"
 
@@ -52,57 +48,60 @@ def protection_for(client, headers):
     return protection
 
 
-def designate_officer(client, monkeypatch):
-    account = client.get("/api/v1/auth/me").json()
-    monkeypatch.setenv(OFFICERS_ENV, account["id"])
-    assert "agent_uninstall" in client.get("/api/v1/auth/me").json()["permissions"]
+def released(client, headers, version="0.9.25", capabilities=(CAPABILITY,)):
+    response = client.post("/api/v1/agents/heartbeat", headers=headers, json={"agent_version": version, "capabilities": list(capabilities)})
+    assert response.status_code == 200, response.text
 
 
-def test_only_designated_console_accounts_can_request_removal(client, monkeypatch):
+def test_whoever_manages_devices_orders_removal_unless_officers_are_listed(client, monkeypatch):
+    """The administrator removes agents without any preparation of the server; an installation that lists its officers
+    keeps the right to them. A token of an external system never has it."""
     monkeypatch.delenv(OFFICERS_ENV, raising=False)
     identity, headers, _ = make_agent(client)
-    offer_capability(client, headers)
+    released(client, headers)
     path = removal_path(identity["endpoint_id"])
-    intent = {"minutes": 60, "reason": REASON}
-    assert "agent_uninstall" not in client.get("/api/v1/auth/me").json()["permissions"]
-    assert client.post(path, json=intent).status_code == 403
+    assert "agent_uninstall" in client.get("/api/v1/auth/me").json()["permissions"]
     assert client.get("/api/v1/settings/agent-protection").status_code == 404
     assert client.put("/api/v1/settings/agent-protection", json={"password": "Former-Password-2026"}).status_code == 404
 
-    designate_officer(client, monkeypatch)
+    monkeypatch.setenv(OFFICERS_ENV, str(uuid4()))
+    assert "agent_uninstall" not in client.get("/api/v1/auth/me").json()["permissions"]
+    assert client.post(path, json={}).status_code == 403
+    monkeypatch.delenv(OFFICERS_ENV)
+
     issued = client.post("/api/v1/api-tokens", json={"name": "Self protection test", "permissions": ["devices"]})
     assert issued.status_code == 201, issued.text
     bearer = {"Authorization": "Bearer " + issued.json()["token"]}
     with TestClient(app) as without_cookie:
-        assert without_cookie.post(path, headers=bearer, json=intent).status_code == 401
+        assert without_cookie.post(path, headers=bearer, json={}).status_code == 401
         assert without_cookie.post(CLAIM, headers=bearer, json={}).status_code == 401
     assert client.post(CLAIM, json={}).status_code == 401
 
     age_confirmation(client)
-    stale = client.post(path, json=intent)
+    stale = client.post(path, json={})
     assert stale.status_code == 403 and stale.json()["reauth_required"] is True, stale.text
     confirmation = client.post("/api/v1/auth/confirm", json={"password": os.environ["DLP_ADMIN_PASSWORD"]})
     assert confirmation.status_code == 200, confirmation.text
-    assert client.post(path, json=intent).status_code == 200
+    # One click: no term and no reason are asked for, and the order waits for a computer that is away.
+    ordered = client.post(path, json={})
+    assert ordered.status_code == 200 and ordered.json()["removal_state"] == "waiting", ordered.text
+    waits = datetime.fromisoformat(ordered.json()["uninstall_allowed_until"]) - datetime.now(timezone.utc)
+    assert 29 <= waits.days <= 30
 
 
-def test_console_removal_is_claimed_once_by_the_target_device(client, monkeypatch):
-    designate_officer(client, monkeypatch)
+def test_console_removal_is_claimed_once_by_the_target_device(client):
     identity, headers, _ = make_agent(client)
     _, other_headers, _ = make_agent(client)
     path = removal_path(identity["endpoint_id"])
     assert protection_for(client, headers)["remove_pending"] is False
+    released(client, headers)
+    released(client, other_headers)
+    assert client.post(path, json={"minutes": 43201}).status_code == 422
+    assert client.post(path, json={"reason": "x" * 501}).status_code == 422
 
-    intent = {"minutes": 60, "reason": REASON}
-    assert client.post(path, json=intent).status_code == 409
-    offer_capability(client, headers)
-    offer_capability(client, other_headers)
-    assert client.post(path, json=intent | {"minutes": 61}).status_code == 422
-    assert client.post(path, json=intent | {"reason": "  "}).status_code == 422
-
-    allowed = client.post(path, json=intent)
+    allowed = client.post(path, json={"minutes": 60, "reason": REASON})
     assert allowed.status_code == 200, allowed.text
-    assert client.post(path, json=intent).status_code == 409
+    assert client.post(path, json={}).status_code == 409
     until = allowed.json()["uninstall_allowed_until"]
     assert until
     detail = f"/api/v1/endpoints/{identity['endpoint_id']}"
@@ -120,27 +119,26 @@ def test_console_removal_is_claimed_once_by_the_target_device(client, monkeypatc
     assert client.post(CLAIM, headers=headers, json={}).status_code == 409
     state = client.get(detail).json()
     assert state["uninstall_allowed_until"] == "" and state["uninstall_claimed_at"], state
+    assert state["removal_state"] == "running", state
     assert protection_for(client, headers)["remove_pending"] is False
-    assert client.post(path, json={"minutes": 0, "reason": REASON}).status_code == 409
+    assert client.post(path, json={"minutes": 0}).status_code == 409
     assert audited("agent.uninstall_allowed", identity["endpoint_id"]) == 1
     assert audited("agent.uninstall_claimed", identity["endpoint_id"]) == 1
 
 
-def test_cancelled_and_expired_removal_commands_are_refused(client, monkeypatch):
-    designate_officer(client, monkeypatch)
+def test_cancelled_and_expired_removal_commands_are_refused(client):
     identity, headers, _ = make_agent(client)
-    offer_capability(client, headers)
+    released(client, headers)
     endpoint = identity["endpoint_id"]
     path = removal_path(endpoint)
-    intent = {"minutes": 60, "reason": REASON}
 
-    assert client.post(path, json=intent).status_code == 200
+    assert client.post(path, json={}).status_code == 200
     cancelled = client.post(path, json={"minutes": 0, "reason": "План вывода устройства изменился"})
     assert cancelled.status_code == 200 and cancelled.json()["uninstall_allowed_until"] == "", cancelled.text
     assert protection_for(client, headers)["remove_pending"] is False
     assert client.post(CLAIM, headers=headers, json={}).status_code == 409
 
-    assert client.post(path, json=intent).status_code == 200
+    assert client.post(path, json={}).status_code == 200
     with Session() as db:
         db.execute(
             text("UPDATE endpoints SET uninstall_allowed_until=:past WHERE id=:id"),
@@ -151,26 +149,105 @@ def test_cancelled_and_expired_removal_commands_are_refused(client, monkeypatch)
     assert client.post(CLAIM, headers=headers, json={}).status_code == 409
 
 
-def test_disabling_or_unregistering_the_agent_clears_queued_removal(client, monkeypatch):
-    designate_officer(client, monkeypatch)
+@pytest.mark.parametrize("ordered_first", [True, False])
+@pytest.mark.parametrize("way", ["disabled", "revoked"])
+def test_an_agent_out_of_the_system_is_still_removed(client, way, ordered_first):
+    """Revoking the registration or switching the device off does not stop the program on the computer: an order given
+    before or after reaches it. Until then it applies no policy, and nothing but its removal is served to it."""
     identity, headers, _ = make_agent(client)
-    offer_capability(client, headers)
+    _, stranger, _ = make_agent(client)
+    released(client, headers)
     endpoint = f"/api/v1/endpoints/{identity['endpoint_id']}"
     path = endpoint + "/allow-uninstall"
-    intent = {"minutes": 60, "reason": REASON}
 
-    assert client.post(path, json=intent).status_code == 200
-    assert client.patch(endpoint, json={"enabled": False}).status_code == 200
-    assert client.get(endpoint).json()["uninstall_allowed_until"] == ""
-    assert client.post(path, json=intent).status_code == 409
-    assert client.patch(endpoint, json={"enabled": True}).status_code == 200
-    assert client.post(CLAIM, headers=headers, json={}).status_code == 409
+    def leave():
+        gone = (
+            client.patch(endpoint, json={"enabled": False})
+            if way == "disabled"
+            else client.post(endpoint + "/unregister", json={"reason": REASON})
+        )
+        assert gone.status_code == 200, gone.text
 
-    assert client.post(path, json=intent).status_code == 200
-    assert client.post(endpoint + "/unregister", json={"reason": REASON}).status_code == 200
-    assert client.get(endpoint).json()["uninstall_allowed_until"] == ""
-    assert client.post(path, json=intent).status_code == 409
+    if ordered_first:
+        assert client.post(path, json={}).status_code == 200
+        leave()
+    else:
+        leave()
+        assert client.get("/api/v1/agents/policy", headers=headers).status_code == 401
+        assert client.post(CLAIM, headers=headers, json={}).status_code == 401
+        assert client.post(path, json={}).status_code == 200
+    assert client.get(endpoint).json()["removal_state"] == "waiting"
+
+    answer = client.get("/api/v1/agents/policy", headers=headers)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["policies"] == [] and answer.json()["watch"] == [] and answer.json()["bulk_export"] == {"enabled": False}
+    assert answer.json()["protection"]["remove_pending"] is True
+    events = client.post(
+        "/api/v1/agents/events:batch",
+        headers=headers,
+        json={"events": [{"event_id": str(uuid4()), "event_type": "usb.volume_connected", "occurred_at": datetime.now(timezone.utc).isoformat()}]},
+    )
+    # «disabled», not «unknown»: at «unknown» the agent registers anew where a token was left on the computer.
+    assert events.status_code == 401 and events.json()["agent"] == "disabled", events.text
+    assert client.get("/api/v1/agents/content-sets", headers=headers).status_code == 401
+    before = client.get(endpoint).json()
+    released(client, headers, "0.9.26")
+    after = client.get(endpoint).json()
+    assert after["agent_version"] == "0.9.26" and after["last_seen"] == before["last_seen"] and after["username"] == before["username"]
+
+    assert client.post(CLAIM, headers=stranger, json={}).status_code == 409
+    claimed = client.post(CLAIM, headers=headers, json={})
+    assert claimed.status_code == 200 and claimed.json()["authorized"] is True, claimed.text
+    # The order is spent: the agent is out of the system again.
     assert client.post(CLAIM, headers=headers, json={}).status_code == 401
+    assert client.get("/api/v1/agents/policy", headers=headers).status_code == 401
+    assert client.get(endpoint).json()["removal_state"] == "running"
+    assert audited("agent.uninstall_claimed", identity["endpoint_id"]) == 1
+
+
+def test_an_agent_too_old_to_remove_itself_is_not_told_to(client):
+    """Agents 0.9.16–0.9.24 refuse their own removal and report it as tampering once a minute: they keep the order
+    waiting and are updated first."""
+    identity, headers, _ = make_agent(client)
+    path = removal_path(identity["endpoint_id"])
+    released(client, headers, "0.9.16")
+    ordered = client.post(path, json={})
+    assert ordered.status_code == 200 and ordered.json()["removal_state"] == "needs_update", ordered.text
+    assert protection_for(client, headers)["remove_pending"] is False
+    released(client, headers, "0.9.25")
+    assert client.get(f"/api/v1/endpoints/{identity['endpoint_id']}").json()["removal_state"] == "waiting"
+    assert protection_for(client, headers)["remove_pending"] is True
+    released(client, headers, "0.9.25", ("usb.audit",))
+    assert client.get(f"/api/v1/endpoints/{identity['endpoint_id']}").json()["removal_state"] == "unsupported"
+    assert protection_for(client, headers)["remove_pending"] is False
+
+
+def test_a_removed_agent_is_silent_without_an_alert(client):
+    identity, headers, _ = make_agent(client)
+    released(client, headers)
+    endpoint = identity["endpoint_id"]
+    assert client.post(removal_path(endpoint), json={}).status_code == 200
+    assert client.post(CLAIM, headers=headers, json={}).status_code == 200
+
+    def moments(seen, claimed):
+        with Session() as db:
+            db.execute(
+                text("UPDATE endpoints SET last_seen=:seen, last_agent_contact_at=:seen, enrolled_at=:seen, uninstall_claimed_at=:claimed WHERE id=:id"),
+                {"seen": seen, "claimed": claimed, "id": endpoint},
+            )
+            db.commit()
+
+    def silent():
+        run_monitor()
+        with Session() as db:
+            return db.scalar(select(OperationalAlert.status).where(OperationalAlert.key == "offline:" + endpoint))
+
+    moments("2026-01-12T05:00:00.000000+00:00", "2026-01-12T05:01:00.000000+00:00")
+    assert client.get(f"/api/v1/endpoints/{endpoint}").json()["removal_state"] == "removed"
+    assert silent() is None
+    moments("2026-01-12T07:00:00.000000+00:00", "2026-01-12T05:01:00.000000+00:00")
+    assert client.get(f"/api/v1/endpoints/{endpoint}").json()["removal_state"] == "failed"
+    assert silent() == "open"
 
 
 def test_regular_admin_cannot_take_over_officer_account(client, monkeypatch):

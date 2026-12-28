@@ -170,17 +170,10 @@ $agentPolicyWritten = @{}
 $script:usbPolicyBefore = $null
 try {
     $environment.DLP_AGENT_UNINSTALL_OFFICER_IDS = ''
-    $server = Start-AcceptanceServer 'bootstrap'
+    $server = Start-AcceptanceServer 'server'
     Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер' | Out-Null
     Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
-    $environment.DLP_AGENT_UNINSTALL_OFFICER_IDS = (Api GET '/api/v1/auth/me').id
-    if (!$environment.DLP_AGENT_UNINSTALL_OFFICER_IDS) { throw 'Сервер не выдал ID учётной записи ИБ для стенда' }
-    $server.Kill()
-    $server.WaitForExit()
-    $script:session = $null
-    $server = Start-AcceptanceServer 'officer'
-    Wait-Until { try { (Invoke-WebRequest "$base/api/v1/health" -UseBasicParsing -TimeoutSec 3).StatusCode -eq 200 } catch { $false } } 60 'проверочный сервер с учётной записью ИБ' | Out-Null
-    Api POST '/api/v1/auth/login' @{ username = 'admin'; password = $adminPassword } | Out-Null
+    if ((Api GET '/api/v1/auth/me').permissions -notcontains 'agent_uninstall') { throw 'Администратор стенда не может удалять агентов' }
     $token = (Api POST '/api/v1/enrollment-tokens' @{ department = 'Приёмка' }).token
 
     # Параметры только на время проверки: свой каталог данных, частый опрос, свободный порт шлюза браузера.

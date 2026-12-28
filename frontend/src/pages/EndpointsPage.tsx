@@ -27,6 +27,7 @@ import {
   Actions,
   Busy,
   Cell,
+  Checkbox,
   Confirm,
   CopyButton,
   DataTable,
@@ -125,6 +126,65 @@ function AgentContactBadge({ endpoint, unavailable = false }: { endpoint: Row; u
   return <ToneBadge tone={tone}>{label}</ToneBadge>;
 }
 
+// How far an ordered removal of the agent has come (core.RemovalState on the server).
+const removals = {
+  waiting: { label: tr("Ждёт удаления"), tone: 'informative' },
+  needs_update: { label: tr("Удаление после обновления"), tone: 'warning' },
+  unsupported: { label: tr("Удаление не поддерживается"), tone: 'warning' },
+  running: { label: tr("Удаляется"), tone: 'informative' },
+  removed: { label: tr("Агент удалён"), tone: 'subtle' },
+  failed: { label: tr("Удаление не завершилось"), tone: 'danger' },
+} satisfies Record<string, { label: string; tone: Tone }>;
+
+function removalOf(endpoint: Row): keyof typeof removals | undefined {
+  return Object.hasOwn(removals, endpoint.removal_state ?? '') ? endpoint.removal_state : undefined;
+}
+
+/** The badge of the agent: its removal once one is ordered, its contact otherwise. */
+function AgentBadge({ endpoint, unavailable = false }: { endpoint: Row; unavailable?: boolean }) {
+  const removal = removalOf(endpoint);
+  return removal && !unavailable
+    ? <ToneBadge tone={removals[removal].tone}>{removals[removal].label}</ToneBadge>
+    : <AgentContactBadge endpoint={endpoint} unavailable={unavailable} />;
+}
+
+/** What became of the order to remove the agent, in words, with what is left to do. */
+function RemovalNote({ endpoint, actions }: { endpoint: Row; actions?: ReactNode }) {
+  const until = formatDateTime(endpoint.uninstall_allowed_until);
+  const taken = formatDateTime(endpoint.uninstall_claimed_at);
+  switch (removalOf(endpoint)) {
+    case 'waiting':
+      return (
+        <Note title={tr("Команда на удаление отправлена")} actions={actions}>
+          {tr("Агент удалится, как только свяжется с сервером. Если компьютер выключен, команда ждёт его до {0}.", until)}
+        </Note>
+      );
+    case 'needs_update':
+      return (
+        <Note intent="warning" title={tr("Сначала агент обновится, затем удалится")} actions={actions}>
+          {tr("Версия {0} не умеет удаляться по команде из консоли. Запустите релиз 0.9.25 или новее на вкладке «Обновления агента»: сервер предложит его этому компьютеру вне очереди. Команда ждёт до {1}.", endpoint.agent_version || '—', until)}
+        </Note>
+      );
+    case 'unsupported':
+      return (
+        <Note intent="warning" title={tr("Этот агент не принимает команду удаления")} actions={actions}>
+          {tr("Он установлен не из пакета MSI, или на компьютере не закреплён сертификат сервера. Команда ждёт до {0}.", until)}
+        </Note>
+      );
+    case 'running':
+      return <Note title={tr("Агент удаляется")}>{tr("Агент принял команду {0}. Удаление занимает несколько минут.", taken)}</Note>;
+    case 'removed':
+      return <Note intent="success" title={tr("Агент удалён")}>{tr("Агент принял команду {0} и больше не выходил на связь. Запись и журнал событий сохранены.", taken)}</Note>;
+    case 'failed':
+      return (
+        <Note intent="error" title={tr("Удаление не завершилось")}>
+          {tr("Агент принял команду {0}, но остался на связи. Отправьте команду ещё раз. Причина записана на компьютере в файле console-uninstall.log в папке данных агента.", taken)}
+        </Note>
+      );
+  }
+  return null;
+}
+
 interface AgentDiagnostics {
   heartbeat_state: 'fresh' | 'stale' | 'missing';
   last_heartbeat_at: string | null;
@@ -213,7 +273,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   );
   const groups = useLoader<Row[]>(() => api('/endpoint-groups'), []);
   const [confirm, setConfirm] = useState<'' | 'access' | 'unregister'>('');
-  const [removal, setRemoval] = useState<{ endpointId: string; cancel: boolean } | null>(null);
+  const [removeToo, setRemoveToo] = useState(true);
   const [watch, setWatch] = useState(false);
   // Orders of special control placed on this computer, for those who may know about them.
   const orders = useLoader<Row[]>(() => (showRecording ? api('/watch/orders' + query({ endpoint_id: endpointId, status: 'active' })) : Promise.resolve([])), [endpointId, showRecording]);
@@ -221,8 +281,9 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
   // While moving between records the previous answer must not stay on screen: the buttons below act on what it shows.
   const data = detail.data?.id === endpointId ? detail.data : undefined;
   const capabilities: string[] = data?.capabilities ?? [];
-  const uninstallPending = Date.parse(data?.uninstall_allowed_until ?? '') > Date.now();
-  const uninstallSupported = capabilities.includes('selfprotect.console_uninstall');
+  const removal = data && removalOf(data);
+  const removalPending = removal === 'waiting' || removal === 'needs_update' || removal === 'unsupported';
+  const removable = canUninstall && data !== undefined && (removal === undefined || removal === 'failed');
   const securityDetails: Array<[string, string]> = [];
   if (data?.agent_reachable && !detail.error) {
     if (capabilities.includes('defender.events')) {
@@ -261,6 +322,17 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
     }
   };
 
+  // One click: the order needs no form, waits for a computer that is away, and is taken back until the agent takes it.
+  const orderRemoval = async (body: { minutes?: number; reason?: string } = {}) => {
+    try {
+      await api('/endpoints/' + endpointId + '/allow-uninstall', 'POST', body);
+    } catch (problem) {
+      // Ordered, taken back or taken by the agent meanwhile: the card shows what is true now.
+      if (problem instanceof ApiError && problem.status === 409) void detail.reload();
+      throw problem;
+    }
+  };
+
   return (
     <SideSheet title={data?.hostname ?? tr("Устройство")} size="large" onClose={onClose} step={step}>
       <ErrorBar message={detail.error} onRetry={detail.reload} />
@@ -270,7 +342,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           <div className="dlp-sheet-head">
             <Actions>
               <RegistrationBadge endpoint={data} />
-              <AgentContactBadge endpoint={data} unavailable={Boolean(detail.error)} />
+              <AgentBadge endpoint={data} unavailable={Boolean(detail.error)} />
               {data.status === 'attention' && <StatusBadge value="attention" labels={endpointStatusLabel} tones={endpointStatusTone} />}
               {recording && <ScreenRecordingStatus recording={recording} unavailable={Boolean(detail.error)} />}
               {recording?.order_id && recording.expires_at && (
@@ -284,14 +356,32 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
                 </Link>
               ))}
             </Actions>
-            {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
+            <Actions>
+              {can('watch') && data.registered && <Button onClick={() => setWatch(true)}>{tr("Особый контроль…")}</Button>}
+              {removable && (
+                <Button appearance="danger" disabled={busy || Boolean(detail.error)} onClick={() => void act(() => orderRemoval(), tr("Команда на удаление агента отправлена"))}>
+                  {tr("Удалить агент")}
+                </Button>
+              )}
+            </Actions>
           </div>
+          <RemovalNote
+            endpoint={data}
+            actions={canUninstall && removalPending && (
+              <Button size="small" disabled={busy || Boolean(detail.error)} onClick={() => void act(() => orderRemoval({ minutes: 0 }), tr("Удаление агента отменено"))}>
+                {tr("Отменить удаление")}
+              </Button>
+            )}
+          />
           {recording?.hourly_snapshots && data.agent_reachable && !capabilities.includes('watch.hourly') && (
             <Note intent="warning">{tr("Агент пока не подтвердил поддержку часовых снимков. Для этой функции нужна актуальная версия агента.")}</Note>
           )}
-          {!data.registered && (
-            <Note intent="warning" title={tr("Регистрация отозвана: сервер не принимает этот агент")}>
-              {tr("Если служба агента продолжает работать, она применяет последние полученные политики. Сервер отклоняет её запросы.")}
+          {(!data.registered || !data.enabled) && (removal === undefined || removal === 'failed') && (
+            <Note
+              intent="warning"
+              title={data.registered ? tr("Доступ отозван, но агент на компьютере не выключен") : tr("Регистрация отозвана, но агент на компьютере не выключен")}
+            >
+              {tr("Он применяет последние полученные политики: флешки, сайты и файлы остаются под запретами. Чтобы снять их, удалите агент.")}
             </Note>
           )}
           <KeyValues
@@ -306,14 +396,6 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
               [
                 tr("Сертификат агента (mTLS)"),
                 data.certificate?.issued ? tr("действует до {0}", formatDateTime(data.certificate.expires_at)) : tr("не выдан"),
-              ],
-              [
-                tr("Удаление агента"),
-                uninstallPending
-                  ? tr("ожидает связи с агентом до {0}", formatDateTime(data.uninstall_allowed_until))
-                  : data.uninstall_claimed_at
-                    ? tr("команда принята агентом {0}", formatDateTime(data.uninstall_claimed_at))
-                    : tr("запросов нет"),
               ],
               [tr("Подразделение"), data.department],
               [tr("Группы устройств"), (data.groups ?? []).join(', ')],
@@ -410,33 +492,21 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             <Muted>{tr("Событий от устройства пока нет.")}</Muted>
           )}
 
-          {(can('devices') || (canUninstall && data.registered)) && (
+          {can('devices') && (
             <>
               <SectionTitle>{tr("Управление доступом")}</SectionTitle>
               {data.registered ? (
                 <Actions>
-                  {can('devices') && (
-                    <>
-                      <Button onClick={() => setConfirm('access')}>{data.enabled ? tr("Отозвать доступ агента") : tr("Включить устройство")}</Button>
-                      <Button onClick={() => setConfirm('unregister')}>{tr("Отозвать регистрацию")}</Button>
-                      {data.certificate?.issued && (
-                        <Button onClick={() => act(() => api('/endpoints/' + data.id + '/certificate/reset', 'POST'), tr("Сертификат сброшен: агент получит новый"))}>
-                          {tr("Сбросить сертификат")}
-                        </Button>
-                      )}
-                    </>
-                  )}
-                  {canUninstall && (uninstallPending || (data.enabled && uninstallSupported)) && (
-                    <Button disabled={busy || Boolean(detail.error)} onClick={() => setRemoval({ endpointId: data.id, cancel: uninstallPending })}>
-                      {uninstallPending ? tr("Отменить удаление агента") : tr("Удалить агент…")}
+                  <Button onClick={() => setConfirm('access')}>{data.enabled ? tr("Отозвать доступ агента") : tr("Включить устройство")}</Button>
+                  <Button onClick={() => setConfirm('unregister')}>{tr("Отозвать регистрацию")}</Button>
+                  {data.certificate?.issued && (
+                    <Button onClick={() => act(() => api('/endpoints/' + data.id + '/certificate/reset', 'POST'), tr("Сертификат сброшен: агент получит новый"))}>
+                      {tr("Сбросить сертификат")}
                     </Button>
                   )}
                 </Actions>
               ) : (
                 <Note intent="warning">{tr("Регистрация отозвана. Чтобы вернуть компьютер, выпустите новый токен и установите агент заново.")}</Note>
-              )}
-              {canUninstall && data.registered && data.enabled && !uninstallPending && !uninstallSupported && (
-                <Muted>{tr("Для удаления из консоли нужен актуальный агент, установленный из MSI. Для HTTPS требуется настроенный сертификат центра сертификации сервера DLP.")}</Muted>
               )}
             </>
           )}
@@ -450,7 +520,7 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           onClose={() => setConfirm('')}
           onConfirm={() => act(() => api('/endpoints/' + data.id, 'PATCH', { enabled: !data.enabled }), tr("Доступ агента изменён"))}
         >
-          {data.enabled ? tr("Агент перестанет передавать события и получать политики. Доступ можно вернуть.") : tr("Устройству будет возвращён доступ к серверу.")}
+          {data.enabled ? tr("Агент перестанет передавать события и получать политики, но не выключится: на компьютере останутся последние полученные запреты. Доступ можно вернуть.") : tr("Устройству будет возвращён доступ к серверу.")}
         </Confirm>
       )}
       {confirm === 'unregister' && data && (
@@ -458,7 +528,12 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
           title={tr("Отзыв регистрации")}
           onClose={() => setConfirm('')}
           onSubmit={(target) =>
-            act(() => api('/endpoints/' + data.id + '/unregister', 'POST', { reason: formValues(target).reason }), tr("Регистрация отозвана"))
+            act(async () => {
+              const { reason } = formValues(target);
+              // The order goes first: refused, it leaves the registration as it is.
+              if (removable && removeToo) await orderRemoval({ reason });
+              await api('/endpoints/' + data.id + '/unregister', 'POST', { reason });
+            }, tr("Регистрация отозвана"))
           }
           actions={
             <Button appearance="primary" type="submit" disabled={busy}>
@@ -471,53 +546,14 @@ export function EndpointSheet({ endpointId, onClose, onChanged, step }: { endpoi
             <span>
               {tr("Сервер перестанет принимать агента компьютера {0}: события от него больше не придут, новые политики он не получит. Запись останется в реестре со статусом «Не зарегистрирован»; вернуть компьютер можно только новой регистрацией.", data.hostname)}
             </span>
-            <Note intent="warning">
-              {tr("Агент продолжит применять последние полученные политики. Для снятия защиты специалист ИБ сначала отправляет команду удаления из карточки устройства.")}
-            </Note>
+            {removable && <Checkbox label={tr("Удалить агент с компьютера")} checked={removeToo} onChange={(_, state) => setRemoveToo(state.checked)} />}
+            {(removable ? !removeToo : !removalPending) && removal !== 'running' && removal !== 'removed' && (
+              <Note intent="warning">
+                {tr("Отзыв регистрации не выключает агент: он останется на компьютере с последними полученными запретами, в том числе для флешек.")}
+              </Note>
+            )}
             <Field label={tr("Основание")} required>
-              <Input name="reason" minLength={5} required placeholder={tr("Например, компьютер списан или переустановлен")} />
-            </Field>
-          </Stack>
-        </Modal>
-      )}
-      {canUninstall && data && removal && removal.endpointId === data.id && (
-        <Modal
-          title={removal.cancel ? tr("Отменить удаление агента на {0}", data.hostname) : tr("Удаление агента на {0}", data.hostname)}
-          onClose={() => setRemoval(null)}
-          onSubmit={(target) => {
-            const reason = formValues(target).reason.trim();
-            if (reason.length < 3) {
-              notify(tr("Укажите основание длиной от 3 до 500 символов."), 'error');
-              return;
-            }
-            void act(async () => {
-              const path = '/endpoints/' + removal.endpointId + '/allow-uninstall';
-              try {
-                await api(path, 'POST', { minutes: removal.cancel ? 0 : 60, reason });
-              } catch (problem) {
-                if (problem instanceof ApiError && problem.status === 409) {
-                  setRemoval(null);
-                  void detail.reload();
-                }
-                throw problem;
-              }
-              setRemoval(null);
-            }, removal.cancel ? tr("Запрос на удаление отменён") : tr("Запрос на удаление поставлен в очередь"));
-          }}
-          actions={
-            <Button appearance="primary" type="submit" disabled={busy}>
-              {removal.cancel ? tr("Подтвердить отмену") : tr("Отправить команду удаления")}
-            </Button>
-          }
-        >
-          <Stack>
-            <Note intent="warning">
-              {removal.cancel
-                ? tr("Запрос можно отменить до того, как агент примет команду.")
-                : tr("Агент получит команду удаления при следующем подключении. Команда действует один час. Основание сохранится в журнале аудита.")}
-            </Note>
-            <Field label={tr("Основание")} required>
-              <Input name="reason" minLength={3} maxLength={500} required />
+              <Input name="reason" minLength={5} maxLength={500} required placeholder={tr("Например, компьютер списан или переустановлен")} />
             </Field>
           </Stack>
         </Modal>
@@ -677,7 +713,11 @@ const columns = (unavailable: boolean): Column<Row>[] => [
     render: (e) => (
       <Cell
         primary={<RegistrationBadge endpoint={e} />}
-        secondary={e.status === 'attention' ? <StatusBadge value="attention" labels={endpointStatusLabel} tones={endpointStatusTone} /> : undefined}
+        secondary={
+          e.status === 'attention'
+            ? <StatusBadge value="attention" labels={endpointStatusLabel} tones={endpointStatusTone} />
+            : (!e.registered || !e.enabled) && !removalOf(e) ? tr("агент не удалён") : undefined
+        }
         plain
       />
     ),
@@ -689,7 +729,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
     title: tr("Агент"),
     render: (e) => (
       <Cell
-        primary={<AgentContactBadge endpoint={e} unavailable={unavailable} />}
+        primary={<AgentBadge endpoint={e} unavailable={unavailable} />}
         secondary={e.agent_version ? <span className="dlp-mono" title={tr("Последняя известная версия агента")}>v{e.agent_version}</span> : undefined}
         plain
       />

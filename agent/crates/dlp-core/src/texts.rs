@@ -151,6 +151,16 @@ const TABLE: &[(&str, &str, &str)] = &[
         "\n\nAsk the information security service for access to this medium on this computer?",
     ),
     (
+        "Съёмный носитель {0} заблокирован политикой защиты данных. Запросить доступ отсюда нельзя: сервер DLP больше не принимает этот компьютер. Обратитесь в службу информационной безопасности.",
+        "{0} алынбалы тасымалдағышы деректерді қорғау саясатымен бұғатталды. Қатынауды осы жерден сұрау мүмкін емес: DLP сервері бұл компьютерді енді қабылдамайды. Ақпараттық қауіпсіздік қызметіне хабарласыңыз.",
+        "The removable medium {0} is blocked by the data protection policy. Access cannot be requested from here: the DLP server no longer accepts this computer. Please contact the information security service.",
+    ),
+    (
+        "Запрос сохранён: сейчас нет связи с сервером DLP, он уйдёт в службу информационной безопасности, когда связь появится. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.",
+        "Сұрау сақталды: қазір DLP серверімен байланыс жоқ, байланыс пайда болғанда ол ақпараттық қауіпсіздік қызметіне жіберіледі. Қатынау ашылғанда хабарлама келеді — сонда тасымалдағышты қайта салыңыз.",
+        "The request is kept: there is no contact with the DLP server now, it goes to the information security service when contact is back. When access is opened you will get a message; then insert the medium again.",
+    ),
+    (
         "Запрос отправлен в службу информационной безопасности. Когда доступ откроют, придёт сообщение — тогда вставьте носитель заново.",
         "Сұрау ақпараттық қауіпсіздік қызметіне жіберілді. Қатынау ашылғанда хабарлама келеді — сонда тасымалдағышты қайта салыңыз.",
         "The request was sent to the information security service. When access is opened you will get a message; then insert the medium again.",

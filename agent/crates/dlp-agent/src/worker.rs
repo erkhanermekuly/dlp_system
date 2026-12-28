@@ -28,7 +28,7 @@ use dlp_media::quarantine::{self, StorageStatus};
 use dlp_protect::TamperWatch;
 use serde_json::{json, Map, Value};
 
-use crate::channels::{Channels, Hooks};
+use crate::channels::{Channels, Hooks, Server};
 use crate::exchange::{Exchange, ExchangeError, Reports};
 use crate::settings;
 
@@ -68,6 +68,16 @@ fn apply_storage_policy(storage: &dyn RemovableStorage, policies: &[Value], root
         );
     }
     state
+}
+
+/// The agent goes at the order of the officer: what it set in the policy of Windows for removable media goes first, or
+/// flash drives would stay closed on a computer that is no longer protected. No rule is in force from here on; should
+/// the removal be called off or fail, the next answer of the server puts the rules and the restrictions back.
+fn lift_restrictions(policies: &Policies, storage: &dyn RemovableStorage, root: &Path, emit: &Emit) {
+    policies.set(Vec::new());
+    apply_storage_policy(storage, &[], root, emit);
+    #[cfg(windows)]
+    crate::channels::apply_install_policy(&dlp_media::install_policy::Plan::default(), root, emit);
 }
 
 /// A moment as the person at this computer reads it: «27.11.2026, 15:58».
@@ -329,7 +339,8 @@ impl Agent {
             ca_file: std::env::var("DLP_SERVER_CA_FILE").ok(),
             endpoint_id: identity.endpoint_id.clone(),
         };
-        if self.uninstaller.apply(pending, &self.root, &removal_target) {
+        let lift = || lift_restrictions(&self.policies, self.interception.storage.as_ref(), &self.root, &self.emit);
+        if self.uninstaller.apply(pending, &self.root, &removal_target, lift) {
             // Wait for the installer before starting an update or holding any
             // more files open. The normal service stop still drains the queue.
             return Ok(());
@@ -943,6 +954,7 @@ pub fn run(stop: StopToken) -> u32 {
             Ok(()) => {
                 backoff = 5;
                 agent.unknown_told = false;
+                agent.channels.server_is(Server::Answers);
                 log::info!("Heartbeat and queue sync successful");
                 // Ask sooner while a person waits for removable-media access or an officer needs fresh capture status.
                 if agent.channels.waits_for_access() {
@@ -958,6 +970,11 @@ pub fn run(stop: StopToken) -> u32 {
                 // pauses; the agent never ends because of one bad answer. Nothing that could hold a secret is logged.
                 log::warn!("Server sync failed ({}); retry in {backoff}s", logging::describe(&error));
                 agent.react(&error);
+                match error {
+                    ExchangeError::Unknown(_) | ExchangeError::Disabled(_) => agent.channels.server_is(Server::Refuses),
+                    ExchangeError::Unreachable(_) => agent.channels.server_is(Server::Silent),
+                    _ => {}
+                }
                 let pause = backoff;
                 backoff = (backoff * 2).min(300);
                 pause
@@ -1076,6 +1093,40 @@ mod tests {
         }
         assert_eq!(enforcement_reason(&Storage(Some("UnauthorizedAccessException")), "failed"), "UnauthorizedAccessException");
         assert_eq!(enforcement_reason(&Storage(None), "conflict"), "conflict");
+    }
+
+    /// Removed at the order of the officer, the agent leaves no restriction of its own behind: no rule is in force and
+    /// the storage policy is taken back before Windows Installer starts.
+    #[test]
+    fn the_restrictions_of_windows_go_before_the_agent_does() {
+        #[derive(Default)]
+        struct Storage(Mutex<Vec<usize>>);
+        impl RemovableStorage for Storage {
+            fn mechanism(&self) -> &'static str {
+                "test"
+            }
+            fn apply(&self, policies: &[Value], _data_root: &Path) -> String {
+                self.0.lock().unwrap().push(policies.len());
+                "audit".into()
+            }
+            fn last_failure(&self) -> Option<&'static str> {
+                None
+            }
+            fn describe(&self, _volume: &str) -> Map<String, Value> {
+                Map::new()
+            }
+            fn eject(&self, _device: &Map<String, Value>) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let folder = scratch("lift");
+        let (policies, storage) = (Policies::new(), Storage::default());
+        policies.set(vec![json!({"id": "p1", "channel": "usb", "mode": "block", "usb_action": "deny_all"})]);
+        let emit: Emit = Arc::new(|kind: &str, _: Value, _: Option<i32>| panic!("{kind}"));
+        lift_restrictions(&policies, &storage, &folder, &emit);
+        assert!(policies.get().is_empty() && !policies.observes("usb"));
+        assert_eq!(*storage.0.lock().unwrap(), [0]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// A student logs off, another logs on and plugs a stick in before the agent next talks to its server: the

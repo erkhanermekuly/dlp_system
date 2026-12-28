@@ -2,7 +2,8 @@ package core
 
 import "time"
 
-// RevokedAgentContactKey derives a reporting-only fingerprint from an agent token hash.
+// RevokedAgentContactKey derives a fingerprint from the token hash of a revoked registration: the agent that still holds
+// the token is told apart from a stranger, for the time of its last contact and for its ordered removal (removalAccess).
 func RevokedAgentContactKey(tokenHash string) string {
 	return Digest("revoked-agent-contact:" + tokenHash)
 }
@@ -18,11 +19,11 @@ func agentContactRequest(path string) bool {
 func recordAgentContact(c *Ctx) error {
 	now := Now()
 	_, err := c.Tx.Exec("UPDATE endpoints SET last_agent_contact_at=? WHERE id=? AND registered=? AND enabled=? AND token_hash=? AND last_agent_contact_at<?",
-		now, c.Endpoint.ID, true, true, c.Endpoint.TokenHash, now)
+		now, c.Endpoint.ID, c.Endpoint.Registered, c.Endpoint.Enabled, c.Endpoint.TokenHash, now)
 	return err
 }
 
-// revokedAgentContact identifies a revoked record for reporting. Only the normal token lookup authorizes agent requests.
+// revokedAgentContact identifies a revoked record for reporting. It authorizes no request of an agent.
 func revokedAgentContact(c *Ctx, tokenHash string) (*Endpoint, error) {
 	const revoked = "SELECT id, cert_sha256 FROM endpoints WHERE registered=? AND "
 	rows, err := Select[Endpoint](c.Tx, revoked+"revoked_agent_contact_key=? AND revoked_agent_contact_key<>'' LIMIT 2",

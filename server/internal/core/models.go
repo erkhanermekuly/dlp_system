@@ -94,6 +94,9 @@ type Endpoint struct {
 	LastEventReceived   string `db:"last_event_received"`
 	LastAgentContactAt  string `db:"last_agent_contact_at"`
 	LastAgentRejectedAt string `db:"last_agent_rejected_at"`
+	// RemovalOnly: the registration is not in force and the agent is admitted for its ordered removal alone. Filled by
+	// CurrentAgent, not a column.
+	RemovalOnly bool
 	// ProtectionIncident: an incident of self-protection of the computer is open. Filled by LoadEndpoints, not a column.
 	ProtectionIncident bool
 	// Groups holds the memberships (sorted). Filled by LoadEndpoint / LoadEndpoints, not a column.

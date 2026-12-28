@@ -19,25 +19,35 @@
       "AgentUninstallRequest": {
         "properties": {
           "minutes": {
-            "description": "0 отменяет ожидающую команду",
-            "maximum": 60,
+            "default": 43200,
+            "description": "Сколько минут команда ждёт компьютер; 0 отменяет ожидающую команду",
+            "maximum": 43200,
             "minimum": 0,
             "type": "integer"
           },
           "reason": {
+            "description": "Основание для журнала аудита",
             "maxLength": 500,
-            "minLength": 3,
             "type": "string"
           }
         },
-        "required": [
-          "minutes",
-          "reason"
-        ],
         "type": "object"
       },
       "AgentUninstallState": {
         "properties": {
+          "removal_state": {
+            "description": "Ход удаления: ждёт компьютер, сначала нужно обновление, агент не поддерживает удаление, выполняется, агент удалён, агент остался на связи",
+            "enum": [
+              "",
+              "waiting",
+              "needs_update",
+              "unsupported",
+              "running",
+              "removed",
+              "failed"
+            ],
+            "type": "string"
+          },
           "uninstall_allowed_until": {
             "description": "Срок действия ожидающей команды или пустая строка",
             "type": "string"
@@ -49,7 +59,8 @@
         },
         "required": [
           "uninstall_allowed_until",
-          "uninstall_claimed_at"
+          "uninstall_claimed_at",
+          "removal_state"
         ],
         "type": "object"
       },

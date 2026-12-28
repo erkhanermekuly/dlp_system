@@ -165,6 +165,7 @@ func EndpointJSON(endpoint *Endpoint, offlineSeconds int) M {
 		"certificate":             M{"issued": endpoint.CertSHA256 != "", "expires_at": endpoint.CertExpiresAt},
 		"uninstall_allowed_until": endpoint.UninstallAllowedUntil,
 		"uninstall_claimed_at":    endpoint.UninstallClaimedAt,
+		"removal_state":           RemovalState(endpoint, clock),
 	}
 }
 

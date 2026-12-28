@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"universitydlp/internal/core"
 	"universitydlp/internal/cryptomod"
@@ -277,6 +278,15 @@ func unset(value any) bool {
 // to one group (the primary group label of the device); within that the officer names the device groups of the
 // current stage of the rollout, any of which admits the device.
 func scoped(release *core.AgentRelease, endpoint *core.Endpoint) bool {
+	if !meantFor(release, endpoint) {
+		return false
+	}
+	groups := release.Groups.Strings()
+	return len(groups) == 0 || slices.ContainsFunc(groups, endpoint.InGroup)
+}
+
+// meantFor reports whether the signed manifest admits the device.
+func meantFor(release *core.AgentRelease, endpoint *core.Endpoint) bool {
 	manifest := release.Manifest.Map()
 	if ids := manifest["endpoint_ids"]; !unset(ids) {
 		if list, _ := ids.([]any); !slices.Contains(list, any(endpoint.ID)) {
@@ -286,13 +296,17 @@ func scoped(release *core.AgentRelease, endpoint *core.Endpoint) bool {
 	if group := manifest["group"]; !unset(group) && group != endpoint.Group {
 		return false
 	}
-	groups := release.Groups.Strings()
-	return len(groups) == 0 || slices.ContainsFunc(groups, endpoint.InGroup)
+	return true
 }
 
-// assigned reports whether a release is rolled out to the device now.
+// assigned reports whether a release is rolled out to the device now. An agent that must be updated before it can carry
+// out the order to remove it does not wait for the stage of its group: the stages guard computers that stay protected.
 func assigned(release *core.AgentRelease, endpoint *core.Endpoint) bool {
-	return release.Enabled && scoped(release, endpoint)
+	if !release.Enabled {
+		return false
+	}
+	return scoped(release, endpoint) ||
+		endpoint.RemovalNeedsUpdate(time.Now()) && core.CompareVersions(release.Version, core.RemovalSince) >= 0 && meantFor(release, endpoint)
 }
 
 // agentUpdate offers an agent the highest release assigned to its device that is newer than what it
