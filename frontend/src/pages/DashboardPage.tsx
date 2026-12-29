@@ -12,6 +12,39 @@ import './dashboard.css';
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(' ');
 const severities = ['critical', 'high', 'medium', 'low'];
 
+// Cable centrelines in network.webp pixels, starting at the server racks.
+const networkLinks = [
+  { path: 'M859 456 V452 Q859 442 848 442 H787 C730 442 766 379 708 379 H394 Q382 379 376 372 H235', delay: '-0.4s' },
+  { path: 'M1313 456 V452 Q1313 442 1324 442 H1386 C1442 442 1406 379 1464 379 H1778 Q1790 379 1796 372 H1919', delay: '-2.1s' },
+  { path: 'M859 489 V476 Q859 465 848 465 H783 Q755 465 745 489 L723 542 Q714 565 690 565 H652 Q647 580 634 580 H452 Q440 580 440 572 H376 Q367 583 350 583 H202', delay: '-1.5s' },
+  { path: 'M1313 489 V476 Q1313 465 1324 465 H1390 Q1418 465 1428 489 L1450 542 Q1459 565 1484 565 H1521 Q1526 580 1540 580 H1725 Q1737 580 1737 572 H1800 Q1809 583 1826 583 H1959', delay: '-3.2s' },
+];
+
+function NetworkScene() {
+  const glow = useId();
+  return (
+    <div className="dlp-scene scene-network" aria-hidden>
+      <svg viewBox="0 0 2172 724">
+        <defs>
+          <radialGradient id={glow}>
+            <stop stopColor="#eafff8" />
+            <stop offset=".25" stopColor="#51ffc2" stopOpacity=".9" />
+            <stop offset="1" stopColor="#00ff91" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        {networkLinks.map(({ path, delay }) => (
+          <g key={path}>
+            <animateMotion path={path} rotate="auto" dur="3.8s" begin={delay} repeatCount="indefinite" />
+            <animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;.06;.88;.96;1" dur="3.8s" begin={delay} repeatCount="indefinite" />
+            <ellipse rx="56" ry="28" fill={`url(#${glow})`} />
+            <ellipse rx="18" ry="4" fill="white" />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
 interface Task {
   key: string;
   count: number;
@@ -375,7 +408,7 @@ export function DashboardPage() {
               onClick={investigator ? () => navigate('events' + query(period)) : undefined}
             />
           </div>
-          <div className="dlp-scene scene-network" aria-hidden />
+          <NetworkScene />
           <div className="dlp-overview-grid">
             <div className="dlp-overview-column">
               {investigator && (
