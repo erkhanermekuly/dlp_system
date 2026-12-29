@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 import { useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, formValues, type Row } from '../services/api';
@@ -104,9 +105,21 @@ function Users() {
   // With MFA switched off for the installation the column would only repeat «не настроена».
   const columns = me.mfa_available === false ? allColumns.filter((column) => column.key !== 'mfa') : allColumns;
 
+  const ownRecord = list.data?.find((user) => user.id === me.id);
+  const account = ownRecord ?? me;
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <Scene art="roles">
+        <Fact icon="person" label={tr("Учётная запись")}>{account.name}</Fact>
+        <Fact icon="group" label={tr("Роли")}>{(account.roles ?? [account.role]).map((role: string) => roleLabel[role] ?? role).join(', ')}</Fact>
+        {account.department && <Fact icon="dns" label={tr("Подразделение")}>{account.department}</Fact>}
+        {me.mfa_available !== false && account.mfa_enabled != null && (
+          <Fact icon="verified_user" label="MFA">{account.mfa_enabled ? tr("Включена") : tr("Не настроена")}</Fact>
+        )}
+        <Fact icon="group" label={tr("Учётные записи")}>{list.data?.length ?? '—'}</Fact>
+        {ownRecord && <Button onClick={() => setDialog({ kind: 'access', user: ownRecord })}>{tr("Изменить сведения")}</Button>}
+      </Scene>
       <Panel
         flush
         title={tr("Учётные записи")}
@@ -254,6 +267,11 @@ function Roles() {
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note>{tr("Состав ролей задан моделью системы по ТЗ. Пользователю можно назначить несколько ролей — права суммируются.")}</Note>
+      <Scene art="roles">
+        {(list.data ?? []).map(role => (
+          <Fact key={role.id} icon="group" label={role.name}>{tr("Пользователей")} · {role.users}</Fact>
+        ))}
+      </Scene>
       <Panel flush title={tr("Роли и права")}>
         <DataTable label={tr("Роли и права")} columns={columns} rows={list.data ?? []} rowKey={(row) => row.id} loading={list.loading} />
       </Panel>

@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, query, type Row } from '../services/api';
@@ -108,7 +109,7 @@ function PersonSheet({ account, days, onClose, step }: { account: string; days: 
   const person: Row | undefined = data?.person;
   const model: Row | undefined = data?.model;
   return (
-    <SideSheet title={account} onClose={onClose} step={step}>
+    <SideSheet size="large" title={account} onClose={onClose} step={step}>
       <ErrorBar message={card.error} onRetry={card.reload} />
       {!data && !card.error && <Busy />}
       {data && person && model && (
@@ -119,16 +120,23 @@ function PersonSheet({ account, days, onClose, step }: { account: string; days: 
             {person.watched && <ToneBadge tone="brand">{tr("Под особым контролем")}</ToneBadge>}
           </Actions>
           {data.restricted && <Note intent="warning">{tr("Обработка данных этого человека ограничена по его запросу: показано только то, что относится к открытым инцидентам.")}</Note>}
-          <Actions>
-            <Button icon={<Icon name="bolt" />} onClick={() => navigate('events?username=' + encodeURIComponent(account))}>
-              {tr("События сотрудника")}
-            </Button>
-            {!data.restricted && (
-              <Button icon={<Icon name="pulse" />} onClick={() => navigate('behavior' + query({ q: account, open: account }))}>
-                {tr("Анализ поведения")}
+          <Scene art="employee">
+            <Fact icon="person">{account}</Fact>
+            <Fact icon="desktop_windows">{workplace(person) || '—'}</Fact>
+            <Fact icon="history">{tr("За {0} дн.", data.days)}</Fact>
+            <Fact icon="bolt" label={tr("События")}>{formatNumber(person.events)}</Fact>
+            <Fact icon="warning" label={tr("Инциденты")}>{formatNumber(person.incidents)}</Fact>
+            <Actions>
+              <Button icon={<Icon name="bolt" />} onClick={() => navigate('events?username=' + encodeURIComponent(account))}>
+                {tr("События сотрудника")}
               </Button>
-            )}
-          </Actions>
+              {!data.restricted && (
+                <Button icon={<Icon name="pulse" />} onClick={() => navigate('behavior' + query({ q: account, open: account }))}>
+                  {tr("Анализ поведения")}
+                </Button>
+              )}
+            </Actions>
+          </Scene>
 
           <SectionTitle>{tr("Из чего сложился уровень")}</SectionTitle>
           <Muted>{tr("Уровень считается за период по срабатываниям правил и инцидентам. Это подсказка, на кого посмотреть первым, а не вывод о нарушении.")}</Muted>
@@ -252,18 +260,20 @@ export function PeoplePage() {
       actions={<RefreshButton onClick={list.reload} />}
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <ViewCards
-        label={tr("Уровень риска")}
-        value={level}
-        onChange={setLevel}
-        options={[
-          { value: 'critical', label: riskLabel.critical, count: counts.critical, hint: tr("Смотреть первыми") },
-          { value: 'high', label: riskLabel.high, count: counts.high, hint: tr("Требуют внимания") },
-          { value: 'medium', label: riskLabel.medium, count: counts.medium, hint: tr("Есть срабатывания") },
-          { value: 'low', label: riskLabel.low, count: counts.low, hint: tr("Единичные случаи") },
-          { value: '', label: tr("Все"), count: counts.all, hint: tr("Включая без нарушений") },
-        ]}
-      />
+      <Scene art="employee">
+        <ViewCards
+          label={tr("Уровень риска")}
+          value={level}
+          onChange={setLevel}
+          options={[
+            { value: 'critical', label: riskLabel.critical, count: counts.critical, hint: tr("Смотреть первыми") },
+            { value: 'high', label: riskLabel.high, count: counts.high, hint: tr("Требуют внимания") },
+            { value: 'medium', label: riskLabel.medium, count: counts.medium, hint: tr("Есть срабатывания") },
+            { value: 'low', label: riskLabel.low, count: counts.low, hint: tr("Единичные случаи") },
+            { value: '', label: tr("Все"), count: counts.all, hint: tr("Включая без нарушений") },
+          ]}
+        />
+      </Scene>
       <Panel
         flush
         lead={

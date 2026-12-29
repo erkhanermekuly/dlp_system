@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 import { useEffect, useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, formValues, query, type Row } from '../services/api';
@@ -211,9 +212,22 @@ function AlertList() {
     { key: 'since', title: tr("Наблюдается с"), render: (a) => formatDateTime(a.kind === PROTECTION_ALERT ? a.details?.missing_since ?? a.first_seen : a.first_seen, true), width: '140px' },
     { key: 'episodes', title: tr("Эпизодов"), render: (a) => a.episodes, width: '100px' },
   ];
+  const first = list.data?.items?.[0];
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <Scene art={!first || first.kind === 'agent_offline' ? 'offline' : 'alerts'}>
+        {first ? (
+          <>
+            <Fact icon="warning">{alertTitle(first)}</Fact>
+            {first.details?.hostname && <Fact icon="desktop_windows">{first.details.hostname}</Fact>}
+            <Fact icon="shield"><SeverityBadge value={first.severity} /></Fact>
+            <Fact icon="history" label={tr("Наблюдается с")}>{formatDateTime(first.first_seen, true)}</Fact>
+            <Fact icon="pulse" label={tr("Последняя проверка")}>{formatDateTime(first.last_seen)}</Fact>
+            <Button onClick={() => setOpen(first)}>{tr("Тревога")} · {alertKindLabel[first.kind] ?? first.kind}</Button>
+          </>
+        ) : <Fact icon="notifications" label={tr("Тревоги")}>{list.data?.total ?? '—'}</Fact>}
+      </Scene>
       <Panel
         flush
         title={tr("Тревоги")}

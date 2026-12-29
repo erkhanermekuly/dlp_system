@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '../components/icons';
 import { ApiError, api, fileUrl, formValues, query, type Row } from '../services/api';
@@ -507,19 +508,21 @@ function Recordings({ order }: { order: Row }) {
         }
       }}
     >
-      <Note intent="warning" title={tr("Просмотр записей экрана фиксируется")}>
-        
-        {tr("Укажите, зачем вы открываете записи. Ваше имя, основание и число просмотренных снимков попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.")}
-      </Note>
-      <Field label={tr("Основание просмотра")} required>
-        <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка обстоятельств инцидента по поручению руководителя службы ИБ")} />
-      </Field>
-      <div>
-        <Button appearance="primary" type="submit" icon={<Icon name="visibility" />} disabled={busy}>
-          
-          {tr("Открыть записи")}
-        </Button>
-      </div>
+      <Scene art="secure">
+        <Note intent="warning" title={tr("Просмотр записей экрана фиксируется")}>
+
+          {tr("Укажите, зачем вы открываете записи. Ваше имя, основание и число просмотренных снимков попадут в журнал просмотров и в журнал аудита. Доступ действует 30 минут.")}
+        </Note>
+        <Field label={tr("Основание просмотра")} required>
+          <Textarea name="reason" required minLength={10} maxLength={1000} placeholder={tr("Например: проверка обстоятельств инцидента по поручению руководителя службы ИБ")} />
+        </Field>
+        <div>
+          <Button appearance="primary" type="submit" icon={<Icon name="visibility" />} disabled={busy}>
+
+            {tr("Открыть записи")}
+          </Button>
+        </div>
+      </Scene>
     </form>
   );
 }
@@ -867,21 +870,22 @@ function Orders() {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <Scene art="secure">
+        <Fact icon="lock">{tr("Особый контроль")}</Fact>
+        <QuickFilters
+          label={tr("Вид реестра")}
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'current', label: tr("Текущие"), count: views.current.length },
+            ...(can('watch_approve') ? [{ value: 'mine', label: tr("Ждут решения"), count: views.mine.length }] : []),
+            { value: 'over', label: tr("Завершённые"), count: views.over.length },
+            { value: 'all', label: tr("Все"), count: views.all.length },
+          ]}
+        />
+      </Scene>
       <Panel
         flush
-        lead={
-          <QuickFilters
-            label={tr("Вид реестра")}
-            value={view}
-            onChange={setView}
-            options={[
-              { value: 'current', label: tr("Текущие"), count: views.current.length },
-              ...(can('watch_approve') ? [{ value: 'mine', label: tr("Ждут решения"), count: views.mine.length }] : []),
-              { value: 'over', label: tr("Завершённые"), count: views.over.length },
-              { value: 'all', label: tr("Все"), count: views.all.length },
-            ]}
-          />
-        }
         actions={
           <Filters>
             <Search placeholder={tr("Пользователь, компьютер или номер")} value={search} onChange={setSearch} />

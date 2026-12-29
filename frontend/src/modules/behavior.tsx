@@ -1,3 +1,4 @@
+import { ActivityWaves } from '../components/GlassCharts';
 import { useEffect, useState } from 'react';
 import { useApp } from '../components/app-context';
 import {
@@ -133,6 +134,7 @@ export function BehaviorPage() {
   const counts = report?.counts;
   const rows = report?.items ?? [];
   const selected = rows.find((item) => item.account === open);
+  const focus = selected ?? rows[0];
   const columns: Column<Profile>[] = [
     { key: 'account', title: tr("Учётная запись"), render: (p) => <Cell primary={p.account} truncate /> },
     { key: 'signals', title: tr("Сигналы"), render: (p) => <Signals person={p} /> },
@@ -149,12 +151,24 @@ export function BehaviorPage() {
     <Page title={tr("Анализ поведения")} actions={<RefreshButton onClick={list.reload} />}
       description={tr("Отклонения от привычной активности и возможная постепенная выгрузка по нескольким каналам.")}>
       <ErrorBar message={list.error} onRetry={list.reload} />
-      <ViewCards label={tr("Сигналы")} value={view} onChange={setView} options={[
-        { value: 'all', label: tr("Все сотрудники"), count: counts?.all, hint: tr("С операциями за неделю") },
-        { value: 'gradual', label: tr("Постепенная выгрузка"), count: counts?.gradual, hint: tr("Несколько дней и каналов") },
-        { value: 'anomaly', label: tr("Аномалии UEBA"), count: counts?.anomaly, hint: tr("Время, канал или объём") },
-        { value: 'learning', label: tr("Мало истории"), count: counts?.learning, hint: tr("Профиль ещё формируется") },
-      ]} />
+      <div className="scene-split">
+        {report ? (
+          <div className="behavior-plot">
+            {focus ? <button type="button" onClick={() => setOpen(focus.account)}>{focus.account} · {tr("Операции за 7 дней")}</button> : tr("Подходящих операций нет")}
+            <ActivityWaves calendar={report.calendar} series={Object.entries(channelNames).map(([key, label]) => ({
+              label, values: report.calendar.map(date => focus?.by_date[date]?.[key] ?? 0),
+            }))} />
+          </div>
+        ) : <div />}
+        <div className="scene-info">
+          <ViewCards label={tr("Сигналы")} value={view} onChange={setView} options={[
+            { value: 'all', label: tr("Все сотрудники"), count: counts?.all, hint: tr("С операциями за неделю") },
+            { value: 'gradual', label: tr("Постепенная выгрузка"), count: counts?.gradual, hint: tr("Несколько дней и каналов") },
+            { value: 'anomaly', label: tr("Аномалии UEBA"), count: counts?.anomaly, hint: tr("Время, канал или объём") },
+            { value: 'learning', label: tr("Мало истории"), count: counts?.learning, hint: tr("Профиль ещё формируется") },
+          ]} />
+        </div>
+      </div>
       <Panel flush title={tr("Активность сотрудников")} count={report?.total}
         lead={<Filters>
           <Search value={search} onChange={setSearch} placeholder={tr("Поиск по учётной записи")} />

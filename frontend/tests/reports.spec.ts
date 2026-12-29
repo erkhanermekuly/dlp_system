@@ -15,6 +15,11 @@ test('report exports use the displayed period and file PDFs in the register', as
   expect(Date.parse(until)).not.toBeNaN();
   await expect(page.getByText(/^Период отчёта:/)).toBeVisible();
 
+  const plot = page.locator('.glass-plot');
+  await expect(plot.locator('.glass-column')).toHaveCount(7);
+  await plot.getByRole('button', { name: 'Каналы контроля' }).click();
+  await expect(page.locator('.glass-shares h2')).toHaveText('Доля событий');
+  await expect(page.locator('.report-file button')).toHaveCount(3);
   const exports = page.getByRole('button', { name: 'Экспорт', exact: true });
   const eventsRequest = page.waitForRequest(/\/api\/v1\/reports\/events\.csv\?/);
   const events = page.waitForEvent('download');

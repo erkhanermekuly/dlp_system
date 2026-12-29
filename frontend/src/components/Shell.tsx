@@ -25,6 +25,12 @@ const countOf = (item: NavItem, counters: Counters) =>
             ? counters.mail
             : 0;
 
+const sectionArt: Record<string, string> = {
+  notifications: 'alerts', approvals: 'admin', mailservices: 'mail',
+  events: 'events', audit: 'events', acts: 'events', content: 'events', discovery: 'events',
+  endpoints: 'network', control: 'network', servers: 'network', bulk: 'history', retention: 'coverage',
+};
+
 const menuGroups = navigation.map((group) => ({ ...group, items: group.items.filter((item) => !item.hiddenFromMenu) }));
 
 /** A section of the navigation: its icon, its name and how many things wait in it. */
@@ -328,7 +334,7 @@ export function Shell({
         </div>
       </Drawer>
       <main className="dlp-main">
-        <div className="dlp-content" data-section={route}>
+        <div className="dlp-content" data-section={route} data-art={sectionArt[route]}>
           {groupOf(route) && (
             <div className="dlp-crumb">
               <span>{groupOf(route)}</span>

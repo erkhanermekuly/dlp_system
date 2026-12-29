@@ -1,3 +1,4 @@
+import { ReportChart } from '../components/GlassCharts';
 import { useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, ApiError, query, withRequestDeadline, type Row } from '../services/api';
@@ -48,6 +49,11 @@ export function ReportsPage() {
   const hasPeriod = typeof since === 'string' && typeof until === 'string' && Number.isFinite(Date.parse(since)) && Number.isFinite(Date.parse(until));
   const filtered = query({ since, until });
   const offset = r?.utc_offset_hours ?? s?.utc_offset_hours ?? 0;
+  const documents = [
+    { key: 'pdf-operational', label: tr("Отчёт о работе системы"), onClick: () => files.download('/reports/operational.pdf' + query({ days, since, until })) },
+    { key: 'pdf-incidents', label: tr("Журнал инцидентов"), onClick: () => files.download('/reports/incidents.pdf' + filtered) },
+    { key: 'pdf-events', label: tr("Журнал событий"), onClick: () => files.download('/reports/events.pdf' + filtered) },
+  ];
   const timezone = 'UTC' + (offset > 0 ? '+' + offset : offset < 0 ? String(offset) : '');
   return (
     <Page
@@ -68,9 +74,7 @@ export function ReportsPage() {
                 {
                   title: tr("Документ PDF"),
                   items: [
-                    { key: 'pdf-operational', label: tr("Отчёт о работе системы"), onClick: () => files.download('/reports/operational.pdf' + query({ days, since, until })) },
-                    { key: 'pdf-incidents', label: tr("Журнал инцидентов"), onClick: () => files.download('/reports/incidents.pdf' + filtered) },
-                    { key: 'pdf-events', label: tr("Журнал событий"), onClick: () => files.download('/reports/events.pdf' + filtered) },
+                    ...documents,
                     { key: 'pdf-acts', label: tr("Журнал актов"), onClick: () => files.download('/incident-documents/journal.pdf' + filtered) },
                     ...(can('audit') ? [{ key: 'pdf-audit', label: tr("Журнал аудита"), onClick: () => files.download('/reports/audit.pdf' + filtered) }] : []),
                     { key: 'pdf-endpoints', label: tr("Перечень компьютеров"), onClick: () => files.download('/reports/endpoints.pdf') },
@@ -100,6 +104,17 @@ export function ReportsPage() {
       )}
       {s && (
         <>
+          <ReportChart summary={s} />
+          {can('export') && (
+            <Panel title={tr("Документ PDF")}>
+              {documents.map(item => (
+                <div className="report-file" key={item.key}>
+                  <Icon name="task" /><span>{item.label}</span>
+                  <Button icon={<Icon name="download" />} disabled={!hasPeriod || files.pending} onClick={item.onClick}>PDF</Button>
+                </div>
+              ))}
+            </Panel>
+          )}
           <div className={styles.two}>
             <Panel title={tr("События по периодам")} description={tr("События и новые инциденты по дням ({0})", timezone)}>
               <TrendChart trend={s.trend} />

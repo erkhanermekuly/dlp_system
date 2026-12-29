@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 // The DLP of the mail server (ТЗ 2.1, EM-01 … EM-03, PL-04): the mail server of the university asks the DLP server
 // about every letter its users send. Here the security officer decides about held letters, sees the checked ones and
 // finds the rules for mail. The mail servers themselves are connected in «Почтовые сервисы» (modules/mailservices).
@@ -225,9 +226,21 @@ function HeldLetters() {
         ),
     },
   ];
+  const letter = list.data?.[0];
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <Scene art={status === 'held' || letter?.status === 'held' ? 'quarantine' : 'mail'}>
+        {letter ? (
+          <>
+            <Fact icon="mail" label={letter.number}>{letter.subject || tr("(без темы)")}</Fact>
+            <Fact icon="history">{heldStatusLabel[letter.status] ?? letter.status}</Fact>
+            <Fact icon="person" label={tr("Отправитель")}>{letter.sender}</Fact>
+            <Fact icon="shield" label={tr("Почему задержано")}>{(letter.policies ?? []).join('; ') || '—'}</Fact>
+            <Button onClick={() => setSelected(letter)}>{tr("Письмо")} · {letter.number}</Button>
+          </>
+        ) : <Fact icon="mail" label={tr("Задержанные письма")}>{list.data?.length ?? '—'}</Fact>}
+      </Scene>
       <Note>
         {tr("Письмо задерживается политикой канала «Электронная почта» в режиме Approval: почтовый сервер не отправляет его, отправитель получает объяснение. Выпущенное письмо DLP-сервер отправляет получателям сам; отклонённое и не решённое в срок не уходит. Отправителю приходит уведомление о решении.")}
       </Note>

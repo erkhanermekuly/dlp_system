@@ -242,6 +242,7 @@ export function AssistantPage() {
       actions={incidentId && <Button href="#/assistant?scope=project">{tr("Перейти к обзору DLP")}</Button>}
     >
       <div className="dlp-assistant">
+        <div className="dlp-scene art-intelligence" aria-hidden />
         <Panel
           title={tr("Подключение ИИ-модели")}
           description={model ? tr("Проверка отправляет тестовый запрос без данных DLP.") : undefined}

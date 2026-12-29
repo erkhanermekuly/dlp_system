@@ -1,3 +1,4 @@
+import { Scene, Fact } from '../components/Scene';
 import { useState } from 'react';
 import { Icon } from '../components/icons';
 import { api, formValues, localToIso, query, type Row } from '../services/api';
@@ -153,10 +154,21 @@ function Inventory() {
         ),
     },
   ];
+  const device = list.data?.[0];
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
       <Note>{tr("Реестр пополняется событиями подключения от агентов. Носитель без серийного номера и PnP-идентификатора сюда не попадает и считается недоверенным.")}</Note>
+      <Scene art="drive">
+        {device ? (
+          <>
+            <Fact icon="usb">{device.model || device.serial || tr("Модель неизвестна")}</Fact>
+            <Fact icon="shield">{device.trusted ? tr("Доверенный") : tr("Не в списке доверенных")}</Fact>
+            <Fact icon="desktop_windows">{device.hostname}</Fact>
+            <Fact icon="history" label={tr("Последнее")}>{formatDateTime(device.last_seen, true)}</Fact>
+          </>
+        ) : <Fact icon="usb" label={tr("Обнаруженные")}>{list.data?.length ?? '—'}</Fact>}
+      </Scene>
       <Panel
         flush
         title={tr("Обнаруженные съёмные носители")}
@@ -438,6 +450,11 @@ function Access() {
   const term = <TermField />;
   return (
     <Stack>
+      <Scene art="drive">
+        <Fact icon="usb" label={tr("Запросы с компьютеров")}>{requests.data ? fromComputers.length : '—'}</Fact>
+        <Fact icon="history" label={tr("Ждут решения")}>{requests.data ? waiting : '—'}</Fact>
+        <Fact icon="verified_user" label={tr("Открытый доступ к носителям")}>{grants.data?.length ?? '—'}</Fact>
+      </Scene>
       <ErrorBar message={requests.error || grants.error} onRetry={() => void (requests.reload(), grants.reload())} />
       <Note>
         

@@ -370,22 +370,16 @@
 }
 
 /* Artwork is decorative. Metrics, filters and records remain separate live elements. */
-[data-section="assistant"] { --section-art-content: ''; --section-art: url('./scenes/assistant.webp'); }
-:is([data-section="reports"], [data-section="behavior"]) { --section-art-content: ''; --section-art: url('./scenes/analytics.webp'); }
-:is([data-section="alerts"], [data-section="notifications"]) { --section-art-content: ''; --section-art: url('./scenes/alerts.webp'); }
-:is([data-section="users"], [data-section="people"], [data-section="approvals"]) { --section-art-content: ''; --section-art: url('./scenes/admin.webp'); }
-:is([data-section="mail"], [data-section="mailservices"]) { --section-art-content: ''; --section-art: url('./scenes/mail.webp'); }
-:is([data-section="events"], [data-section="audit"], [data-section="acts"], [data-section="content"], [data-section="discovery"]) {
-  --section-art-content: ''; --section-art: url('./scenes/events.webp');
-}
-:is([data-section="endpoints"], [data-section="control"], [data-section="watch"], [data-section="servers"]) {
-  --section-art-content: ''; --section-art: url('./scenes/network.webp');
-}
-:is([data-section="media"], [data-section="bulk"]) { --section-art-content: ''; --section-art: url('./scenes/history.webp'); }
-[data-section="retention"] { --section-art-content: ''; --section-art: url('./scenes/coverage.webp'); }
+[data-art="alerts"] { --section-art: url('./scenes/alerts.webp'); }
+[data-art="admin"] { --section-art: url('./scenes/admin.webp'); }
+[data-art="mail"] { --section-art: url('./scenes/mail.webp'); }
+[data-art="events"] { --section-art: url('./scenes/events.webp'); }
+[data-art="network"] { --section-art: url('./scenes/network.webp'); }
+[data-art="history"] { --section-art: url('./scenes/history.webp'); }
+[data-art="coverage"] { --section-art: url('./scenes/coverage.webp'); }
 
-.dlp-content[data-section] > .dlp-page > .dlp-page-head::after {
-  content: var(--section-art-content, none);
+.dlp-content[data-art] > .dlp-page > .dlp-page-head::after {
+  content: '';
   flex: 0 0 100%;
   width: 100%;
   aspect-ratio: 3;

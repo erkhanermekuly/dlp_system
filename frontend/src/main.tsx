@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { loadTranslations, tr } from './services/i18n';
 import './app.css';
 import './console.css';
+import './components/scene.css';
 
 const root = createRoot(document.getElementById('root')!);
 
