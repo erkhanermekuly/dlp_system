@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Icon } from '../components/icons';
+import { LoginShield } from './LoginShield';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Modal, Stack } from '../components/ui';
 import { language, languages, setLanguage, tr, type Language } from '../services/i18n';
@@ -82,6 +83,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
   return (
     <div className="dlp-login">
       <section className="dlp-login-hero" aria-label={tr("О системе")}>
+        <LoginShield />
         <Mark />
         <div className="dlp-login-pitch">
           <h2>{tr("Защита данных организации")}</h2>

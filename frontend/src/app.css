@@ -2015,14 +2015,53 @@ body {
 }
 
 .dlp-login-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   padding: 4vw 3.8vw 3.4vw;
-  background:
-    linear-gradient(transparent 61%, #030b0b55 76%, #030b0bd9),
-    url('/brand/login.webp') center 18% / cover no-repeat #010806;
+  background: url('/brand/login.webp') center 18% / cover no-repeat #010806;
   border-right: 1px solid #20302e;
+}
+
+.dlp-login-hero::before,
+.dlp-login-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+}
+
+.dlp-login-hero::before {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(transparent 61%, #030b0b55 76%, #030b0bd9);
+}
+
+.dlp-login-scene {
+  container-type: size;
+}
+
+/* Match the static image's cover sizing and focal point. */
+.dlp-login-stage {
+  position: absolute;
+  left: 50%;
+  top: 18%;
+  transform: translate(-50%, -18%);
+  width: max(100cqw, 80.03cqh);
+  aspect-ratio: 1122 / 1402;
+  background: url('/brand/login-platform.webp') center / cover;
+}
+
+.dlp-login-stage canvas {
+  position: absolute;
+  left: 50%;
+  top: 4.28%;
+  transform: translateX(-50%);
+  width: 64.17%;
+  filter: drop-shadow(0 0 12px #00fe9244);
 }
 
 .dlp-login-mark,
