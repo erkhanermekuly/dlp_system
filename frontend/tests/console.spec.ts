@@ -169,3 +169,18 @@ test('USB protocol status becomes unknown when the list cannot be refreshed', as
   await expect(error).toHaveCount(0);
   await expect(list.getByText('Условия протокола совпадают')).toBeVisible();
 });
+
+test('an older light preference opens incidents in the new dark workspace', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dlp-theme', 'light'));
+  await signIn(page);
+  await open(page, 'Инциденты');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  for (const selector of ['.dlp-top', '.dlp-pane', '.dlp-main', '.dlp-view', '.dlp-panel', '.dlp-table th']) {
+    const rgb = await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(rgb).toMatch(/^rgb\(\d{1,2}, \d{1,2}, \d{1,2}\)$/);
+  }
+  await capture(page, 'incidents-dark');
+  await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});

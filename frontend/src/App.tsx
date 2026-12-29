@@ -316,9 +316,9 @@ function Console({ theme, setTheme }: { theme: string; setTheme: (theme: string)
 }
 
 export function App() {
-  // Light unless the person chose the dark scheme: Material opens light, as Google's own pages do.
-  const [stored, setTheme] = useStored('dlp-theme', 'dark');
-  const theme = stored === 'dark' ? 'dark' : 'light';
+  // Start the redesigned console in dark mode, including browsers with the old light preference.
+  const [stored, setTheme] = useStored('dlp-theme-v2', 'dark');
+  const theme = stored === 'light' ? 'light' : 'dark';
   return (
     <ConfigProvider theme={themes[theme]} locale={language === 'kk' ? kkKZ : language === 'en' ? enUS : ruRU} {...builtIn}>
       <ThemeVariables name={theme} />

@@ -10,7 +10,7 @@
 import { chromium } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 
-const [folder, width = '1510', height = '830', scale = '1.25', scheme = 'light', only = ''] = process.argv.slice(2);
+const [folder, width = '1510', height = '830', scale = '1.25', scheme = 'dark', only = ''] = process.argv.slice(2);
 if (!folder) throw new Error('Where to put the pictures?');
 // Port 8001 is where a local installation usually runs: without a named stand this would sign in to a working one.
 if (!process.env.DLP_UI_URL && !process.env.DLP_FIXTURE_PORT) throw new Error('Which stand? Set DLP_UI_URL or DLP_FIXTURE_PORT.');
@@ -54,7 +54,7 @@ const sticking = () =>
 const faults = new Set();
 
 await page.goto(address);
-await page.evaluate((name) => localStorage.setItem('dlp-theme', name), scheme);
+await page.evaluate((name) => localStorage.setItem('dlp-theme-v2', name), scheme);
 await page.reload();
 await page.locator('input[name=username]').waitFor();
 await shot('00-sign-in');

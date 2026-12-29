@@ -571,10 +571,10 @@ export function IncidentsPage() {
           setStatus('');
         }}
         options={[
-          { value: 'open', label: tr("Открытые"), count: counts.open, hint: tr("Требуют проверки") },
-          { value: 'unassigned', label: tr("Без ответственного"), count: counts.unassigned, hint: tr("Ждут назначения") },
-          { value: 'mine', label: tr("Мои"), count: counts.mine, hint: tr("Назначены вам") },
-          { value: 'all', label: tr("Все"), count: counts.all, hint: tr("Включая закрытые") },
+          { value: 'open', icon: 'bolt', label: tr("Открытые"), count: counts.open, hint: tr("Требуют проверки") },
+          { value: 'unassigned', icon: 'warning', label: tr("Без ответственного"), count: counts.unassigned, hint: tr("Ждут назначения") },
+          { value: 'mine', icon: 'person', label: tr("Мои"), count: counts.mine, hint: tr("Назначены вам") },
+          { value: 'all', icon: 'task', label: tr("Все"), count: counts.all, hint: tr("Включая закрытые") },
         ]}
       />
       <Panel

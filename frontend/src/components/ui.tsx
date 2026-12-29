@@ -34,7 +34,7 @@ import {
   Tabs,
   Tooltip as AntTooltip,
 } from 'antd';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import qrcode from 'qrcode-generator';
 import type { Row } from '../services/api';
 import { defenderOutcomeLabel, defenderOutcomeTone, formatNumber, outcomeLabel, outcomeTone, severityLabel, severityTone, type Tone } from '../services/labels';
@@ -1292,6 +1292,7 @@ export function FilterSelect({ emphasize = true, className, prefix, idle, ...pro
 }
 
 export interface QuickFilter {
+  icon?: IconName;
   value: string;
   label: string;
   count?: number;
@@ -1305,6 +1306,7 @@ export function ViewCards({ label, options, value, onChange }: { label: string; 
     <div className="dlp-views" role="group" aria-label={label}>
       {options.map((option) => (
         <button key={option.value} type="button" aria-pressed={option.value === value} className={cx('dlp-view', option.value === value && 'is-on')} onClick={() => onChange(option.value)}>
+          {option.icon && <Icon name={option.icon} aria-hidden />}
           <b>{option.count === undefined ? '—' : formatNumber(option.count)}</b>
           <span>{option.label}</span>
           {option.hint && <small>{option.hint}</small>}

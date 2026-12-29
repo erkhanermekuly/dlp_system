@@ -45,7 +45,7 @@ function SectionButton({ item, route, onNavigate }: { item: NavItem; route: stri
       onClick={() => onNavigate(item.id)}
     >
       <span className="dlp-nav-icon" aria-hidden>
-        <Icon name={item.icon} filled={selected} />
+        <Icon name={item.icon} />
       </span>
       <span className="dlp-nav-label">{item.label}</span>
       {closed && <Icon name="lock" />}
