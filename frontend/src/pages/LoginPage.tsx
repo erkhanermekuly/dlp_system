@@ -1,6 +1,5 @@
 import { useEffect, useId, useState, type InputHTMLAttributes, type ReactNode } from 'react';
-import { Icon, type IconName } from '../components/icons';
-import { symbols } from '../components/symbols';
+import { Icon } from '../components/icons';
 import { ApiError, api, formValues, type Row } from '../services/api';
 import { Button, ErrorBar, Modal, Stack } from '../components/ui';
 import { language, languages, setLanguage, tr, type Language } from '../services/i18n';
@@ -27,86 +26,34 @@ function takeSSOError(): string {
   return ssoErrors[code] ?? tr("Вход через единую систему не выполнен.");
 }
 
-/** The mark of the system: a shield on a tile of the primary colour, and its name. */
 function Mark() {
   return (
     <div className="dlp-login-mark">
-      <span aria-hidden />
-      <b>{tr("DLP система")}</b>
+      <svg aria-hidden viewBox="0 0 28 28" fill="currentColor">
+        <path d="M13.3 1 2 7.5v12l6-3.5v-5l5.3-3zM14.7 1 26 7.5v12L20 16v-5l-5.3-3zM2.7 21l6-3.5 5.3 3 5.3-3 6 3.5L14 27.5z" />
+      </svg>
+      <b>DLP</b><span>ORBIT</span>
     </div>
   );
 }
 
-/**
- * The channels the system watches, around its mark. A place is given in halves of the picture from its middle:
- * the chips stand on the two orbits. Decoration: a screen reader passes it by.
- */
-const channels: { icon: IconName; label: string; x: number; y: number; second?: boolean }[] = [
-  { icon: 'mail', label: tr("Почта"), x: -0.79, y: -0.53, second: true },
-  { icon: 'language', label: tr("Веб"), x: 0.93, y: -0.7 },
-  { icon: 'usb', label: tr("USB-носители"), x: 0.84, y: 0.28, second: true },
-  { icon: 'print', label: tr("Печать"), x: -0.69, y: 0.88 },
-  { icon: 'cloud', label: tr("Облако"), x: 0.49, y: 0.99, second: true },
-];
-
-function Channels() {
-  return (
-    <div className="dlp-login-art" aria-hidden>
-      <div className="dlp-login-orbit">
-        <svg viewBox="-100 -100 200 200" focusable="false">
-          <circle className="dlp-login-ring" r="99.5" />
-          <circle className="dlp-login-ring" r="73" />
-          <circle className="dlp-login-dot" cx="0" cy="-99.5" r="2.2" />
-          <circle className="dlp-login-dot" cx="68.6" cy="-25" r="1.8" />
-          <circle className="dlp-login-dot" cx="-73.5" cy="67" r="1.6" />
-          {/* The seal: a round of the brand blue with the filled Fluent shield and lock in white. */}
-          <circle className="dlp-login-seal" r="50" />
-          <svg x="-30" y="-30" width="60" height="60" viewBox="0 0 20 20">
-            <path className="dlp-login-shield" d={symbols.shield_lock[1] ?? symbols.shield_lock[0]} />
-          </svg>
-        </svg>
-        {channels.map((channel) => (
-          <span
-            key={channel.icon}
-            className={channel.second ? 'dlp-login-chip is-second' : 'dlp-login-chip'}
-            style={{ left: `${50 + channel.x * 50}%`, top: `${50 + channel.y * 50}%` }}
-          >
-            <Icon name={channel.icon} />
-            {channel.label}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** The language of the console as a segmented button: Kazakh, Russian, English. Choosing one reloads the page in it. */
 function LanguageSwitch() {
-  const order: Language[] = ['kk', 'ru', 'en'];
   return (
-    <div className="dlp-segments" role="group" aria-label={tr("Язык")}>
-      {order.map((code) => {
-        const item = languages.find((entry) => entry.value === code);
-        if (!item) return null;
-        const on = code === language;
-        return (
-          <button key={code} type="button" lang={code} title={item.label} aria-pressed={on} className={on ? 'is-on' : undefined} onClick={() => !on && setLanguage(code)}>
-            {on && <Icon name="check" />}
-            {item.short}
-          </button>
-        );
-      })}
-    </div>
+    <select aria-label={tr("Язык")} value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
+      {languages.map(({ value, label }) => (
+        <option key={value} value={value} lang={value} title={label}>{value.toUpperCase()}</option>
+      ))}
+    </select>
   );
 }
 
-/** A text field of Material with its label on the outline; `trailing` stands at the end of the field. */
 function EntryField({ label, hint, trailing, ...input }: { label: string; hint?: string; trailing?: ReactNode } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId();
   return (
     <div className="dlp-entry">
+      <label htmlFor={id}>{label}</label>
       <div className="dlp-entry-box">
-        <label htmlFor={id}>{label}</label>
+        <Icon name={input.name === 'username' ? 'person' : input.name === 'password' ? 'lock' : 'key'} />
         <input id={id} aria-describedby={hint ? id + '-hint' : undefined} {...input} />
         {trailing}
       </div>
@@ -124,6 +71,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
   const [busy, setBusy] = useState(false);
   const [needCode, setNeedCode] = useState(false);
   const [shown, setShown] = useState(false);
+  const [installation, setInstallation] = useState(false);
   const [forgot, setForgot] = useState(false);
   const [sso, setSSO] = useState<{ enabled: boolean; label: string } | null>(null);
   useEffect(() => {
@@ -135,24 +83,22 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
     <div className="dlp-login">
       <section className="dlp-login-hero" aria-label={tr("О системе")}>
         <Mark />
-        <Channels />
         <div className="dlp-login-pitch">
-          <span lang="en">Data Loss Prevention</span>
-          <h2>{tr("Защита конфиденциальных данных университета")}</h2>
-          <p>{tr("Политики контроля, расследование инцидентов и аудит передачи информации по всем каналам в одной консоли.")}</p>
+          <h2>{tr("Защита данных организации")}</h2>
+          <button type="button" className="dlp-login-link" onClick={() => setInstallation(true)}>
+            {tr("Смотреть установку агента")} <Icon name="arrow_forward" />
+          </button>
         </div>
-        <small>
-          {tr("Версия {0}", __CONSOLE_VERSION__)} · © {new Date().getFullYear()} {tr("Департамент цифрового развития и информационных технологий")}
-        </small>
       </section>
       <div className="dlp-login-side">
         <div className="dlp-login-top">
           <Mark />
+          <span className="dlp-login-version">v{__CONSOLE_VERSION__}</span>
           <LanguageSwitch />
         </div>
         <main className="dlp-login-card">
           <h1>{tr("Вход в консоль")}</h1>
-          <p>{tr("Войдите учётной записью администратора или сотрудника службы безопасности.")}</p>
+          <p>{tr("Введите логин и пароль.")}</p>
           <ErrorBar message={error} />
           <form
             onSubmit={async (event) => {
@@ -171,14 +117,12 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
           >
             <EntryField
               label={tr("Логин")}
-              hint={tr("Логин выдаёт администратор системы.")}
               name="username"
               autoComplete="username"
               autoCapitalize="none"
               spellCheck={false}
               required
               autoFocus
-              trailing={<Icon name="person" />}
             />
             <EntryField
               label={tr("Пароль")}
@@ -209,7 +153,7 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               </button>
             </div>
             <Button appearance="primary" size="large" type="submit" disabled={busy}>
-              {busy ? tr("Проверка…") : needCode ? tr("Подтвердить и войти") : tr("Войти")}
+              {busy ? tr("Проверка…") : needCode ? tr("Подтвердить и войти") : tr("Войти")} <Icon name="arrow_forward" />
             </Button>
           </form>
           {sso?.enabled && (
@@ -222,12 +166,21 @@ export function LoginPage({ onSignedIn }: { onSignedIn: (user: Row) => void }) {
               </Button>
             </>
           )}
-          <div className="dlp-login-note">
-            <Icon name="lock" />
-            <span>{tr("Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.")}</span>
-          </div>
         </main>
+        <div className="dlp-login-note">
+          <Icon name="shield" />
+          <span>{tr("Доступ только для уполномоченных сотрудников. Действия записываются в журнал аудита.")}</span>
+        </div>
       </div>
+      {installation && (
+        <Modal title={tr("Установка агента")} onClose={() => setInstallation(false)} closeLabel={tr("Понятно")}>
+          <Stack>
+            <span>{tr("В разделе «Устройства» получите токен регистрации для компьютера.")}</span>
+            <span>{tr("Запустите установщик UniversityDlpAgent.msi с правами администратора. Укажите адрес сервера и токен регистрации.")}</span>
+            <span>{tr("После установки проверьте подключение компьютера в разделе «Устройства».")}</span>
+          </Stack>
+        </Modal>
+      )}
       {forgot && (
         <Modal title={tr("Восстановление доступа")} onClose={() => setForgot(false)} closeLabel={tr("Понятно")}>
           <Stack>

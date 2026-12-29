@@ -114,9 +114,9 @@ test('account: with MFA switched off the console does not mention it', async ({ 
   await page.getByRole('dialog').getByRole('button', { name: 'Понятно' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   // The switch of the language reloads the page in the chosen language, and back
-  await page.getByRole('group', { name: 'Язык' }).getByRole('button', { name: 'ENG' }).click();
+  await page.getByRole('combobox', { name: 'Язык' }).selectOption('en');
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to the console' })).toBeVisible();
-  await page.getByRole('group', { name: 'Language' }).getByRole('button', { name: 'РУС' }).click();
+  await page.getByRole('combobox', { name: 'Language' }).selectOption('ru');
   await expect(page.getByRole('heading', { level: 1, name: 'Вход в консоль' })).toBeVisible();
   await signIn(page);
 

@@ -4005,5 +4005,12 @@
  "Удалить агент с компьютера": "Remove the agent from the computer",
  "Отзыв регистрации не выключает агент: он останется на компьютере с последними полученными запретами, в том числе для флешек.": "Revoking the registration does not switch the agent off: it stays on the computer with the last restrictions it received, those for flash drives included.",
  "агент не удалён": "agent not removed",
- "Из консоли удаляется только агент Windows": "Only the Windows agent is removed from the console"
+ "Из консоли удаляется только агент Windows": "Only the Windows agent is removed from the console",
+ "Защита данных организации": "Protect your organization’s data",
+ "Смотреть установку агента": "View agent installation steps",
+ "Введите логин и пароль.": "Enter your username and password.",
+ "Установка агента": "Agent installation",
+ "В разделе «Устройства» получите токен регистрации для компьютера.": "In Devices, get an enrollment token for the computer.",
+ "Запустите установщик UniversityDlpAgent.msi с правами администратора. Укажите адрес сервера и токен регистрации.": "Run the UniversityDlpAgent.msi installer as an administrator. Enter the server address and enrollment token.",
+ "После установки проверьте подключение компьютера в разделе «Устройства».": "After installation, check the computer’s connection in Devices."
 }
