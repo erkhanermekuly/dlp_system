@@ -328,7 +328,7 @@ export function Shell({
         </div>
       </Drawer>
       <main className="dlp-main">
-        <div className="dlp-content">
+        <div className="dlp-content" data-section={route}>
           {groupOf(route) && (
             <div className="dlp-crumb">
               <span>{groupOf(route)}</span>

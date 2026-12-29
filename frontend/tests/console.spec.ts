@@ -179,7 +179,15 @@ test('an older light preference opens incidents in the new dark workspace', asyn
     const rgb = await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor);
     expect(rgb).toMatch(/^rgb\(\d{1,2}, \d{1,2}, \d{1,2}\)$/);
   }
+  await expect(page.locator('.scene-summary .scene-incident')).toBeVisible();
   await capture(page, 'incidents-dark');
+  await open(page, 'Политики');
+  await expect(page.locator('.scene-summary .scene-policy')).toBeVisible();
+  await capture(page, 'policies-art');
+  await open(page, 'События');
+  const art = await page.locator('.dlp-page-head').evaluate(el => getComputedStyle(el, '::after').backgroundImage);
+  expect(art).toContain('events-');
+  await capture(page, 'events-art');
   await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');

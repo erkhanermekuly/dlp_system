@@ -317,3 +317,89 @@
   .dlp-view > .dlp-icon { display: none; }
   .dlp-view > span:not(.dlp-icon) { align-self: start; font-size: 14px; }
 }
+
+/* The list views keep their existing filter controls beside the illustration. */
+.scene-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 380px);
+  align-items: center;
+  gap: 18px;
+}
+
+.scene-summary .dlp-scene {
+  max-height: clamp(280px, 41vh, 510px);
+}
+
+.scene-summary :is(.dlp-views, .dlp-chips) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.scene-summary .dlp-chip {
+  justify-content: space-between;
+  font-size: 16px;
+  height: 58px;
+  padding-inline: 18px;
+}
+
+.scene-summary .dlp-chip i {
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+@media (min-width: 1001px) {
+  .scene-summary .dlp-view {
+    display: grid;
+    padding: 12px;
+    align-items: center;
+  }
+
+  .scene-summary .dlp-view > .dlp-icon { display: inline-flex; }
+}
+
+@media (max-width: 1000px) {
+  .scene-summary { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .scene-summary :is(.dlp-views, .dlp-chips) {
+    grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  }
+
+  .scene-summary .dlp-chip { height: auto; min-height: 44px; font-size: 14px; padding: 6px 10px; }
+  .scene-summary .dlp-chip i { font-size: 17px; }
+}
+
+/* Artwork is decorative. Metrics, filters and records remain separate live elements. */
+[data-section="assistant"] { --section-art-content: ''; --section-art: url('./scenes/assistant.webp'); }
+:is([data-section="reports"], [data-section="behavior"]) { --section-art-content: ''; --section-art: url('./scenes/analytics.webp'); }
+:is([data-section="alerts"], [data-section="notifications"]) { --section-art-content: ''; --section-art: url('./scenes/alerts.webp'); }
+:is([data-section="users"], [data-section="people"], [data-section="approvals"]) { --section-art-content: ''; --section-art: url('./scenes/admin.webp'); }
+:is([data-section="mail"], [data-section="mailservices"]) { --section-art-content: ''; --section-art: url('./scenes/mail.webp'); }
+:is([data-section="events"], [data-section="audit"], [data-section="acts"], [data-section="content"], [data-section="discovery"]) {
+  --section-art-content: ''; --section-art: url('./scenes/events.webp');
+}
+:is([data-section="endpoints"], [data-section="control"], [data-section="watch"], [data-section="servers"]) {
+  --section-art-content: ''; --section-art: url('./scenes/network.webp');
+}
+:is([data-section="media"], [data-section="bulk"]) { --section-art-content: ''; --section-art: url('./scenes/history.webp'); }
+[data-section="retention"] { --section-art-content: ''; --section-art: url('./scenes/coverage.webp'); }
+
+.dlp-content[data-section] > .dlp-page > .dlp-page-head::after {
+  content: var(--section-art-content, none);
+  flex: 0 0 100%;
+  width: 100%;
+  aspect-ratio: 3;
+  max-height: clamp(190px, 34vh, 420px);
+  background: #070b0d var(--section-art) center / contain no-repeat;
+  border-radius: var(--dlp-radius-lg);
+  pointer-events: none;
+}
+
+[data-theme="dark"] .dlp-content > .dlp-page > .dlp-page-head::after {
+  mask-image: linear-gradient(transparent, black 10%, black 90%, transparent);
+}
+
+@media print {
+  .dlp-scene, .dlp-page-head::after { display: none; }
+  .scene-summary { display: block; }
+}

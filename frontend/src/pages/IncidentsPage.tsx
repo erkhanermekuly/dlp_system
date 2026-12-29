@@ -563,20 +563,23 @@ export function IncidentsPage() {
       <ErrorBar message={list.error} onRetry={list.reload} />
       <ErrorBar message={period.invalid ? tr("Дата окончания периода не может быть раньше даты начала") : ''} />
       <ErrorBar message={files.error} />
-      <ViewCards
-        label={tr("Вид списка")}
-        value={view}
-        onChange={(next) => {
-          setView(next);
-          setStatus('');
-        }}
-        options={[
-          { value: 'open', icon: 'bolt', label: tr("Открытые"), count: counts.open, hint: tr("Требуют проверки") },
-          { value: 'unassigned', icon: 'warning', label: tr("Без ответственного"), count: counts.unassigned, hint: tr("Ждут назначения") },
-          { value: 'mine', icon: 'person', label: tr("Мои"), count: counts.mine, hint: tr("Назначены вам") },
-          { value: 'all', icon: 'task', label: tr("Все"), count: counts.all, hint: tr("Включая закрытые") },
-        ]}
-      />
+      <div className="scene-summary">
+        <div className="dlp-scene scene-incident" aria-hidden />
+        <ViewCards
+          label={tr("Вид списка")}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setStatus('');
+          }}
+          options={[
+            { value: 'open', icon: 'bolt', label: tr("Открытые"), count: counts.open, hint: tr("Требуют проверки") },
+            { value: 'unassigned', icon: 'warning', label: tr("Без ответственного"), count: counts.unassigned, hint: tr("Ждут назначения") },
+            { value: 'mine', icon: 'person', label: tr("Мои"), count: counts.mine, hint: tr("Назначены вам") },
+            { value: 'all', icon: 'task', label: tr("Все"), count: counts.all, hint: tr("Включая закрытые") },
+          ]}
+        />
+      </div>
       <Panel
         flush
         lead={

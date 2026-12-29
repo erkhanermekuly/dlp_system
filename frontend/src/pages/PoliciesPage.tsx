@@ -890,9 +890,12 @@ export function PoliciesPage() {
       }
     >
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <div className="scene-summary">
+        <div className="dlp-scene scene-policy" aria-hidden />
+        <QuickFilters label={tr("Состояние политики")} value={status} onChange={setStatus} options={[{ value: '', label: tr("Все"), count: matching.length }, ...statusFilters]} />
+      </div>
       <Panel
         flush
-        lead={<QuickFilters label={tr("Состояние политики")} value={status} onChange={setStatus} options={[{ value: '', label: tr("Все"), count: matching.length }, ...statusFilters]} />}
         actions={
           <Filters>
             <Search placeholder={tr("Название")} value={search} onChange={setSearch} />

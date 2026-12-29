@@ -994,7 +994,8 @@ body {
 
 /* Under the cards of its views a list scrolls with the page: one scroll bar, not a list scrolling inside a page that
    scrolls too. */
-.dlp-views ~ .dlp-panel .dlp-table-wrap {
+.dlp-views ~ .dlp-panel .dlp-table-wrap,
+.scene-summary:has(.dlp-views) ~ .dlp-panel .dlp-table-wrap {
   max-height: none;
 }
 
