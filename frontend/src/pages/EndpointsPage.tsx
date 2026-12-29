@@ -722,7 +722,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
       />
     ),
     sort: registrationState,
-    width: '180px',
+    width: '204px',
   },
   {
     key: 'agent',
@@ -745,7 +745,7 @@ const columns = (unavailable: boolean): Column<Row>[] => [
       return value ? <time dateTime={value} title={formatDateTime(value)}>{relativeTime(value)}</time> : '—';
     },
     sort: (e) => lastAgentContact(e) ?? '',
-    width: '160px',
+    width: '216px',
   },
 ];
 

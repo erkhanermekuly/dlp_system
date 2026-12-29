@@ -155,6 +155,12 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await revoke.getByLabel('Основание').fill('Браузерный сценарий: синтетический компьютер');
   await revoke.getByRole('button', { name: 'Отозвать регистрацию' }).click();
   await expect(device).toContainText('Не зарегистрирован');
+  const registration = device.getByText('Не зарегистрирован', { exact: true });
+  expect(await registration.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el.lastChild!);
+    return range.getClientRects().length;
+  })).toBe(1);
   await expect(device.getByText('Был на связи недавно', { exact: true })).toBeVisible();
   // The card of the revoked computer says what goes on with the agent left installed there.
   const deviceCard = page.getByRole('dialog', { name: hostname });
