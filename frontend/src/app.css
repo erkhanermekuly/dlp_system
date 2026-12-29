@@ -2177,17 +2177,30 @@ body {
 }
 
 .dlp-entry-box {
+  --entry-bg: #10191b;
   margin-top: .4em;
-  height: 3.75em;
-  padding-left: 1.1em;
+  height: clamp(40px, 3.75em, 52px);
+  gap: .65em;
+  padding-left: 1em;
+  overflow: hidden;
   border: 1px solid #334042;
-  background: #10191b;
+  background: var(--entry-bg);
   border-radius: .72em;
   color: var(--muted);
 }
 
+.dlp-entry-box:hover {
+  border-color: #536666;
+}
+
 .dlp-entry-box:focus-within {
   border-color: var(--mint);
+  box-shadow: 0 0 0 3px #64f5c517;
+}
+
+.dlp-entry-box:focus-within > .dlp-icon,
+.dlp-entry-box button:hover {
+  color: var(--mint);
 }
 
 .dlp-entry-box input {
@@ -2196,17 +2209,38 @@ body {
   height: 100%;
   padding: 0 .9em 0 0;
   color: white;
+  caret-color: var(--mint);
   background: transparent;
   font: inherit;
   border: none;
   outline: none;
 }
 
+/* Browsers override background-color on saved credentials. Keep the whole field uniform. */
+.dlp-entry-box input:is(:autofill, :-webkit-autofill) {
+  box-shadow: inset 0 0 0 100px var(--entry-bg);
+  -webkit-text-fill-color: white;
+}
+
+.dlp-entry-box input[type="password"] {
+  letter-spacing: .12em;
+}
+
+.dlp-entry-box input::-ms-reveal {
+  display: none;
+}
+
 .dlp-entry-box button {
   display: grid;
   place-items: center;
-  width: 4em;
+  flex: 0 0 3.5em;
   height: 100%;
+}
+
+.dlp-entry-box button:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -4px;
+  border-radius: .72em;
 }
 
 .dlp-login .dlp-icon {
