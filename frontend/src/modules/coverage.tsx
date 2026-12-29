@@ -22,6 +22,7 @@ export function CoveragePage() {
   const [verified, setVerified] = useState<boolean | null>(null);
   const [revision, setRevision] = useState(0);
   const data = snapshot.data;
+  const online = data?.fleet.enabled ? Math.round(100 * data.fleet.online / data.fleet.enabled) : null;
   return (
     <Page
       title={tr("Покрытие защиты")}
@@ -48,11 +49,17 @@ export function CoveragePage() {
           <Note intent={data.state === 'requires_attention' ? 'warning' : 'info'}>
             {stateLabel[data.state] ?? data.state}{tr(". Наличие политики и запись события не доказывают предотвращение передачи.")}
           </Note>
-          <div className="dlp-stats">
-            <StatCard title={tr("Включённых агентов")} value={data.fleet.enabled} hint={tr("зарегистрировано: {0}", data.fleet.registered)} />
-            <StatCard title={tr("На связи")} value={data.fleet.online} />
-            <StatCard title={tr("Без связи")} value={data.fleet.offline} />
-            <StatCard title={tr("Условий для проверки")} value={data.operational_findings_total} />
+          <div className="fleet-view">
+            <div className="dlp-scene scene-coverage" aria-hidden />
+            <div className="fleet-stats">
+              <div className="fleet-ring" style={{ backgroundImage: `conic-gradient(var(--dlp-success) ${online ?? 0}%, var(--dlp-border) 0)` }}>
+                <div><strong>{online === null ? '—' : online + '%'}</strong>{tr("На связи")}</div>
+              </div>
+              <StatCard title={tr("Включённых агентов")} value={data.fleet.enabled} hint={tr("зарегистрировано: {0}", data.fleet.registered)} />
+              <StatCard title={tr("На связи")} value={data.fleet.online} />
+              <StatCard title={tr("Без связи")} value={data.fleet.offline} />
+              <StatCard title={tr("Условий для проверки")} value={data.operational_findings_total} />
+            </div>
           </div>
           {can('read') && <CoverageMap revision={revision} />}
           <Panel flush title={tr("Каналы контроля")} description={tr("Снимок от {0} · сервер {1}", formatDateTime(data.generated_at), data.server_version)}>

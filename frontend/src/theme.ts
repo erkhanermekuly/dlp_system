@@ -64,10 +64,9 @@ type Scheme = Record<
   | 'onNavSelected'
   | 'navAccent'
   | 'navOk'
-  // The mark of the system: a red tile with a white shield (owner, 27.11.2026: «пусть будет красным. Это значок»).
   | 'navMark'
   | 'onNavMark'
-  // The group rail stays dark in both schemes.
+  // Navigation and its counters.
   | 'rail'
   | 'onRail'
   | 'onRailStrong'
@@ -139,63 +138,63 @@ const schemes: Record<'light' | 'dark', Scheme> = {
     railBadge: '#d13438',
   },
   dark: {
-    primary: '#326bc6',
-    primaryText: '#9bc3ff',
-    onPrimary: '#ffffff',
-    primaryContainer: '#203552',
-    onPrimaryContainer: '#bfd8ff',
-    secondaryContainer: '#253b5a',
-    onSecondaryContainer: '#bfd8ff',
-    tertiary: '#54b054',
-    tertiaryContainer: '#052505',
-    onTertiaryContainer: '#9fd89f',
-    error: '#e37d80',
-    onError: '#000000',
-    errorContainer: '#3b0509',
-    onErrorContainer: '#eeacb2',
-    info: '#9bc3ff',
-    surface: '#192536',
-    onSurface: '#edf3fa',
-    onSurfaceVariant: '#bdcadc',
-    surfaceContainerLow: '#1f2e42',
-    surfaceContainer: '#202e41',
-    surfaceContainerHigh: '#283a51',
-    surfaceContainerHighest: '#354964',
-    outline: '#a3b2c8',
-    outlineVariant: '#49607b',
-    fieldLine: '#49607b',
-    fieldBottom: '#92a6c0',
-    hairline: '#304158',
-    inverseSurface: '#edf3fa',
-    inverseOnSurface: '#18263a',
-    focus: '#9bc3ff',
-    warning: '#f8c560',
-    severe: '#faa06b',
-    note: '#c8a4f0',
-    markRed: '#dc626d',
-    markOrange: '#f98845',
-    markYellow: '#f2c661',
-    markGreen: '#54b054',
-    canvas: '#0f1724',
-    header: '#152030',
-    nav: '#152030',
-    onNav: '#bdcadc',
-    onNavStrong: '#edf3fa',
-    onNavQuiet: '#a3b2c8',
-    navHover: '#1e2f46',
-    navSelected: '#223857',
-    onNavSelected: '#bfd8ff',
-    navAccent: '#9bc3ff',
-    navOk: '#54b054',
-    navMark: '#d13438',
-    onNavMark: '#ffffff',
-    rail: '#0c1422',
-    onRail: '#c5d1e1',
+    primary: '#59f5c1',
+    primaryText: '#70ffcf',
+    onPrimary: '#051912',
+    primaryContainer: '#10382e',
+    onPrimaryContainer: '#afffe3',
+    secondaryContainer: '#12382f',
+    onSecondaryContainer: '#bfffea',
+    tertiary: '#54f1bb',
+    tertiaryContainer: '#103229',
+    onTertiaryContainer: '#98ffda',
+    error: '#ff8079',
+    onError: '#170806',
+    errorContainer: '#391c1b',
+    onErrorContainer: '#ffaea8',
+    info: '#79e9db',
+    surface: '#0c1214',
+    onSurface: '#f5f7f7',
+    onSurfaceVariant: '#c3cccf',
+    surfaceContainerLow: '#10191b',
+    surfaceContainer: '#182023',
+    surfaceContainerHigh: '#222e31',
+    surfaceContainerHighest: '#324143',
+    outline: '#a3b1b5',
+    outlineVariant: '#526165',
+    fieldLine: '#58676b',
+    fieldBottom: '#92aaa8',
+    hairline: '#364346',
+    inverseSurface: '#f5f7f7',
+    inverseOnSurface: '#091011',
+    focus: '#67ffcf',
+    warning: '#ffc35c',
+    severe: '#ff9936',
+    note: '#c7afff',
+    markRed: '#ff7169',
+    markOrange: '#ff952f',
+    markYellow: '#ffc461',
+    markGreen: '#52f5bb',
+    canvas: '#070b0d',
+    header: '#0a0f11',
+    nav: '#080d0f',
+    onNav: '#f2f6f5',
+    onNavStrong: '#ffffff',
+    onNavQuiet: '#a7b7b6',
+    navHover: '#142523',
+    navSelected: '#102d26',
+    onNavSelected: '#f5fffc',
+    navAccent: '#62ffce',
+    navOk: '#5affa9',
+    navMark: '#62ffce',
+    onNavMark: '#091410',
+    rail: '#0a0f11',
+    onRail: '#f4f7f7',
     onRailStrong: '#ffffff',
-    railHover: '#16243a',
-    railCurrent: '#213753',
-    railAccent: '#83b9ff',
-    railBadge: '#d13438',
+    railHover: '#142523',
+    railCurrent: '#102820',
+    railAccent: '#62ffce',
+    railBadge: '#dd4d48',
   },
 };
 
@@ -219,9 +218,9 @@ function config(name: 'light' | 'dark'): ThemeConfig {
   // What floats over the page (a menu, a dialog, a notice): white with a shadow in the light scheme, a tone lighter
   // than the cards in the dark one.
   const raised = dark ? c.surfaceContainerLow : c.surface;
-  const hover = dark ? '#346ec8' : '#1c4e9f';
-  const pressed = dark ? '#24549e' : '#183f80';
-  const raisedBorder = dark ? '#66809f' : '#a8b8cf';
+  const hover = dark ? '#8cffd5' : '#1c4e9f';
+  const pressed = dark ? '#38dba2' : '#183f80';
+  const raisedBorder = dark ? '#70ffcf' : '#a8b8cf';
   return {
     algorithm: dark ? antd.darkAlgorithm : antd.defaultAlgorithm,
     token: {
@@ -239,8 +238,8 @@ function config(name: 'light' | 'dark'): ThemeConfig {
       motionDurationMid: '0.15s',
       colorPrimary: c.primary,
       colorLink: c.primaryText,
-      colorLinkHover: dark ? '#b7d3ff' : hover,
-      colorLinkActive: dark ? '#d4e5ff' : pressed,
+      colorLinkHover: dark ? '#a6ffe3' : hover,
+      colorLinkActive: dark ? '#ccffed' : pressed,
       colorInfo: c.info,
       colorSuccess: c.tertiary,
       colorWarning: c.warning,
@@ -428,17 +427,15 @@ export function publishVariables(name: string, token: Tokens): void {
     '--dlp-shadow-card': shadow(dark, 2, 1),
     '--dlp-shadow-raised': shadow(dark, 4, 2),
     '--dlp-shadow': shadow(dark, 16, 8),
-    // The sign-in page: a panel of the darkest blue of the Fluent brand ramp, the same in both schemes, with the mark
-    // of the system and the channels as chips.
-    '--dlp-hero': '#0a2e4a',
+    // Sign-in illustration shared by both schemes.
+    '--dlp-hero': '#081411',
     '--dlp-on-hero': '#ffffff',
-    '--dlp-on-hero-2': '#96c6fa',
-    // The mark of the system is red, as in the top bar; the seal in the middle of the picture is the blue of the brand.
+    '--dlp-on-hero-2': '#ace7d5',
     '--dlp-hero-mark': c.navMark,
-    '--dlp-hero-seal': '#0f6cbd',
-    '--dlp-hero-chip': '#ebf3fc',
-    '--dlp-hero-chip-2': '#cfe4fa',
-    '--dlp-on-hero-chip': '#0c3b5e',
+    '--dlp-hero-seal': '#10795e',
+    '--dlp-hero-chip': '#d6fff3',
+    '--dlp-hero-chip-2': '#9effda',
+    '--dlp-on-hero-chip': '#063429',
     '--dlp-hero-line': over('#ffffff', 16),
   };
   const root = document.documentElement;

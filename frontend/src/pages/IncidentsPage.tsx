@@ -329,19 +329,24 @@ export function IncidentSheet({ incidentId, onClose, onChanged, step }: { incide
             </Actions>
           </div>
           {!securityIncident && <Note>{tr("Срабатывание правила требует проверки и не подтверждает утечку.")}</Note>}
+          <div className="scene-detail">
+            {data.events.some((event: Row) => event.event_type?.startsWith('usb.') || event.event_type === 'file.removable_write') && (
+              <div className="dlp-scene scene-incident" aria-hidden />
+            )}
+            <KeyValues
+              items={[
+                [tr("Пользователь"), data.username || tr("не определён")],
+                [tr("Устройство"), data.hostname],
+                [tr("Подразделение"), data.department],
+                [tr("Обнаружен"), formatDateTime(data.created_at)],
+                [tr("Обновлён"), formatDateTime(data.updated_at)],
+                [tr("Ответственный"), data.assignee || tr("Не назначен")],
+                [tr("Итог расследования"), data.resolution],
+              ]}
+            />
+          </div>
           <div className="dlp-sheet-columns">
             <Stack>
-              <KeyValues
-                items={[
-                  [tr("Пользователь"), data.username || tr("не определён")],
-                  [tr("Устройство"), data.hostname],
-                  [tr("Подразделение"), data.department],
-                  [tr("Обнаружен"), formatDateTime(data.created_at)],
-                  [tr("Обновлён"), formatDateTime(data.updated_at)],
-                  [tr("Ответственный"), data.assignee || tr("Не назначен")],
-                  [tr("Итог расследования"), data.resolution],
-                ]}
-              />
               <SectionTitle>{tr("Связанные события (")}{formatNumber(data.events_total ?? data.events.length)})</SectionTitle>
               {data.events_total > data.events.length && (
                 <Muted>{tr("Показаны последние {0} событий из {1}.", formatNumber(data.events.length), formatNumber(data.events_total))}</Muted>

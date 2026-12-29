@@ -58,11 +58,11 @@ body {
 /* ---------- frame ---------- */
 .dlp-frame {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  grid-template-rows: 56px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: 62px minmax(0, 1fr);
   grid-template-areas:
-    'top top top'
-    'rail pane main';
+    'top top'
+    'pane main';
   height: 100vh;
   height: 100dvh;
   background: var(--dlp-bg);
@@ -70,10 +70,6 @@ body {
 
 .dlp-frame > .dlp-top {
   grid-area: top;
-}
-
-.dlp-frame > .dlp-rail {
-  grid-area: rail;
 }
 
 .dlp-frame > .dlp-pane {
@@ -87,107 +83,67 @@ body {
 /* ---------- the rail of the groups ---------- */
 .dlp-rail {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 78px;
-  min-height: 0;
-  padding: 12px 5px 8px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-  background: var(--dlp-rail);
-  color: var(--dlp-rail-text);
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .dlp-rail-item {
-  position: relative;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  width: 100%;
-  min-height: 58px;
-  padding: 9px 2px 7px;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 clamp(8px, 1.4vw, 26px);
+  min-height: 42px;
+  background: transparent;
   border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--dlp-rail-text);
-  font: 500 10px/13px var(--dlp-font);
-  text-align: center;
+  border-radius: 9px;
+  color: var(--dlp-text);
+  font: 500 clamp(14px, 1.12vw, 19px)/1.2 var(--dlp-font);
+  white-space: nowrap;
   cursor: pointer;
-  transition: background 0.1s, color 0.1s;
 }
 
 .dlp-rail-item:hover {
-  background: var(--dlp-rail-hover);
-  color: var(--dlp-rail-strong);
+  background: var(--dlp-nav-hover);
 }
 
-.dlp-rail-item.is-current {
-  background: var(--dlp-rail-current);
-  color: var(--dlp-rail-strong);
-  font-weight: 600;
-}
-
-.dlp-rail-item.is-current::before {
-  content: '';
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--dlp-rail-accent);
+.dlp-rail-item.is-current,
+.dlp-nav-item.is-current {
+  background: var(--dlp-nav-current);
+  box-shadow: inset 0 0 0 1.5px var(--dlp-nav-accent);
 }
 
 .dlp-rail-item:focus-visible {
-  outline: 2px solid var(--dlp-rail-strong);
-  outline-offset: -2px;
+  outline: 2px solid var(--dlp-focus);
 }
 
 .dlp-rail-icon {
-  position: relative;
-  display: flex;
-  font-size: 22px;
+  display: contents;
 }
 
-.dlp-rail-item.is-current .dlp-rail-icon {
-  color: var(--dlp-rail-accent);
+.dlp-rail-icon .dlp-icon {
+  display: none;
 }
 
-/* A long name of a group goes to a second line, broken by syllables where the browser knows them. */
-.dlp-rail-label {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  hyphens: auto;
-}
-
-/* What waits in a group: the open incidents as a red count on the icon, anything else as a dot. */
-.dlp-rail-count {
-  position: absolute;
-  top: -6px;
-  left: 14px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 2px solid var(--dlp-rail);
-  border-radius: 9px;
+.dlp-rail-count,
+.dlp-rail-dot {
+  order: 1;
+  border-radius: 12px;
   background: var(--dlp-rail-badge);
-  color: #ffffff;
-  font: 600 10px/14px var(--dlp-font);
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+  color: white;
+  font: 600 11px/18px var(--dlp-font);
+  padding: 0 5px;
 }
 
 .dlp-rail-dot {
-  position: absolute;
-  top: -1px;
-  right: -3px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--dlp-rail);
-  border-radius: 50%;
-  background: var(--dlp-rail-badge);
+  width: 7px;
+  height: 7px;
+  padding: 0;
 }
 
 .dlp-rail-foot {
@@ -195,10 +151,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin-top: auto;
-  padding: 12px 0 4px;
-  border-top: 1px solid var(--dlp-rail-current);
-  color: var(--dlp-rail-text);
+  color: var(--dlp-text-2);
   font: 400 10px/13px var(--dlp-font);
   font-variant-numeric: tabular-nums;
   cursor: default;
@@ -258,7 +211,7 @@ body {
   gap: 10px;
   min-width: 0;
   color: var(--dlp-text);
-  font: 650 15px/22px var(--dlp-font);
+  font: 700 29px/1.2 var(--dlp-font);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -340,18 +293,6 @@ body {
   font-weight: 600;
 }
 
-.dlp-nav-item.is-current::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 1px;
-  width: 2px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--dlp-nav-accent);
-  transform: translateY(-50%);
-}
-
 .dlp-nav-item.is-current .dlp-nav-icon {
   color: var(--dlp-nav-accent);
 }
@@ -425,7 +366,7 @@ body {
 
 .dlp-top {
   display: grid;
-  grid-template-columns: 288px minmax(0, 424px) minmax(max-content, 1fr);
+  grid-template-columns: clamp(115px, 12vw, 205px) minmax(0, 1fr) 36px max-content;
   align-items: center;
   gap: 16px;
   padding: 0 18px;
@@ -2728,7 +2669,7 @@ body {
       'main';
   }
 
-  .dlp-frame > .dlp-rail,
+  .dlp-top > .dlp-rail,
   .dlp-frame > .dlp-pane {
     display: none;
   }
@@ -2765,7 +2706,7 @@ body {
 
   .dlp-top .dlp-brand {
     gap: 7px;
-    font-size: 13px;
+    font-size: 18px;
   }
 
   .dlp-only-phone {

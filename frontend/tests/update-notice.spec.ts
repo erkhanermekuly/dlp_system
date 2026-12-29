@@ -41,13 +41,13 @@ test('console update identifies the build, can be dismissed, and reloads the cur
   await expect(notice).toBeHidden();
   await checkForUpdates();
   await expect(notice).toBeHidden();
-  await page.getByRole('button', { name: 'Тёмная тема', exact: true }).click();
+  await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
   await page.getByRole('button', { name: 'Обновление консоли', exact: true }).click();
   await expect(notice).toBeVisible();
-  await captureNotice('console-update-dark');
+  await captureNotice('console-update-light');
   await notice.getByRole('button', { name: 'Позже', exact: true }).click();
   await expect(notice).toBeHidden();
-  await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
+  await page.getByRole('button', { name: 'Тёмная тема', exact: true }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
   newerBuild = 'BuildY5678';

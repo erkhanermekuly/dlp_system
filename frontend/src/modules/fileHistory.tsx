@@ -67,6 +67,17 @@ function History({ hash }: { hash: string }) {
   return (
     <Stack>
       <ErrorBar message={list.error} onRetry={list.reload} />
+      <div className="dlp-scene scene-history" aria-hidden />
+      {data && data.items?.length > 0 && (
+        <ol className="history-track" aria-label={tr("Хронология файла")}>
+          {data.items.map((event: Row) => (
+            <li key={event.id}>
+              <time dateTime={event.occurred_at}>{formatDateTime(event.occurred_at)}</time>
+              {activity(event)}
+            </li>
+          ))}
+        </ol>
+      )}
       <Note>{tr("Сначала показано самое раннее доступное событие. Совпадение SHA-256 связывает одинаковое содержимое. Открытие файла или попытка отправки сами по себе не подтверждают доставку.")}</Note>
       <Panel
         flush
@@ -170,6 +181,7 @@ export function FileHistoryPage() {
           <Muted>{tr("Историю можно открыть из карточки события с хешем файла.")} {window.crypto?.subtle && tr("Для файла до 64 МиБ браузер вычислит SHA-256 на компьютере. На сервер уйдёт только хеш.")}</Muted>
         </Stack>
       </Panel>
+      {!hash && <div className="dlp-scene scene-history" aria-hidden />}
       {hash && <History key={hash} hash={hash} />}
     </Page>
   );

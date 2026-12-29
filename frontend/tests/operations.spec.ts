@@ -105,11 +105,11 @@ test('operations: alert handling, coverage report, notifications, reports, evide
   await expect(toastButtons).toHaveCount(0);
   await page.mouse.move(0, 0);
   await capture(page, 'notifications-desktop');
-  await page.getByRole('button', { name: 'Тёмная тема', exact: true }).click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await page.mouse.move(0, 0);
-  await capture(page, 'notifications-dark');
   await page.getByRole('button', { name: 'Светлая тема', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.mouse.move(0, 0);
+  await capture(page, 'notifications-light');
+  await page.getByRole('button', { name: 'Тёмная тема', exact: true }).click();
   const desktop = page.viewportSize()!;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.mouse.move(0, 0);

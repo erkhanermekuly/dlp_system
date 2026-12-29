@@ -1,23 +1,14 @@
 .dlp-overview-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  overflow: hidden;
-  border: 1px solid var(--dlp-line);
-  border-radius: var(--dlp-radius-xl);
-  background: var(--dlp-surface);
+  gap: 12px;
 }
 
 .dlp-overview-summary > .dlp-stat {
   gap: 3px;
-  padding: 13px clamp(12px, 1.65vw, 24px) 16px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.dlp-overview-summary > .dlp-stat + .dlp-stat {
-  border-inline-start: 1px solid var(--dlp-line);
+  padding: 12px;
+  border: 1px solid var(--dlp-border-soft);
+  border-radius: var(--dlp-radius-lg);
 }
 
 .dlp-overview-summary > .dlp-stat.is-link:hover {
@@ -40,16 +31,20 @@
 
 .dlp-overview-summary .dlp-stat-title {
   overflow-wrap: anywhere;
+  color: var(--dlp-text);
+  font-size: 15px;
 }
 
 .dlp-overview-summary .dlp-stat-icon {
   width: 26px;
   height: 26px;
-  background: transparent;
+  color: var(--dlp-primary-text);
+  background: var(--dlp-primary-soft);
 }
 
-.dlp-overview-summary .dlp-stat-icon.is-severe {
-  background: color-mix(in srgb, var(--dlp-mark-severe) 14%, var(--dlp-surface));
+.dlp-overview-summary.has-open-incidents .dlp-stat:first-child .dlp-stat-icon {
+  color: var(--dlp-danger);
+  background: var(--dlp-danger-soft);
 }
 
 .dlp-overview-summary .dlp-stat-value {
@@ -505,14 +500,6 @@ button.dlp-channel:focus-visible {
   .dlp-overview-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .dlp-overview-summary > .dlp-stat:nth-child(3) {
-    border-inline-start: 0;
-  }
-
-  .dlp-overview-summary > .dlp-stat:nth-child(n + 3) {
-    border-top: 1px solid var(--dlp-line);
-  }
 }
 
 @media (max-width: 560px) {
@@ -543,4 +530,32 @@ button.dlp-channel:focus-visible {
     grid-template-columns: minmax(0, 1fr) minmax(4ch, max-content) 4ch 16px;
     gap: 7px;
   }
+}
+
+@media (min-width: 1250px) {
+  .dlp-page .dlp-overview-summary > .dlp-stat {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(45%);
+    align-items: center;
+    gap: 3px 6px;
+  }
+
+  .dlp-overview-summary .dlp-stat-top {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .dlp-overview-summary .dlp-stat-hint { grid-column: 1 / -1; }
+  .dlp-page .dlp-overview-summary .dlp-stat-icon { width: 40px; height: 40px; }
+  .dlp-overview-summary .dlp-stat-icon .dlp-icon { font-size: 24px; }
+  .dlp-overview-summary .dlp-stat-value { font-size: clamp(26px, 2.2vw, 38px); }
+}
+
+.dlp-overview-grid:has(.is-attention) .dlp-overview-column:first-child {
+  display: contents;
+}
+
+.dlp-overview-grid .is-attention {
+  grid-column: 1 / -1;
 }

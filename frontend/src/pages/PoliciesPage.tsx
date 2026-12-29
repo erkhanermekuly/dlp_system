@@ -322,12 +322,17 @@ function PolicySheet({ selected, onClose, onChanged, onSaved }: { selected: Row 
           }}
         >
           <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }} className={form}>
-            <Field label={tr("Название")} required>
-              <Input value={policy.name} minLength={3} required onChange={(_, data) => set('name', data.value)} placeholder={tr("Например, Контроль внешних накопителей")} />
-            </Field>
-            <Field label={tr("Описание")}>
-              <Textarea value={policy.description} resize="vertical" onChange={(_, data) => set('description', data.value)} />
-            </Field>
+            <div className="scene-detail">
+              {policy.channel === 'usb' && <div className="dlp-scene scene-policy" aria-hidden />}
+              <Stack>
+                <Field label={tr("Название")} required>
+                  <Input value={policy.name} minLength={3} required onChange={(_, data) => set('name', data.value)} placeholder={tr("Например, Контроль внешних накопителей")} />
+                </Field>
+                <Field label={tr("Описание")}>
+                  <Textarea value={policy.description} resize="vertical" onChange={(_, data) => set('description', data.value)} />
+                </Field>
+              </Stack>
+            </div>
             <FormGrid>
               <Field label={tr("Канал")}>
                 <Select value={policy.channel} onChange={(_, data) => setChannel(data.value)}>

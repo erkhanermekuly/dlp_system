@@ -375,6 +375,7 @@ export function DashboardPage() {
               onClick={investigator ? () => navigate('events' + query(period)) : undefined}
             />
           </div>
+          <div className="dlp-scene scene-network" aria-hidden />
           <div className="dlp-overview-grid">
             <div className="dlp-overview-column">
               {investigator && (

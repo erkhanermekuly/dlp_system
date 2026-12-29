@@ -76,10 +76,8 @@ function NavList({ route, onNavigate }: { route: string; onNavigate: (id: string
 function Brand() {
   return (
     <div className="dlp-brand">
-      <span className="dlp-brand-mark">
-        <Icon name="verified_user" filled aria-hidden />
-      </span>
-      <span>{tr("DLP система")}</span>
+      <span className="dlp-brand-mark" aria-hidden />
+      <span aria-label={tr("DLP система")}>DLP</span>
     </div>
   );
 }
@@ -195,6 +193,12 @@ export function Shell({
     if (routeGroup && !section?.hiddenFromMenu && last[routeGroup.id] !== route) setLastOpened(Object.entries({ ...last, [routeGroup.id]: route }).map((pair) => pair.join(':')).join('|'));
   }, [route]);
 
+  // Overview shortcuts reuse the sections already filtered for this account.
+  const paneItems = group?.id === 'home'
+    ? [...group.items, ...['incidents', 'events', 'endpoints', 'reports'].flatMap((id) =>
+        groups.flatMap((entry) => entry.items).filter((item) => item.id === id))]
+    : group?.items ?? [];
+
   const go = (id: string) => {
     setDrawer(false);
     navigate(id);
@@ -241,7 +245,8 @@ export function Shell({
           />
           <Brand />
         </div>
-        <button type="button" className="dlp-search-button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
+        <Rail groups={groups} current={group?.id ?? ''} version={version} onGroup={openGroup} />
+        <button type="button" aria-label={tr("Поиск и команды")} title={tr("Поиск и команды")} className="dlp-search-button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setPalette(true)}>
           <Icon name="search" aria-hidden />
           <span>{tr("Поиск и команды")}</span>
           <kbd className="dlp-kbd" aria-hidden>Ctrl K</kbd>
@@ -299,13 +304,12 @@ export function Shell({
           </Dropdown>
         </div>
       </header>
-      <Rail groups={groups} current={group?.id ?? ''} version={version} onGroup={openGroup} />
-      {group && group.items.length > 1 && (
+      {group && paneItems.length > 1 && (
         <aside className="dlp-side dlp-pane">
-          <h2 className="dlp-pane-title">{group.title}</h2>
+          {group.title && <h2 className="dlp-pane-title">{group.title}</h2>}
           <nav className="dlp-nav" aria-label={tr("Разделы консоли")}>
-            <div role="group" aria-label={group.title} className="dlp-nav-group">
-              {group.items.map((item) => (
+            <div role="group" aria-label={group.title || group.label} className="dlp-nav-group">
+              {paneItems.map((item) => (
                 <SectionButton key={item.id} item={item} route={route} onNavigate={go} />
               ))}
             </div>

@@ -31,9 +31,7 @@ function takeSSOError(): string {
 function Mark() {
   return (
     <div className="dlp-login-mark">
-      <span>
-        <Icon name="verified_user" />
-      </span>
+      <span aria-hidden />
       <b>{tr("DLP система")}</b>
     </div>
   );
